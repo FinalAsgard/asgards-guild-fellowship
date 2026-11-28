@@ -653,16 +653,19 @@ function Page:fillRow(frame, entry)
     local grid = entry.cells ~= nil
     frame.selected = not grid and entry.playerId ~= nil and entry.playerId == self.selected
     frame:SetBorder(frame.selected and "green" or "border")
-    -- In the grid, the name and sub line keep to their column.
+    -- In the grid, the name and sub line keep to their column; outside it
+    -- they stop short of the status, so a long alias is cut there.
+    frame.name:ClearAllPoints()
+    frame.name:SetPoint("TOPLEFT", frame, "TOPLEFT", Theme.SPACING.m, -Theme.SPACING.s)
     frame.sub:ClearAllPoints()
     frame.sub:SetPoint("TOPLEFT", frame.name, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     if grid then
         frame.sub:SetWidth(RankManagementPage.NAME_WIDTH - Theme.SPACING.m)
         frame.name:SetWidth(RankManagementPage.NAME_WIDTH - Theme.SPACING.m)
     else
-        frame.sub:SetPoint("RIGHT", frame, "RIGHT",
-            -RankManagementPage.STATUS_WIDTH - 2 * Theme.SPACING.m, 0)
-        frame.name:SetWidth(0)
+        local room = -RankManagementPage.STATUS_WIDTH - 2 * Theme.SPACING.m
+        frame.sub:SetPoint("RIGHT", frame, "RIGHT", room, 0)
+        frame.name:SetPoint("RIGHT", frame, "RIGHT", room, 0)
     end
     frame.name:SetWordWrap(false)
     self:fillCells(frame, entry)
