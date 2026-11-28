@@ -212,6 +212,8 @@ test.test("player detail view model: Characters lists in-guild characters, main 
     test.assertEqual("Toolbox", characters[1].name)
     test.assertTrue(characters[1].isMain)
     test.assertEqual("Warrior", characters[1].className)
+    -- The game's token, for its class icon.
+    test.assertEqual("WARRIOR", characters[1].classToken)
     test.assertEqual(60, characters[1].level)
     test.assertEqual("Tank, DPS", characters[1].roles)
     test.assertEqual("ffwarrio", characters[1].color)

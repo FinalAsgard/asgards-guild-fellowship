@@ -90,9 +90,13 @@ end
 --   tierOf      function(key) -> their GroupFriends tier, or nil
 --   groupedShown how many of the Grouped tab's parties to show (default
 --               LfgHistoryView.PAGE_SIZE; Show more adds a page)
+--   rankChecklist function(playerId) -> the Rank tab's checklist
+--               (RankUpViewModel.Checklist, plus `editable`), or nil when
+--               the user may not see it
 -- Returns nil when the player no longer exists, or:
 --   { playerId, panel (PlayerPanelViewModel's view), header, tiles,
---     characters, bioRows, grouped, logRows }
+--     characters, bioRows, grouped, logRows, rank (the Rank tab's
+--     checklist, nil when it isn't shown) }
 -- header: { name (the alias, else the main's name), alias, mainName,
 --   color, level, race, className, rank, facts ("Level 60 Dwarf Warrior ·
 --   Officer"), badge (nil, or { kind = FRIEND } or { kind = TOP, rank }),
@@ -105,7 +109,7 @@ end
 -- tiles: Discord, Grouped, Last grouped and Joined guild, each { id, label,
 --   value, notSet }.
 -- characters: the in-guild characters, main first, each { key, name,
---   color, level, race, className, isMain, status, roles } (the Characters
+--   color, level, race, classToken, className, isMain, status, roles } (the Characters
 --   tab; departed characters are left out).
 -- bioRows and logRows: the old player panel's Bio and Log rows, as-is.
 -- grouped: the Grouped tab, LfgHistoryView's page of the parties holding
@@ -233,6 +237,7 @@ function PlayerDetailViewModel.Build(inputs)
                 color = row.color,
                 level = row.level,
                 race = ask(inputs.raceOf, row.key),
+                classToken = token,
                 className = ask(inputs.className, token),
                 isMain = row.isMain,
                 status = row.status,
@@ -284,6 +289,7 @@ function PlayerDetailViewModel.Build(inputs)
         bioRows = panel.bioRows,
         logRows = panel.logRows,
         grouped = grouped,
+        rank = ask(inputs.rankChecklist, playerId),
         header = {
             name = alias or panel.mainName,
             alias = alias,
