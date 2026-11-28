@@ -79,7 +79,8 @@ local function setup(count, online)
                 header = { name = player.name, mainName = player.name, key = "key" .. playerId,
                     target = player.online and player.name or nil, isFriend = isFriend, canToggle = true,
                     badge = isFriend and { kind = "friend" } or nil },
-                characters = { { key = "key" .. playerId, name = player.name, isMain = true } },
+                characters = { { key = "key" .. playerId, name = player.name, isMain = true,
+                    classToken = player.classToken } },
                 panel = { main = "key" .. playerId, canMerge = true },
                 tiles = {},
                 -- `world.checklist(playerId)` is the Rank tab's, when set.
@@ -1142,6 +1143,25 @@ test.test("roster page: without the game's class icon table, cards keep their in
     world.page:Refresh()
 
     local card = cardNamed(world, "Player001")
+    test.assertFalse(card.icon.shown)
+    test.assertTrue(card.initial.shown)
+end)
+
+test.test("roster page: the panel's character cards show the game's class icon too", function()
+    local world = setup(2, 2)
+    world.environment.CLASS_ICON_TCOORDS = { WARRIOR = { 0, 0.25, 0, 0.25 } }
+    world.players[1].classToken = "WARRIOR"
+    world.page:Refresh()
+
+    local card = world.page.detail.characterCards[1]
+    test.assertTrue(card.iconShown)
+    test.assertTrue(card.icon.shown)
+    test.assertFalse(card.initial.shown)
+
+    -- Another player with no class known: the initial again.
+    click(cardNamed(world, "Player002"))
+    card = world.page.detail.characterCards[1]
+    test.assertFalse(card.iconShown)
     test.assertFalse(card.icon.shown)
     test.assertTrue(card.initial.shown)
 end)

@@ -263,11 +263,12 @@ local function levelRaceClass(fields)
     return table.concat(words, " ")
 end
 
--- A character card on `parent`: the initial on a rounded tile, the name in
--- class color with a MAIN badge for the main, "Level 60 Dwarf Warrior",
--- status, and the roles on the right. ShowCharacter(fields) fills and
--- shows it: name, color ("ffrrggbb"), isMain, level, race, className,
--- status, roles (text). Given `onRightClick` (function(card)), a right
+-- A character card on `parent`: the game's class icon (or, without one,
+-- the initial) on a rounded tile, the name in class color with a MAIN
+-- badge for the main, "Level 60 Dwarf Warrior", status, and the roles on
+-- the right. ShowCharacter(fields) fills and shows it: name, color
+-- ("ffrrggbb"), isMain, level, race, classToken, className, status, roles
+-- (text). Given `onRightClick` (function(card)), a right
 -- click on the card calls it; `card.fields` holds what it shows.
 function PlayerCards.Character(ui, parent, onRightClick)
     local card = ui:frame(onRightClick ~= nil and "Button" or "Frame", parent)
@@ -288,6 +289,10 @@ function PlayerCards.Character(ui, parent, onRightClick)
     card.tile:SetPoint("LEFT", card, "LEFT", pad + 2, 0)
     card.initial = ui:Text(card.tile, "", "semibold", "title", "text")
     card.initial:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon = card.tile:CreateTexture(nil, "ARTWORK")
+    card.icon:SetSize(PlayerCards.ICON_SIZE, PlayerCards.ICON_SIZE)
+    card.icon:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon:Hide()
 
     card.name = ui:Text(card, "", "semibold", "title", "text")
     card.name:SetPoint("TOPLEFT", card.tile, "TOPRIGHT", pad, -1)
@@ -309,6 +314,17 @@ function PlayerCards.Character(ui, parent, onRightClick)
         card.fields = fields
         local initial = PlayerCards.Initial(fields.name)
         card.initial:SetText(colored(initial, fields.color))
+        local coords = PlayerCards.ClassIconCoords(ui.environment, fields.classToken)
+        card.iconShown = coords ~= nil
+        if coords ~= nil then
+            card.icon:SetTexture(PlayerCards.CLASS_ICONS)
+            card.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+            card.icon:Show()
+            card.initial:Hide()
+        else
+            card.icon:Hide()
+            card.initial:Show()
+        end
         card.name:SetText(colored(fields.name or "", fields.color))
         if fields.isMain then
             card.main:Show()

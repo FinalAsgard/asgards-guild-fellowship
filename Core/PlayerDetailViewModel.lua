@@ -109,7 +109,7 @@ end
 -- tiles: Discord, Grouped, Last grouped and Joined guild, each { id, label,
 --   value, notSet }.
 -- characters: the in-guild characters, main first, each { key, name,
---   color, level, race, className, isMain, status, roles } (the Characters
+--   color, level, race, classToken, className, isMain, status, roles } (the Characters
 --   tab; departed characters are left out).
 -- bioRows and logRows: the old player panel's Bio and Log rows, as-is.
 -- grouped: the Grouped tab, LfgHistoryView's page of the parties holding
@@ -237,6 +237,7 @@ function PlayerDetailViewModel.Build(inputs)
                 color = row.color,
                 level = row.level,
                 race = ask(inputs.raceOf, row.key),
+                classToken = token,
                 className = ask(inputs.className, token),
                 isMain = row.isMain,
                 status = row.status,
