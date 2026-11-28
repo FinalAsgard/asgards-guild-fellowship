@@ -279,13 +279,17 @@ test.test("rank management page: with nobody due, it says so", function()
     test.assertEqual(world.addon.RankManagementPage.EMPTY, world.page.empty.text)
 end)
 
-test.test("rank management page: Snooze shows only on Due rows, and one click snoozes the player", function()
+test.test("rank management page: rows have no Snooze; a Due player is snoozed from the panel", function()
     local world = setup()
     local rows = shown(world)
+    test.assertEqual(nil, rawget(rows[2], "snooze"))
 
-    test.assertFalse(rows[1].snooze.shown)
-    test.assertTrue(rows[2].snooze.shown)
-    rows[2].snooze.scripts.OnClick(rows[2].snooze)
+    -- TheTool is Ready: no Snooze on their panel.
+    test.assertFalse(world.page.detail.snooze.shown)
+    rows[2].scripts.OnClick(rows[2], "LeftButton")
+    local snooze = world.page.detail.snooze
+    test.assertTrue(snooze.shown)
+    snooze.scripts.OnClick(snooze, "LeftButton")
     test.assertEqual("bolt", world.snoozed[1])
     -- The list is built again without them.
     test.assertEqual(1, #shown(world))
@@ -295,9 +299,11 @@ test.test("rank management page: a refused snooze says why", function()
     local world = setup()
     world.refuse = "only officers can snooze a promotion check"
     local row = shown(world)[2]
-    row.snooze.scripts.OnClick(row.snooze)
+    row.scripts.OnClick(row, "LeftButton")
+    local snooze = world.page.detail.snooze
+    snooze.scripts.OnClick(snooze, "LeftButton")
 
-    test.assertEqual("Bolt wasn't snoozed: only officers can snooze a promotion check.", world.error)
+    test.assertEqual("Bolt's snooze wasn't changed: only officers can snooze a promotion check.", world.error)
     test.assertEqual("Bolt", shown(world)[2].entry.name, "still on Due")
 end)
 
@@ -312,7 +318,7 @@ test.test("rank management page: an update keeps All players' count current from
     test.assertEqual("All players (5)", world.page.tabs.tabs[2].label.text)
 end)
 
-test.test("rank management page: a Match row lists the characters to bring up, with no Snooze", function()
+test.test("rank management page: a Match row lists the characters to bring up", function()
     local world = setup()
     world.rows = { { playerId = 3, key = "boss", name = "Boss", status = "Match", rankText = "→ Veteran",
         promoteText = "Grunt, Peon" } }
@@ -322,7 +328,6 @@ test.test("rank management page: a Match row lists the characters to bring up, w
     test.assertEqual("Match", row.status.text)
     test.assertEqual("Boss  |cff9d9d9d→ Veteran|r", row.name.text)
     test.assertEqual("Promote: Grunt, Peon", row.sub.text)
-    test.assertFalse(row.snooze.shown)
 end)
 
 -- Promote to and the grid -----------------------------------------------------------
@@ -876,7 +881,7 @@ end)
 test.test("rank management page: a selected player who leaves the list gives way to the first row", function()
     local world = setup()
     click(shown(world)[2])
-    click(shown(world)[2].snooze)
+    click(world.page.detail.snooze)
 
     test.assertEqual(1, world.page:Selected())
     test.assertEqual("TheTool", world.page.detail.name.text)

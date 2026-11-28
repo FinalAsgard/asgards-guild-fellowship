@@ -4,8 +4,8 @@ local _, addon = ...
 -- the players up for a rank (RankUpViewModel.Due) in a pooled list: each
 -- row names the player and the rank they'd be promoted to ("→ Member"),
 -- says Ready, Match or Due, and lists the characters to promote or what
--- the player is still waiting on. A Due row has Snooze, which puts the
--- player off for their rank's snooze length in one click. A search box
+-- the player is still waiting on. A row has no Snooze: an officer snoozes
+-- from the player panel, after seeing the player's checklist. A search box
 -- narrows the list; the footer counts Ready, Match, Due and snoozed and
 -- says that the promotion itself happens on the guild roster.
 --
@@ -61,7 +61,6 @@ local RankManagementPage = {
     SEARCH_PLACEHOLDER = "Search by alias or character name",
     ROW_HEIGHT = 54,
     STATUS_WIDTH = 70,
-    SNOOZE_WIDTH = 80,
     PICKER_WIDTH = 200,
     -- The grid: the player's name and sub line, then a column per
     -- requirement, each a share of GRID_SPACE between its narrowest and
@@ -478,13 +477,6 @@ function Page:buildRow(parent)
     row.status:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.m, 0)
     row.status:SetWidth(RankManagementPage.STATUS_WIDTH)
     row.status:SetJustifyH("RIGHT")
-    row.snooze = ui:Button(row, "Snooze", "secondary", function()
-        if row.entry ~= nil then
-            owner:snooze(row.entry)
-        end
-    end)
-    row.snooze:SetWidth(RankManagementPage.SNOOZE_WIDTH)
-    row.snooze:SetPoint("RIGHT", row.status, "LEFT", -Theme.SPACING.m, 0)
     row.cells = {}
     return row
 end
@@ -610,18 +602,6 @@ function Page:fillCells(frame, entry)
     end
 end
 
--- Snooze on a Due row: one click, no menu.
-function Page:snooze(entry)
-    local ok, why = true, nil
-    if self.options.onSnooze ~= nil then
-        ok, why = self.options.onSnooze(entry.key)
-    end
-    if ok == false and self.options.onError ~= nil then
-        self.options.onError(entry.name .. " wasn't snoozed: " .. tostring(why) .. ".")
-    end
-    self:Update()
-end
-
 function Page:fillRow(frame, entry)
     frame.entry = entry
     local grid = entry.cells ~= nil
@@ -635,7 +615,7 @@ function Page:fillRow(frame, entry)
         frame.name:SetWidth(RankManagementPage.NAME_WIDTH - Theme.SPACING.m)
     else
         frame.sub:SetPoint("RIGHT", frame, "RIGHT",
-            -RankManagementPage.STATUS_WIDTH - RankManagementPage.SNOOZE_WIDTH - 3 * Theme.SPACING.m, 0)
+            -RankManagementPage.STATUS_WIDTH - 2 * Theme.SPACING.m, 0)
         frame.name:SetWidth(0)
     end
     frame.name:SetWordWrap(false)
@@ -663,7 +643,6 @@ function Page:fillRow(frame, entry)
     else
         frame.sub:SetText("Promote: " .. (entry.promoteText or ""))
     end
-    setShown(frame.snooze, due)
 end
 
 -- The list again from the rules engine; `keepPlace` leaves it scrolled

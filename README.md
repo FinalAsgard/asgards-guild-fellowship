@@ -478,13 +478,13 @@ The **Due** tab (Rank management opens on it) lists the players whose time requi
 
 - **Ready**: every requirement is met. The row lists the characters to promote.
 - **Match**: the player's alts are behind their highest rank (see [Promote to match](#promote-to-match)). The row lists them.
-- **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has a Discord name set · Interview"), with **Snooze**.
+- **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has a Discord name set · Interview").
 
 Ready comes first, then Match, then Due. The search box finds players by alias or character name, and the footer counts Ready, Match, Due and snoozed. The sidebar button counts the players due.
 
 The list is a column on the left. The selected player shows on the right in the [player panel](#the-player-panel), opened on its [Rank tab](#the-player-panels-rank-tab): their standing, the characters to promote, and every requirement with its detail. Click a row to show that player. Until you do, the first row's player shows. Tick checks, override, and **Snooze** right there, without leaving the page. The All players tab has the same panel.
 
-**Snooze** puts a Due player off for their rank's snooze length (see [Requirements](#requirements)), counted from the click, in one click. While snoozed they leave Due, and the All players tab says **Snoozed until <date> by <officer>**. Ready isn't affected: tick what was missing, and once every requirement is met they're Ready at once. When the snooze ends they're Due again if they still aren't Ready. There's no unsnooze. Snoozes are shared with every officer, including those who log in later, and only taken from officers. When two officers snooze the same character, the newest wins. A rank change clears the snooze.
+**Snooze** is on a Due player's panel, not on the list, so you snooze only after seeing their checklist. It puts them off for their rank's snooze length (see [Requirements](#requirements)), counted from the click, in one click. While snoozed they leave Due, and the All players tab says **Snoozed until <date> by <officer>**. Ready isn't affected: tick what was missing, and once every requirement is met they're Ready at once. When the snooze ends they're Due again if they still aren't Ready. There's no unsnooze. Snoozes are shared with every officer, including those who log in later, and only taken from officers. When two officers snooze the same character, the newest wins. A rank change clears the snooze.
 
 ### Promote to, and the grid
 
