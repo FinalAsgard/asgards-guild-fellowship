@@ -39,7 +39,7 @@ local function setup(count, online)
                     then
                         table.insert(cards, { kind = "player", playerId = player.playerId, name = player.name,
                             sub = "2 characters", online = player.online, star = world.friends[player.playerId],
-                            tag = world.tag })
+                            tag = world.tag, classToken = player.classToken })
                     end
                 end
                 -- `world.reverse` sorts each section the other way.
@@ -1114,4 +1114,34 @@ test.test("roster page: an officer demoted during an update loses the tabs and R
     test.assertFalse(world.page.tabs.shown)
     test.assertFalse(world.page.reviewBody.shown)
     test.assertTrue(world.page.membersBody.shown)
+end)
+
+test.test("roster page: a card shows the game's class icon in the initial's place, or the initial without one", function()
+    local world = setup(3, 3)
+    world.environment.CLASS_ICON_TCOORDS = { WARRIOR = { 0, 0.25, 0, 0.25 } }
+    world.players[1].classToken = "WARRIOR"
+    -- A class the game's table doesn't have, and no class at all.
+    world.players[2].classToken = "TINKER"
+    world.page:Refresh()
+
+    local warrior = cardNamed(world, "Player001")
+    test.assertTrue(warrior.iconShown)
+    test.assertTrue(warrior.icon.shown)
+    test.assertFalse(warrior.initial.shown)
+    local tinker = cardNamed(world, "Player002")
+    test.assertFalse(tinker.iconShown)
+    test.assertFalse(tinker.icon.shown)
+    test.assertTrue(tinker.initial.shown)
+    test.assertEqual("P", tinker.initial.text)
+    test.assertFalse(cardNamed(world, "Player003").iconShown)
+end)
+
+test.test("roster page: without the game's class icon table, cards keep their initials", function()
+    local world = setup(1, 1)
+    world.players[1].classToken = "WARRIOR"
+    world.page:Refresh()
+
+    local card = cardNamed(world, "Player001")
+    test.assertFalse(card.icon.shown)
+    test.assertTrue(card.initial.shown)
 end)

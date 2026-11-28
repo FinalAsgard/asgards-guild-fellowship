@@ -800,6 +800,8 @@ function Page:fillRow(frame, row)
         name = row.name,
         sub = row.sub,
         color = row.color,
+        -- The game's class icon in the initial's place.
+        classToken = row.classToken,
         star = row.star,
         online = row.online,
         tag = row.tag,

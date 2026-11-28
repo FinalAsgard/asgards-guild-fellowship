@@ -16,8 +16,21 @@ local PlayerCards = {
     -- What a long name leaves for the tag after it: the name yields, so a
     -- rank tag still shows.
     TAG_ROOM = 64,
+    -- The game's class icons: one sheet, cut by its CLASS_ICON_TCOORDS.
+    CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES",
+    ICON_SIZE = 26,
 }
 addon.PlayerCards = PlayerCards
+
+-- Where class `token` ("WARRIOR") sits on the game's class icon sheet, as
+-- { left, right, top, bottom }, or nil when the game doesn't say.
+function PlayerCards.ClassIconCoords(environment, token)
+    local coords = environment and rawget(environment, "CLASS_ICON_TCOORDS") or nil
+    if type(token) ~= "string" or type(coords) ~= "table" or type(coords[token]) ~= "table" then
+        return nil
+    end
+    return coords[token]
+end
 
 -- A UTF-8 character at the start of a string.
 local CHARACTER = "^[%z\1-\127\194-\244][\128-\191]*"
@@ -42,8 +55,9 @@ end
 --   onClick       a left click
 --   onRightClick  a right click
 --   onRemove      the hover X; without it there's no X
--- ShowPlayer(fields) fills and shows it: name, initial?, sub (may carry
--- color codes), color (the initial's class color, "ffrrggbb"), star,
+-- ShowPlayer(fields) fills and shows it: name, initial?, classToken? (the
+-- game's class icon in the initial's place, where the game has it), sub
+-- (may carry color codes), color (the initial's class color, "ffrrggbb"), star,
 -- online, count (text shown in the online dot's place), greyed, tag (quiet
 -- text after the name and star). ShowEmpty
 -- (text) makes it an empty slot that only shows `text`. SetSelected(on)
@@ -61,6 +75,10 @@ function PlayerCards.Small(ui, parent, callbacks)
     card.tile:SetPoint("LEFT", card, "LEFT", pad + 2, 0)
     card.initial = ui:Text(card.tile, "", "semibold", "title", "text")
     card.initial:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon = card.tile:CreateTexture(nil, "ARTWORK")
+    card.icon:SetSize(PlayerCards.ICON_SIZE, PlayerCards.ICON_SIZE)
+    card.icon:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon:Hide()
 
     card.name = ui:Text(card, "", "semibold", "title", "text")
     card.name:SetPoint("TOPLEFT", card.tile, "TOPRIGHT", pad, -1)
@@ -154,6 +172,19 @@ function PlayerCards.Small(ui, parent, callbacks)
         if type(fields.color) == "string" and not fields.greyed then
             card.initial:SetText(colored(fields.initial or PlayerCards.Initial(fields.name), fields.color))
         end
+        -- The class icon, where the game has one for the class, in the
+        -- initial's place; greyed with the card.
+        local coords = PlayerCards.ClassIconCoords(ui.environment, fields.classToken)
+        card.iconShown = coords ~= nil
+        if coords ~= nil then
+            card.icon:SetTexture(PlayerCards.CLASS_ICONS)
+            card.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+            card.icon:SetDesaturated(fields.greyed == true)
+            card.icon:Show()
+            card.initial:Hide()
+        else
+            card.icon:Hide()
+        end
         card.name:SetText(fields.name or "")
         card.name:SetTextColor(Theme.Color(fields.greyed and "disabled" or "text"))
         card.sub:SetText(fields.sub or "")
@@ -193,6 +224,8 @@ function PlayerCards.Small(ui, parent, callbacks)
         card.empty = true
         card.fields = nil
         showParts(false)
+        card.icon:Hide()
+        card.iconShown = false
         card.star:Hide()
         card.dot:Hide()
         card.tag:SetText("")
