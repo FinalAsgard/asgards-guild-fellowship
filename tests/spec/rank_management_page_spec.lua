@@ -3,14 +3,14 @@ local fakeFrames = require("tests.fake_frames")
 
 -- The Rank management page on fake frames, over a Due list held here.
 local function setup()
-    local addon = test.newAddon("Core/ListWindow.lua", "Core/RankUpViewModel.lua", "Adapters/Theme.lua",
-        "Adapters/Widgets.lua", "Core/RankRequirements.lua", "Adapters/RequirementsEditor.lua",
-        "Adapters/RankManagementPage.lua")
+    local addon = test.newAddon("Core/ListWindow.lua", "Core/RankUpViewModel.lua", "Core/LfgHistoryView.lua",
+        "Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/PlayerDetailPanel.lua", "Core/RankRequirements.lua",
+        "Adapters/RequirementsEditor.lua", "Adapters/RankManagementPage.lua")
     local environment = fakeFrames.install({})
     local ui = addon.Widgets.Create(environment)
     local content = environment.CreateFrame("Frame")
     local world = { addon = addon, searches = {}, snoozed = {}, ranks = {}, ticks = {}, missings = {},
-        missingRanks = {}, filters = {}, edits = {} }
+        missingRanks = {}, filters = {}, edits = {}, details = {} }
     -- All players, soonest first.
     world.players = {
         { playerId = 1, key = "toolbox", name = "TheTool", status = "Ready", statusText = "Ready",
@@ -143,6 +143,37 @@ local function setup()
             end
             return { { rank = 3, id = "level", label = "Level 70", text = "Level 70 (→ Member)" },
                 { rank = 2, id = "raids", label = "Raid ready", text = "Raid ready (→ Veteran)" } }
+        end,
+        -- The player panel's view: each player's name, and a checklist with
+        -- the rules check.
+        detail = function(playerId)
+            local player
+            local _, row
+            for _, row in ipairs(world.players) do
+                if row.playerId == playerId then
+                    player = row
+                end
+            end
+            for _, row in ipairs(world.rows) do
+                if row.playerId == playerId then
+                    player = row
+                end
+            end
+            if player == nil then
+                return nil
+            end
+            table.insert(world.details, playerId)
+            return {
+                playerId = playerId,
+                header = { name = player.name, mainName = player.name, key = player.key },
+                characters = { { key = player.key, name = player.name, isMain = true } },
+                tiles = {},
+                rank = { key = player.key, status = player.status, statusText = player.status,
+                    rankText = player.rankText, promoteText = player.promoteText, editable = true,
+                    items = { { id = "rules", label = "Read the rules", check = true,
+                        checked = world.checked == true, state = world.checked and "ticked" or "unticked",
+                        detail = "" } } },
+            }
         end,
         onTick = function(key, item, ticked, note)
             table.insert(world.ticks, { key = key, item = item, ticked = ticked, note = note })
@@ -801,4 +832,88 @@ test.test("rank management page: each rank has its alts switch and its snooze le
     test.assertEqual(7, editor.snooze:GetValue())
     editor.snooze:Step(1)
     test.assertEqual("snoozeDays 3 8", lastEdit(world))
+end)
+
+-- The player panel beside the list ---------------------------------------------------
+
+test.test("rank management page: Due shows the first row's player beside the list, on the Rank tab", function()
+    local world = setup()
+    local detail = world.page.detail
+
+    test.assertTrue(world.page.side.shown)
+    test.assertEqual(1, world.page:Selected())
+    test.assertEqual("TheTool", detail.name.text)
+    test.assertEqual("rank", detail.tabs:Selected())
+    test.assertTrue(shown(world)[1].selected)
+    test.assertFalse(shown(world)[2].selected)
+end)
+
+test.test("rank management page: clicking a row shows that player in the panel", function()
+    local world = setup()
+    click(shown(world)[2])
+
+    test.assertEqual(2, world.page:Selected())
+    test.assertEqual("Bolt", world.page.detail.name.text)
+    test.assertEqual("rank", world.page.detail.tabs:Selected())
+    test.assertFalse(shown(world)[1].selected)
+    test.assertTrue(shown(world)[2].selected)
+end)
+
+test.test("rank management page: a tick in the panel saves at once and the panel follows", function()
+    local world = setup()
+    click(shown(world)[2])
+    local box = world.page.detail.rankRows[1].box
+    test.assertFalse(box:IsChecked())
+    click(box)
+
+    test.assertEqual("bolt", world.ticks[1].key)
+    test.assertEqual("rules", world.ticks[1].item)
+    test.assertTrue(world.ticks[1].ticked)
+    test.assertTrue(world.page.detail.rankRows[1].box:IsChecked())
+    test.assertEqual("Bolt", world.page.detail.name.text)
+end)
+
+test.test("rank management page: a selected player who leaves the list gives way to the first row", function()
+    local world = setup()
+    click(shown(world)[2])
+    click(shown(world)[2].snooze)
+
+    test.assertEqual(1, world.page:Selected())
+    test.assertEqual("TheTool", world.page.detail.name.text)
+end)
+
+test.test("rank management page: the grid takes the page's width, without the panel", function()
+    local world = setup()
+    pick(world, 2)
+
+    test.assertFalse(world.page.side.shown)
+    click(world.page.picker)
+    click(world.page.menu.rows[1])
+    test.assertTrue(world.page.side.shown)
+end)
+
+test.test("rank management page: All players has the panel too, and Requirements doesn't", function()
+    local world = setup()
+    allTab(world)
+    test.assertTrue(world.page.side.shown)
+    test.assertEqual("TheTool", world.page.detail.name.text)
+    click(shownInOrder(world)[2])
+    test.assertEqual("Nap", world.page.detail.name.text)
+
+    click(world.page.tabs.tabs[3])
+    test.assertFalse(world.page.side.shown)
+end)
+
+test.test("rank management page: with nobody listed, the panel says to click a player", function()
+    local world = setup()
+    world.rows = {}
+    world.page:Update()
+
+    test.assertEqual(nil, world.page:Selected())
+    test.assertEqual("Click a player to see their checklist.", world.page.detail.hint.text)
+end)
+
+test.test("rank management page: Promote to's tooltip says a rank shows the grid", function()
+    local world = setup()
+    test.assertContains(world.page.picker.hint, "in a grid")
 end)

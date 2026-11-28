@@ -1454,12 +1454,21 @@ if clientProfile.supported then
                                 rosterController:Print(text)
                             end,
                         },
-                        -- A row's player on the Roster, on their Rank tab.
-                        onSelect = function(playerId)
-                            agfWindow:ShowPage("roster", playerId)
-                            if friendsUi.roster ~= nil then
-                                friendsUi.roster:ShowDetailTab("rank")
-                            end
+                        -- The player panel beside the list.
+                        detail = function(playerId, groupedShown)
+                            return friendsUi.detail(playerId, groupedShown)
+                        end,
+                        formatDate = function(at)
+                            return client:FormatDate(at)
+                        end,
+                        onWhisper = function(target)
+                            client:OpenWhisper(target)
+                        end,
+                        onInvite = function(target)
+                            client:InviteToParty(target)
+                        end,
+                        onToggleFriend = function(view)
+                            return friendsUi.toggleFriend(view)
                         end,
                         onError = function(text)
                             rosterController:Print(text)
@@ -4738,6 +4747,18 @@ if clientProfile.supported then
         end
         return nil, "they've left the guild"
     end
+    -- The player panel's star, on any page: pins the player in an open
+    -- Friend slot, or unpins them.
+    friendsUi.toggleFriend = function(view)
+        if view.header.isFriend then
+            return friendsUi.change("RemoveFriend", view.playerId)
+        end
+        local pinned, why = friendsUi.pinnable(view.header.key)
+        if pinned == nil then
+            return false, why
+        end
+        return friendsUi.change("AddFriend", pinned)
+    end
     -- Player `playerId` as the shared player detail panel shows them
     -- (PlayerDetailViewModel), with `groupedShown` Grouped parties, or nil.
     friendsUi.detail = function(playerId, groupedShown)
@@ -4903,16 +4924,8 @@ if clientProfile.supported then
             onInvite = function(target)
                 client:InviteToParty(target)
             end,
-            -- The star pins the player in an open Friend slot, or unpins them.
             onToggleFriend = function(view)
-                if view.header.isFriend then
-                    return friendsUi.change("RemoveFriend", view.playerId)
-                end
-                local pinned, why = friendsUi.pinnable(view.header.key)
-                if pinned == nil then
-                    return false, why
-                end
-                return friendsUi.change("AddFriend", pinned)
+                return friendsUi.toggleFriend(view)
             end,
             onRescan = function()
                 rosterController:Rescan()

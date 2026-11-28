@@ -1229,19 +1229,6 @@ function Page:pick(entry)
     self:changed()
 end
 
--- Shows tab `id` of the selected player's panel (the Rank tab when Rank
--- management opens a player), when it has that tab.
-function Page:ShowDetailTab(id)
-    local view = self.detail.view
-    if view ~= nil and (id ~= "rank" or view.rank ~= nil) then
-        -- The panel sits on the Members tab.
-        if self.tab ~= "members" then
-            self:ShowTab("members")
-        end
-        self.detail:ShowTab(id)
-    end
-end
-
 -- The selected player's id, or nil.
 function Page:Selected()
     return self.selected

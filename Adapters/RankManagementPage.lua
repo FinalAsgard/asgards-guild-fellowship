@@ -28,6 +28,12 @@ local _, addon = ...
 --
 -- The Requirements tab is the requirements editor (RequirementsEditor).
 --
+-- Outside the grid the list is a column on the left, and the selected
+-- player (the first row until another is clicked) shows on the right in
+-- the shared player panel (PlayerDetailPanel), on its Rank tab: every
+-- requirement with its detail and the characters to promote, where an
+-- officer ticks, notes, overrides and snoozes without leaving the page.
+--
 -- It's built when the page is shown (Refresh), and again when the owner
 -- says something changed (Update), keeping the list where it's scrolled.
 local Theme = addon.Theme
@@ -48,6 +54,10 @@ local RankManagementPage = {
     FILTER_WIDTH = 240,
     EMPTY_ALL = "No players in the guild yet.",
     SEARCH_WIDTH = 260,
+    -- The list's column beside the player panel, outside the grid.
+    LIST_WIDTH = 360,
+    DETAIL_EMPTY = "Click a player to see their checklist.",
+    PICKER_HINT = "Pick a rank to see everyone due for it in a grid, a column per requirement, and tick checks there.",
     SEARCH_PLACEHOLDER = "Search by alias or character name",
     ROW_HEIGHT = 54,
     STATUS_WIDTH = 70,
@@ -104,8 +114,11 @@ end
 --           the picked rank (nil for Any rank), for Missing
 --   players function(search, filter) -> RankUpViewModel.All's view, for All
 --           players, or nil outside a guild
---   onSelect function(playerId): a click on a row, to show that player's
---           full checklist
+--   detail  function(playerId, groupedShown) -> PlayerDetailViewModel's
+--           view, for the player panel beside the list
+--   onWhisper, onInvite function(target); onToggleFriend function(view) ->
+--           true, or false and why not; formatDate function(at) -> text:
+--           the player panel's buttons and dates
 --   requirements the Requirements tab's actions (see RequirementsEditor
 --           .Create)
 --   onTick  function(key, item, ticked, note) -> true, or false and why
@@ -141,6 +154,7 @@ function Page:build()
     end)
     self.picker:SetWidth(RankManagementPage.PICKER_WIDTH)
     self.picker:SetPoint("LEFT", self.search, "RIGHT", Theme.SPACING.m, 0)
+    ui:Hint(self.picker, RankManagementPage.PICKER_HINT)
     self.missingPicker = ui:Button(content, RankManagementPage.MISSING, "secondary", function(button)
         owner:missingMenu(button)
     end)
@@ -184,6 +198,7 @@ function Page:build()
         end,
     })
     self.empty = ui:Text(content, RankManagementPage.EMPTY, "regular", "body", "muted")
+    self:buildDetail()
     -- The Requirements tab, under the tabs.
     self.editorHost = ui:frame("Frame", content)
     self.editorHost:SetPoint("TOPLEFT", self.tabs, "BOTTOMLEFT", 0, -Theme.SPACING.m)
@@ -192,6 +207,110 @@ function Page:build()
     self.editorHost:Hide()
     self:placeList(false)
     self:labelPicker()
+end
+
+-- The player panel beside the list, opening on its Rank tab.
+function Page:buildDetail()
+    local ui, owner, options = self.ui, self, self.options
+    local side = ui:Panel(self.content)
+    side:SetPoint("TOPLEFT", self.list, "TOPRIGHT", Theme.SPACING.l, 0)
+    side:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 24)
+    self.side = side
+    local onRankTick, onRankSnooze = addon.PlayerDetailPanel.RankCallbacks({
+        onRankTick = options.onTick,
+        onSnooze = options.onSnooze,
+        onError = options.onError,
+    }, function()
+        owner:Update()
+    end)
+    self.detail = addon.PlayerDetailPanel.Create(ui, side, {
+        onRankTick = onRankTick,
+        onRankSnooze = onRankSnooze,
+        onWhisper = function(target)
+            if options.onWhisper ~= nil then
+                options.onWhisper(target)
+            end
+        end,
+        onInvite = function(target)
+            if options.onInvite ~= nil then
+                options.onInvite(target)
+            end
+        end,
+        onToggleFriend = function(view)
+            owner:toggleFriend(view)
+        end,
+        onMoreGrouped = function()
+            owner.groupedShown = (owner.groupedShown or addon.LfgHistoryView.PAGE_SIZE)
+                + addon.LfgHistoryView.PAGE_SIZE
+            owner:showDetail()
+        end,
+        formatDate = function(at)
+            return options.formatDate and options.formatDate(at) or nil
+        end,
+    })
+    self.detail:ShowTab("rank")
+    self.detail:ShowEmpty(RankManagementPage.DETAIL_EMPTY)
+end
+
+-- The panel's star: pins or unpins the player as a Friend.
+function Page:toggleFriend(view)
+    local ok, why = true, nil
+    if self.options.onToggleFriend ~= nil then
+        ok, why = self.options.onToggleFriend(view)
+    end
+    if ok == false and self.options.onError ~= nil then
+        self.options.onError("That friend wasn't changed: " .. tostring(why) .. ".")
+    end
+    self:showDetail()
+end
+
+-- A click on a row: that player in the panel.
+function Page:select(playerId)
+    if playerId == nil then
+        return
+    end
+    self.selected = playerId
+    -- Refills the rows in view, moving the green border.
+    self.list.Layout()
+    self:showDetail()
+end
+
+-- The selected player in the panel, or its empty state.
+function Page:showDetail()
+    if self.selected ~= self.detailFor then
+        self.detailFor, self.groupedShown = self.selected, nil
+    end
+    local view = nil
+    if self.selected ~= nil and self.options.detail ~= nil then
+        view = self.options.detail(self.selected, self.groupedShown)
+    end
+    if view == nil then
+        self.detail:ShowEmpty(RankManagementPage.DETAIL_EMPTY)
+    else
+        self.detail:ShowPlayer(view)
+    end
+end
+
+-- After the list is built: the selection kept while its player is listed,
+-- else the first row's player, and the panel beside the list (none beside
+-- the grid).
+function Page:follow(grid)
+    local rows = self.view and self.view.rows or {}
+    local listed = false
+    local _, row
+    for _, row in ipairs(rows) do
+        if row.playerId == self.selected then
+            listed = true
+        end
+    end
+    if not listed and not grid then
+        self.selected = rows[1] and rows[1].playerId or nil
+        self.list.Layout()
+    end
+    setShown(self.side, not grid)
+    if not grid then
+        self:showDetail()
+    end
 end
 
 -- Shows tab `id`: Due's picker and Missing, or All players' filter.
@@ -211,6 +330,7 @@ function Page:showTab(id)
     if editing then
         self.header:Hide()
         self.empty:Hide()
+        self.side:Hide()
     end
     self:rebuild(false)
 end
@@ -220,15 +340,18 @@ function Page:labelAll(count)
     self.tabs:SetLabel("all", string.format(RankManagementPage.ALL_LABEL, count or 0))
 end
 
--- The list under the search, or under the grid's header.
+-- The list under the grid's header, across the page; or under the search,
+-- in a column beside the player panel.
 function Page:placeList(grid)
     self.list:ClearAllPoints()
     if grid then
         self.list:SetPoint("TOPLEFT", self.header, "BOTTOMLEFT", 0, 0)
+        self.list:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 24)
     else
         self.list:SetPoint("TOPLEFT", self.search, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+        self.list:SetPoint("BOTTOMLEFT", self.content, "BOTTOMLEFT", 0, 24)
+        self.list:SetWidth(RankManagementPage.LIST_WIDTH)
     end
-    self.list:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 24)
     self.empty:ClearAllPoints()
     self.empty:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, 0)
     setShown(self.header, grid)
@@ -325,16 +448,25 @@ function Page:labelColumns(columns)
 end
 
 -- A player's row: the name and the rank promoted to, Ready or Due on the
--- right, and under them the characters to promote or what's missing.
+-- right, and under them the characters to promote or what's missing. A
+-- click shows the player in the panel beside the list.
 function Page:buildRow(parent)
     local ui, owner = self.ui, self
-    local row = ui:Panel(parent)
-    -- A click shows the player's full checklist.
-    row:EnableMouse(true)
-    row:SetScript("OnMouseUp", function(_, button)
-        if button == "LeftButton" and row.entry ~= nil and owner.options.onSelect ~= nil then
-            owner.options.onSelect(row.entry.playerId)
+    local row = ui:frame("Button", parent)
+    ui:Round(row, Theme.RADIUS.card, "surface", "border")
+    row:RegisterForClicks("LeftButtonUp")
+    row:SetScript("OnClick", function()
+        if row.entry ~= nil and row.entry.cells == nil then
+            owner:select(row.entry.playerId)
         end
+    end)
+    row:SetScript("OnEnter", function(self)
+        if self.entry ~= nil and self.entry.cells == nil then
+            self:SetFill("hover")
+        end
+    end)
+    row:SetScript("OnLeave", function(self)
+        self:SetFill("surface")
     end)
     row.name = ui:Text(row, "", "semibold", "body", "text")
     row.name:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m, -Theme.SPACING.s)
@@ -493,6 +625,8 @@ end
 function Page:fillRow(frame, entry)
     frame.entry = entry
     local grid = entry.cells ~= nil
+    frame.selected = not grid and entry.playerId ~= nil and entry.playerId == self.selected
+    frame:SetBorder(frame.selected and "green" or "border")
     -- In the grid, the name and sub line keep to their column.
     frame.sub:ClearAllPoints()
     frame.sub:SetPoint("TOPLEFT", frame.name, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
@@ -562,6 +696,7 @@ function Page:rebuild(keepPlace)
     end
     self.empty:SetText(empty)
     setShown(self.empty, self.view.rows[1] == nil)
+    self:follow(grid)
 end
 
 -- All players again, filtered and searched.
@@ -584,6 +719,7 @@ function Page:rebuildAll(keepPlace)
     end
     self.empty:SetText(empty)
     setShown(self.empty, self.view.rows[1] == nil)
+    self:follow(false)
 end
 
 -- Builds the page again, from the top, on Due.
@@ -602,6 +738,11 @@ function Page:Update()
         self:labelAll(players and players.count or 0)
     end
     self:rebuild(true)
+end
+
+-- The selected player's id, or nil.
+function Page:Selected()
+    return self.selected
 end
 
 -- The rows showing, for the owner.

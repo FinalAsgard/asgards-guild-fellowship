@@ -1065,34 +1065,6 @@ test.test("roster page: a member's own Rank tab is read-only", function()
     test.assertTrue(rows[3].box:IsChecked())
 end)
 
-test.test("roster page: ShowDetailTab opens the Rank tab, and a player without one stays on Characters", function()
-    local world = setup()
-    world.checklist = dueChecklist(true)
-    world.page:Refresh()
-    world.page:ShowDetailTab("rank")
-    test.assertEqual("rank", world.page.detail.tabs:Selected())
-
-    world.checklist = nil
-    world.page:Refresh()
-    test.assertEqual("characters", world.page.detail.tabs:Selected())
-    world.page:ShowDetailTab("rank")
-    test.assertEqual("characters", world.page.detail.tabs:Selected())
-end)
-
-test.test("roster page: ShowDetailTab from the Departed tab goes back to Members first", function()
-    local world = setup()
-    world.officer = true
-    world.checklist = dueChecklist(true)
-    world.page:Refresh()
-    click(world.page.tabs.tabs[2])
-    test.assertFalse(world.page.membersBody.shown)
-
-    world.page:ShowDetailTab("rank")
-    test.assertEqual("members", world.page.tabs:Selected())
-    test.assertTrue(world.page.membersBody.shown)
-    test.assertEqual("rank", world.page.detail.tabs:Selected())
-end)
-
 test.test("roster page: opening a player the search hides clears the search, so their card shows", function()
     local world = setup(3, 1)
     local box = world.page.search.box

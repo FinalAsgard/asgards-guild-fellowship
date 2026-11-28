@@ -2185,7 +2185,7 @@ local function memberRules(addon)
     return requirements:Add(3, "Read the rules", "check", "Member", officer, 1)[1]
 end
 
-test.test("rank management: a row opens the player on the Roster's Rank tab, where an officer ticks", function()
+test.test("rank management: a row shows the player beside the list, on the Rank tab, where an officer ticks", function()
     local profile = fixtures.PROFILES[1]
     local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
     fakeFrames.install(world.environment)
@@ -2200,10 +2200,10 @@ test.test("rank management: a row opens the player on the Roster's Rank tab, whe
         end
     end
     test.assertTrue(hammer ~= nil)
-    hammer.scripts.OnMouseUp(hammer, "LeftButton")
+    hammer.scripts.OnClick(hammer, "LeftButton")
 
-    test.assertEqual("roster", addon.agfWindow:Page())
-    local detail = addon.rosterPage.detail
+    test.assertEqual("rank", addon.agfWindow:Page())
+    local detail = addon.rankPage.detail
     test.assertEqual("Hammer Smith", detail.name.text)
     test.assertEqual("rank", detail.tabs:Selected())
     test.assertContains(detail.lines[1].text, "Due")
