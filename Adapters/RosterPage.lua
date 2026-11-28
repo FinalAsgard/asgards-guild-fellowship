@@ -108,6 +108,8 @@ Page.__index = Page
 --   onApproveAll, onDenyAll function(): decides every suggestion
 --   reviewOf  function(group) -> { title, suggestedBy, lines = { { before,
 --             after } } }: a bundle's before and after, or nil
+--   onDecideBundle function(group, approved): decides every suggestion in
+--             the bundle under review
 --   onError   function(text): tells the user why something didn't happen
 --   onRankTick, onSnooze  the panel's Rank tab (see
 --             PlayerDetailPanel.RankCallbacks)
@@ -342,8 +344,9 @@ function Page:buildReview(body)
     self.reviewEmpty = ui:Text(body, RosterPage.REVIEW_EMPTY, "regular", "body", "muted")
     self.reviewEmpty:SetPoint("TOPLEFT", self.reviewList, "TOPLEFT", 0, 0)
 
-    -- One bundle's before and after, over the list, and taking the clicks
-    -- so none reach a covered Approve or Deny.
+    -- One bundle's before and after, in place of the list and the tab's
+    -- Approve all and Deny all (hidden while it's open, so none show through
+    -- or take a click), with its own Approve, Deny and Back.
     local view = ui:Panel(body)
     view:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
     view:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
@@ -362,6 +365,20 @@ function Page:buildReview(body)
     end)
     view.back:SetWidth(90)
     view.back:SetPoint("BOTTOMRIGHT", view, "BOTTOMRIGHT", -pad, pad)
+    local function decide(approved)
+        return function()
+            if owner.reviewing ~= nil then
+                owner:call("onDecideBundle", owner.reviewing, approved)
+                owner:refreshReview()
+            end
+        end
+    end
+    view.approve = ui:Button(view, "Approve changes", "primary", decide(true))
+    view.approve:SetWidth(140)
+    view.approve:SetPoint("BOTTOMLEFT", view, "BOTTOMLEFT", pad, pad)
+    view.deny = ui:Button(view, "Deny changes", "secondary", decide(false))
+    view.deny:SetWidth(130)
+    view.deny:SetPoint("LEFT", view.approve, "RIGHT", Theme.SPACING.s, 0)
     view.area, view.list = ui:ScrollList(view, RosterPage.REVIEW_LINE_HEIGHT * 3)
     view.area:SetPoint("TOPLEFT", view.beforeLabel, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     view.area:SetPoint("BOTTOMRIGHT", view.back, "TOPRIGHT", 0, Theme.SPACING.m)
@@ -425,7 +442,7 @@ function Page:refreshReview()
     self.tabs:SetLabel("review", rows[1] ~= nil and ("Review" .. DOT .. #rows) or "Review")
     self.reviewSummary:SetText(#rows == 1 and "1 suggestion is waiting."
         or (#rows .. " suggestions are waiting."))
-    setShown(self.reviewEmpty, rows[1] == nil)
+    setShown(self.reviewEmpty, rows[1] == nil and self.reviewing == nil)
     self.approveAll:SetActive(rows[1] ~= nil)
     self.denyAll:SetActive(rows[1] ~= nil)
     if self.reviewing ~= nil then
@@ -484,12 +501,24 @@ function Page:OpenReview(group)
         end
     end
     view.list:SetHeight(math.max(1, #lines * RosterPage.REVIEW_LINE_HEIGHT))
+    self:showReviewList(false)
     view:Show()
 end
 
 function Page:CloseReview()
     self.reviewing = nil
     self.reviewView:Hide()
+    self:showReviewList(true)
+end
+
+-- The Review tab's list and its Approve all and Deny all, shown or (while a
+-- review is open) hidden.
+function Page:showReviewList(shown)
+    setShown(self.reviewSummary, shown)
+    setShown(self.approveAll, shown)
+    setShown(self.denyAll, shown)
+    setShown(self.reviewList, shown)
+    setShown(self.reviewEmpty, shown and (self.reviewRows or {})[1] == nil)
 end
 
 -- The Departed tab: a line saying how many left and Purge all departed

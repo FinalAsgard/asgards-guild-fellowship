@@ -153,11 +153,22 @@ local function setup(count, online)
             table.insert(world.calls, "deny all")
             world.waiting = {}
         end,
-        reviewOf = function(group)
-            if world.waiting == nil or world.waiting[1] == nil then
-                return nil
+        onDecideBundle = function(group, approved)
+            table.insert(world.calls, (approved and "approve " or "deny ") .. group)
+            for index = #world.waiting, 1, -1 do
+                if world.waiting[index].group == group then
+                    table.remove(world.waiting, index)
+                end
             end
-            return (world.reviews or {})[group]
+        end,
+        -- A bundle's review while any of its suggestions waits.
+        reviewOf = function(group)
+            for _, row in ipairs(world.waiting or {}) do
+                if row.group == group then
+                    return (world.reviews or {})[group]
+                end
+            end
+            return nil
         end,
         countsTooltip = function()
             return { "Guild size", "3 players, all known", "5 of 9 characters online" }
@@ -888,14 +899,47 @@ test.test("roster page: Review shows the player before and after, and Back retur
     test.assertFalse(view.shown)
 end)
 
-test.test("roster page: a review closes once its suggestions are all decided", function()
+test.test("roster page: an open review hides the list and the tab's Approve all and Deny all", function()
     local world = setup(3, 1)
     world.reviews = { g1 = { title = "TheTool", lines = {} } }
     openReviewTab(world)
     click(reviewShown(world)[1].review)
-    click(world.page.approveAll)
 
+    test.assertFalse(world.page.approveAll.shown)
+    test.assertFalse(world.page.denyAll.shown)
+    test.assertFalse(world.page.reviewList.shown)
+    test.assertFalse(world.page.reviewSummary.shown)
+    click(world.page.reviewView.back)
+    test.assertTrue(world.page.approveAll.shown)
+    test.assertTrue(world.page.denyAll.shown)
+    test.assertTrue(world.page.reviewList.shown)
+    test.assertFalse(world.page.reviewEmpty.shown)
+end)
+
+test.test("roster page: a review's Approve changes decides that player's bundle and closes", function()
+    local world = setup(3, 1)
+    world.reviews = { g1 = { title = "TheTool", lines = {} } }
+    openReviewTab(world)
+    click(reviewShown(world)[1].review)
+    click(world.page.reviewView.approve)
+
+    test.assertEqual("approve g1", world.calls[1])
     test.assertFalse(world.page.reviewView.shown)
+    test.assertEqual("Review · 1", world.page.tabs.tabs[3].label.text)
+    test.assertTrue(world.page.denyAll.shown)
+    test.assertEqual(1, #reviewShown(world))
+end)
+
+test.test("roster page: a review's Deny changes decides only that player's bundle", function()
+    local world = setup(3, 1)
+    world.reviews = { g1 = { title = "TheTool", lines = {} } }
+    openReviewTab(world)
+    click(reviewShown(world)[1].review)
+    click(world.page.reviewView.deny)
+
+    test.assertEqual("deny g1", world.calls[1])
+    test.assertEqual(1, #world.waiting)
+    test.assertEqual("bolt", world.waiting[1].character)
 end)
 
 -- The panel's Rank tab --------------------------------------------------------------

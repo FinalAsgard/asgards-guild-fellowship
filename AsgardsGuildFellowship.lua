@@ -4957,6 +4957,9 @@ if clientProfile.supported then
             onDenyAll = function()
                 organize("DecideAllSuggestions", false)
             end,
+            onDecideBundle = function(group, approved)
+                organize("DecideBundle", group, approved)
+            end,
             -- The old window's review of a member's bundle: the player before
             -- and after.
             reviewOf = function(group)
