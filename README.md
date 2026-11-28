@@ -486,15 +486,16 @@ The list is a column on the left. The selected player shows on the right in the 
 
 **Snooze** is on a Due player's panel, not on the list, so you snooze only after seeing their checklist. It puts them off for their rank's snooze length (see [Requirements](#requirements)), counted from the click, in one click. While snoozed they leave Due, and the All players tab says **Snoozed until <date> by <officer>**. Ready isn't affected: tick what was missing, and once every requirement is met they're Ready at once. When the snooze ends they're Due again if they still aren't Ready. There's no unsnooze. Snoozes are shared with every officer, including those who log in later, and only taken from officers. When two officers snooze the same character, the newest wins. A rank change clears the snooze.
 
-### Promote to, and the grid
+### Promotions for, and the grid
 
-**Promote to** picks one rank (or **Any rank**). Hover it for a reminder. The list narrows to the players up for it and becomes a grid across the page, with a column per requirement of the rank (the player panel makes way for it until you pick Any rank again):
+**Promotions for** picks one rank by the rank promoted to ("Promotions for: Member"), or **All ranks**. Hover it for a reminder. The list narrows to the players up for that rank and becomes a grid across the page, with a column per requirement of the rank (the player panel makes way for it until you pick All ranks again):
 
 - An automated cell is green when it's met and red when it isn't, with the add-on's detail ("44 d", "≈12 d" for an approximate date, "level 66", "not seen", "seen 3 d ago", "not set").
 - An officer check is a check box, ticked or unticked at once with no confirm. A check that needs a note asks for it first (**Save** ticks it, **Cancel** leaves it unticked). A ticked check shows its note, or who ticked it.
 - Right-click a red cell for **Override as met…**, with an optional reason: the cell turns gold and reads "met by override". Right-click a gold cell for **Remove override**.
+- Click a column's header to put the players who meet that requirement first: its label turns green. Ready players stay at the top, since they meet everything. Click it again for the usual order (Ready, then Due). Picking another rank goes back to the usual order.
 
-**Missing** picks one requirement of the picked rank (or of every rank, for Any rank) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Has a Discord name set".
+**Missing** picks one requirement of the picked rank (or of every rank, for All ranks) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Has a Discord name set".
 
 ### All players
 

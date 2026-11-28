@@ -274,12 +274,12 @@ local function cellOf(row, label, view)
     return nil
 end
 
-test.test("rank up view model: the Promote to picker lists Any rank and each rank with requirements, by the rank promoted to", function()
+test.test("rank up view model: the Promotions for picker lists All ranks and each rank with requirements, by the rank promoted to", function()
     local world = newGuild({})
     local targets = world.addon.RankUpViewModel.Targets(world.inputs)
 
     test.assertEqual(3, #targets)
-    test.assertEqual("Any rank", targets[1].text)
+    test.assertEqual("All ranks", targets[1].text)
     test.assertEqual(nil, targets[1].rank)
     -- The newest members' rank first: Initiates become Members.
     test.assertEqual("→ Member", targets[2].text)
@@ -646,4 +646,28 @@ test.test("rank up view model: a checklist for Match lists the alts, and no requ
     test.assertEqual(0, #list.items)
     test.assertEqual("No requirements", checklist(world, "vet").status)
     test.assertEqual(nil, world.addon.RankUpViewModel.Checklist(world.inputs, "nobody"))
+end)
+
+test.test("rank up view model: sorting the grid by a column puts the players who meet it first", function()
+    local world = newGuild({ alpha = { 4, 30 }, beta = { 4, 30 }, gamma = { 4, 30 }, zed = { 4, 30 } })
+    local requirements, checks = world.inputs.requirements, world.inputs.checks
+    local interview = requirements:Add(4, "Interview", "check", RANKS[5], OFFICER, NOW)[1]
+    -- Zed has everything; Gamma has read the rules but has no interview.
+    checks:Set("zed", world.rules, true, nil, OFFICER, NOW)
+    checks:Set("zed", interview, true, nil, OFFICER, NOW)
+    checks:Set("gamma", world.rules, true, nil, OFFICER, NOW)
+    world.inputs.rank = 3
+
+    test.assertEqual("zed Ready, alpha Due, beta Due, gamma Due", names(world.due()))
+    world.inputs.sortBy = world.rules.id
+    test.assertEqual("zed Ready, gamma Due, alpha Due, beta Due", names(world.due()))
+    test.assertTrue(rowOf(world.due(), "gamma").cells[2].met)
+    test.assertFalse(rowOf(world.due(), "alpha").cells[2].met)
+    world.inputs.sortBy = interview.id
+    test.assertEqual("zed Ready, alpha Due, beta Due, gamma Due", names(world.due()))
+
+    -- Without a picked rank there are no columns to sort by.
+    world.inputs.rank = nil
+    world.inputs.sortBy = world.rules.id
+    test.assertEqual("zed Ready, alpha Due, beta Due, gamma Due", names(world.due()))
 end)

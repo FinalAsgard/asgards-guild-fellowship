@@ -9,9 +9,11 @@ local _, addon = ...
 -- narrows the list; the footer counts Ready, Match, Due and snoozed and
 -- says that the promotion itself happens on the guild roster.
 --
--- Promote to picks one rank (or Any rank): the list narrows to the players
--- up for it and becomes a grid, a column per requirement of the rank, each
--- headed by its label. An automated cell says met or missing with the
+-- Promotions for picks one rank (or All ranks): the list narrows to the
+-- players up for it and becomes a grid, a column per requirement of the
+-- rank, each headed by its label. Clicking a header puts the players who
+-- meet that requirement first (its label turns green); clicking it again
+-- goes back to the usual order. An automated cell says met or missing with the
 -- add-on's detail; an officer check is a check box, ticked or unticked at
 -- once with no confirm. A check that needs a note asks for it first (Save
 -- ticks it, Cancel leaves it unticked), and a ticked one shows its note or
@@ -75,7 +77,10 @@ local RankManagementPage = {
     EMPTY = "Nobody is due a promotion right now.",
     NO_MATCHES = "No players match.",
     EMPTY_RANK = "Nobody is up for %s right now.",
-    PROMOTE_TO = "Promote to: ",
+    PROMOTE_TO = "Promotions for: ",
+    -- The sorted column's header.
+    SORTED = "green",
+    SORT_HINT = "Click to put the players who meet this first. Click again for the usual order.",
     MISSING = "Missing...",
     MISSING_WIDTH = 100,
     MISSING_CHIP = "Missing: ",
@@ -108,9 +113,9 @@ end
 --   onSnooze function(key) -> true, or false and why not: snoozes the
 --          player whose profile character is `key`
 --   onError function(text): tells the user why something didn't happen
---   targets function() -> RankUpViewModel.Targets' choices, for Promote to
+--   targets function() -> RankUpViewModel.Targets' choices, for Promotions for
 --   missing function(rank) -> RankUpViewModel.MissingChoices' choices for
---           the picked rank (nil for Any rank), for Missing
+--           the picked rank (nil for All ranks), for Missing
 --   players function(search, filter) -> RankUpViewModel.All's view, for All
 --           players, or nil outside a guild
 --   detail  function(playerId, groupedShown) -> PlayerDetailViewModel's
@@ -125,9 +130,10 @@ end
 --           profile character is `key`, with `note` (a check's note, or an
 --           override's reason); ticking a failed automated item overrides
 --           it, and unticking it takes the override back
--- `model` is called as model(search, rank, missing), `rank` the rank
--- promoted to that was picked, or nil for Any rank, and `missing` the
--- Missing choice picked, or nil.
+-- `model` is called as model(search, rank, missing, sortBy), `rank` the
+-- rank promoted to that was picked, or nil for All ranks, `missing` the
+-- Missing choice picked, or nil, and `sortBy` the id of the grid's sorted
+-- column, or nil.
 function RankManagementPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options, query = "", tab = "due",
         filter = "all" }, Page)
@@ -164,7 +170,7 @@ function Page:build()
     end)
     self.chip:SetPoint("LEFT", self.missingPicker, "RIGHT", Theme.SPACING.m, 0)
     self.chip:Hide()
-    -- All players' status filter, where Promote to is on Due.
+    -- All players' status filter, where Promotions for is on Due.
     self.filterBar = ui:Segmented(content, RankManagementPage.FILTERS, RankManagementPage.FILTER_WIDTH,
         function(id)
             owner.filter = id
@@ -356,11 +362,16 @@ function Page:placeList(grid)
     setShown(self.header, grid)
 end
 
+-- "Promotions for: Member", the picked rank by name, or All ranks.
 function Page:labelPicker()
-    self.picker:SetLabel(RankManagementPage.PROMOTE_TO .. (self.rankText or addon.RankUpViewModel.ANY_RANK))
+    local text, arrow = self.rankText, addon.RankUpViewModel.ARROW
+    if text ~= nil and string.sub(text, 1, #arrow) == arrow then
+        text = string.sub(text, #arrow + 1)
+    end
+    self.picker:SetLabel(RankManagementPage.PROMOTE_TO .. (text or addon.RankUpViewModel.ANY_RANK))
 end
 
--- Promote to's menu: Any rank, then each rank with requirements.
+-- Promotions for's menu: All ranks, then each rank with requirements.
 function Page:pickerMenu(anchor)
     local owner, items = self, {}
     local _, target
@@ -369,6 +380,8 @@ function Page:pickerMenu(anchor)
         table.insert(items, { label = label, onClick = function()
             owner.rank = rank
             owner.rankText = rank ~= nil and label or nil
+            -- Another rank has other columns.
+            owner.sortBy = nil
             owner:labelPicker()
             -- A requirement of another rank isn't one this rank can miss.
             if owner.missing ~= nil and rank ~= nil and owner.missing.rank ~= rank then
@@ -416,31 +429,64 @@ local function cellLeft(index, width)
     return RankManagementPage.NAME_WIDTH + Theme.SPACING.m + (index - 1) * width
 end
 
--- The header's labels for `columns`, a label per column.
+-- A click on column `id`'s header: the players who meet it first, or the
+-- usual order again when it's the sorted one.
+function Page:sortColumn(id)
+    if self.sortBy == id then
+        self.sortBy = nil
+    else
+        self.sortBy = id
+    end
+    self:rebuild(false)
+end
+
+-- The header's labels for `columns`, a label per column, each over a
+-- button that sorts by it.
 function Page:labelColumns(columns)
     local width = cellWidth(#columns)
+    local owner = self
     local index
     for index = 1, math.max(#columns, #self.header.labels) do
         local label = self.header.labels[index]
         if label == nil and columns[index] ~= nil then
-            label = self.ui:Text(self.header, "", "semibold", "small", "label")
+            local sorter = self.ui:frame("Button", self.header)
+            sorter:RegisterForClicks("LeftButtonUp")
+            sorter:SetScript("OnClick", function(self)
+                if self.column ~= nil then
+                    owner:sortColumn(self.column.id)
+                end
+            end)
+            self.ui:Hint(sorter, RankManagementPage.SORT_HINT)
+            label = self.ui:Text(sorter, "", "semibold", "small", "label")
             label:SetJustifyH("LEFT")
             label:SetJustifyV("BOTTOM")
             label:SetWordWrap(true)
+            label:SetAllPoints(sorter)
+            label.sorter = sorter
             self.header.labels[index] = label
         end
         if label ~= nil then
             local column = columns[index]
+            setShown(label.sorter, column ~= nil)
             setShown(label, column ~= nil)
+            label.sorter.column = column
             if column ~= nil then
-                label:ClearAllPoints()
-                label:SetPoint("BOTTOMLEFT", self.header, "BOTTOMLEFT", cellLeft(index, width), Theme.SPACING.xs)
-                label:SetWidth(width - Theme.SPACING.s)
-                label:SetHeight(RankManagementPage.HEADER_HEIGHT - Theme.SPACING.xs)
+                local sorter = label.sorter
+                sorter:ClearAllPoints()
+                sorter:SetPoint("BOTTOMLEFT", self.header, "BOTTOMLEFT", cellLeft(index, width), Theme.SPACING.xs)
+                sorter:SetWidth(width - Theme.SPACING.s)
+                sorter:SetHeight(RankManagementPage.HEADER_HEIGHT - Theme.SPACING.xs)
                 label:SetText(column.label)
                 local missing = self.missing
                 label.highlighted = missing ~= nil and missing.rank == self.rank and missing.id == column.id
-                label:SetTextColor(Theme.Color(label.highlighted and RankManagementPage.HIGHLIGHT or "label"))
+                label.sorted = self.sortBy == column.id
+                local color = "label"
+                if label.sorted then
+                    color = RankManagementPage.SORTED
+                elseif label.highlighted then
+                    color = RankManagementPage.HIGHLIGHT
+                end
+                label:SetTextColor(Theme.Color(color))
             end
         end
     end
@@ -656,7 +702,8 @@ function Page:rebuild(keepPlace)
         self:rebuildAll(keepPlace)
         return
     end
-    self.view = self.options.model(self.query, self.rank, self.missing) or { rows = {}, count = 0, footer = "" }
+    self.view = self.options.model(self.query, self.rank, self.missing, self.sortBy)
+        or { rows = {}, count = 0, footer = "" }
     local grid = self.view.columns ~= nil
     self:placeList(grid)
     self:labelColumns(self.view.columns or {})

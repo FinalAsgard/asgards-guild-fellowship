@@ -40,7 +40,7 @@ local RankUpViewModel = {
     MATCH = "Match",
     ARROW = "→ ",
     FOOTER = "Promotion happens on the guild roster, where the Ready arrow shows.",
-    ANY_RANK = "Any rank",
+    ANY_RANK = "All ranks",
     OVERRIDE_TEXT = "met by override",
     -- A grid cell's state.
     MET = "met",
@@ -104,9 +104,9 @@ local function rankNameOf(inputs, rank)
     return (inputs.rankNames or {})[rank + 1] or ("Rank " .. rank)
 end
 
--- The Promote to picker's choices: Any rank, then each rank that has
+-- The Promote to picker's choices: All ranks, then each rank that has
 -- requirements, named by the rank promoted to, the newest members' first:
---   { { text = "Any rank" }, { rank = 3, text = "→ Member" }, ... }
+--   { { text = "All ranks" }, { rank = 3, text = "→ Member" }, ... }
 -- where `rank` is the rank promoted to (a row's `rank`).
 function RankUpViewModel.Targets(inputs)
     local targets = { { text = RankUpViewModel.ANY_RANK } }
@@ -164,7 +164,8 @@ local function lacks(status, id)
 end
 
 -- A grid cell from one of PromotionPolicy.Evaluate's items: { id, kind,
--- check (an officer's checkbox), checked, needsNote (a checkbox ticked
+-- met (met, by the add-on, a tick or an override), check (an officer's
+-- checkbox), checked, needsNote (a checkbox ticked
 -- with a note), state (MET, MISSING or OVERRIDDEN for an automated item,
 -- TICKED or UNTICKED for a checkbox), text, by (who ticked or overrode
 -- it, by name), note (its note, or an override's reason) }. `text` is an
@@ -172,7 +173,7 @@ end
 -- before an approximate date), "met by override" when overridden; and for
 -- a ticked checkbox its note in quotes, else who ticked it.
 local function cellOf(inputs, item)
-    local cell = { id = item.id, kind = item.kind, check = not item.automated, text = "" }
+    local cell = { id = item.id, kind = item.kind, met = item.met == true, check = not item.automated, text = "" }
     local record = item.record
     if record ~= nil and record.ticked then
         cell.by = record.by and nameOf(inputs, record.by) or nil
@@ -211,13 +212,16 @@ end
 --               it, as a grid
 --   missing     a MissingChoices choice, or nil: just the Due players up
 --               for its rank who are missing it
+--   sortBy      with a rank picked, a column's id, or nil: the players who
+--               meet that requirement first, each part in the usual order
 -- Returns {
 --   rows    { playerId, key (the profile character), name (the alias, else
 --           the main's name), status (READY, MATCH or DUE), rank, rankName
 --           (the rank promoted to), rankText ("→ Member"), waiting (the
 --           unmet items' labels, for Due), waitingText ("Discord name ·
 --           Interview"), promote (the characters to promote, for Ready and
---           Match), promoteText ("Toolbox, Hammer") }, Ready first
+--           Match), promoteText ("Toolbox, Hammer") }, Ready first, then
+--           Match, then Due, each by name (after `sortBy`'s split)
 --   ready, match, due, snoozed   how many of each, whatever the search
 --   count   ready + match + due
 --   footer  "2 Ready · 1 Match · 5 Due · 4 snoozed · Promotion happens on
@@ -385,7 +389,24 @@ function RankUpViewModel.Due(inputs)
         table.insert(view.rows, row)
     end)
     local order = { [RankUpViewModel.READY] = 1, [RankUpViewModel.MATCH] = 2, [RankUpViewModel.DUE] = 3 }
+    -- The sorted column's place in each row's cells.
+    local sorted
+    if view.columns ~= nil and inputs.sortBy ~= nil then
+        local index
+        for index = 1, #view.columns do
+            if view.columns[index].id == inputs.sortBy then
+                sorted = index
+            end
+        end
+    end
+    local function meets(row)
+        local cell = row.cells and row.cells[sorted] or nil
+        return cell ~= nil and cell.met
+    end
     table.sort(view.rows, function(a, b)
+        if sorted ~= nil and meets(a) ~= meets(b) then
+            return meets(a)
+        end
         if a.status ~= b.status then
             return order[a.status] < order[b.status]
         end

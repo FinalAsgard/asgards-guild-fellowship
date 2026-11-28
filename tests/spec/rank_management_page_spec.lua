@@ -10,7 +10,7 @@ local function setup()
     local ui = addon.Widgets.Create(environment)
     local content = environment.CreateFrame("Frame")
     local world = { addon = addon, searches = {}, snoozed = {}, ranks = {}, ticks = {}, missings = {},
-        missingRanks = {}, filters = {}, edits = {}, details = {} }
+        missingRanks = {}, filters = {}, edits = {}, details = {}, sorts = {} }
     -- All players, soonest first.
     world.players = {
         { playerId = 1, key = "toolbox", name = "TheTool", status = "Ready", statusText = "Ready",
@@ -28,7 +28,8 @@ local function setup()
             waitingText = "Discord name · Interview" },
     }
     world.page = addon.RankManagementPage.Create(content, ui, {
-        model = function(search, rank, missing)
+        model = function(search, rank, missing, sortBy)
+            table.insert(world.sorts, sortBy or "none")
             table.insert(world.searches, search)
             table.insert(world.ranks, rank or "any")
             table.insert(world.missings, missing or "none")
@@ -61,7 +62,7 @@ local function setup()
             world.error = text
         end,
         targets = function()
-            return { { text = "Any rank" }, { rank = 3, text = "→ Member" }, { rank = 2, text = "→ Veteran" } }
+            return { { text = "All ranks" }, { rank = 3, text = "→ Member" }, { rank = 2, text = "→ Veteran" } }
         end,
         players = function(search, filter)
             table.insert(world.filters, filter)
@@ -341,20 +342,20 @@ local function pick(world, row)
     click(world.page.menu.rows[row])
 end
 
-test.test("rank management page: Promote to lists Any rank and the ranks, and picking one asks for that rank", function()
+test.test("rank management page: Promotions for lists All ranks and the ranks, and picking one asks for that rank", function()
     local world = setup()
-    test.assertEqual("Promote to: Any rank", world.page.picker.label.text)
+    test.assertEqual("Promotions for: All ranks", world.page.picker.label.text)
     test.assertFalse(world.page.header.shown)
 
     click(world.page.picker)
     local menu = world.page.menu
-    test.assertEqual("Any rank", menu.rows[1].label.text)
+    test.assertEqual("All ranks", menu.rows[1].label.text)
     test.assertEqual("→ Member", menu.rows[2].label.text)
     test.assertEqual("→ Veteran", menu.rows[3].label.text)
     click(menu.rows[2])
 
     test.assertEqual(3, world.ranks[#world.ranks])
-    test.assertEqual("Promote to: → Member", world.page.picker.label.text)
+    test.assertEqual("Promotions for: Member", world.page.picker.label.text)
     test.assertTrue(world.page.header.shown)
 
     pick(world, 1)
@@ -921,4 +922,34 @@ end)
 test.test("rank management page: Promote to's tooltip says a rank shows the grid", function()
     local world = setup()
     test.assertContains(world.page.picker.hint, "in a grid")
+end)
+
+test.test("rank management page: clicking a grid header sorts by it, and again goes back", function()
+    local world = setup()
+    pick(world, 2)
+    local labels = world.page.header.labels
+    test.assertEqual("none", world.sorts[#world.sorts])
+    test.assertContains(labels[3].sorter.hint, "meet this first")
+
+    click(labels[3].sorter)
+    test.assertEqual("rules", world.sorts[#world.sorts])
+    test.assertTrue(labels[3].sorted)
+    test.assertFalse(labels[2].sorted)
+
+    click(labels[2].sorter)
+    test.assertEqual("level", world.sorts[#world.sorts])
+    test.assertFalse(labels[3].sorted)
+    test.assertTrue(labels[2].sorted)
+
+    click(labels[2].sorter)
+    test.assertEqual("none", world.sorts[#world.sorts])
+    test.assertFalse(labels[2].sorted)
+end)
+
+test.test("rank management page: picking another rank drops the sort", function()
+    local world = setup()
+    pick(world, 2)
+    click(world.page.header.labels[3].sorter)
+    pick(world, 3)
+    test.assertEqual("none", world.sorts[#world.sorts])
 end)

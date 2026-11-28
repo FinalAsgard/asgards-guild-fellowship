@@ -2024,7 +2024,7 @@ test.test("rank management: picking a rank shows the grid, and ticking a check s
     local page = addon.rankPage
 
     page.picker.scripts.OnClick(page.picker, "LeftButton")
-    test.assertEqual("Any rank", page.menu.rows[1].label.text)
+    test.assertEqual("All ranks", page.menu.rows[1].label.text)
     local menuRow = page.menu.rows[2]
     test.assertContains(menuRow.label.text, "→ ")
     menuRow.scripts.OnClick(menuRow, "LeftButton")
