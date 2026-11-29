@@ -4234,7 +4234,21 @@ if clientProfile.supported then
         now = function()
             return client:Timestamp()
         end,
+        origin = function()
+            local roster = rosterCardsOf()
+            return roster and roster.store:Get(addon.CardRules.KIND_ORIGIN, addon.CardRules.ORIGIN_SUBJECT)
+        end,
     })
+    local function migrationOf(roster)
+        return addon.Migration.Create(roster, {
+            isOfficer = function(key)
+                return officerAuthority:IsOfficer(key)
+            end,
+            now = function()
+                return client:Timestamp()
+            end,
+        })
+    end
     rosterCardsOf = function()
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
@@ -4276,10 +4290,36 @@ if clientProfile.supported then
             end
             return roster.store, cardRules
         end,
-        onMerged = function(_, sender)
+        onMerged = function(cards, sender)
             local roster = rosterCardsOf()
-            if roster ~= nil and roster:Active() then
+            if roster == nil then
+                return
+            end
+            local index
+            for index = 1, #cards do
+                -- A (better) official roster: only its own converted cards
+                -- count, and the guild is asked for them.
+                if cards[index].k == addon.CardRules.KIND_ORIGIN then
+                    migrationOf(roster):OnOrigin()
+                    cardSync:Announce(1)
+                    break
+                end
+            end
+            if roster:Active() then
                 roster:Rebuild(nil, client:Timestamp(), "sync", sender)
+                rosterController:Invalidate()
+            end
+        end,
+        -- The first officer's add-on to find no official roster publishes
+        -- its own; every add-on converts its own profile once.
+        onCaughtUp = function()
+            local roster = rosterCardsOf()
+            if roster == nil then
+                return
+            end
+            local cards = migrationOf(roster):OnCaughtUp(rosterController:SelfKey())
+            if cards[1] ~= nil then
+                cardSync:Publish(cards)
                 rosterController:Invalidate()
             end
         end,

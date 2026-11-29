@@ -24,6 +24,12 @@ local _, addon = ...
 -- may also be written by an officer, for a guildmate (on that player's
 -- main). The player's value is the newest across its characters.
 --
+-- The origin (subject "guild") says the guild's official roster was
+-- published, and by whom; the earliest wins, then the lesser author. A
+-- roster card converted from v1 (stamped CONVERTED_TIME) counts only when
+-- its author published the origin this add-on holds, so two officers'
+-- conversions are never mixed (see Migration).
+--
 -- Whatever the kind, a card signed further ahead of server time than
 -- FUTURE_SECONDS is refused, so nobody can plant one that beats every real
 -- edit.
@@ -31,6 +37,7 @@ local _, addon = ...
 -- Pure: the officer rule and the clock are passed in.
 --   isOfficer(key) -> boolean, as the roster stands now
 --   now()          -> server time in seconds, or nil
+--   origin()       -> the origin card this add-on holds, or nil
 local CardRules = {
     KIND_BELONGS = "belongs",
     KIND_MAIN = "main",
@@ -58,6 +65,12 @@ local CardRules = {
     REFUSED_NOT_SELF = "its author isn't the character it's about",
     REFUSED_NO_CLOCK = "the server time isn't known yet",
     REFUSED_VALUE = "its value is invalid",
+    REFUSED_NOT_ORIGIN = "it was converted by an officer whose official roster lost",
+    -- The origin's subject: there's one per guild.
+    ORIGIN_SUBJECT = "guild",
+    -- The value time of every card converted from v1 data: older than any
+    -- real edit, so any edit made after launch wins over it.
+    CONVERTED_TIME = 1,
 }
 addon.CardRules = CardRules
 
@@ -67,6 +80,7 @@ CardRules.KINDS = {
     [CardRules.KIND_MAIN] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
+    [CardRules.KIND_ORIGIN] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2 },
     [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
     [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
@@ -132,6 +146,9 @@ function CardRules.Create(options)
     return setmetatable({
         isOfficer = options.isOfficer,
         now = options.now,
+        origin = options.origin or function()
+            return nil
+        end,
     }, Rules)
 end
 
@@ -181,6 +198,14 @@ function Rules:Judge(card)
     end
     if rule.writer == CardRules.WRITER_OFFICER and not self.isOfficer(card.a) then
         return false, CardRules.REFUSED_NOT_OFFICER
+    end
+    if rule.writer == CardRules.WRITER_OFFICER and card.k ~= CardRules.KIND_ORIGIN
+        and card.t == CardRules.CONVERTED_TIME
+    then
+        local origin = self.origin()
+        if origin ~= nil and origin.a ~= card.a then
+            return false, CardRules.REFUSED_NOT_ORIGIN
+        end
     end
     if rule.writer == CardRules.WRITER_SELF and card.a ~= card.s then
         return false, CardRules.REFUSED_NOT_SELF

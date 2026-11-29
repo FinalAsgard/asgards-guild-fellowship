@@ -64,6 +64,8 @@ local _, addon = ...
 --   onError(problem) called when background work failed (raises by default)
 --   waitingRequests() -> how many of this user's requests wait for an
 --                    officer's add-on
+--   onCaughtUp()  called each time a catch-up went through every tier
+--                    (see Migration)
 local CardSync = {
     PROTOCOL = 2,
     TYPE_CARDS = "cards",
@@ -152,6 +154,7 @@ function CardSync.Create(options)
         waitingRequests = options.waitingRequests or function()
             return 0
         end,
+        onCaughtUp = options.onCaughtUp or function() end,
         -- Announcer key .. "#" .. tier -> a reply this add-on is waiting to send.
         replies = {},
         -- This add-on's own catch-up: { tier (an index into the tiers),
@@ -305,6 +308,14 @@ function Sync:SendChunks(cards, fields)
     until index > #cards
 end
 
+-- Sends many cards of this add-on's own (a published roster) to the
+-- guild in chunks, at catch-up's priority.
+function Sync:Publish(cards)
+    if type(cards) == "table" and cards[1] ~= nil then
+        self:SendChunks(cards)
+    end
+end
+
 -- The cards of tier `tier` this add-on holds.
 function Sync:TierCards(store, tier)
     return store:List(addon.CardRules.KindsOf(tier))
@@ -354,6 +365,7 @@ function Sync:SendDigest(index, round)
     local tier = tiers[index]
     if tier == nil then
         self.catchUp = nil
+        self.onCaughtUp()
         return
     end
     local store = self.context()
@@ -538,9 +550,18 @@ function Sync:Merge(cards, sender)
     if store == nil or type(cards) ~= "table" then
         return accepted
     end
+    -- An origin first, so the converted cards with it are judged by it.
+    local ordered = {}
     local index
     for index = 1, #cards do
-        local card = cards[index]
+        if type(cards[index]) == "table" and cards[index].k == addon.CardRules.KIND_ORIGIN then
+            table.insert(ordered, 1, cards[index])
+        else
+            table.insert(ordered, cards[index])
+        end
+    end
+    for index = 1, #ordered do
+        local card = ordered[index]
         if rules:Judge(card) and store:Merge(card) then
             table.insert(accepted, card)
         end

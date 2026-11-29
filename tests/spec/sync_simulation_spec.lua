@@ -1558,3 +1558,23 @@ test.test("a member who logs in after an officer's card catches up through a gui
         test.assertContains(text, "Origin: none, the guild has no official roster yet")
         test.assertContains(text, "Waiting requests: 0")
     end)
+
+test.test("the first officer's add-on to catch up publishes the official roster, and members follow it", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    -- The officer's own v1 roster, from before guild sync v2.
+    partitionOf(officer):JoinPlayerOf("hammer-area52", "toolbox-area52", "manual")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+
+    local store = member.addon.CardStore.Create(partitionOf(member):GetCards())
+    test.assertEqual("toolbox-area52", store:Get("origin", "guild").a)
+    test.assertEqual("toolbox-area52", store:Value("belongs", "hammer-area52"))
+    test.assertEqual("toolbox-area52", mainOf(member, "hammer-area52"))
+    test.assertContains(syncStatus(member), "Your guild has an official roster.")
+end)

@@ -21,6 +21,10 @@ local CardStore = {
     REFUSED_OLDER = "an equal or newer card is already held",
     REFUSED_MALFORMED = "the card is malformed",
 }
+-- Kinds where the earliest card wins instead (then the lesser author):
+-- the guild's origin, so the first officer to publish an official roster
+-- keeps it (see Migration).
+CardStore.EARLIEST_WINS = { origin = true }
 addon.CardStore = CardStore
 
 local Store = {}
@@ -43,10 +47,19 @@ function CardStore.IsCard(card)
 end
 
 -- Whether card `a` beats card `b`, two cards about the same thing: the
--- later value time, then the greater author, then the later signing. The
+-- later value time, then the greater author (for EARLIEST_WINS kinds the
+-- earlier time, then the lesser author), then the later signing. The
 -- value settles the last tie, so even two cards that agree on everything
 -- else are ordered the same way everywhere.
 function CardStore.IsNewer(a, b)
+    if CardStore.EARLIEST_WINS[a.k] then
+        if a.t ~= b.t then
+            return a.t < b.t
+        end
+        if a.a ~= b.a then
+            return a.a < b.a
+        end
+    end
     if a.t ~= b.t then
         return a.t > b.t
     end
@@ -112,6 +125,14 @@ function Store:Merge(card)
     end
     self:put(card)
     return true
+end
+
+-- Drops the card held for (kind, subject): only Migration does, for the
+-- converted cards of an origin that lost.
+function Store:Remove(kind, subject)
+    if self.data[kind] ~= nil then
+        self.data[kind][subject] = nil
+    end
 end
 
 -- Calls `callback(card)` for every held card of `kind`.

@@ -26,7 +26,8 @@ local function load()
         "Core/CardDigest.lua",
         "Core/RosterProjection.lua",
         "Core/RosterCards.lua",
-        "Core/CardSync.lua"
+        "Core/CardSync.lua",
+        "Core/Migration.lua"
     )
 end
 
@@ -52,21 +53,38 @@ local function newNet(options)
 end
 
 -- An add-on in `net` for character `key`, with the guild's characters
--- known and an official roster.
-local function join(net, addon, key)
+-- known and an official roster. With `options.v1`, it comes from guild
+-- sync v1 instead: no cards yet, `options.v1(partition)` sets up its
+-- roster, and it migrates as the add-on does (see Migration).
+local function join(net, addon, key, options)
+    options = options or {}
     local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} }):Partition(GUILD)
     local character
     for character in pairs(RANKS) do
         partition:RecordCharacter(character, { name = character, level = 80, rankIndex = RANKS[character] })
     end
-    partition:GetCards().origin = { guild = { v = GM, t = 1, a = GM, g = 1 } }
+    if options.v1 ~= nil then
+        options.v1(partition)
+    else
+        partition:GetCards().origin = { guild = { v = GM, t = 1, a = GM, g = 1 } }
+    end
     local node = { key = key, online = true, busy = false, sent = {}, partition = partition }
     node.store = addon.CardStore.Create(partition:GetCards())
     node.roster = addon.RosterCards.Create(partition, node.store)
+    local function isOfficer(other)
+        return RANKS[other] ~= nil and RANKS[other] <= 1
+    end
     node.rules = addon.CardRules.Create({
-        isOfficer = function(other)
-            return RANKS[other] ~= nil and RANKS[other] <= 1
+        isOfficer = isOfficer,
+        now = function()
+            return net.time
         end,
+        origin = function()
+            return node.store:Get("origin", "guild")
+        end,
+    })
+    node.migration = addon.Migration.Create(node.roster, {
+        isOfficer = isOfficer,
         now = function()
             return net.time
         end,
@@ -114,9 +132,25 @@ local function join(net, addon, key)
             end
             return math.random(low, high)
         end,
+        -- As the add-on does it.
         onMerged = function(cards, sender)
             node.merged = (node.merged or 0) + #cards
-            node.roster:Rebuild(nil, net.time, "sync", sender)
+            local index
+            for index = 1, #cards do
+                if cards[index].k == "origin" then
+                    node.migration:OnOrigin()
+                    node.sync:Announce(1)
+                    break
+                end
+            end
+            if node.roster:Active() then
+                node.roster:Rebuild(nil, net.time, "sync", sender)
+            end
+        end,
+        onCaughtUp = function()
+            if options.v1 ~= nil then
+                node.sync:Publish(node.migration:OnCaughtUp(key))
+            end
         end,
     })
     table.insert(net.nodes, node)
@@ -507,7 +541,7 @@ test.test("probe sync prints card counts and digests per tier, the origin, and w
         return "at " .. at
     end), "\n")
 
-    test.assertContains(lines, "Tier 1: 3 cards (alias, belongs, declared, main)")
+    test.assertContains(lines, "Tier 1: 4 cards (alias, belongs, declared, main, origin)")
     test.assertContains(lines, "Digest: ")
     test.assertContains(lines, "Origin: published by " .. GM)
     test.assertContains(lines, "Waiting requests: 0")
@@ -622,3 +656,207 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
             end
         end
     end)
+
+-- Migration ---------------------------------------------------------------------------
+
+-- A v1 roster: Hammer an alt of the officer, whose player goes by "The
+-- Tool"; Wrench's own roles and bio, set on this install; an officer's
+-- Discord for Bonnie; and v1's pending suggestions, conflicts and ledger.
+local function officerRoster(partition)
+    partition:JoinPlayerOf(HAMMER, OFFICER, "manual")
+    partition:SetAlias(partition:GetCharacter(OFFICER).player, "The Tool", "manual")
+    partition:SetRoles(WRENCH, { "tank" }, NOW - 500, WRENCH)
+    partition:SetProfileText(WRENCH, "bio", "Tanks on Fridays", NOW - 400, WRENCH)
+    partition:SetProfileText(BONNIE, "discord", "bonnie.b", NOW - 300, OFFICER)
+    partition:RecordOwnCharacter(WRENCH, NOW - 600)
+    partition:SetSuggestions({ { character = HAMMER, kind = "suggested main", from = WRENCH, at = NOW - 10 } })
+    partition:SetConflicts({ { character = BONNIE, kind = "main", fingerprint = "abc" } })
+    partition:SetLedger({ entries = { "kept" } })
+end
+
+-- The guild master's own v1 roster: Wrench an alt of theirs.
+local function leaderRoster(partition)
+    partition:JoinPlayerOf(WRENCH, GM, "manual")
+end
+
+local function mainOf(node, key)
+    return node.partition:GetPlayer(node.partition:GetCharacter(key).player).main
+end
+
+test.test("an officer's add-on publishes the official roster only after a catch-up found none", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER, { v1 = officerRoster })
+    local member = join(net, addon, WRENCH, { v1 = officerRoster })
+    test.assertEqual(nil, officer.store:Get("origin", "guild"), "nothing before catching up")
+
+    officer.sync:Start()
+    member.sync:Start()
+    run(net, 150)
+
+    local origin = member.store:Get("origin", "guild")
+    test.assertEqual(OFFICER, origin.a)
+    local converted = member.store:Get("belongs", HAMMER)
+    test.assertEqual(OFFICER, converted.v)
+    test.assertEqual(OFFICER, converted.a)
+    test.assertEqual(addon.CardRules.CONVERTED_TIME, converted.t)
+    test.assertEqual("The Tool", member.store:Value("alias", OFFICER))
+    test.assertTrue(member.roster:Active())
+    test.assertEqual(OFFICER, mainOf(member, HAMMER))
+    local index
+    for index = 1, #member.sent do
+        local message = member.sent[index].message
+        local cardIndex
+        for cardIndex = 1, #(message.c or {}) do
+            test.assertFalse(message.c[cardIndex].k == "origin" and message.c[cardIndex].a == WRENCH,
+                "a member's add-on publishes no origin")
+        end
+    end
+
+    -- An officer who upgrades later finds it, and publishes nothing.
+    local leader = join(net, addon, GM, { v1 = leaderRoster })
+    leader.sync:Start()
+    run(net, 150)
+    test.assertEqual(OFFICER, leader.store:Get("origin", "guild").a)
+    test.assertEqual(OFFICER, mainOf(leader, HAMMER))
+    test.assertEqual(WRENCH, mainOf(leader, WRENCH), "its own v1 link isn't on any card")
+end)
+
+test.test("two simultaneous origins settle on one, and the loser's roster matches the winner's", function()
+    local addon = load()
+    local net = newNet()
+    local leader = join(net, addon, GM, { v1 = leaderRoster })
+    local officer = join(net, addon, OFFICER, { v1 = officerRoster })
+    local member = join(net, addon, HAMMER, { v1 = officerRoster })
+    -- Everyone announces at once, so both officers publish in the same second.
+    local index
+    for index = 1, #net.nodes do
+        net.nodes[index].sync.random = function(low)
+            return low
+        end
+        net.nodes[index].sync:Start()
+    end
+    run(net, 300)
+
+    -- Both published.
+    local published = {}
+    local sentIndex, cardIndex
+    for index = 1, #net.nodes do
+        for sentIndex = 1, #net.nodes[index].sent do
+            local message = net.nodes[index].sent[sentIndex].message
+            for cardIndex = 1, #(message.c or {}) do
+                if message.c[cardIndex].k == "origin" then
+                    published[message.c[cardIndex].a] = message.c[cardIndex].t
+                end
+            end
+        end
+    end
+    test.assertTrue(published[GM] ~= nil and published[GM] == published[OFFICER], "both published at once")
+    for index = 1, #net.nodes do
+        local node = net.nodes[index]
+        test.assertEqual(GM, node.store:Get("origin", "guild").a, node.key .. ": the lesser author wins the tie")
+        test.assertEqual(nil, node.store:Get("belongs", HAMMER), node.key .. ": the loser's converted link is gone")
+        test.assertEqual(GM, node.store:Value("belongs", WRENCH))
+        test.assertEqual(HAMMER, mainOf(node, HAMMER), node.key .. ": the loser's roster isn't mixed in")
+        test.assertEqual(GM, mainOf(node, WRENCH))
+    end
+    test.assertEqual(cardsOf(leader), cardsOf(officer))
+    test.assertEqual(cardsOf(leader), cardsOf(member))
+end)
+
+test.test("converted cards lose to any real edit made after launch", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER, { v1 = officerRoster })
+    local member = join(net, addon, WRENCH, { v1 = officerRoster })
+    -- A real edit made at launch, before the official roster reached the member.
+    member.store:Merge({ k = "alias", s = OFFICER, v = "Real", t = NOW, a = GM, g = NOW })
+
+    officer.sync:Start()
+    run(net, 150)
+    test.assertEqual("Real", member.store:Value("alias", OFFICER))
+    officer.sync:Send({ officer.store:Write("belongs", HAMMER, HAMMER .. "#" .. net.time, OFFICER, net.time) })
+    run(net, 2)
+    test.assertEqual(HAMMER, mainOf(member, HAMMER))
+end)
+
+test.test("each add-on converts its own characters' profile, and archives v1's data unused", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER, { v1 = officerRoster })
+    local member = join(net, addon, WRENCH, { v1 = officerRoster })
+
+    member.sync:Start()
+    officer.sync:Start()
+    run(net, 300)
+
+    local roles = officer.store:Get("roles", WRENCH)
+    test.assertEqual("tank", roles.v)
+    test.assertEqual(WRENCH, roles.a)
+    test.assertEqual(addon.CardRules.CONVERTED_TIME, roles.t)
+    test.assertEqual("Tanks on Fridays", officer.store:Value("bio", WRENCH))
+    test.assertEqual(nil, officer.store:Get("discord", BONNIE), "only a character's own profile converts")
+    test.assertEqual("tank", table.concat(officer.partition:GetRoles(WRENCH), ","))
+
+    local archive = member.partition:GetV1Archive()
+    test.assertEqual(1, #archive.suggestions)
+    test.assertEqual(1, #archive.conflicts)
+    test.assertEqual("kept", archive.ledger.entries[1])
+    test.assertEqual(0, #member.partition:GetSuggestions())
+    test.assertEqual(0, #member.partition:GetConflicts())
+    test.assertEqual(nil, member.partition:GetLedger())
+    test.assertFalse(member.partition:ArchiveV1(net.time), "once")
+    test.assertEqual(1, #member.partition:GetV1Archive().suggestions, "nothing is deleted")
+end)
+
+test.test("convergence: simultaneous origins and late upgraders always end with one official roster", function()
+    local addon = load()
+    local seedNumber
+    for seedNumber = 1, 10 do
+        math.randomseed(seedNumber)
+        local net = newNet({ drop = 0.05, repeats = 0.1 })
+        local leader = join(net, addon, GM, { v1 = leaderRoster })
+        local officer = join(net, addon, OFFICER, { v1 = officerRoster })
+        local members = { join(net, addon, HAMMER, { v1 = officerRoster }) }
+        local index
+        for index = 1, #net.nodes do
+            -- Both officers often publish within a second or two.
+            local spread = math.random(0, 2)
+            net.nodes[index].sync.random = function(low, high)
+                if high == addon.CardSync.START_SPREAD then
+                    return spread
+                end
+                return math.random(low, high)
+            end
+            net.nodes[index].sync:Start()
+        end
+        run(net, math.random(40, 120))
+        -- Late upgraders arrive, with their own v1 data.
+        table.insert(members, join(net, addon, WRENCH, { v1 = officerRoster }))
+        table.insert(members, join(net, addon, BONNIE, { v1 = leaderRoster }))
+        members[2].sync:Start()
+        members[3].sync:Start()
+        run(net, 200)
+        net.drop, net.repeats = 0, 0
+        for index = 1, #net.nodes do
+            relog(net.nodes[index])
+            run(net, 70)
+        end
+        run(net, 200)
+
+        local winner = leader.store:Get("origin", "guild").a
+        for index = 1, #net.nodes do
+            local node = net.nodes[index]
+            test.assertEqual(winner, node.store:Get("origin", "guild").a, "seed " .. seedNumber .. ": one origin")
+            test.assertEqual(cardsOf(leader), cardsOf(node), "seed " .. seedNumber .. ": " .. node.key)
+            local key
+            for key in pairs(RANKS) do
+                test.assertEqual(mainOf(leader, key), mainOf(node, key), "seed " .. seedNumber .. ": " .. key)
+            end
+        end
+        -- Never a mix: the winner's own v1 links, and none of the loser's.
+        local hammerMain = winner == OFFICER and OFFICER or HAMMER
+        test.assertEqual(hammerMain, mainOf(leader, HAMMER), "seed " .. seedNumber)
+        test.assertEqual(winner == GM and GM or WRENCH, mainOf(officer, WRENCH), "seed " .. seedNumber)
+    end
+end)

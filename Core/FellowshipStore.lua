@@ -247,7 +247,7 @@ local function validatePartition(data)
         "characters", "players", "quarantine", "conflicts", "suggestions", "ledger", "forgeries", "unapplied",
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
-        "rankRequirements", "promotionChecks", "slowModeConfig", "cards",
+        "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
     }
     local index
     for index = 1, #containers do
@@ -283,6 +283,7 @@ local function validatePartition(data)
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
         rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
+        archive = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -2166,6 +2167,33 @@ function Partition:ApplyRoster(projection)
     end
     self.members = nil
     return assigned
+end
+
+-- Moves guild sync v1's own data (the officer's ledger and forgery log,
+-- pending suggestions and withdrawals, and note conflicts) into the
+-- archive, kept as it was and never read again, so guild sync v2 starts
+-- clean. Once per guild: returns false when it already was.
+function Partition:ArchiveV1(now)
+    if self.data.archive ~= nil and self.data.archive.v1 ~= nil then
+        return false
+    end
+    self.data.archive = self.data.archive or {}
+    self.data.archive.v1 = {
+        at = now,
+        ledger = self.data.ledger,
+        forgeries = self.data.forgeries,
+        suggestions = self.data.suggestions,
+        withdrawals = self.data.withdrawals,
+        conflicts = self.data.conflicts,
+    }
+    self.data.ledger, self.data.forgeries, self.data.withdrawals = nil, nil, nil
+    self.data.suggestions, self.data.conflicts = {}, {}
+    return true
+end
+
+-- What ArchiveV1 kept, or nil.
+function Partition:GetV1Archive()
+    return self.data.archive and self.data.archive.v1
 end
 
 -- The guild's membership dates (see MembershipDates), created on first use.
