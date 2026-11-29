@@ -248,7 +248,7 @@ local function validatePartition(data)
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
         "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
-        "requestOutcomes",
+        "requestOutcomes", "adoptionAsked",
     }
     local index
     for index = 1, #containers do
@@ -284,7 +284,7 @@ local function validatePartition(data)
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
         rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
-        archive = true, requestOutcomes = true,
+        archive = true, requestOutcomes = true, adoptionAsked = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -2185,6 +2185,17 @@ function Partition:RequestOutcomes()
         self.data.requestOutcomes = {}
     end
     return self.data.requestOutcomes
+end
+
+-- Whether `key` was already asked to adopt the guild's orphaned officer
+-- cards (see AdoptPrompt): asked once per character. Local only.
+function Partition:AdoptionAsked(key)
+    return type(self.data.adoptionAsked) == "table" and self.data.adoptionAsked[key] == true
+end
+
+function Partition:MarkAdoptionAsked(key)
+    self.data.adoptionAsked = self.data.adoptionAsked or {}
+    self.data.adoptionAsked[key] = true
 end
 
 -- Moves guild sync v1's own data (the officer's ledger and forgery log,

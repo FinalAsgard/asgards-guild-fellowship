@@ -41,7 +41,8 @@ function CardDigest.PlaceOf(card)
 end
 
 local function cardHash(card)
-    return hash(table.concat({ card.k, card.s, card.v, tostring(card.t), card.a, tostring(card.g) }, SEPARATOR))
+    return hash(table.concat({ card.k, card.s, card.v, tostring(card.t), card.a, tostring(card.g), card.d or "" },
+        SEPARATOR))
 end
 
 -- The digest of a list of cards: { piles = { checksum, ... }, subs = {

@@ -160,7 +160,9 @@ function Run:OnOrigin()
         local kind = rules.ROSTER_KINDS[index]
         local losing = {}
         self.store:Each(kind, function(card)
-            if card.t == rules.CONVERTED_TIME and card.a ~= origin.a then
+            if card.t == rules.CONVERTED_TIME
+                and addon.CardStore.FirstAuthor(card) ~= addon.CardStore.FirstAuthor(origin)
+            then
                 table.insert(losing, card.s)
             end
         end)

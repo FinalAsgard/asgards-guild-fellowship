@@ -176,10 +176,22 @@ local function join(net, addon, key, options)
                     node.sync:Send({ mates })
                 end
             end
+            node.adopt()
             node.handle()
             node.tell()
         end,
     })
+    -- An officer's add-on adopts former officers' cards once caught up
+    -- (always, here: the prompt is the add-on's).
+    function node.adopt()
+        if node.sync.caughtUp and isOfficer(key) and node.roster:Active() then
+            local cards = node.rules:Adopt(node.store, key, net.time)
+            if cards[1] ~= nil then
+                node.sync:Publish(cards)
+                node.roster:Restore()
+            end
+        end
+    end
     -- An officer's add-on applies waiting requests once caught up.
     function node.handle()
         if node.sync.caughtUp and isOfficer(key) and node.roster:Active() then
@@ -1221,4 +1233,173 @@ test.test("a fresh install keeps the guild's existing account-mates card valid",
     officer.sync:Start()
     run(net, 200)
     test.assertEqual(HAMMER, officer.store:Value("belongs", WRENCH))
+end)
+
+-- Adoption ------------------------------------------------------------------------------
+
+-- Runs `callback` with `key`'s rank changed, putting it back after.
+local function withRank(key, rank, callback)
+    local was = RANKS[key]
+    RANKS[key] = rank
+    local ok, problem = pcall(callback)
+    RANKS[key] = was
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+test.test("after a demotion, a current officer re-signs the former officer's cards, and a fresh install accepts them",
+    function()
+        local addon = load()
+        local net = newNet()
+        local officer = join(net, addon, OFFICER)
+        local leader = join(net, addon, GM)
+        local member = join(net, addon, HAMMER)
+        local alias = officer.store:Write("alias", WRENCH, "Sparky", OFFICER, net.time)
+        local link = officer.store:Write("belongs", BONNIE, HAMMER, OFFICER, net.time)
+        officer.sync:Send({ alias, link })
+        run(net, 2)
+
+        withRank(OFFICER, 3, function()
+            leader.sync:Start()
+            run(net, 150)
+
+            local adopted = leader.store:Get("alias", WRENCH)
+            test.assertEqual("Sparky", adopted.v)
+            test.assertEqual(alias.t, adopted.t, "the value time stays")
+            test.assertEqual(GM, adopted.a)
+            test.assertEqual(OFFICER, adopted.d, "recorded as adopted")
+            test.assertEqual(GM, member.store:Get("alias", WRENCH).a, "it replaced the old signature everywhere")
+
+            local fresh = join(net, addon, BONNIE)
+            fresh.sync:Start()
+            run(net, 300)
+            test.assertEqual("Sparky", fresh.store:Value("alias", WRENCH))
+            test.assertEqual(HAMMER, fresh.store:Value("belongs", BONNIE))
+            test.assertEqual(cardsOf(leader), cardsOf(fresh))
+        end)
+    end)
+
+test.test("adopted cards never replace a newer real edit", function()
+    local addon = load()
+    local net = newNet()
+    local leader = join(net, addon, GM)
+    local old = { k = "alias", s = WRENCH, v = "Old", t = NOW - 100, a = OFFICER, g = NOW - 100 }
+    leader.store:Merge(old)
+    local newer = { k = "alias", s = WRENCH, v = "Newer", t = NOW - 50, a = HAMMER .. "x", g = NOW - 50 }
+
+    withRank(OFFICER, 3, function()
+        local adopted = leader.rules:Adopt(leader.store, GM, net.time)
+        test.assertEqual(1, #adopted)
+        -- Elsewhere, a newer real edit was held all along.
+        local other = addon.CardStore.Create({})
+        other:Merge(newer)
+        test.assertFalse(other:Merge(adopted[1]), "the adoption loses to the newer edit")
+        test.assertEqual("Newer", other:Value("alias", WRENCH))
+    end)
+end)
+
+test.test("two officers adopting the same card settle on the same result", function()
+    local addon = load()
+    local card = { k = "alias", s = WRENCH, v = "Sparky", t = NOW - 100, a = OFFICER, g = NOW - 100 }
+    local rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return key == GM or key == BONNIE
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    local first, second = addon.CardStore.Create({}), addon.CardStore.Create({})
+    first:Merge(card)
+    second:Merge(card)
+
+    local byLeader = rules:Adopt(first, GM, NOW)[1]
+    local byBonnie = rules:Adopt(second, BONNIE, NOW)[1]
+    first:Merge(byBonnie)
+    second:Merge(byLeader)
+
+    test.assertEqual(first:Get("alias", WRENCH).a, second:Get("alias", WRENCH).a)
+    test.assertEqual("Sparky", first:Value("alias", WRENCH))
+    test.assertEqual(NOW - 100, first:Get("alias", WRENCH).t)
+    -- The original never beats either adoption.
+    test.assertFalse(first:Merge(card))
+end)
+
+test.test("a guild whose only officers left has no live officer cards; one with officers does", function()
+    local addon = load()
+    local net = newNet()
+    local node = join(net, addon, HAMMER)
+    -- Only the officer's card: no origin signed by the guild master.
+    node.partition:GetCards().origin = nil
+    node.store:Merge({ k = "alias", s = WRENCH, v = "Sparky", t = NOW - 100, a = OFFICER, g = NOW - 100 })
+
+    test.assertTrue(node.rules:HasLiveOfficerCards(node.store))
+    withRank(OFFICER, 3, function()
+        test.assertFalse(node.rules:HasLiveOfficerCards(node.store))
+        test.assertEqual(1, #node.rules:Orphans(node.store))
+    end)
+end)
+
+test.test("convergence: a demotion, adoption and a fresh install afterwards always converge", function()
+    local addon = load()
+    local seedNumber
+    for seedNumber = 1, 8 do
+        math.randomseed(seedNumber)
+        local net = newNet({ drop = 0.05, repeats = 0.1 })
+        local leader = join(net, addon, GM)
+        local officer = join(net, addon, OFFICER)
+        local members = { join(net, addon, HAMMER), join(net, addon, WRENCH) }
+        local index
+        for index = 1, #net.nodes do
+            net.nodes[index].sync:Start()
+        end
+        local step
+        for step = 1, 20 do
+            local writer = math.random(2) == 1 and officer or leader
+            local subject = "player" .. math.random(8)
+            writer.sync:Send({ writer.store:Write("alias", subject, "Alias " .. math.random(9), writer.key, net.time) })
+            run(net, math.random(1, 10))
+        end
+        -- Everyone has caught up before the demotion: an adopter can only
+        -- re-sign what it holds, since it refuses a former officer's card
+        -- that reaches it afterwards.
+        net.drop, net.repeats = 0, 0
+        for index = 1, #net.nodes do
+            relog(net.nodes[index])
+            run(net, 70)
+        end
+        withRank(OFFICER, 3, function()
+            -- Everyone sees the demotion; the guild master logs in again.
+            relog(leader)
+            run(net, 150)
+            local fresh = join(net, addon, BONNIE)
+            fresh.sync:Start()
+            net.drop, net.repeats = 0, 0
+            for index = 1, #net.nodes do
+                relog(net.nodes[index])
+                run(net, 70)
+            end
+            run(net, 200)
+            -- Everyone but the demoted officer: a card it wrote that never
+            -- reached anyone before the demotion stays on its own add-on,
+            -- since nobody else accepts it now.
+            for index = 2, #net.nodes do
+                if net.nodes[index] ~= officer then
+                    test.assertEqual(cardsOf(leader), cardsOf(net.nodes[index]),
+                        "seed " .. seedNumber .. ": " .. net.nodes[index].key)
+                end
+            end
+            test.assertEqual(0, #fresh.rules:Orphans(fresh.store), "seed " .. seedNumber .. ": nothing orphaned")
+            local count = 0
+            leader.store:Each("alias", function()
+                count = count + 1
+            end)
+            local freshCount = 0
+            fresh.store:Each("alias", function()
+                freshCount = freshCount + 1
+            end)
+            test.assertEqual(count, freshCount, "seed " .. seedNumber .. ": the fresh install took every alias")
+        end)
+    end
 end)

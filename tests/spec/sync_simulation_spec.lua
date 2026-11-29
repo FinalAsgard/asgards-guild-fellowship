@@ -1688,3 +1688,49 @@ test.test("on cards, an officer's add-on applies a note changed after launch, an
         test.assertEqual("toolbox-area52", card.a)
     end)
 end)
+
+test.test("a new officer whose guild's only officer left is asked once to adopt, and one click does it", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Hammer-Area52")
+    fakeFrames.install(member.environment)
+    partitionOf(officer):JoinPlayerOf("wrench-area52", "toolbox-area52", "manual")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local store = member.addon.CardStore.Create(partitionOf(member):GetCards())
+    test.assertEqual("toolbox-area52", store:Get("belongs", "wrench-area52").a)
+
+    -- The officer (and the guild master) leave; Hammer is made an officer.
+    logOff(channel, officer)
+    local hammer
+    local index
+    for index = 1, #member.guild.members do
+        if member.guild.members[index].name == "Hammer-Area52" then
+            hammer = member.guild.members[index]
+        end
+    end
+    hammer.rank = 1
+    hammer.rankName = "Officer"
+    leaveGuild(member, "Grandmaster-Area52")
+    leaveGuild(member, "Toolbox-Area52")
+    for round = 1, 6 do
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+
+    local prompt = member.addon.adoptPrompt
+    test.assertTrue(prompt:IsShown(), "asked to adopt")
+    prompt:Answer(true)
+    test.assertFalse(prompt:IsShown())
+    local adopted = store:Get("belongs", "wrench-area52")
+    test.assertEqual("hammer-area52", adopted.a)
+    test.assertEqual("toolbox-area52", adopted.d)
+    -- Once: a later scan doesn't ask again.
+    fixtures.fire(member, "GUILD_ROSTER_UPDATE")
+    fixtures.runTimers(member, 1000)
+    test.assertFalse(prompt:IsShown())
+end)

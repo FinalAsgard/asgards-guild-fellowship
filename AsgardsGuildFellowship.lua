@@ -38,6 +38,9 @@ local askFor = function() end
 -- guild's NoteInbox for showing them (set up with guild sync below).
 local handleNotes = function() end
 local noteInboxOf, liveNotes
+-- Officers' add-ons adopt former officers' cards (set up with guild sync
+-- below).
+local adoptOrphans = function() end
 -- The officers' view of guild notes as requests (set up with the guild
 -- roster overlay below), and a counter that changes whenever cards that
 -- could change it do.
@@ -321,6 +324,8 @@ if clientProfile.supported then
             local roster = rosterCardsOf()
             if roster ~= nil and roster:Active() then
                 roster:Restore()
+                -- A scan is how a demotion or departure is seen.
+                adoptOrphans()
                 handleNotes()
             end
             recordOwnCharacter()
@@ -4341,6 +4346,46 @@ if clientProfile.supported then
             inbox = noteInboxOf(roster),
         })
     end
+    -- An officer's add-on re-signs the cards of officers who were demoted or
+    -- left, so new installs still accept them: at once while the guild's
+    -- officers' data is alive, else (its only officers are gone) after
+    -- asking this new officer once.
+    local adoptPrompt = addon.AdoptPrompt.Create(client)
+    addon.adoptPrompt = adoptPrompt
+    adoptOrphans = function()
+        local roster = rosterCardsOf()
+        local selfKey, now = rosterController:SelfKey(), client:Timestamp()
+        if roster == nil or not cardSync.caughtUp or selfKey == nil or now == nil
+            or not officerAuthority:IsOfficer(selfKey) or not roster:Active()
+        then
+            return
+        end
+        local orphans = cardRules:Orphans(roster.store)
+        if orphans[1] == nil then
+            return
+        end
+        local function adopt()
+            local current = rosterCardsOf()
+            local at = client:Timestamp()
+            if current == nil or at == nil then
+                return
+            end
+            local cards = cardRules:Adopt(current.store, selfKey, at)
+            if cards[1] ~= nil then
+                cardSync:Publish(cards)
+                current:Restore()
+                rosterController:Invalidate()
+                rosterController:Print("Adopted " .. #cards .. " guild sync card" .. (#cards == 1 and "" or "s") ..
+                    " from former officers.")
+            end
+        end
+        if cardRules:HasLiveOfficerCards(roster.store) then
+            adopt()
+        elseif not roster.partition:AdoptionAsked(selfKey) then
+            roster.partition:MarkAdoptionAsked(selfKey)
+            adoptPrompt:Ask(#orphans, adopt)
+        end
+    end
     -- An officer's add-on makes every new request in the guild's notes
     -- official, as for add-on requests: after catching up, on cards.
     handleNotes = function()
@@ -4546,6 +4591,7 @@ if clientProfile.supported then
             if mates ~= nil then
                 cardSync:Send({ mates })
             end
+            adoptOrphans()
             handleRequests(roster)
             handleNotes()
             tellOutcomes(roster)
@@ -6599,6 +6645,7 @@ addon.lfgListing = lfgListing
 addon.lfgBoard = lfgBoard
 addon.lfgTrigger = lfgTrigger
 addon.syncSession = syncSession
+addon.cardSync = cardSync
 addon.router = router
 addon.version = version
 

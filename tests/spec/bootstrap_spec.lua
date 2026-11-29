@@ -17,6 +17,7 @@ local MANIFEST_FILES = {
     "Adapters/RequirementsEditor.lua",
     "Adapters/RankManagementPage.lua",
     "Adapters/NoteRequestsPage.lua",
+    "Adapters/AdoptPrompt.lua",
     "Adapters/GameMenu.lua",
     "Adapters/AgfGreetingsPage.lua",
     "Adapters/LfgButton.lua",

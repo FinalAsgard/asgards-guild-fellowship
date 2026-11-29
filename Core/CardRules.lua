@@ -38,12 +38,20 @@ local _, addon = ...
 -- its author published the origin this add-on holds, so two officers'
 -- conversions are never mixed (see Migration).
 --
+-- Adoption: a card that counts only from an officer stays valid where it's
+-- held after its signer is demoted or leaves, but a fresh install would
+-- refuse it. A current officer re-signs it (Adopt): the same value and
+-- value time, a new signer and signing time, and the first author kept,
+-- so it never beats a newer edit, and two officers adopting the same card
+-- settle on the same one.
+--
 -- Whatever the kind, a card signed further ahead of server time than
 -- FUTURE_SECONDS is refused, so nobody can plant one that beats every real
 -- edit.
 --
 -- Pure: the officer rule and the clock are passed in.
---   isOfficer(key) -> boolean, as the roster stands now
+--   isOfficer(key) -> boolean, as the roster stands now (and, for
+--                     adoption, whether a card's signer still is one)
 --   now()          -> server time in seconds, or nil
 --   origin()       -> the origin card this add-on holds, or nil
 local CardRules = {
@@ -242,7 +250,7 @@ function Rules:Judge(card)
         and card.t == CardRules.CONVERTED_TIME
     then
         local origin = self.origin()
-        if origin ~= nil and origin.a ~= card.a then
+        if origin ~= nil and addon.CardStore.FirstAuthor(origin) ~= addon.CardStore.FirstAuthor(card) then
             return false, CardRules.REFUSED_NOT_ORIGIN
         end
     end
@@ -256,6 +264,74 @@ function Rules:Judge(card)
         return false, CardRules.REFUSED_NOT_SELF
     end
     return true
+end
+
+-- Adoption ---------------------------------------------------------------------
+
+-- Whether `card` counts only from an officer: an officer kind, or Discord,
+-- location or bio written for someone else.
+function CardRules.NeedsOfficer(card)
+    local rule = CardRules.KINDS[card.k]
+    if rule == nil then
+        return false
+    end
+    return rule.writer == CardRules.WRITER_OFFICER
+        or (rule.writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s)
+end
+
+-- The cards `store` holds that count only from an officer but whose signer
+-- isn't one any more (demoted, or gone): sorted by kind and subject.
+function Rules:Orphans(store)
+    local orphans = {}
+    local kind
+    for kind in pairs(CardRules.KINDS) do
+        store:Each(kind, function(card)
+            if CardRules.NeedsOfficer(card) and not self.isOfficer(card.a) then
+                table.insert(orphans, card)
+            end
+        end)
+    end
+    table.sort(orphans, function(a, b)
+        if a.k ~= b.k then
+            return a.k < b.k
+        end
+        return a.s < b.s
+    end)
+    return orphans
+end
+
+-- Whether `store` holds any card that counts only from an officer and was
+-- signed by a current one: the guild's officers' data is still alive.
+function Rules:HasLiveOfficerCards(store)
+    local live = false
+    local kind
+    for kind in pairs(CardRules.KINDS) do
+        store:Each(kind, function(card)
+            if not live and CardRules.NeedsOfficer(card) and self.isOfficer(card.a) then
+                live = true
+            end
+        end)
+    end
+    return live
+end
+
+-- `officer` adopts every orphaned card `store` holds at `now`: each is
+-- re-signed with the same value and value time, recorded as adopted from
+-- its first author (CardStore.FirstAuthor). Returns the adopted cards.
+function Rules:Adopt(store, officer, now)
+    local adopted = {}
+    local orphans = self:Orphans(store)
+    local index
+    for index = 1, #orphans do
+        local card = orphans[index]
+        local first = addon.CardStore.FirstAuthor(card)
+        local copy = { k = card.k, s = card.s, v = card.v, t = card.t, a = officer, g = math.max(now, card.g),
+            d = first ~= officer and first or nil }
+        if store:Merge(copy) then
+            table.insert(adopted, copy)
+        end
+    end
+    return adopted
 end
 
 -- Whether this add-on's user, `author`, may write a card of `kind` about
