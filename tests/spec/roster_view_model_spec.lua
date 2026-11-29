@@ -242,3 +242,20 @@ test.test("the counts tooltip uses singular wording and leaves out unlinked at z
     test.assertEqual("1 player has an alias", lines[6])
     test.assertEqual("1 main declared", lines[7])
 end)
+
+test.test("guild sync v2's status shows waiting requests and whether an official roster exists", function()
+    local model = load().RosterViewModel
+    local now = 1790000000
+
+    test.assertEqual("", model.CardSyncText(nil))
+    test.assertEqual("0 requests waiting · No official roster yet", model.CardSyncText({ waiting = 0 }))
+    test.assertEqual("1 request waiting · Official roster", model.CardSyncText({ waiting = 1, official = true }))
+
+    local lines = model.SyncStatusLines({ on = true, paused = false, lastSync = now }, now,
+        { waiting = 0, official = true, catchingUp = 1 })
+    test.assertEqual("Requests waiting for an officer's add-on: 0.", lines[2])
+    test.assertEqual("Your guild has an official roster.", lines[3])
+    test.assertEqual("Catching up with the guild: tier 1.", lines[4])
+    lines = model.SyncStatusLines({ on = true, paused = false, lastSync = now }, now, { waiting = 2 })
+    test.assertEqual("Your guild has no official roster yet.", lines[3])
+end)

@@ -6,6 +6,9 @@ local _, addon = ...
 local RosterViewModel = {}
 addon.RosterViewModel = RosterViewModel
 
+-- Separates the footer's parts.
+local DOT = " · "
+
 local function plural(count, unit)
     return count .. " " .. unit .. (count == 1 and "" or "s")
 end
@@ -53,9 +56,23 @@ function RosterViewModel.SyncText(lastSync, now)
     return "Synced " .. RosterViewModel.Ago(math.max(0, (now or lastSync) - lastSync))
 end
 
+-- The footer's guild sync v2 part, from CardSync's status: how many of
+-- the user's requests wait, and whether the guild has an official roster.
+-- Empty without a status.
+function RosterViewModel.CardSyncText(cards)
+    if cards == nil then
+        return ""
+    end
+    local waiting = plural(cards.waiting or 0, "request") .. " waiting"
+    if cards.official then
+        return waiting .. DOT .. "Official roster"
+    end
+    return waiting .. DOT .. "No official roster yet"
+end
+
 -- What `/agf sync` prints, one line each, from SyncSession's status (nil
--- without a guild).
-function RosterViewModel.SyncStatusLines(status, now)
+-- without a guild) and CardSync's (`cards`, nil without a guild).
+function RosterViewModel.SyncStatusLines(status, now, cards)
     if status == nil then
         return { "Guild sync isn't available: you're not in a guild, or saved data isn't ready." }
     end
@@ -73,6 +90,17 @@ function RosterViewModel.SyncStatusLines(status, now)
         else
             table.insert(lines, plural(status.pending, "suggestion") .. " of yours "
                 .. (status.pending == 1 and "is" or "are") .. " waiting for an officer.")
+        end
+    end
+    if cards ~= nil then
+        table.insert(lines, "Requests waiting for an officer's add-on: " .. tostring(cards.waiting or 0) .. ".")
+        if cards.official then
+            table.insert(lines, "Your guild has an official roster.")
+        else
+            table.insert(lines, "Your guild has no official roster yet.")
+        end
+        if cards.catchingUp ~= nil then
+            table.insert(lines, "Catching up with the guild: tier " .. tostring(cards.catchingUp) .. ".")
         end
     end
     return lines

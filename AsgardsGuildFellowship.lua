@@ -3948,7 +3948,9 @@ if clientProfile.supported then
     end
     router:Register("probe",
         "check what the game reports to the add-on (probe: when the roster was last scanned and how many" ..
-        " notes changed; probe forgeries: the guild sync edits caught as forged in your name; probe log: the" ..
+        " notes changed; probe forgeries: the guild sync edits caught as forged in your name; probe sync:" ..
+        " guild sync v2's cards per tier, their digest, the official roster's origin, and waiting" ..
+        " requests; probe log: the" ..
         " guild event log; probe officer: the officer channel; probe ready: the Ready flags on the game's" ..
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
@@ -3967,7 +3969,8 @@ if clientProfile.supported then
                     client:Print("  " .. lines[index])
                 end
                 if what == "" then
-                    client:Print("  Also: " .. addon.Identity.slashCommand .. " probe forgeries, probe log," ..
+                    client:Print("  Also: " .. addon.Identity.slashCommand .. " probe forgeries, probe sync," ..
+                        " probe log," ..
                         " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
                         " probe lfg or probe menu.")
                 end
@@ -4024,6 +4027,17 @@ if clientProfile.supported then
                 end
                 return
             end
+            if what == "sync" then
+                rosterController:Print("Guild sync v2 probe:")
+                local lines = cardSync:ProbeLines(function(timestamp)
+                    return client:FormatDateTime(timestamp)
+                end)
+                local index
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
+                return
+            end
             if what == "officer" then
                 probeOfficerChannel()
                 return
@@ -4076,6 +4090,7 @@ if clientProfile.supported then
             end
             if what ~= "log" then
                 rosterController:Print("Use " .. addon.Identity.slashCommand .. " probe forgeries, " ..
+                    addon.Identity.slashCommand .. " probe sync, " ..
                     addon.Identity.slashCommand .. " probe log, " ..
                     addon.Identity.slashCommand .. " probe officer, " .. addon.Identity.slashCommand ..
                     " probe ready, " ..
@@ -4234,6 +4249,40 @@ if clientProfile.supported then
                 rosterController:Invalidate()
             end
         end,
+        -- Catching up waits for the first scan, so ranks are known.
+        ready = function()
+            local guild, partition = rosterController:QuietContext()
+            return guild ~= nil and partition:HasBeenScanned()
+        end,
+        selfKey = function()
+            return rosterController:SelfKey()
+        end,
+        keyOf = function(name)
+            local guild, _, normalizer = rosterController:QuietContext()
+            return guild ~= nil and normalizer:Key(name) or nil
+        end,
+        isOfficer = function(key)
+            return officerAuthority:IsOfficer(key)
+        end,
+        now = function()
+            return client:Timestamp()
+        end,
+        random = function(low, high)
+            return client:Random(low, high)
+        end,
+        preciseMs = function()
+            return client:PreciseMilliseconds()
+        end,
+        onSynced = function()
+            local guild, partition = rosterController:QuietContext()
+            local now = client:Timestamp()
+            if guild ~= nil and now ~= nil then
+                partition:MarkSynced(now)
+            end
+        end,
+        onError = function(problem)
+            rosterController:Print("Guild sync failed: " .. tostring(problem))
+        end,
     })
     guildLogSync = addon.GuildLogSync.Create({
         send = sendToOfficers,
@@ -4292,7 +4341,8 @@ if clientProfile.supported then
             end
         end)
     router:Register("sync", "show guild sync status", function()
-        local lines = addon.RosterViewModel.SyncStatusLines(syncSession:Status(), client:Timestamp())
+        local lines = addon.RosterViewModel.SyncStatusLines(syncSession:Status(), client:Timestamp(),
+            cardSync:Status())
         local index
         for index = 1, #lines do
             rosterController:Print(lines[index])
@@ -4977,6 +5027,7 @@ if clientProfile.supported then
                     return nil
                 end
                 fields.lastSync = partition:GetLastSync()
+                fields.cardSync = cardSync:Status()
                 return addon.RosterListModel.Build(fields)
             end,
             detail = friendsUi.detail,
@@ -6014,6 +6065,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         end
     end) then
         syncSession:Start()
+        cardSync:Start()
         guildLogSync:Start()
         startLocations()
     end

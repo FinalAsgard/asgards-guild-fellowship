@@ -278,6 +278,7 @@ end
 --   friendKeys  the pinned Friend keys (FellowshipStore:GetFriends)
 --   selected    the player id the page has selected, or nil
 --   lastSync    when guild sync last finished, or nil
+--   cardSync    guild sync v2's status (CardSync:Status), or nil
 --   now         the current timestamp
 --   search      text to find in aliases, character names and Discord
 --               names, ignoring case
@@ -372,6 +373,10 @@ function RosterListModel.Build(inputs)
     end
     view.header = plural(view.players, "player") .. DOT .. view.online .. " online"
     view.sync = addon.RosterViewModel.SyncText(inputs.lastSync, inputs.now)
+    local cards = addon.RosterViewModel.CardSyncText(inputs.cardSync)
+    if cards ~= "" then
+        view.sync = view.sync .. DOT .. cards
+    end
     view.default = view.cards[1] and view.cards[1].playerId or nil
     return view
 end

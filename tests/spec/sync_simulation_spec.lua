@@ -332,10 +332,11 @@ end
 
 -- Lets a minute pass for `world`, so its announcement goes out.
 local function announce(world)
-    local sent = #world.sentMessages
+    local sent = #v1Sent(world)
     fixtures.runTimers(world, 60)
-    test.assertEqual(sent + 1, #world.sentMessages, "one announcement")
-    test.assertEqual("digest", decode(world, world.sentMessages[#world.sentMessages]).t)
+    local v1 = v1Sent(world)
+    test.assertEqual(sent + 1, #v1, "one announcement")
+    test.assertEqual("digest", decode(world, v1[#v1]).t)
 end
 
 -- The messages `world` sent from the `from`-th on, decoded.
@@ -369,7 +370,8 @@ test.test("an officer's edit reaches a member who logs in after the officer logg
     test.assertEqual("toolbox-area52", mainOf(wrench, "hammer-area52"))
     test.assertEqual("The Tool", aliasOf(wrench, "hammer-area52"))
     test.assertTrue(rosterCard(wrench, "The Tool", "Toolbox") ~= nil, "the roster shows the relayed data")
-    local reply = decode(hammer, hammer.sentMessages[#hammer.sentMessages])
+    local v1 = v1Sent(hammer)
+    local reply = decode(hammer, v1[#v1])
     test.assertEqual("facts", reply.t)
     test.assertEqual("wrench-area52", reply.re)
 end)
@@ -381,7 +383,7 @@ test.test("members who already agree exchange only the announcement", function()
     local wrench = login(channel, "Wrench-Area52")
     linkAlt(officer, "hammer-area52", "toolbox-area52")
     fixtures.deliver(channel)
-    local before = { #officer.sentMessages, #hammer.sentMessages, #wrench.sentMessages }
+    local before = { #v1Sent(officer), #v1Sent(hammer), #v1Sent(wrench) }
 
     announce(hammer)
     fixtures.deliver(channel)
@@ -389,9 +391,9 @@ test.test("members who already agree exchange only the announcement", function()
     fixtures.runTimers(wrench, 5)
     fixtures.deliver(channel)
 
-    test.assertEqual(before[1], #officer.sentMessages)
-    test.assertEqual(before[2] + 1, #hammer.sentMessages)
-    test.assertEqual(before[3], #wrench.sentMessages)
+    test.assertEqual(before[1], #v1Sent(officer))
+    test.assertEqual(before[2] + 1, #v1Sent(hammer))
+    test.assertEqual(before[3], #v1Sent(wrench))
 end)
 
 test.test("one answer is sent per announcement, whoever sends it", function()
@@ -417,11 +419,11 @@ test.test("one answer is sent per announcement, whoever sends it", function()
     local index
     local messages = sentSince(hammer, before[1])
     for index = 1, #messages do
-        replies = replies + (messages[index].re == "grandmaster-area52" and 1 or 0)
+        replies = replies + ((messages[index].v == 1 and messages[index].re == "grandmaster-area52") and 1 or 0)
     end
     messages = sentSince(wrench, before[2])
     for index = 1, #messages do
-        replies = replies + (messages[index].re == "grandmaster-area52" and 1 or 0)
+        replies = replies + ((messages[index].v == 1 and messages[index].re == "grandmaster-area52") and 1 or 0)
     end
     test.assertEqual(1, replies)
     test.assertEqual("toolbox-area52", mainOf(leader, "wrench-area52"))
@@ -1235,11 +1237,14 @@ test.test("/agf sync and the Guild Roster show when this client last synced", fu
     local status = syncStatus(member)
     test.assertContains(status, "Guild sync is running. Not synced yet.")
     test.assertContains(status, "None of your suggestions are waiting for an officer.")
-    test.assertEqual("Not synced yet", page.view.sync)
+    test.assertEqual("Not synced yet · 0 requests waiting · No official roster yet", page.view.sync)
+    test.assertContains(status, "Requests waiting for an officer's add-on: 0.")
+    test.assertContains(status, "Your guild has no official roster yet.")
 
     linkAlt(officer, "wrench-area52", "toolbox-area52")
     fixtures.deliver(channel)
-    test.assertEqual("Synced just now", page.view.sync, "the Roster updates as data arrives")
+    test.assertEqual("Synced just now · 0 requests waiting · No official roster yet", page.view.sync,
+        "the Roster updates as data arrives")
     member.time = member.time + 300
     test.assertContains(syncStatus(member), "Guild sync is running. Synced 5 minutes ago.")
     test.assertFalse(string.find(syncStatus(officer), "suggestions", 1, true) ~= nil, "an officer has none")
@@ -1518,3 +1523,38 @@ test.test("an officer's roster edit travels as a card, and a member on cards bui
     test.assertEqual("grandmaster-area52", mainOf(member, "grandmaster-area52"), "no card links the guild master")
     test.assertEqual("toolbox-area52", partitionOf(member):GetPlayer(playerIdOf(member, "hammer-area52")).identity)
 end)
+
+test.test("a member who logs in after an officer's card catches up through a guildmate, and probe sync shows it",
+    function()
+        local channel = fixtures.newChannel()
+        local officer = login(channel, "Toolbox-Area52")
+        local hammer = login(channel, "Hammer-Area52")
+        linkAlt(officer, "hammer-area52", "toolbox-area52")
+        fixtures.deliver(channel)
+        logOff(channel, officer)
+
+        local wrench = login(channel, "Wrench-Area52")
+        local store = wrench.addon.CardStore.Create(partitionOf(wrench):GetCards())
+        test.assertEqual(nil, store:Value("belongs", "hammer-area52"))
+        local round
+        for round = 1, 6 do
+            fixtures.runTimers(wrench, 30)
+            fixtures.deliver(channel)
+            fixtures.runTimers(hammer, 5)
+            fixtures.deliver(channel)
+        end
+        test.assertEqual("toolbox-area52", store:Value("belongs", "hammer-area52"), "relayed by Hammer")
+
+        local printed = #wrench.messages
+        fixtures.slash(wrench, "probe sync")
+        local lines = {}
+        local index
+        for index = printed + 1, #wrench.messages do
+            table.insert(lines, wrench.messages[index])
+        end
+        local text = table.concat(lines, "\n")
+        test.assertContains(text, "Guild sync v2 probe:")
+        test.assertContains(text, "Tier 1: 1 card")
+        test.assertContains(text, "Origin: none, the guild has no official roster yet")
+        test.assertContains(text, "Waiting requests: 0")
+    end)
