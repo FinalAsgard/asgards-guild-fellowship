@@ -161,6 +161,10 @@ function Service:Outcomes(selfKey)
             local status, reason, value = engine.ParseReceipt(receipt.v)
             if status ~= nil then
                 told[receipt.s] = receipt.v
+            end
+            -- A note left alone at launch (skipped) was never a request of
+            -- theirs to hear about.
+            if status ~= nil and status ~= engine.STATUS_SKIPPED then
                 table.insert(outcomes, {
                     request = { k = rules.KIND_REQUEST, s = receipt.s, v = value },
                     status = status,

@@ -747,6 +747,6 @@ function Sync:ProbeLines(formatTime)
         table.insert(lines, "Catching up: tier " .. tostring(tiers[state.tier]) .. ", round " .. state.round)
     end
     table.insert(lines, "Waiting requests: " .. self.waitingRequests())
-    table.insert(lines, "Receipts: 0")
+    table.insert(lines, "Receipts: " .. #store:List({ addon.CardRules.KIND_RECEIPT }))
     return lines
 end

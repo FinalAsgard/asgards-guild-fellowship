@@ -1052,6 +1052,24 @@ test.test("a request is applied once, even by a second officer", function()
     test.assertEqual("Sparks", aliasOf(member, WRENCH))
 end)
 
+test.test("a note left alone at launch is never told to its member as not saved", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local officer = join(net, addon, OFFICER)
+    -- The officer's add-on publishes the official roster, skipping the
+    -- member's note as it read then.
+    officer.sync:Send({ officer.store:Write("receipt", WRENCH .. "|alias|note",
+        addon.RequestEngine.ReceiptValue(addon.RequestEngine.STATUS_SKIPPED, nil, WRENCH .. "=Zel"), OFFICER,
+        net.time) })
+    officer.sync:Start()
+    run(net, 120)
+
+    test.assertTrue(member.store:Get("receipt", WRENCH .. "|alias|note") ~= nil, "the receipt reached the member")
+    test.assertEqual(0, #member.told)
+    test.assertContains(table.concat(member.sync:ProbeLines(tostring), "\n"), "Receipts: 1")
+end)
+
 test.test("a rejected request drops from the preview with its reason, and nothing is reverted", function()
     local addon = load()
     local net = newNet()
