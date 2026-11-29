@@ -15,7 +15,7 @@ local function load()
         "Core/GuildMailComposer.lua",
         "Core/GuildMailSender.lua",
         "Core/GuildMail.lua",
-        "Core/SyncFacts.lua",
+        "Core/CardStore.lua",
         "Core/RecruitConfig.lua",
         "Core/GuildWelcome.lua"
     )
@@ -921,26 +921,20 @@ local function newMail(overrides)
             isOfficer = function()
                 return world.officer
             end,
-            -- Ann Bell's add-on is another officer's; Cog Wheel isn't one.
-            senderIsOfficer = function(sender)
-                return sender == "Ann Bell"
-            end,
-            isOwn = function(sender)
-                return sender == "Tool Box"
-            end,
             keyOf = function(rawName)
                 return string.lower(rawName) .. "-camelot"
-            end,
-            onWelcomed = function(key, main)
-                world.mail:OnWelcomedElsewhere(key, main)
             end,
             now = function()
                 return world.time or 5000
             end,
-            announce = function(message)
+            -- What it shares as officer cards.
+            shareSetting = function(name, entry)
                 world.announced = world.announced or {}
-                table.insert(world.announced, message)
-                return true
+                table.insert(world.announced, { setting = name, entry = entry })
+            end,
+            shareWelcomed = function(key, record)
+                world.announced = world.announced or {}
+                table.insert(world.announced, { welcomed = key, record = record })
             end,
         }),
     })
@@ -2816,7 +2810,6 @@ test.test("guild mail welcome: an officer edits the welcome mail on its own page
     test.assertFalse(welcome.on)
     test.assertFalse(welcome.canSave)
     test.assertEqual(addon.GuildMail.HINT_NO_SUBJECT, welcome.hint)
-    test.assertEqual(addon.GuildWelcome.TYPE_ASK_CONFIG, world.announced[1].t)
 
     world.mail:SetWelcomeSubject("Welcome, {name}!")
     world.mail:SetWelcomeBody("Hi {character}, join our Discord.")
@@ -2826,14 +2819,19 @@ test.test("guild mail welcome: an officer edits the welcome mail on its own page
     test.assertEqual("Welcome, Tool Box!", welcome.preview.subject)
     test.assertEqual("Hi Tool Box, join our Discord.", welcome.preview.body)
     -- Nothing is shared until it's saved.
-    test.assertEqual(1, #world.announced)
+    test.assertEqual(nil, world.announced)
 
     test.assertTrue(world.mail:SaveWelcome())
     welcome = world.view.model.welcome
     test.assertTrue(welcome.saved)
     test.assertFalse(welcome.canSave)
     test.assertEqual(addon.GuildMail.WELCOME_SAVED, welcome.hint)
-    test.assertEqual(addon.GuildWelcome.TYPE_CONFIG, world.announced[2].t)
+    local shared = {}
+    local index
+    for index = 1, #world.announced do
+        shared[world.announced[index].setting] = world.announced[index].entry.value
+    end
+    test.assertEqual("Welcome, {name}!", shared.subject, "shared as an officer card")
     test.assertEqual("Welcome, {name}!", world.mail.welcome:Subject())
 end)
 
@@ -2981,11 +2979,10 @@ test.test("guild mail welcomes: Send sends each welcome filled in, records it, a
     test.assertEqual("Hi Dan New.", world.sent[1].body)
     world.mail:OnSent()
     test.assertTrue(world.mail.welcome:IsWelcomed("dan new-camelot"))
-    local message = world.announced[1]
-    test.assertEqual(addon.GuildWelcome.TYPE_WELCOMED, message.t)
-    test.assertEqual("dan new-camelot", message.c)
-    test.assertEqual("dan new-camelot", message.m)
-    test.assertEqual(6000 + WELCOME_DAY, message.a)
+    local shared = world.announced[1]
+    test.assertEqual("dan new-camelot", shared.welcomed)
+    test.assertEqual("dan new-camelot", shared.record.main)
+    test.assertEqual(6000 + WELCOME_DAY, shared.record.at)
 
     world.mail:OnSent()
     test.assertEqual("Eve New", world.sent[2].to)
@@ -2996,14 +2993,17 @@ test.test("guild mail welcomes: Send sends each welcome filled in, records it, a
     test.assertEqual(2, #welcomeEntry(world).recipients)
 end)
 
-test.test("guild mail welcomes: another officer's welcome drops that player here; a non-officer's is ignored", function()
-    local addon, world = welcomesDue()
-    local message = { v = addon.GuildWelcome.PROTOCOL, t = addon.GuildWelcome.TYPE_WELCOMED,
-        c = "dan new-camelot", m = "dan new-camelot", a = 7000 }
+-- Another officer's welcomed card arrived, as the add-on takes it in.
+local function welcomedElsewhere(world, key, main)
+    world.mail.welcome:MarkWelcomed(key, 7000, "ann bell-camelot")
+    world.mail:OnWelcomedElsewhere(key, main)
+end
 
-    test.assertFalse(world.mail.welcome:OnMessage(message, "Cog Wheel"))
+test.test("guild mail welcomes: another officer's welcome drops that player here", function()
+    local addon, world = welcomesDue()
+
     test.assertEqual("Guild Mail (2)", world.mail:TabTitle())
-    test.assertTrue(world.mail.welcome:OnMessage(message, "Ann Bell"))
+    welcomedElsewhere(world, "dan new-camelot", "dan new-camelot")
     test.assertEqual("Guild Mail (1)", world.mail:TabTitle())
     test.assertEqual(addon.GuildMailSender.SKIPPED, welcomeEntry(world).recipients[1].status)
     test.assertEqual(addon.GuildMail.WELCOMED_ELSEWHERE, welcomeEntry(world).recipients[1].reason)
@@ -3018,8 +3018,7 @@ test.test("guild mail welcomes: a welcome heard mid-send is skipped before it go
     local addon, world = welcomesDue()
     world.mail:SendWelcomes()
 
-    world.mail.welcome:OnMessage({ v = addon.GuildWelcome.PROTOCOL, t = addon.GuildWelcome.TYPE_WELCOMED,
-        c = "eve new-camelot", a = 7000 }, "Ann Bell")
+    welcomedElsewhere(world, "eve new-camelot")
     world.mail:OnSent()
     test.assertEqual(1, #world.sent)
     test.assertEqual(addon.GuildMailSender.DONE, welcomeEntry(world).state)

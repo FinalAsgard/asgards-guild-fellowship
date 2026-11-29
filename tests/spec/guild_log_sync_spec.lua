@@ -1,7 +1,8 @@
 local test = require("tests.test_helper")
 local fixtures = require("tests.client_fixtures")
 
--- Sharing the officers' guild log between officers' add-ons.
+-- The officer channel probe, and the officers' guild log travelling between
+-- officers' add-ons (as officer-only cards).
 local NOW = 1790000000
 local DAY = 86400
 
@@ -43,11 +44,14 @@ local function newHub(names, officers)
     for index = 1, #names do
         local node = { name = names[index], key = string.lower(names[index]), merged = 0 }
         node.log = addon.GuildLog.Create({})
+        local function send(message)
+            hub.sent = hub.sent + 1
+            table.insert(hub.queue, { from = node, message = copy(message) })
+            return true
+        end
         node.sync = addon.GuildLogSync.Create({
-            send = function(message)
-                hub.sent = hub.sent + 1
-                table.insert(hub.queue, { from = node, message = copy(message) })
-            end,
+            probe = send,
+            answer = send,
             log = function()
                 if officerKeys[node.key] then
                     return node.log, normalizer
@@ -64,15 +68,7 @@ local function newHub(names, officers)
                 Queue = function(_, work)
                     work()
                 end,
-                Checkpoint = function() end,
             },
-            after = function(_, callback)
-                table.insert(hub.timers, callback)
-                return true
-            end,
-            onMerged = function(entries)
-                node.merged = node.merged + #entries
-            end,
         })
         hub.nodes[names[index]] = node
         table.insert(hub.nodes, node)
@@ -95,94 +91,6 @@ local function newHub(names, officers)
     end
     return hub, addon
 end
-
-test.test("a newly recorded entry reaches the other officers' logs, and no member's", function()
-    local hub = newHub({ "Tool", "Anvil", "Hammer" }, { "Tool", "Anvil" })
-    local tool = hub.nodes.Tool
-    local _, changed = tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-
-    tool.sync:Share(changed)
-    hub:deliver()
-
-    test.assertEqual(1, #hub.nodes.Anvil.log:Entries())
-    test.assertEqual("Bolt", hub.nodes.Anvil.log:Entries()[1].name)
-    test.assertEqual(1, hub.nodes.Anvil.merged)
-    test.assertEqual(0, #hub.nodes.Hammer.log:Entries())
-    -- The echo of its own message changes nothing on the sender.
-    test.assertEqual(1, #tool.log:Entries())
-    test.assertEqual(0, tool.merged)
-end)
-
-test.test("entries from a member's add-on are ignored", function()
-    local hub = newHub({ "Tool", "Hammer" }, { "Tool" })
-    local hammer = hub.nodes.Hammer
-    local _, changed = hammer.log:RecordLive("kick", "bolt", NOW, "Bolt")
-
-    hammer.sync:Share(changed)
-    hub:deliver()
-
-    test.assertEqual(0, #hub.nodes.Tool.log:Entries())
-end)
-
-test.test("an officer who was offline catches up after login, and the logs settle both ways", function()
-    local hub = newHub({ "Tool", "Anvil" }, { "Tool", "Anvil" })
-    local tool, anvil = hub.nodes.Tool, hub.nodes.Anvil
-    -- What Tool recorded while Anvil was away, and an old entry only Anvil has.
-    tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-    tool.log:RecordLive("leave", "nail", NOW - 40 * DAY, "Nail")
-    anvil.log:RecordLive("kick", "rust", NOW - 400 * DAY, "Rust")
-    -- Both have the same event.
-    tool.log:RecordLive("join", "wrench", NOW - 3 * DAY, "Wrench")
-    anvil.log:RecordLive("join", "wrench", NOW - 3 * DAY + 60, "Wrench")
-
-    anvil.sync:Start()
-    hub:runTimers()
-
-    test.assertEqual(4, #anvil.log:Entries())
-    test.assertEqual(4, #tool.log:Entries())
-    local addon = load()
-    test.assertEqual(0, #addon.GuildLog.DifferingMonths(tool.log:Digest(), anvil.log:Digest()))
-end)
-
-test.test("officers who agree exchange one digest and nothing else", function()
-    local hub = newHub({ "Tool", "Anvil" }, { "Tool", "Anvil" })
-    hub.nodes.Tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-    hub.nodes.Anvil.log:RecordLive("join", "bolt", NOW, "Bolt")
-
-    hub.nodes.Anvil.sync:Start()
-    hub:runTimers()
-
-    test.assertEqual(1, hub.sent)
-end)
-
-test.test("each announcement gets one reply, and members never announce", function()
-    local hub = newHub({ "Tool", "Anvil", "Rivet", "Hammer" }, { "Tool", "Anvil", "Rivet" })
-    hub.nodes.Tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-    hub.nodes.Anvil.log:RecordLive("join", "bolt", NOW, "Bolt")
-
-    hub.nodes.Rivet.sync:Start()
-    hub.nodes.Hammer.sync:Start()
-    hub:runTimers()
-
-    -- Rivet's digest and one reply; Hammer sends nothing.
-    test.assertEqual(2, hub.sent)
-    test.assertEqual(1, #hub.nodes.Rivet.log:Entries())
-end)
-
-test.test("a long catch-up goes out in parts", function()
-    local hub, addon = newHub({ "Tool", "Anvil" }, { "Tool", "Anvil" })
-    local index
-    for index = 1, 120 do
-        hub.nodes.Tool.log:RecordLive("join", "c" .. index, NOW - index * DAY, "C" .. index)
-    end
-
-    hub.nodes.Anvil.sync:Start()
-    hub:runTimers()
-
-    test.assertEqual(120, #hub.nodes.Anvil.log:Entries())
-    test.assertTrue(addon.GuildLogSync.ENTRIES_PER_MESSAGE < 120)
-    test.assertEqual(0, #addon.GuildLog.DifferingMonths(hub.nodes.Tool.log:Digest(), hub.nodes.Anvil.log:Digest()))
-end)
 
 test.test("a ping is answered by every other officer's add-on that hears it", function()
     local hub, addon = newHub({ "Tool", "Anvil", "Hammer" }, { "Tool", "Anvil" })

@@ -15,8 +15,7 @@ local function load()
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
         "Core/RoleCatalog.lua",
-        "Core/SyncFacts.lua",
-        "Core/SuggestionBundles.lua",
+        "Core/CardStore.lua",
         "Core/ProfileViewModel.lua"
     )
 end
@@ -712,11 +711,8 @@ local function registerProfileTests(profile)
         local _, partition = addon.rosterController:QuietContext()
         test.assertEqual("Raids on Fridays", partition:GetProfileText(selfKey, "bio"))
         test.assertEqual("Raids on Fridays", page.aboutRows[4].box.text)
+        -- As a guild sync card, in the character's own name.
         local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
-        local _, message = serializer:Deserialize(world.sentMessages[#world.sentMessages - 1].text)
-        test.assertEqual("bio", message.facts[1].kind)
-        test.assertEqual(selfKey, message.facts[1].by)
-        -- And as a guild sync v2 card, in the character's own name.
         local _, card = serializer:Deserialize(world.sentMessages[#world.sentMessages].text)
         test.assertEqual(2, card.v)
         test.assertEqual("bio", card.c[1].k)
@@ -766,7 +762,8 @@ local function registerProfileTests(profile)
         row.remove.scripts.OnClick()
         test.assertTrue(playerOf(removed) ~= playerOf(selfKey))
         -- None of it waits for anyone.
-        test.assertEqual(0, #addon.syncSession:Suggestions(partition):Pending())
+        local roster = addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+        test.assertEqual(0, #addon.Requests.Create(roster):Waiting(selfKey))
     end)
 
     test.test(profile .. " a member's Add alt offers only characters this install has logged in on", function()
@@ -787,7 +784,7 @@ local function registerProfileTests(profile)
         test.assertEqual(third, page.picker.results[1].candidate.key)
     end)
 
-    test.test(profile .. " a member's identity edits on My Profile apply here and wait as suggestions", function()
+    test.test(profile .. " a member's Make main on My Profile applies on their own side only", function()
         local member = profile == "Forever" and "Hammer Smith" or "Hammer-Area52"
         local world, addon = loggedIn(profile, member)
         local page = openProfile(world)
@@ -806,7 +803,9 @@ local function registerProfileTests(profile)
         self.makeMain.scripts.OnClick()
 
         test.assertEqual(selfKey, partition:GetPlayer(partition:GetCharacter(selfKey).player).main)
-        test.assertTrue(#addon.syncSession:Suggestions(partition):Pending() > 0)
+        -- A member writes no official card.
+        local store = addon.CardStore.Create(partition:GetCards())
+        test.assertEqual(nil, next(store.data.main or {}))
     end)
 
     test.test(profile .. " My Profile suggests another character this install logged in on, linked only when asked", function()

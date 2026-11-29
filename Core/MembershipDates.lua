@@ -20,7 +20,7 @@ local _, addon = ...
 --              the time it heard the character itself (`heard`, local).
 -- `tolerance` is how far off a logged time may be. `at` and `by` stamp a
 -- record an officer's add-on wrote: those are officer facts and travel to
--- every add-on with guild sync (see SyncFacts). Records worked out from
+-- every add-on as officer cards (see "On cards"). Records worked out from
 -- this add-on's own roster scans carry no stamp and stay local: every
 -- add-on sees the same roster.
 --
@@ -143,7 +143,7 @@ end
 
 -- Newest wins; the same second is settled by author, as for guild sync.
 local function newerStamp(record, held)
-    return addon.SyncFacts.IsNewer(record.at, record.by, held.at, held.by)
+    return addon.CardStore.IsNewerStamp(record.at, record.by, held.at, held.by)
 end
 
 local function sameAuthorNewer(new, held)

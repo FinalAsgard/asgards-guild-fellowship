@@ -41,24 +41,19 @@ test.test("elapsed time uses the largest unit, and the footer says when this cli
     test.assertEqual("Synced just now", model.SyncText(now + 30, now), "a clock that runs a little behind")
 end)
 
-test.test("/agf sync says whether sync runs or is paused, when it last synced, and what's pending", function()
+test.test("/agf sync says whether sync runs or is paused, when it last synced, and what's waiting", function()
     local model = load().RosterViewModel
     local now = 1790000000
 
-    local lines = model.SyncStatusLines({ on = true, paused = false, lastSync = now - 120, pending = 2 }, now)
-    test.assertEqual(2, #lines)
+    local lines = model.SyncStatusLines({ on = true, paused = false, lastSync = now - 120 }, now)
+    test.assertEqual(1, #lines)
     test.assertEqual("Guild sync is running. Synced 2 minutes ago.", lines[1])
-    test.assertEqual("2 suggestions of yours are waiting for an officer.", lines[2])
 
-    lines = model.SyncStatusLines({ on = true, paused = true, pending = 1 }, now)
+    lines = model.SyncStatusLines({ on = true, paused = true }, now, { waiting = 2, official = true })
     test.assertEqual("Guild sync is paused while you're in combat, a boss encounter or a keystone run." ..
         " Not synced yet.", lines[1])
-    test.assertEqual("1 suggestion of yours is waiting for an officer.", lines[2])
-
-    lines = model.SyncStatusLines({ on = true, paused = false, lastSync = now, pending = 0 }, now)
-    test.assertEqual("None of your suggestions are waiting for an officer.", lines[2])
-    -- An officer has no suggestions of their own.
-    test.assertEqual(1, #model.SyncStatusLines({ on = true, paused = false, lastSync = now }, now))
+    test.assertEqual("Requests waiting for an officer's add-on: 2.", lines[2])
+    test.assertEqual("Your guild has an official roster.", lines[3])
 
     test.assertContains(model.SyncStatusLines({ on = false }, now)[1], "Guild sync is off")
     test.assertContains(model.SyncStatusLines(nil, now)[1], "isn't available")

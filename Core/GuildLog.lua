@@ -395,15 +395,6 @@ end
 
 -- Sharing between officers -------------------------------------------------------
 
--- Officers compare their logs the way guild sync compares facts (see
--- SyncDigest), in buckets of MONTH by entry time: an officer who was away
--- a week differs in the latest month or two, so catching up sends only
--- those months' entries. A month's checksum is the sum of its entries'
--- hashes, over what officers' logs settle on for an entry (see merge), so
--- two officers who hold the same entries agree.
-GuildLog.MONTH = 30 * GuildLog.DAY
--- The most months a digest from another officer may name (a century).
-GuildLog.MAX_MONTHS = 1200
 -- The longest text an entry from another officer may carry.
 GuildLog.MAX_TEXT = 64
 -- The highest rank index the game has.
@@ -412,7 +403,7 @@ GuildLog.MAX_RANK = 9
 local MODULUS = 4294967296
 local SEPARATOR = "\31"
 
--- The same string hash as SyncDigest's.
+-- A string hash (djb2), the same on every add-on.
 local function hash(text)
     local value = 5381
     local position
@@ -422,11 +413,6 @@ local function hash(text)
     return value
 end
 
--- Which month `at` falls in.
-function GuildLog.MonthOf(at)
-    return math.floor(at / GuildLog.MONTH)
-end
-
 function GuildLog.HashOf(entry)
     return hash(table.concat({
         tostring(entry.type), tostring(entry.character), tostring(entry.actor or ""),
@@ -434,116 +420,8 @@ function GuildLog.HashOf(entry)
     }, SEPARATOR))
 end
 
--- The checksum of each month that holds an entry: { [month] = checksum }.
--- `checkpoint`, as for RecordBatch.
-function Log:Digest(checkpoint)
-    local digest = {}
-    local entryIndex
-    for entryIndex = 1, #self.entries do
-        local entry = self.entries[entryIndex]
-        if valid(entry) then
-            local month = GuildLog.MonthOf(entry.at)
-            digest[month] = ((digest[month] or 0) + GuildLog.HashOf(entry)) % MODULUS
-        end
-        if checkpoint ~= nil then
-            checkpoint()
-        end
-    end
-    return digest
-end
-
 local function isWhole(value, low, high)
     return type(value) == "number" and value == math.floor(value) and value >= low and value <= high
-end
-
--- True when `digest` has the shape of a digest (it came from another
--- officer).
-function GuildLog.IsDigest(digest)
-    if type(digest) ~= "table" then
-        return false
-    end
-    local months = 0
-    local month, checksum
-    for month, checksum in pairs(digest) do
-        months = months + 1
-        if months > GuildLog.MAX_MONTHS or not isWhole(month, 0, math.huge) or not isWhole(checksum, 0, MODULUS - 1) then
-            return false
-        end
-    end
-    return true
-end
-
--- The months where two valid digests differ, oldest first. Empty when they
--- agree.
-function GuildLog.DifferingMonths(mine, theirs)
-    local months = {}
-    local month, checksum
-    for month, checksum in pairs(mine) do
-        if theirs[month] ~= checksum then
-            table.insert(months, month)
-        end
-    end
-    for month in pairs(theirs) do
-        if mine[month] == nil then
-            table.insert(months, month)
-        end
-    end
-    table.sort(months)
-    return months
-end
-
--- True when `months` is a list of months (it came from another officer).
-function GuildLog.IsMonthList(months)
-    if type(months) ~= "table" or #months > GuildLog.MAX_MONTHS then
-        return false
-    end
-    local monthIndex
-    for monthIndex = 1, #months do
-        if not isWhole(months[monthIndex], 0, math.huge) then
-            return false
-        end
-    end
-    return true
-end
-
--- An entry as it travels: only its fields, in a new table.
-local function copy(entry)
-    return {
-        type = entry.type,
-        character = entry.character,
-        name = entry.name,
-        actor = entry.actor,
-        actorName = entry.actorName,
-        fromRank = entry.fromRank,
-        toRank = entry.toRank,
-        rankName = entry.rankName,
-        at = entry.at,
-        tolerance = entry.tolerance,
-        source = entry.source,
-    }
-end
-GuildLog.Copy = copy
-
--- Copies of the entries that lie in any of `months`. `checkpoint`, as for
--- RecordBatch.
-function Log:EntriesInMonths(months, checkpoint)
-    local wanted = {}
-    local monthIndex
-    for monthIndex = 1, #months do
-        wanted[months[monthIndex]] = true
-    end
-    local found = {}
-    local entryIndex
-    for entryIndex = 1, #self.entries do
-        local entry = self.entries[entryIndex]
-        if valid(entry) and wanted[GuildLog.MonthOf(entry.at)] then
-            table.insert(found, copy(entry))
-        end
-        if checkpoint ~= nil then
-            checkpoint()
-        end
-    end
-    return found
 end
 
 local function text(value)

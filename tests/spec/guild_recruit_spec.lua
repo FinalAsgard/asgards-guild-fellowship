@@ -1063,29 +1063,6 @@ test.test("officer guild ad: unchecking use officer ad, or the guild ad being cl
     test.assertEqual("My own ad", world.chat[1].text)
 end)
 
-test.test("officer guild ad: config is taken only from officers, newest change winning", function()
-    local world = login("Retail", { playerName = MEMBER })
-    optIn(world, "My own ad")
-    local recruit = world.addon.guildRecruit
-    local officerKey = "toolbox-area52"
-    local function config(value, at, by)
-        return { v = 1, t = "config", s = { guildAd = { value = value, at = at, by = by } } }
-    end
-
-    -- A member can't send settings, even naming an officer as the author.
-    test.assertFalse(recruit:OnMessage(config("Forged", world.time, officerKey), "Hammer-Area52"))
-    -- An officer can't pass on a change by a non-officer.
-    test.assertFalse(recruit:OnMessage(config("Relayed", world.time, "visitor-stormrage"), OFFICER))
-    test.assertEqual("", recruit:Config():Get("guildAd"))
-
-    test.assertTrue(recruit:OnMessage(config("Knights recruit!", world.time, officerKey), OFFICER))
-    test.assertEqual("Knights recruit!", recruit:Config():Get("guildAd"))
-    test.assertFalse(recruit:OnMessage(config("Stale", world.time - 1, officerKey), OFFICER))
-    test.assertTrue(recruit:OnMessage(config("Newest", world.time + 1, officerKey), OFFICER))
-    test.assertEqual("Newest", recruit:Config():Get("guildAd"))
-    test.assertFalse(recruit:OnMessage({ v = 1, t = "config", s = "everything" }, OFFICER))
-end)
-
 test.test("officer guild ad: with no officer around, the user's own ad posts, and no ask-config is sent", function()
     local world = login("Retail", { playerName = MEMBER })
     optIn(world, "My own ad")
@@ -1185,9 +1162,9 @@ test.test("officer gaps and pause: a member goes by the floor an officer sends",
     inCity(world, "Dornogal")
     world.handlers.post(promptFor(world, "Advertise in Trade?").key)
 
-    world.addon.guildRecruit:OnMessage({ v = 1, t = "config", s = {
-        tradeGapMinutes = { value = 15, at = world.time, by = "toolbox-area52" },
-    } }, OFFICER)
+    -- The officer's setting arrives as a card.
+    world.addon.cardSync:Receive({ v = 2, t = "cards", c = { world.addon.RecruitConfig.CardFor("recruit",
+        "tradeGapMinutes", { value = 15, at = world.time, by = "toolbox-area52" }) } }, OFFICER)
     fixtures.runTimers(world, 15 * 60 - 1)
     test.assertEqual(nil, promptFor(world, "Advertise in Trade?"))
     fixtures.runTimers(world, 1)

@@ -31,11 +31,6 @@ local function load()
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
         "Core/PlayerAudit.lua",
-        "Core/SyncFacts.lua",
-        "Core/SyncDigest.lua",
-        "Core/SuggestionService.lua",
-        "Core/SyncLedger.lua",
-        "Core/SyncSession.lua",
         "Core/CardStore.lua",
         "Core/CardRules.lua",
         "Core/CardDigest.lua",
@@ -313,7 +308,7 @@ end)
 
 -- Protocol isolation -------------------------------------------------------------
 
-test.test("protocol 2 messages are ignored by protocol 1 code and vice versa", function()
+test.test("messages of another protocol version, or another type, are ignored", function()
     local addon = load()
     local node = newAddOn(addon, "Wrench")
     local card = addon.CardStore.Create({}):Write("belongs", MICHAEL, KITT, OFFICER, NOW)
@@ -324,32 +319,6 @@ test.test("protocol 2 messages are ignored by protocol 1 code and vice versa", f
     node.sync:Receive({ v = 2, t = "facts", c = { card } }, "Toolbox")
     test.assertEqual(nil, node.store:Get("belongs", MICHAEL))
 
-    -- v1 hears a v2 message and does nothing with it.
-    local applied = 0
-    local session = addon.SyncSession.Create({
-        comm = { Broadcast = function() end },
-        context = function()
-            return node.partition, addon.NameNormalizer.Create({ twoPartNames = false, homeRealm = "Area52" })
-        end,
-        selfKey = function()
-            return BONNIE
-        end,
-        isOfficer = function()
-            return true
-        end,
-        now = function()
-            return NOW
-        end,
-        onApplied = function()
-            applied = applied + 1
-        end,
-    })
-    session:Receive({ v = 2, t = "cards", c = { card } }, "Toolbox")
-    session:Receive({ v = 2, t = "facts", facts = {
-        { kind = "main", character = MICHAEL, main = KITT, at = NOW, by = OFFICER },
-    } }, "Toolbox")
-    test.assertEqual(0, applied)
-    test.assertEqual(MICHAEL, playerOf(node, MICHAEL).main)
 end)
 
 test.test("live cards wait while the player is busy", function()

@@ -49,6 +49,16 @@ function CardStore.IsCard(card)
         and (card.d == nil or (isText(card.d) and card.d ~= card.a))
 end
 
+-- Newest wins, for a settings record's own stamp (when, by whom): the later
+-- time, then the greater author, so every add-on settles two edits made in
+-- the same second the same way.
+function CardStore.IsNewerStamp(at, by, heldAt, heldBy)
+    if at ~= heldAt then
+        return at > heldAt
+    end
+    return by > (heldBy or "")
+end
+
 -- Who first wrote `card`: its author, or for an adopted card, the author
 -- it was adopted from.
 function CardStore.FirstAuthor(card)

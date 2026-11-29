@@ -34,16 +34,10 @@ local _, addon = ...
 -- Sharing: each record is an officer card (CardRules' "rankreq", tier 4;
 -- see CardFor and RecordOf), so guild sync v2 carries it through any
 -- add-on user and it outlives the officer who set it. The saved table is
--- this add-on's copy of the cards. CreateSync (the old ask and answer) is
--- kept for promotion ticks until they move onto cards too.
+-- this add-on's copy of the cards.
 --
--- Pure: the caller passes the saved table, the clock and messaging.
+-- Pure: the caller passes the saved table and the clock.
 local RankRequirements = {
-    PROTOCOL = 1,
-    -- { v, t = TYPE_STATE, r = { record, ... } }
-    TYPE_STATE = "reqs",
-    -- { v, t = TYPE_ASK }: who has the requirements?
-    TYPE_ASK = "reqs-ask",
     KIND_CHECK = "check",
     KIND_CHECK_NOTE = "check-note",
     -- Automated kinds, checked from the guild's dates and the roster.
@@ -61,15 +55,6 @@ local RankRequirements = {
     SNOOZE_DEFAULT = 7,
     SNOOZE_MIN = 1,
     SNOOZE_MAX = 90,
-    -- An officer's add-on answers an ask after OFFICER_ANSWER_MIN to
-    -- OFFICER_ANSWER_MAX seconds.
-    OFFICER_ANSWER_MIN = 1,
-    OFFICER_ANSWER_MAX = 2,
-    -- The ask goes out ASK_DELAY to ASK_DELAY + ASK_SPREAD seconds after
-    -- ranks are first known, so logging in stays quiet and a guild logging
-    -- in together doesn't ask all at once.
-    ASK_DELAY = 120,
-    ASK_SPREAD = 30,
 }
 addon.RankRequirements = RankRequirements
 
@@ -112,10 +97,6 @@ RankRequirements.AUTOMATED = {
     [RankRequirements.KIND_DISCORD] = { label = "Has a Discord name set" },
 }
 
-RankRequirements.TYPES = {
-    [RankRequirements.TYPE_STATE] = true,
-    [RankRequirements.TYPE_ASK] = true,
-}
 
 local Requirements = {}
 Requirements.__index = Requirements
@@ -287,7 +268,7 @@ function Requirements:Apply(record, fromOfficer)
     end
     local held = self:heldOf(record)
     if held ~= nil and RankRequirements.IsRecord(held)
-        and not addon.SyncFacts.IsNewer(record.at, record.by, held.at, held.by)
+        and not addon.CardStore.IsNewerStamp(record.at, record.by, held.at, held.by)
     then
         return false
     end
@@ -650,7 +631,7 @@ end
 
 -- Snapshots ----------------------------------------------------------------------
 
--- Every record held, tombstones included, for sending to other add-ons.
+-- Every record held, tombstones included (to put on cards).
 function Requirements:Snapshot()
     local records = {}
     local recordType, store, _, record
@@ -668,152 +649,4 @@ function Requirements:Snapshot()
         return storeKey(a) < storeKey(b)
     end)
     return records
-end
-
--- True when `records` (a received snapshot) holds, for every record held
--- here, the same one or a newer one: nothing here would be news to whoever
--- sent it.
-function Requirements:CoveredBy(records)
-    if type(records) ~= "table" then
-        return false
-    end
-    local heard = {}
-    local index
-    for index = 1, #records do
-        local record = records[index]
-        if RankRequirements.IsRecord(record) then
-            heard[record.t .. ":" .. storeKey(record)] = record
-        end
-    end
-    local held = self:Snapshot()
-    for index = 1, #held do
-        local record = held[index]
-        local other = heard[record.t .. ":" .. storeKey(record)]
-        if other == nil or addon.SyncFacts.IsNewer(record.at, record.by, other.at, other.by) then
-            return false
-        end
-    end
-    return true
-end
-
--- Sharing -------------------------------------------------------------------------
-
--- options:
---   store()        -> this guild's RankRequirements (or another store with
---                     the same Apply, Snapshot and CoveredBy), or nil
---   stateType, askType  the message types (TYPE_STATE and TYPE_ASK by
---                     default)
---   selfKey()      -> the logged-in character's key, or nil
---   senderKey(sender) -> a character key for a message's sender
---   isOfficer(key) -> boolean
---   announce(message) sends to the guild's add-on users
---   after(seconds, callback) -> false when there are no timers
---   random(low, high)
---   onChange()     called after received records changed the requirements
-local Sync = {}
-Sync.__index = Sync
-
-function RankRequirements.CreateSync(options)
-    return setmetatable({
-        requirements = options.store,
-        stateType = options.stateType or RankRequirements.TYPE_STATE,
-        askType = options.askType or RankRequirements.TYPE_ASK,
-        selfKey = options.selfKey,
-        senderKey = options.senderKey,
-        isOfficer = options.isOfficer,
-        announce = options.announce,
-        after = options.after or function()
-            return false
-        end,
-        random = options.random or function(low)
-            return low
-        end,
-        onChange = options.onChange or function() end,
-        asked = false,
-        answering = false,
-    }, Sync)
-end
-
--- Sends `records` (from an edit) to the guild.
-function Sync:Share(records)
-    if type(records) == "table" and records[1] ~= nil then
-        self.announce({ v = RankRequirements.PROTOCOL, t = self.stateType, r = records })
-    end
-end
-
--- Asks the guild's add-ons for the requirements, once a session, a while
--- after it's first called.
-function Sync:AskOnce()
-    if self.asked or self.requirements() == nil or self.selfKey() == nil then
-        return false
-    end
-    self.asked = true
-    local function ask()
-        if self.requirements() ~= nil then
-            self.announce({ v = RankRequirements.PROTOCOL, t = self.askType })
-        end
-    end
-    if not self.after(RankRequirements.ASK_DELAY + self.random(0, RankRequirements.ASK_SPREAD), ask) then
-        ask()
-    end
-    return true
-end
-
--- A received message from `sender`. Returns true when the requirements
--- changed.
-function Sync:OnMessage(message, sender)
-    if type(message) ~= "table" or message.v ~= RankRequirements.PROTOCOL then
-        return false
-    end
-    local requirements = self.requirements()
-    local senderKey = self.senderKey(sender)
-    local selfKey = self.selfKey()
-    if requirements == nil or senderKey == nil or senderKey == selfKey then
-        return false
-    end
-    if message.t == self.askType then
-        self:Answer(requirements, selfKey)
-        return false
-    end
-    if message.t ~= self.stateType or type(message.r) ~= "table" or self.isOfficer(senderKey) ~= true then
-        return false
-    end
-    if self.answering and requirements:CoveredBy(message.r) then
-        self.answering = false
-    end
-    local changed = false
-    local index
-    for index = 1, #message.r do
-        if requirements:Apply(message.r[index], true) then
-            changed = true
-        end
-    end
-    if changed then
-        self.onChange()
-    end
-    return changed
-end
-
--- An officer's add-on answers an ask with everything held, after a random
--- short wait, unless an answer covering it is heard first. Members don't
--- answer: no one takes records from them.
-function Sync:Answer(requirements, selfKey)
-    if self.answering or selfKey == nil or self.isOfficer(selfKey) ~= true or requirements:Snapshot()[1] == nil then
-        return
-    end
-    self.answering = true
-    local delay = self.random(RankRequirements.OFFICER_ANSWER_MIN, RankRequirements.OFFICER_ANSWER_MAX)
-    local function answer()
-        if not self.answering then
-            return
-        end
-        self.answering = false
-        local current = self.requirements()
-        if current ~= nil then
-            self:Share(current:Snapshot())
-        end
-    end
-    if not self.after(delay, answer) then
-        answer()
-    end
 end

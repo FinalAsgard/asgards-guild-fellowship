@@ -38,11 +38,10 @@ Controller.__index = Controller
 --   onOrganized   optional function(operation, key, argument): after any
 --                 manual change made, with what it was (an Organize
 --                 operation, its character and argument), for guild sync v2
---   onDiscordChanged  optional function(key, text) -> facts or nil: this
+--   onDiscordChanged  optional function(key, text) -> a card or nil: this
 --                 user set the Discord username of `key`'s player from the
---                 player panel ("" clears it): official at once for an
---                 officer, a suggestion for a member; nil when it wasn't
---                 saved
+--                 player panel ("" clears it): the user's own player's, or
+--                 as an officer a guildmate's; nil when it wasn't saved
 --   onProfileTextChanged optional function(key, kind, text) -> facts or
 --                 nil: this user set the location or bio ("location" or
 --                 "bio") of `key`'s player from the player panel ("" clears
@@ -56,8 +55,6 @@ Controller.__index = Controller
 --                   applied (result.newKeys: the characters new to the store)
 --   onChanged     optional function(): after anything the roster shows
 --                 changed (a scan, sync, manual change, or roster update)
---   onDecideSuggestion  optional function(character, kind, approved) ->
---                 ok, reason: decides a member's suggestion in the queue
 --   recruitRecord optional function(keys) -> a player's ad record (see
 --                 RecruitStats), for the officers' Recruiters leaderboard
 --   isOfficer     optional function() -> true when the logged-in character
@@ -79,7 +76,6 @@ function RosterController.Create(options)
         isOfficer = options.isOfficer or function()
             return false
         end,
-        onDecideSuggestion = options.onDecideSuggestion,
         onMainLinksChanged = options.onMainLinksChanged,
         onAliasChanged = options.onAliasChanged,
         onDiscordChanged = options.onDiscordChanged,
@@ -235,9 +231,8 @@ function Controller:Context()
     return guild, partition, normalizer
 end
 
--- Pending conflicts for the current guild, for the minimap tooltip: each
--- note conflict, and each player's suggestions once. Nil for a member,
--- who never sees conflicts.
+-- Pending note conflicts for the current guild, for the minimap tooltip.
+-- Nil for a member, who never sees conflicts.
 function Controller:PendingConflictCount()
     if not self:IsOfficerUser() then
         return nil
@@ -372,78 +367,8 @@ function Controller:ScanProbeLines()
     return lines
 end
 
--- Decides members' suggestions in the queue (all of them, or the one about
--- `character` of `kind`) through onDecideSuggestion. Returns how many were
--- decided, the last refusal, and how many were refused.
-function Controller:DecideSuggestions(approved, character, kind)
-    local decided, reason = 0, nil
-    local entries = {}
-    local conflicts = self.current.partition:GetConflicts() or {}
-    local index
-    for index = 1, #conflicts do
-        local entry = conflicts[index]
-        if entry.from ~= nil and (character == nil or (entry.character == character and entry.kind == kind)) then
-            table.insert(entries, { character = entry.character, kind = entry.kind })
-        end
-    end
-    if self.onDecideSuggestion == nil then
-        return 0, "guild sync is not available", #entries
-    end
-    for index = 1, #entries do
-        local ok, why = self.onDecideSuggestion(entries[index].character, entries[index].kind, approved)
-        if ok then
-            decided = decided + 1
-        else
-            reason = why
-        end
-    end
-    return decided, reason, #entries - decided
-end
-
--- How many members' suggestions wait for an officer in the current guild
--- (each suggestion, not each player's bundle), or 0 without one.
-function Controller:SuggestionCount()
-    local guild, partition = self:QuietContext()
-    if guild == nil then
-        return 0
-    end
-    local count = 0
-    local conflicts = partition:GetConflicts() or {}
-    local index
-    for index = 1, #conflicts do
-        if type(conflicts[index]) == "table" and conflicts[index].from ~= nil then
-            count = count + 1
-        end
-    end
-    return count
-end
-
--- The new window's Approve all and Deny all: decides every member's
--- suggestion, and no guild note conflict. Returns how many were decided.
-function Controller:DecideAllSuggestions(approved)
-    if self.current == nil or not self:IsOfficerUser() then
-        return 0
-    end
-    local decided, reason, refused = self:DecideSuggestions(approved)
-    self:Print((approved and "Approved " or "Denied ") .. plural(decided, "suggestion") .. ".")
-    self:PrintUndecided(refused, reason)
-    self:Refresh()
-    return decided
-end
-
--- After deciding everything: says how many members' suggestions are still
--- waiting, and why.
-function Controller:PrintUndecided(refused, reason)
-    if refused == nil or refused == 0 then
-        return
-    end
-    local count = refused == 1 and "1 suggestion wasn't" or (refused .. " suggestions weren't")
-    self:Print(count .. " decided: " .. (reason or "it was refused") .. ".")
-end
-
--- Conflict review. Note conflicts resolve through PlayerService, members'
--- suggestions through guild sync; then the roster and the conflict list are
--- redrawn.
+-- Conflict review: note conflicts resolve through PlayerService; then the
+-- roster and the conflict list are redrawn.
 function Controller:ResolveConflicts(action, character, kind)
     -- Only officers decide conflicts, even from a window left open across
     -- a demotion.
@@ -452,26 +377,17 @@ function Controller:ResolveConflicts(action, character, kind)
     end
     local service = self:Service()
     local ok, reason
-    local suggestion = addon.SuggestionService.KINDS[kind] == true
-    if (action == "accept" or action == "reject") and suggestion then
-        local decided
-        decided, reason = self:DecideSuggestions(action == "accept", character, kind)
-        ok = decided > 0
-    elseif action == "accept" then
+    if action == "accept" then
         ok, reason = service:AcceptConflict(character, kind)
     elseif action == "reject" then
         ok, reason = service:RejectConflict(character, kind)
     elseif action == "acceptAll" then
-        local approved, why, refused = self:DecideSuggestions(true)
         local accepted, dismissed = service:AcceptAll()
-        self:Print("Accepted " .. plural(accepted + approved, "conflict") .. " and dismissed " .. dismissed .. ".")
-        self:PrintUndecided(refused, why)
+        self:Print("Accepted " .. plural(accepted, "conflict") .. " and dismissed " .. dismissed .. ".")
         ok = true
     elseif action == "rejectAll" then
-        local declined, why, refused = self:DecideSuggestions(false)
         local rejected = service:RejectAll()
-        self:Print("Rejected " .. plural(rejected + declined, "conflict") .. ".")
-        self:PrintUndecided(refused, why)
+        self:Print("Rejected " .. plural(rejected, "conflict") .. ".")
         ok = true
     end
     if not ok and reason ~= nil then
@@ -479,81 +395,6 @@ function Controller:ResolveConflicts(action, character, kind)
     end
     self:Refresh()
     return ok == true
-end
-
--- Members' suggestions are reviewed one player's bundle at a time (see
--- ConflictViewModel.GroupOf): opens the review of bundle `group`.
-function Controller:ReviewBundle(group)
-    if self.current == nil then
-        return false
-    end
-    self.reviewing = group
-    self:Refresh()
-    return true
-end
-
--- Redraws the bundle under review from `rows` (ConflictViewModel rows) and
--- `members` (live roster facts, for the guild notes), or closes the review
--- once that bundle is all decided.
-function Controller:RedrawReview(rows, normalizer, members)
-    if self.reviewing == nil or type(self.window.ShowReview) ~= "function" then
-        return
-    end
-    local index
-    for index = 1, #rows do
-        if rows[index].kind == "bundle" and rows[index].group == self.reviewing then
-            self.window:ShowReview(addon.BundleReviewViewModel.Build({
-                partition = self.current.partition,
-                normalizer = normalizer,
-                bundle = rows[index],
-                members = members,
-            }))
-            return
-        end
-    end
-    self.reviewing = nil
-    if type(self.window.HideReview) == "function" then
-        self.window:HideReview()
-    end
-end
-
--- The review closed.
-function Controller:CloseReview()
-    self.reviewing = nil
-end
-
--- Approve all or Deny all for bundle `group`: decides each of that player's
--- suggestions, as Accept and Reject do one at a time.
-function Controller:DecideBundle(group, approved)
-    if self.current == nil then
-        return 0
-    end
-    local partition = self.current.partition
-    local entries = {}
-    local conflicts = partition:GetConflicts() or {}
-    local index
-    for index = 1, #conflicts do
-        local entry = conflicts[index]
-        if entry.from ~= nil and addon.ConflictViewModel.GroupOf(partition, entry.from) == group then
-            table.insert(entries, { character = entry.character, kind = entry.kind })
-        end
-    end
-    local decided, reason = 0, nil
-    for index = 1, #entries do
-        local ok, why = false, "guild sync is not available"
-        if self.onDecideSuggestion ~= nil then
-            ok, why = self.onDecideSuggestion(entries[index].character, entries[index].kind, approved)
-        end
-        if ok then
-            decided = decided + 1
-        else
-            reason = why
-        end
-    end
-    self:Print((approved and "Approved " or "Denied ") .. plural(decided, "change") .. ".")
-    self:PrintUndecided(#entries - decided, reason)
-    self:Refresh()
-    return decided
 end
 
 function Controller:AcceptConflict(character, kind)
@@ -813,9 +654,8 @@ function Controller:Detach(key)
 end
 
 -- "Set Discord…" from the player panel:
--- sets the Discord username of `key`'s player to `text` ("" clears it), as
--- an officer's or as a member's suggestion about their own player, and
--- redraws. The add-on's window needn't have been opened.
+-- sets the Discord username of `key`'s player to `text` ("" clears it), the
+-- user's own player's or, as an officer, anyone's, and redraws. The add-on's window needn't have been opened.
 function Controller:SetDiscord(key, text)
     if self.onDiscordChanged == nil or (self.current == nil and self:QuietContext() == nil) then
         return false
@@ -1025,7 +865,6 @@ function Controller:Redraw()
             partition = self.current.partition,
             members = members,
             normalizer = normalizer,
-            pending = self.current.partition:GetSuggestions(),
         })
         self.window:SetConflicts(conflictRows)
         -- Only officers see Conflicts; this follows a promotion or
@@ -1033,7 +872,6 @@ function Controller:Redraw()
         if type(self.window.SetConflictsShown) == "function" then
             self.window:SetConflictsShown(self:IsOfficerUser())
         end
-        self:RedrawReview(conflictRows, normalizer, members)
     end
     self:RefreshRecruiters()
 end

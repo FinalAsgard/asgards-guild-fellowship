@@ -25,7 +25,7 @@ if missingLibraries ~= nil then
     client:Print(missingLibraries)
 end
 
-local persistence, rosterController, entryPoints, chatAnnotator, comm, syncSession, settings, settingsPanel, pages
+local persistence, rosterController, entryPoints, chatAnnotator, comm, settings, settingsPanel, pages
 -- Guild sync v2: the roster's cards, sent and heard live (set up with guild
 -- sync below), and the current guild's roster on cards.
 local cardSync, rosterCardsOf
@@ -50,6 +50,9 @@ local onOfficerLogMessage = function() end
 -- Writes and sends a guild sync v2 profile card (set up with guild sync
 -- below).
 local writeProfileCard = function() end
+-- Logs this user's own roster edits (set up with guild sync below).
+local logLocalLinks = function() end
+local logLocalAlias = function() end
 -- A member's roster edit as their request (set up with guild sync below).
 local askFor = function() end
 -- Guild notes as requests: an officer's add-on handles them, and the
@@ -71,7 +74,7 @@ local guildLogOf = function()
     return nil
 end
 local requestGuildLog, readGuildLog, recordLiveMembership = function() end, function() end, function() end
--- Shares the officers' guild log between officers (see GuildLogSync).
+-- The officer channel probe (see GuildLogSync).
 local guildLogSync
 -- Membership dates (see MembershipDates), set up with guild sync below:
 -- what a roster scan saw, and the officer's lines for the player panel.
@@ -91,7 +94,6 @@ local promotions = {
 }
 local guildGreet, greetPrompts, guildRecruit, recruitPrompts, officerAuthority, slowModeConfig
 local guildMail, guildMailWindow, mailboxTab, guildWelcome
-local resync
 local guildNoteOverlay
 -- The add-on's new window (see AgfWindow) and the LFG button (see
 -- LfgButton), set up with the settings below.
@@ -288,35 +290,22 @@ if clientProfile.supported then
         pages = pages,
         client = client,
         nameRules = clientProfile.nameRules,
+        -- This user's own roster edits are logged to the players they
+        -- changed.
         onMainLinksChanged = function(keys, before)
-            syncSession:LocalEdit(keys, before)
+            logLocalLinks(keys, before)
         end,
         onAliasChanged = function(key, before)
-            syncSession:LocalAliasEdit(key, before)
+            logLocalAlias(key, before)
         end,
+        -- A Discord username, location or bio set from the player panel:
+        -- the user's own player's in their own name, an officer's for a
+        -- guildmate on that player's main.
         onDiscordChanged = function(key, text)
-            local facts = syncSession:LocalDiscordEdit(key, text)
-            if facts ~= nil then
-                writeProfileCard("discord", key, text)
-            end
-            return facts
+            return writeProfileCard("discord", key, text)
         end,
-        -- Their own player's is their own edit; an officer's for someone
-        -- else is stamped on that player's main.
         onProfileTextChanged = function(key, kind, text)
-            local facts
-            if rosterController:IsOwnPlayer(key) then
-                facts = syncSession:LocalProfileEdit(kind, text)
-            else
-                facts = syncSession:LocalPlayerTextEdit(key, kind, text)
-            end
-            if facts ~= nil then
-                writeProfileCard(kind, key, text)
-            end
-            return facts
-        end,
-        onDeclaredChanged = function(key, before)
-            syncSession:LocalDeclaredEdit(key, before)
+            return writeProfileCard(kind, key, text)
         end,
         -- An officer's edit is written as cards and sent at once; a
         -- member's alias or declared main becomes their request.
@@ -336,7 +325,6 @@ if clientProfile.supported then
             end
         end,
         onScanFinished = function(_, result)
-            syncSession:UpgradeLegacy()
             -- Once on cards, the roster is the cards', and notes are
             -- requests.
             local roster = rosterCardsOf()
@@ -355,9 +343,6 @@ if clientProfile.supported then
             promotions.changed()
             -- Every add-on follows the guild's Slow mode setting, so each
             -- asks the officers' add-ons for it once ranks are known.
-            if slowModeConfig ~= nil then
-                slowModeConfig:AskOnce()
-            end
             -- A scan that saw a promotion or demotion shows or hides the
             -- officers' tabs.
             rosterController:RefreshPages()
@@ -380,9 +365,6 @@ if clientProfile.supported then
                 end
                 friendsUi.followRank()
             end
-        end,
-        onDecideSuggestion = function(character, kind, approved)
-            return syncSession:Decide(character, kind, approved)
         end,
         recruitRecord = function(keys)
             return guildRecruit:RecordFor(keys)
@@ -481,15 +463,6 @@ if clientProfile.supported then
                 end,
                 onRejectAll = function()
                     rosterController:RejectAllConflicts()
-                end,
-                onReviewBundle = function(group)
-                    rosterController:ReviewBundle(group)
-                end,
-                onDecideBundle = function(group, approved)
-                    rosterController:DecideBundle(group, approved)
-                end,
-                onCloseReview = function()
-                    rosterController:CloseReview()
                 end,
             })
         end,
@@ -1064,10 +1037,9 @@ if clientProfile.supported then
                 if enabled then
                     table.insert(changed, role)
                 end
-                if syncSession:LocalRolesEdit(changed) == nil then
+                if writeProfileCard("roles", nil, table.concat(addon.RoleCatalog.Ordered(changed), ",")) == nil then
                     return nil, "the server time isn't known yet"
                 end
-                writeProfileCard("roles", nil, table.concat(changed, ","))
                 rosterController:Invalidate()
                 return true
             end,
@@ -1354,13 +1326,6 @@ if clientProfile.supported then
             { id = "roster", label = "Roster", title = "Guild Roster",
                 draw = function(content, ui)
                     friendsUi.drawRoster(content, ui)
-                end,
-                -- Members' suggestions waiting for an officer.
-                badge = function()
-                    if not rosterController:IsOfficerUser() then
-                        return 0
-                    end
-                    return rosterController:SuggestionCount()
                 end,
                 -- Given a player id, shows them.
                 onShow = function(playerId)
@@ -3104,7 +3069,6 @@ if clientProfile.supported then
                         return client:GetClassColor(classToken)
                     end,
                     dnd = settings:Get("dnd") == true,
-                    pending = guild and syncSession:Suggestions(partition):Pending() or {},
                     requests = guild and rosterCardsOf() and addon.Requests.Create(rosterCardsOf())
                         :Waiting(rosterController:SelfKey()) or {},
                 })
@@ -3133,12 +3097,11 @@ if clientProfile.supported then
                     end
                     return
                 end
-                if syncSession:LocalProfileEdit(kind, text) == nil then
+                if writeProfileCard(kind, nil, text) == nil then
                     rosterController:Print("That wasn't saved: this character isn't in the guild roster yet," ..
                         " or the server time isn't known yet.")
                     return
                 end
-                writeProfileCard(kind, nil, text)
                 rosterController:Invalidate()
             end,
             -- Main and alts go through the roster's own actions (Make this
@@ -3200,11 +3163,6 @@ if clientProfile.supported then
                         end
                         rosterController:Invalidate()
                     end
-                    return
-                end
-                local undone, why = syncSession:Undo(character, kind)
-                if not undone then
-                    rosterController:Print("That change can't be undone: " .. tostring(why) .. ".")
                 end
             end,
             -- Officer data, like the other identity edits: official at
@@ -3274,8 +3232,7 @@ if clientProfile.supported then
     end
     local function shareDates(facts)
         if facts ~= nil and facts[1] ~= nil then
-            syncSession:ShareOfficerFacts(facts)
-            -- And as guild sync v2 officer cards.
+            -- As officer cards.
             if selfIsOfficer() then
                 local index
                 for index = 1, #facts do
@@ -4197,7 +4154,7 @@ if clientProfile.supported then
     end
     router:Register("probe",
         "check what the game reports to the add-on (probe: when the roster was last scanned and how many" ..
-        " notes changed; probe forgeries: the guild sync edits caught as forged in your name; probe sync:" ..
+        " notes changed; probe sync:" ..
         " guild sync v2's cards per tier, their digest, the official roster's origin, and waiting" ..
         " requests; probe log: the" ..
         " guild event log; probe officer: the officer channel; probe ready: the Ready flags on the game's" ..
@@ -4218,26 +4175,9 @@ if clientProfile.supported then
                     client:Print("  " .. lines[index])
                 end
                 if what == "" then
-                    client:Print("  Also: " .. addon.Identity.slashCommand .. " probe forgeries, probe sync," ..
-                        " probe log," ..
+                    client:Print("  Also: " .. addon.Identity.slashCommand .. " probe sync, probe log," ..
                         " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
                         " probe lfg or probe menu.")
-                end
-                return
-            end
-            if what == "forgeries" then
-                local _, partition = rosterController:QuietContext()
-                if partition == nil then
-                    rosterController:Print("Not in a guild.")
-                    return
-                end
-                rosterController:Print("Forged edit probe:")
-                local lines = addon.SyncLedger.ForgeryLines(partition, function(timestamp)
-                    return client:FormatDateTime(timestamp)
-                end, 10)
-                local index
-                for index = 1, #lines do
-                    client:Print("  " .. lines[index])
                 end
                 return
             end
@@ -4338,8 +4278,7 @@ if clientProfile.supported then
                 return
             end
             if what ~= "log" then
-                rosterController:Print("Use " .. addon.Identity.slashCommand .. " probe forgeries, " ..
-                    addon.Identity.slashCommand .. " probe sync, " ..
+                rosterController:Print("Use " .. addon.Identity.slashCommand .. " probe sync, " ..
                     addon.Identity.slashCommand .. " probe log, " ..
                     addon.Identity.slashCommand .. " probe officer, " .. addon.Identity.slashCommand ..
                     " probe ready, " ..
@@ -4373,92 +4312,6 @@ if clientProfile.supported then
                 report()
             end
         end)
-    syncSession = addon.SyncSession.Create({
-        comm = comm,
-        context = function()
-            local guild, partition, normalizer = rosterController:QuietContext()
-            if guild == nil then
-                return nil
-            end
-            return partition, normalizer
-        end,
-        selfKey = function()
-            return rosterController:SelfKey()
-        end,
-        isOfficer = function(key)
-            return officerAuthority:IsOfficer(key)
-        end,
-        now = function()
-            return client:Timestamp()
-        end,
-        after = function(seconds, callback)
-            return client:After(seconds, callback)
-        end,
-        random = function(low, high)
-            return client:Random(low, high)
-        end,
-        -- Read from the live roster, only when a member has suggestions to
-        -- send.
-        officerOnline = function()
-            local guild, _, normalizer = rosterController:QuietContext()
-            if guild == nil then
-                return false
-            end
-            local selfKey = syncSession.selfKey()
-            local key, member
-            for key, member in pairs(rosterController:LiveMembers(normalizer)) do
-                if member.online and key ~= selfKey and officerAuthority:IsOfficer(key) then
-                    return true
-                end
-            end
-            return false
-        end,
-        onApplied = function()
-            local roster = rosterCardsOf()
-            if roster ~= nil and roster:Active() then
-                roster:Restore()
-            end
-            rosterController:Invalidate()
-            if profilePage ~= nil then
-                profilePage:Refresh()
-            end
-        end,
-        -- A member hears how an officer decided their changes.
-        onDecision = function(items, approved)
-            local guild, partition, normalizer = rosterController:QuietContext()
-            if guild == nil then
-                return
-            end
-            local texts = {}
-            local index
-            for index = 1, #items do
-                texts[index] = addon.SuggestionBundles.Describe(partition, normalizer, items[index])
-            end
-            if approved then
-                rosterController:Print("An officer approved your change: " .. table.concat(texts, "; ") .. ".")
-            else
-                rosterController:Print("An officer denied your change: " .. table.concat(texts, "; ") ..
-                    ". Your roster went back to the officers' version.")
-            end
-        end,
-        onForgery = function(count, relayedBy)
-            rosterController:Print("Warning: " .. tostring(relayedBy) .. " passed on " ..
-                (count == 1 and "a guild sync edit" or (count .. " guild sync edits")) ..
-                " in your name that you never made. Your own data was sent to the guild to correct it," ..
-                " and the forgery was logged.")
-        end,
-        -- Sync never competes with play.
-        busy = function()
-            return comm:IsBusy()
-        end,
-        preciseMs = function()
-            return client:PreciseMilliseconds()
-        end,
-        onError = function(problem)
-            rosterController:Print("Guild sync failed: " .. tostring(problem))
-        end,
-        rolesOf = rolesOf,
-    })
     -- Guild sync v2: a card's author is judged once, as the roster stands
     -- when it arrives.
     local cardRules = addon.CardRules.Create({
@@ -4687,6 +4540,8 @@ if clientProfile.supported then
                     if config ~= nil and config:Apply(name, entry, true) then
                         welcomeChanged = true
                     end
+                elseif scope == addon.SlowModeConfig.SCOPE then
+                    slowModeConfig:Apply(name, entry)
                 end
             elseif card.k == addon.GuildWelcome.CARD_KIND then
                 local key, record = addon.GuildWelcome.RecordOf(card)
@@ -4713,7 +4568,8 @@ if clientProfile.supported then
         if roster == nil or guild == nil then
             return
         end
-        local scopes = { recruit = guildRecruit:Config(), welcome = guildWelcome:Config() }
+        local scopes = { recruit = guildRecruit:Config(), welcome = guildWelcome:Config(),
+            [addon.SlowModeConfig.SCOPE] = slowModeConfig:Config() }
         local scope, config, name, entry
         for scope, config in pairs(scopes) do
             for name, entry in pairs(config and config:Changes() or {}) do
@@ -4743,16 +4599,60 @@ if clientProfile.supported then
         if roster == nil or author == nil or now == nil then
             return
         end
+        local partition = roster.partition
+        local character = partition:GetCharacter(key or author)
+        local before = character and kind ~= "roles" and partition:PlayerProfileText(character.player, kind) or ""
         local card = roster:ProfileEdit(kind, key, value, author, now, function(other)
             return officerAuthority:IsOfficer(other)
         end)
         if card == nil then
-            return
+            return nil
         end
         cardSync:Send({ card })
+        -- Shown here at once: from the cards once the guild is on them,
+        -- else straight into the stored profile.
         if roster:Active() then
             roster:Restore()
+        elseif kind == addon.CardRules.KIND_ROLES then
+            partition:SetRoles(card.s, addon.CardRules.RolesOf(card.v) or {}, card.t, card.a)
+        else
+            partition:SetProfileText(card.s, kind, card.v, card.t, card.a)
         end
+        if kind ~= "roles" and character ~= nil and value ~= before then
+            partition:LogChange(character.player, { kind = kind, from = before, to = value, at = now, by = author,
+                via = "local" })
+        end
+        return card
+    end
+    -- This user's own roster edits, logged to each player they changed:
+    -- `keys` (a set) had the mains in `before` and now have their players'
+    -- mains.
+    logLocalLinks = function(keys, before)
+        local guild, partition = rosterController:QuietContext()
+        local author, now = rosterController:SelfKey(), client:Timestamp()
+        if guild == nil or author == nil or now == nil then
+            return
+        end
+        local key
+        for key in pairs(keys) do
+            local character = partition:GetCharacter(key)
+            local player = character and partition:GetPlayer(character.player)
+            if player ~= nil and before[key] ~= nil and before[key] ~= player.main then
+                partition:LogChange(character.player, { kind = "link", character = key, from = before[key],
+                    to = player.main, at = now, by = author, via = "local" })
+            end
+        end
+    end
+    logLocalAlias = function(key, before)
+        local guild, partition = rosterController:QuietContext()
+        local author, now = rosterController:SelfKey(), client:Timestamp()
+        local character = guild and partition:GetCharacter(key)
+        local player = character and partition:GetPlayer(character.player)
+        if player == nil or author == nil or now == nil or (player.alias or "") == (before or "") then
+            return
+        end
+        partition:LogChange(character.player, { kind = "alias", from = before or "", to = player.alias or "",
+            at = now, by = author, via = "local" })
     end
     cardSync = addon.CardSync.Create({
         comm = comm,
@@ -4883,15 +4783,12 @@ if clientProfile.supported then
             rosterController:Print("Guild sync failed: " .. tostring(problem))
         end,
     })
-    -- Only `/agf probe officer`'s ping and pong are still the log's own
-    -- messages: entries travel as officer-only cards.
+    -- `/agf probe officer`'s ping and pong (the log's entries travel as
+    -- officer-only cards).
     onOfficerLogMessage = function(message, sender)
-        if message.t == addon.GuildLogSync.TYPE_PING or message.t == addon.GuildLogSync.TYPE_PONG then
-            guildLogSync:Receive(message, sender)
-        end
+        guildLogSync:Receive(message, sender)
     end
     guildLogSync = addon.GuildLogSync.Create({
-        send = sendToOfficers,
         -- The probe and its answers go out live, so a sync backlog doesn't
         -- read as a missed officer.
         probe = function(message)
@@ -4910,17 +4807,7 @@ if clientProfile.supported then
             return officerAuthority:IsOfficer(key)
         end,
         -- Within guild sync's frame budget, and never while busy.
-        worker = syncSession,
-        after = function(seconds, callback)
-            return client:After(seconds, callback)
-        end,
-        random = function(low, high)
-            return client:Random(low, high)
-        end,
-        onMerged = function(entries)
-            rosterController:RefreshGuildLog()
-            datesFromLog(entries)
-        end,
+        worker = cardSync,
     })
     router:Register("channels", "show the chat channels Guild Recruit sees here", function()
         local lines = client:ChannelReport()
@@ -4947,70 +4834,18 @@ if clientProfile.supported then
             end
         end)
     router:Register("sync", "show guild sync status", function()
-        local lines = addon.RosterViewModel.SyncStatusLines(syncSession:Status(), client:Timestamp(),
-            cardSync:Status())
+        local guild, partition = rosterController:QuietContext()
+        local status = guild and {
+            on = cardSync.started == true,
+            paused = comm:IsBusy(),
+            lastSync = partition:GetLastSync(),
+        } or nil
+        local lines = addon.RosterViewModel.SyncStatusLines(status, client:Timestamp(), cardSync:Status())
         local index
         for index = 1, #lines do
             rosterController:Print(lines[index])
         end
     end)
-    -- Copying an officer's roster data over this client's, when it went
-    -- wrong and newest-wins keeps it so.
-    resync = addon.Resync.Create({
-        context = function()
-            local guild, partition, normalizer = rosterController:QuietContext()
-            if guild == nil then
-                return nil
-            end
-            return partition, normalizer
-        end,
-        selfKey = function()
-            return rosterController:SelfKey()
-        end,
-        isOfficer = function(key)
-            return officerAuthority:IsOfficer(key)
-        end,
-        isOwn = function(key)
-            return guildGreet:IsOwn(key)
-        end,
-        online = function()
-            local guild, _, normalizer = rosterController:QuietContext()
-            local names = {}
-            if guild == nil then
-                return names
-            end
-            local key, member
-            for key, member in pairs(rosterController:LiveMembers(normalizer)) do
-                if member.online then
-                    names[key] = member.name
-                end
-            end
-            return names
-        end,
-        now = function()
-            return client:Timestamp()
-        end,
-        after = function(seconds, callback)
-            return client:After(seconds, callback)
-        end,
-        whisper = function(message, name, options)
-            return comm:Whisper(message, name, false, options)
-        end,
-        print = function(text)
-            rosterController:Print(text)
-        end,
-        onApplied = function()
-            rosterController:Invalidate()
-            if profilePage ~= nil then
-                profilePage:Refresh()
-            end
-        end,
-    })
-    router:Register("resync", "copy an online officer's roster data over yours: /agf resync <name>",
-        function(arguments)
-            local _, text = resync:Ask(arguments)
-            rosterController:Print(text)
-        end)
     -- Guild Mail: officers mail the ranks they tick (to each player's main,
     -- their most recently online character, or every character), sent from
     -- a mailbox one at a time.
@@ -5177,30 +5012,12 @@ if clientProfile.supported then
         isOfficer = function(key)
             return officerAuthority:IsOfficer(key)
         end,
-        senderIsOfficer = function(sender)
-            local guild, _, normalizer = rosterController:QuietContext()
-            local key = guild and normalizer:Key(sender)
-            return key ~= nil and officerAuthority:IsOfficer(key)
-        end,
-        isOwn = function(sender)
-            local guild, _, normalizer = rosterController:QuietContext()
-            local key = guild and normalizer:Key(sender)
-            if key == nil then
-                return nil
-            end
-            return guildGreet:IsOwn(key)
-        end,
         now = function()
             return client:Timestamp()
         end,
-        announce = function(message)
-            return comm:Broadcast(message, addon.Comm.PRIORITY_NORMAL)
-        end,
-        random = function(low, high)
-            return client:Random(low, high)
-        end,
-        after = function(seconds, callback)
-            return client:After(seconds, callback)
+        -- Shared as an officer card.
+        shareSetting = function(name, entry)
+            shareOfficerCard(addon.RecruitConfig.CardFor(addon.SlowModeConfig.SCOPE, name, entry))
         end,
         onChange = function()
             settingsPanel:Refresh()
@@ -5225,37 +5042,11 @@ if clientProfile.supported then
         isOfficer = function(key)
             return officerAuthority:IsOfficer(key)
         end,
-        senderIsOfficer = function(sender)
-            local guild, _, normalizer = rosterController:QuietContext()
-            local key = guild and normalizer:Key(sender)
-            return key ~= nil and officerAuthority:IsOfficer(key)
-        end,
-        isOwn = function(sender)
-            local guild, _, normalizer = rosterController:QuietContext()
-            local key = guild and normalizer:Key(sender)
-            if key == nil then
-                return nil
-            end
-            return guildGreet:IsOwn(key)
-        end,
         now = function()
             return client:Timestamp()
         end,
-        announce = function(message)
-            return comm:Broadcast(message, addon.Comm.PRIORITY_NORMAL)
-        end,
-        random = function(low, high)
-            return client:Random(low, high)
-        end,
-        after = function(seconds, callback)
-            return client:After(seconds, callback)
-        end,
         onChange = function()
             guildMail:OnWelcomeChanged()
-        end,
-        -- Another officer sent someone's welcome: it's dropped here.
-        onWelcomed = function(key, main)
-            guildMail:OnWelcomedElsewhere(key, main)
         end,
         -- The welcome mail and who was welcomed travel as officer cards.
         shareSetting = function(name, entry)
@@ -5622,16 +5413,6 @@ if clientProfile.supported then
     -- The Roster page: a card per player and the selected one in the player
     -- panel, built from saved data and the live roster when it's shown and
     -- whenever the roster changes while it is.
-    -- The conflict queue's rows (ConflictViewModel), for the Roster's Review
-    -- tab; none without a guild.
-    friendsUi.queue = function()
-        local guild, partition, normalizer = rosterController:QuietContext()
-        if guild == nil then
-            return {}
-        end
-        return addon.ConflictViewModel.Build({ partition = partition, normalizer = normalizer,
-            members = rosterController:LiveMembers(normalizer) })
-    end
     friendsUi.drawRoster = function(content, ui)
         -- Runs RosterController method `method` for the current guild, which
         -- the old window may never have opened; nil without a guild.
@@ -5703,44 +5484,6 @@ if clientProfile.supported then
             end,
             onPurgeAll = function()
                 organize("PurgeAllDeparted")
-            end,
-            suggestions = function()
-                return addon.RosterListModel.Suggestions(friendsUi.queue())
-            end,
-            onApprove = function(character, kind)
-                organize("AcceptConflict", character, kind)
-            end,
-            onDeny = function(character, kind)
-                organize("RejectConflict", character, kind)
-            end,
-            onApproveAll = function()
-                organize("DecideAllSuggestions", true)
-            end,
-            onDenyAll = function()
-                organize("DecideAllSuggestions", false)
-            end,
-            onDecideBundle = function(group, approved)
-                organize("DecideBundle", group, approved)
-            end,
-            -- The old window's review of a member's bundle: the player before
-            -- and after.
-            reviewOf = function(group)
-                local guild, partition, normalizer = rosterController:QuietContext()
-                if guild == nil then
-                    return nil
-                end
-                local rows = friendsUi.queue()
-                local index
-                for index = 1, #rows do
-                    if rows[index].kind == "bundle" and rows[index].group == group then
-                        local model = addon.BundleReviewViewModel.Build({ partition = partition,
-                            normalizer = normalizer, bundle = rows[index],
-                            members = rosterController:LiveMembers(normalizer) })
-                        return { title = model.title, suggestedBy = model.suggestedBy,
-                            lines = addon.RosterWindow.ReviewLines(model) }
-                    end
-                end
-                return nil
             end,
             -- The old roster's organizing actions and permission rules.
             menuFor = function(target)
@@ -6712,10 +6455,6 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             guildGreet:OnGreeted(message, sender)
         elseif addon.GuildRecruit.TYPES[message.t] ~= nil then
             guildRecruit:OnMessage(message, sender)
-        elseif addon.GuildWelcome.TYPES[message.t] ~= nil then
-            guildWelcome:OnMessage(message, sender)
-        elseif addon.SlowModeConfig.TYPES[message.t] ~= nil then
-            slowModeConfig:OnMessage(message, sender)
         elseif addon.LfgProtocol.TYPES[message.t] ~= nil and message.t ~= addon.LfgProtocol.TYPE_ASK
             and message.t ~= addon.LfgProtocol.TYPE_ANSWER and message.t ~= addon.LfgProtocol.TYPE_ROLE
         then
@@ -6723,19 +6462,11 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             onLfgMessage(message, sender, prefix)
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
-        elseif addon.RankRequirements.TYPES[message.t] ~= nil then
-            -- Requirements travel as guild sync v2 cards: an older add-on's
-            -- asks and answers are left alone.
-        elseif addon.PromotionChecks.TYPES[message.t] ~= nil then
-            -- Ticks travel as officer-only cards: an older add-on's asks
-            -- and answers are left alone.
         elseif addon.CardSync.IsMessage(message) then
             cardSync:Receive(message, sender)
-        else
-            syncSession:Receive(message, sender)
         end
     end, function(message, sender, prefix)
-        -- Only guild map updates, resync requests and answers, Guild LFG
+        -- Only guild map updates, Guild LFG
         -- Board asks and answers, and, to officers who miss the officer
         -- channel, guild log messages are whispered.
         if addon.LocationProtocol.TYPES[message.t] ~= nil then
@@ -6750,8 +6481,6 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             cardSync:Receive(message, sender, true)
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
             onOfficerLogMessage(message, sender)
-        elseif addon.Resync.TYPES[message.t] ~= nil then
-            resync:OnMessage(message, sender)
         end
     end, function(message, sender)
         -- Only guild log messages go to the officer channel.
@@ -6761,7 +6490,6 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             onOfficerLogMessage(message, sender)
         end
     end) then
-        syncSession:Start()
         cardSync:Start()
         startLocations()
     end
@@ -6914,7 +6642,6 @@ addon.promotions = promotions
 addon.lfgListing = lfgListing
 addon.lfgBoard = lfgBoard
 addon.lfgTrigger = lfgTrigger
-addon.syncSession = syncSession
 addon.cardSync = cardSync
 addon.router = router
 addon.version = version

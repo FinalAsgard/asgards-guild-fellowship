@@ -25,7 +25,6 @@ local function load()
         "Core/CardRules.lua",
         "Core/CardDigest.lua",
         "Core/SettingCards.lua",
-        "Core/SyncFacts.lua",
         "Core/RankRequirements.lua",
         "Core/RecruitConfig.lua",
         "Core/MembershipDates.lua",
@@ -773,9 +772,9 @@ local function officerRoster(partition)
     partition:SetProfileText(WRENCH, "bio", "Tanks on Fridays", NOW - 400, WRENCH)
     partition:SetProfileText(BONNIE, "discord", "bonnie.b", NOW - 300, OFFICER)
     partition:RecordOwnCharacter(WRENCH, NOW - 600)
-    partition:SetSuggestions({ { character = HAMMER, kind = "suggested main", from = WRENCH, at = NOW - 10 } })
+    partition.data.suggestions = { { character = HAMMER, kind = "suggested main", from = WRENCH, at = NOW - 10 } }
     partition:SetConflicts({ { character = BONNIE, kind = "main", fingerprint = "abc" } })
-    partition:SetLedger({ entries = { "kept" } })
+    partition.data.ledger = { entries = { "kept" } }
 end
 
 -- The guild master's own v1 roster: Wrench an alt of theirs.
@@ -906,9 +905,9 @@ test.test("each add-on converts its own characters' profile, and archives v1's d
     test.assertEqual(1, #archive.suggestions)
     test.assertEqual(1, #archive.conflicts)
     test.assertEqual("kept", archive.ledger.entries[1])
-    test.assertEqual(0, #member.partition:GetSuggestions())
+    test.assertEqual(0, #member.partition.data.suggestions)
     test.assertEqual(0, #member.partition:GetConflicts())
-    test.assertEqual(nil, member.partition:GetLedger())
+    test.assertEqual(nil, member.partition.data.ledger)
     test.assertFalse(member.partition:ArchiveV1(net.time), "once")
     test.assertEqual(1, #member.partition:GetV1Archive().suggestions, "nothing is deleted")
 end)

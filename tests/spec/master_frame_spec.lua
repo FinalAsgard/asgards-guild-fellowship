@@ -307,7 +307,7 @@ test.test("no window closes on a right-click: every framework panel turns that o
         end
     end
     listing:close()
-    test.assertTrue(checked >= 3, "found the panels")
+    test.assertTrue(checked >= 2, "found the panels")
 end)
 
 -- The specs stand in for RosterWindow.Create, so the real window's parts are

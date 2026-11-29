@@ -29,9 +29,8 @@ local _, addon = ...
 -- uncoordinated: an ask nobody can hear counts as unanswered at once.
 --
 -- Officers write the guild ad and switch it on or off (RecruitConfig). A
--- change is broadcast as "config", and every add-on asks for the newest
--- settings at login with "ask-config"; officers' add-ons answer. Settings
--- are taken only from officers. Each post picks at random between the
+-- change travels to every add-on as a guild sync officer card
+-- (`shareSetting`). Each post picks at random between the
 -- usable ads: the guild ad, when it's on and the user posts it, and the
 -- user's own.
 local GuildRecruit = {
@@ -47,11 +46,6 @@ local GuildRecruit = {
     TYPE_CHANNEL_TIME = "channel-time",
     -- How long an ask waits for answers before the channel counts as due.
     ASK_WAIT_SECONDS = 8,
-    -- { v, t = TYPE_CONFIG, s = { [setting] = { value, at, by } } }: the
-    -- officer settings that have been changed (see RecruitConfig).
-    TYPE_CONFIG = "config",
-    -- { v, t = TYPE_ASK_CONFIG }: who has the officer settings?
-    TYPE_ASK_CONFIG = "ask-config",
     -- An answer waits a random whole number of seconds in this range, so
     -- the first answer heard can stop the rest.
     ANSWER_DELAY_MIN = 1,
@@ -113,8 +107,7 @@ Recruit.__index = Recruit
 --   senderIsOfficer function(sender) -> true when a message's sender is an
 --               officer. Optional; nobody is without it.
 --   shareSetting function(name, entry) -> shares an officer setting just
---               changed here (as a guild sync v2 card). Optional; with it,
---               no "config" or "ask-config" is ever sent or answered.
+--               changed here (as a guild sync officer card). Optional.
 --   send        function(text, channelNumber) -> true when posted
 --   rosterLoaded function() -> true once the guild roster has loaded
 --   view        { Show = function(view, prompts, handlers),
@@ -167,11 +160,7 @@ function GuildRecruit.Create(options)
         senderIsOfficer = options.senderIsOfficer or function()
             return false
         end,
-        shareSetting = options.shareSetting,
-        -- True while this add-on's answer to an ask-config waits, and once
-        -- this session's ask-config was sent.
-        answeringConfig = false,
-        askedConfig = false,
+        shareSetting = options.shareSetting or function() end,
         -- When each channel that's due but not yet shown will show.
         showAt = {},
         -- This session's due marks (see RecruitLedger), the channels being
@@ -306,21 +295,9 @@ function Recruit:SetOfficerSetting(name, value)
     if entry == nil then
         return nil, "it can't be set to that"
     end
-    if self.shareSetting ~= nil then
-        pcall(self.shareSetting, name, entry)
-    else
-        self:sendConfig()
-    end
+    pcall(self.shareSetting, name, entry)
     self:Refresh()
     return true
-end
-
--- Sends the officer settings that have been changed, if any.
-function Recruit:sendConfig()
-    local changes = self:Config():Changes()
-    if changes ~= nil then
-        pcall(self.announce, { v = GuildRecruit.PROTOCOL, t = GuildRecruit.TYPE_CONFIG, s = changes })
-    end
 end
 
 -- The ledger of ad times for the current guild, saved with its partition.
@@ -506,16 +483,6 @@ end
 function Recruit:Refresh()
     local now = self.now()
     local due = {}
-    -- The first time this session the user recruits (can invite, and opted
-    -- in), the officers' add-ons are asked for the newest settings, which
-    -- may hold the only ad the user has. An officer asks too, so the officer
-    -- settings they see and change are the newest.
-    if self.loginChecked and not self.askedConfig and self.shareSetting == nil
-        and ((self:CanInvite() and self:IsOptedIn()) or self:IsOfficer())
-    then
-        self.askedConfig = true
-        pcall(self.announce, { v = GuildRecruit.PROTOCOL, t = GuildRecruit.TYPE_ASK_CONFIG })
-    end
     -- Nothing is prompted before this login's check, once the roster has
     -- loaded; saved guild data is only opened then.
     if type(now) == "number" and self.loginChecked and self.policy:Allowed() then
@@ -967,64 +934,6 @@ function Recruit:TurnBackOn(zoneKey)
     return true
 end
 
--- A "config" message: applied setting by setting, newest wins, when both
--- the sender and each change's author are officers. Hearing one that holds
--- everything this add-on knows stops its own answer to an ask-config.
--- Returns true when any setting changed.
-function Recruit:OnConfig(message, sender)
-    if type(message) ~= "table" or message.v ~= GuildRecruit.PROTOCOL or message.t ~= GuildRecruit.TYPE_CONFIG
-        or type(message.s) ~= "table" or not self:fromOthers(sender) or self.partition() == nil
-    then
-        return false
-    end
-    local ok, officer = pcall(self.senderIsOfficer, sender)
-    if not ok or officer ~= true then
-        return false
-    end
-    local config = self:Config()
-    if self.answeringConfig and config:CoveredBy(message.s) then
-        self.answeringConfig = false
-    end
-    local changed = false
-    local name
-    for name in pairs(config.schema) do
-        if config:Apply(name, message.s[name]) then
-            changed = true
-        end
-    end
-    if changed then
-        self:Refresh()
-    end
-    return changed
-end
-
--- Another add-on user's "ask-config": an officer's add-on that has settings
--- answers with them after a random short wait, unless a config holding them
--- all is heard first. Returns true when an answer was scheduled.
-function Recruit:OnAskConfig(message, sender)
-    if type(message) ~= "table" or message.v ~= GuildRecruit.PROTOCOL or message.t ~= GuildRecruit.TYPE_ASK_CONFIG
-        or not self:fromOthers(sender) or self.answeringConfig or not self:IsOfficer()
-        or self.partition() == nil or self:Config():Changes() == nil or self.shareSetting ~= nil
-    then
-        return false
-    end
-    self.answeringConfig = true
-    local function answer()
-        if self.answeringConfig then
-            self.answeringConfig = false
-            self:sendConfig()
-        end
-    end
-    local okDelay, delay = pcall(self.random, GuildRecruit.ANSWER_DELAY_MIN, GuildRecruit.ANSWER_DELAY_MAX)
-    if not okDelay or type(delay) ~= "number" or delay < 0 then
-        delay = GuildRecruit.ANSWER_DELAY_MIN
-    end
-    if not self.after(delay, answer) then
-        answer()
-    end
-    return true
-end
-
 -- The ad record of the player with the characters `keys`: the user's own
 -- for the user's own player, else the highest heard among their
 -- characters. Nil when there's none.
@@ -1125,8 +1034,6 @@ GuildRecruit.TYPES = {
     [GuildRecruit.TYPE_ADVERTISED] = "OnAdvertised",
     [GuildRecruit.TYPE_ASK] = "OnAsk",
     [GuildRecruit.TYPE_CHANNEL_TIME] = "OnChannelTime",
-    [GuildRecruit.TYPE_CONFIG] = "OnConfig",
-    [GuildRecruit.TYPE_ASK_CONFIG] = "OnAskConfig",
 }
 
 -- Hands a received Guild Recruit message to its handler. Returns false for

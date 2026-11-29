@@ -18,7 +18,7 @@ local function load()
         "Core/NameNormalizer.lua",
         "Core/NoteParser.lua",
         "Core/FellowshipStore.lua",
-        "Core/SyncFacts.lua",
+        "Core/CardStore.lua",
         "Core/MembershipDates.lua",
         "Core/RankRequirements.lua",
         "Core/PromotionChecks.lua",
@@ -157,18 +157,6 @@ test.test("demoted back to a rank, a character starts its checklist afresh, even
     test.assertTrue(checks:IsTicked("nail", item.id))
 end)
 
-test.test("a snapshot covers what's held only with every current tick, as new or newer", function()
-    local inputs = newGuild({ bolt = 4 })
-    local other = newGuild({ bolt = 4 })
-    local item = addItem(inputs, 4, "Read the rules")
-    inputs.checks:Set("bolt", item, true, nil, OFFICER, NOW)
-
-    test.assertTrue(inputs.checks:CoveredBy(inputs.checks:Snapshot()))
-    test.assertFalse(inputs.checks:CoveredBy(other.checks:Snapshot()))
-    test.assertTrue(other.checks:CoveredBy(inputs.checks:Snapshot()))
-    test.assertFalse(inputs.checks:CoveredBy("junk"))
-end)
-
 -- Snoozes -----------------------------------------------------------------------
 
 -- A snooze record for `character`.
@@ -268,7 +256,7 @@ test.test("an ended snooze stops snoozing but is kept and sent, so an older one 
     test.assertFalse(other:IsSnoozed("bolt", NOW + 2 * DAY))
 end)
 
-test.test("snoozes travel with ticks in the snapshot and the cover check", function()
+test.test("snoozes travel with ticks in the snapshot", function()
     local checks = snoozeChecks({ bolt = 4 })
     local other = snoozeChecks({ bolt = 4 })
     checks:Set("bolt", { id = "rules", rank = 4, kind = "check" }, true, nil, OFFICER, NOW)
@@ -277,13 +265,11 @@ test.test("snoozes travel with ticks in the snapshot and the cover check", funct
 
     local snapshot = checks:Snapshot()
     test.assertEqual(2, #snapshot)
-    test.assertFalse(checks:CoveredBy(other:Snapshot()), "the other add-on hasn't the snooze")
     local index
     for index = 1, #snapshot do
         other:Apply(snapshot[index], true)
     end
     test.assertTrue(other:IsSnoozed("bolt", NOW))
-    test.assertTrue(checks:CoveredBy(other:Snapshot()))
 end)
 
 test.test("an add-on that doesn't know snoozes refuses just those records", function()

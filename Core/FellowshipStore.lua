@@ -201,7 +201,7 @@ local function playerProblem(player)
     if player.identity ~= nil and not isText(player.identity) then
         return "player identity is invalid"
     end
-    -- "Don't sync": this client keeps its own version of the player.
+    -- An earlier version's "Don't sync" flag, kept as it was and unused.
     if player.noSync ~= nil and player.noSync ~= true then
         return "player don't sync flag is invalid"
     end
@@ -1700,9 +1700,8 @@ end
 -- submitted through the add-on), with suggestion { main = key } or
 -- { alias = text }, or "self reference" (an alt's note naming itself as
 -- main, over a submitted link); see ReconcileEngine.CONFLICT_KINDS. Never
--- the note text. A member's suggestion queued for an officer has a
--- SuggestionService kind ("suggested main", ...), plus `from` (the
--- member's key) and `at` (when they made the edit); see SuggestionService.
+-- the note text. (Members' suggestions an earlier version queued here carry
+-- `from`; they're archived with guild sync v1's data, see ArchiveV1.)
 function Partition:SetConflicts(entries)
     if type(entries) ~= "table" then
         return false
@@ -1713,52 +1712,6 @@ end
 
 function Partition:GetConflicts()
     return self.data.conflicts
-end
-
--- This member's own edits waiting for an officer's decision: a list of the
--- facts they stamped (see SyncFacts and SuggestionService).
-function Partition:GetSuggestions()
-    return self.data.suggestions
-end
-
-function Partition:SetSuggestions(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.suggestions = entries
-    return true
-end
-
--- A member's withdrawn suggestions (SuggestionService), kept to tell
--- officers who log in later.
-function Partition:GetWithdrawals()
-    return self.data.withdrawals or {}
-end
-
-function Partition:SetWithdrawals(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.withdrawals = entries
-    return true
-end
-
--- An officer's ledger of the facts they wrote, and the log of forged edits
--- relayed in their name (see SyncLedger).
-function Partition:GetLedger()
-    return self.data.ledger
-end
-
-function Partition:SetLedger(ledger)
-    if type(ledger) ~= "table" then
-        return false
-    end
-    self.data.ledger = ledger
-    return true
-end
-
-function Partition:GetForgeries()
-    return self.data.forgeries
 end
 
 local function isHistoryEntry(entry)
@@ -2256,14 +2209,6 @@ function Partition:GetRecruitPosters()
     return self.data.recruitPosters
 end
 
-function Partition:SetForgeries(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.forgeries = entries
-    return true
-end
-
 -- Removes one conflict, found by character and kind. Returns it, or nil.
 function Partition:RemoveConflict(character, kind)
     local conflicts = self.data.conflicts
@@ -2643,22 +2588,6 @@ function Partition:ClearAliasStamp(key)
     end
 end
 
--- "Don't sync": whether this client keeps its own version of a player,
--- ignoring guild sync for it.
-function Partition:IsNoSync(playerId)
-    local player = self.data.players[playerId]
-    return player ~= nil and player.noSync == true
-end
-
-function Partition:SetNoSync(playerId, enabled)
-    local player = self.data.players[playerId]
-    if player == nil then
-        return false
-    end
-    player.noSync = enabled and true or nil
-    return true
-end
-
 -- Departure and history -------------------------------------------------
 
 -- Marks a character as having left the guild at `timestamp`.
@@ -2715,8 +2644,8 @@ end
 -- was `from`) or "left" (`character` went to the player whose main is
 -- `to`). `by` is who made the edit (a character key) and `via` where it
 -- came from: "local" (this user), "sync" (a guildmate's add-on) or
--- "resync" (copied whole from an officer's add-on, see Resync), and, for a
--- card heard over guild sync v2, `relay`: who passed it on (a name).
+-- "resync" (an earlier version's copy from an officer's add-on), and, for a
+-- card heard over guild sync, `relay`: who passed it on (a name).
 function Partition:LogChange(playerId, entry)
     local player = self.data.players[playerId]
     if player == nil or type(entry) ~= "table" or not isText(entry.kind) then

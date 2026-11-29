@@ -41,31 +41,19 @@ local function frameworkFrom(client)
     return framework
 end
 
--- The conflict review panel, in three sections, each with its own columns.
--- Changes to Player: one line per player with suggestions, saying how many
--- and who suggested them, with Review (see the bundle review below). Note
--- conflicts: one line per conflict, its live note, what it suggests, and
--- the current state wrapped in one column, with Accept and Reject (or
--- Dismiss, when there's nothing to apply). A member's own suggestions
--- follow, waiting for an officer. Accept all and Reject all decide
--- everything. Each section's heading line names its columns.
+-- The conflict review panel: note conflicts, one line per conflict, its
+-- live note, what it suggests, and the current state wrapped in one column,
+-- with Accept and Reject (or Dismiss, when there's nothing to apply).
+-- Accept all and Reject all decide everything. The section's heading line
+-- names its columns.
 local CONFLICT_DETAILS = {
     { field = "name", header = "Character", x = 8, width = 140 },
     { field = "details", header = "Note (live), suggests, and currently", x = 152, width = 340, wrap = true },
 }
 local CONFLICT_SECTIONS = {
-    changes = {
-        heading = "Changes to Player",
-        columns = {
-            { field = "name", header = "Player", x = 8, width = 170 },
-            { field = "changes", header = "Changes", x = 182, width = 90 },
-            { field = "suggestedBy", header = "Suggested by", x = 276, width = 216 },
-        },
-    },
     notes = { heading = "Note conflicts", columns = CONFLICT_DETAILS },
-    yours = { heading = "Your suggestions", columns = CONFLICT_DETAILS },
 }
-local CONFLICT_ORDER = { "changes", "notes", "yours" }
+local CONFLICT_ORDER = { "notes" }
 -- Room for the wrapped column's three lines, and a fourth when one wraps.
 local CONFLICT_LINE_HEIGHT = 44
 local CONFLICT_BUTTONS_X = 498
@@ -109,11 +97,7 @@ local function createConflictLine(scroll, index, options)
         if line.row == nil then
             return
         end
-        if line.row.kind == "bundle" then
-            options.onReviewBundle(line.row.group)
-        else
-            options.onAcceptConflict(line.row.character, line.row.kind)
-        end
+        options.onAcceptConflict(line.row.character, line.row.kind)
     end)
     line.reject = CreateFrame("Button", nil, line, "UIPanelButtonTemplate")
     line.reject:SetSize(56, 18)
@@ -123,10 +107,6 @@ local function createConflictLine(scroll, index, options)
             options.onRejectConflict(line.row.character, line.row.kind)
         end
     end)
-    line.waiting = line:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    line.waiting:SetPoint("LEFT", line, "LEFT", CONFLICT_BUTTONS_X, 0)
-    line.waiting:SetText("Waiting for an officer")
-    line.waiting:Hide()
     return line
 end
 
@@ -161,20 +141,11 @@ local function refreshConflictLines(scroll, rows, offset, totalLines)
                     end
                 end
             end
-            line.waiting:Hide()
             line.reject:Show()
             line.accept:SetText("Accept")
             if row.kind == "heading" then
                 line.accept:Hide()
                 line.reject:Hide()
-            elseif row.kind == "bundle" then
-                line.accept:SetText("Review")
-                line.accept:Show()
-                line.reject:Hide()
-            elseif row.pending then
-                line.accept:Hide()
-                line.reject:Hide()
-                line.waiting:Show()
             elseif row.canAccept then
                 line.accept:Show()
                 line.reject:SetText("Reject")
@@ -191,10 +162,8 @@ local function refreshConflictLines(scroll, rows, offset, totalLines)
     end
 end
 
--- The rows the conflict panel lists: Changes to Player, Note conflicts and
--- the member's own suggestions, each under a heading line when there are
--- any. A row's section comes from ConflictViewModel (`section`), or from
--- its kind for rows that don't say.
+-- The rows the conflict panel lists: the note conflicts, under a heading
+-- line when there are any.
 function RosterWindow.ConflictSections(rows)
     local sections = {}
     local index
@@ -205,7 +174,7 @@ function RosterWindow.ConflictSections(rows)
         local row = rows[index]
         local section = row.section
         if sections[section] == nil then
-            section = row.kind == "bundle" and "changes" or (row.pending and "yours" or "notes")
+            section = "notes"
         end
         table.insert(sections[section], row)
     end
@@ -226,175 +195,6 @@ function RosterWindow.ConflictSections(rows)
     return listed
 end
 
--- The bundle review: who suggested it, a before/after block for every
--- player it changes (removed lines in red, added lines in green), the live
--- guild note of each character involved, then one line per change with
--- Approve and Deny, and Approve all / Deny all.
-local REVIEW_WIDTH = 620
-local REVIEW_HEIGHT = 520
-local REVIEW_LINES = 8
-local REVIEW_LIST_TOP = 66
-local REVIEW_LIST_HEIGHT = 216
-local REVIEW_LIST_LINE_HEIGHT = 16
-local REVIEW_SIDE_WIDTH = 280
-local REVIEW_COLORS = { added = "|cff40ff40", removed = "|cffff4040" }
-
-local function reviewText(line)
-    local color = REVIEW_COLORS[line.mark]
-    if color ~= nil then
-        return color .. line.text .. "|r"
-    end
-    return line.text
-end
-
--- The lines of the review's list (see BundleReviewViewModel): each player's
--- name in gold over its before and after sides, then the guild notes.
--- Each line is { before, after } text, colored by mark.
-function RosterWindow.ReviewLines(model)
-    local lines = {}
-    local index
-    for index = 1, #(model.players or {}) do
-        local block = model.players[index]
-        table.insert(lines, { before = "|cffffd100" .. block.name .. "|r", after = "" })
-        local count = math.max(#block.before, #block.after)
-        local lineIndex
-        for lineIndex = 1, count do
-            local before = block.before[lineIndex]
-            local after = block.after[lineIndex]
-            local beforeText = before and reviewText(before) or ""
-            if lineIndex == 1 and before == nil then
-                beforeText = "|cff9d9d9d(not a player of its own yet)|r"
-            end
-            table.insert(lines, { before = beforeText, after = after and reviewText(after) or "" })
-        end
-    end
-    if model.notes ~= nil and model.notes[1] ~= nil then
-        table.insert(lines, { before = "|cffffd100Guild notes|r", after = "" })
-        for index = 1, #model.notes do
-            local note = model.notes[index]
-            table.insert(lines, {
-                before = note.name .. ": " .. (note.note or "|cff9d9d9d(not in the roster)|r"),
-                after = "",
-            })
-        end
-    end
-    return lines
-end
-
-local function createReviewListLine(scroll, index)
-    local line = CreateFrame("Frame", nil, scroll)
-    line:SetHeight(REVIEW_LIST_LINE_HEIGHT)
-    line:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, -(index - 1) * REVIEW_LIST_LINE_HEIGHT)
-    line:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -20, -(index - 1) * REVIEW_LIST_LINE_HEIGHT)
-    local function side(x)
-        local cell = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        cell:SetPoint("LEFT", line, "LEFT", x, 0)
-        cell:SetWidth(REVIEW_SIDE_WIDTH)
-        cell:SetJustifyH("LEFT")
-        cell:SetWordWrap(false)
-        return cell
-    end
-    line.before = side(4)
-    line.after = side(REVIEW_SIDE_WIDTH + 12)
-    return line
-end
-
-local function refreshReviewListLines(scroll, rows, offset, totalLines)
-    local lineIndex
-    for lineIndex = 1, totalLines do
-        local row = rows[lineIndex + offset]
-        if row ~= nil then
-            local line = scroll:GetLine(lineIndex)
-            line.before:SetText(row.before)
-            line.after:SetText(row.after)
-        end
-    end
-end
-
-local function buildReviewPanel(framework, options, frameName, anchor)
-    local panel = framework:CreateSimplePanel(UIParent, REVIEW_WIDTH, REVIEW_HEIGHT, "Review", frameName .. "Review")
-    -- Like every panel here, closed only with its close button or Escape.
-    panel.DontRightClickClose = true
-    panel:SetFrameStrata("DIALOG")
-    panel:ClearAllPoints()
-    panel:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 8, 0)
-    local review = { panel = panel, lines = {} }
-    review.suggestedBy = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    review.suggestedBy:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -30)
-    local function header(x, title)
-        local text = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        text:SetPoint("TOPLEFT", panel, "TOPLEFT", x, -50)
-        text:SetText(title)
-    end
-    header(14, "Before")
-    header(REVIEW_SIDE_WIDTH + 22, "After")
-    local listLines = math.floor(REVIEW_LIST_HEIGHT / REVIEW_LIST_LINE_HEIGHT)
-    local list = framework:CreateScrollBox(panel, frameName .. "ReviewScroll", refreshReviewListLines, {},
-        REVIEW_WIDTH - 20, REVIEW_LIST_HEIGHT, listLines, REVIEW_LIST_LINE_HEIGHT, createReviewListLine, true)
-    list:ClearAllPoints()
-    list:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, -REVIEW_LIST_TOP)
-    list:CreateLines(createReviewListLine, listLines)
-    review.list = list
-    local itemsTop = REVIEW_LIST_TOP + REVIEW_LIST_HEIGHT + 10
-    local index
-    for index = 1, REVIEW_LINES do
-        local line = CreateFrame("Frame", nil, panel)
-        line:SetHeight(RosterWindow.LINE_HEIGHT)
-        line:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, -itemsTop - (index - 1) * RosterWindow.LINE_HEIGHT)
-        line:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
-        line.text = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        line.text:SetPoint("LEFT", line, "LEFT", 4, 0)
-        line.text:SetPoint("RIGHT", line, "RIGHT", -132, 0)
-        line.text:SetJustifyH("LEFT")
-        line.text:SetWordWrap(false)
-        line.approve = CreateFrame("Button", nil, line, "UIPanelButtonTemplate")
-        line.approve:SetSize(62, 18)
-        line.approve:SetPoint("RIGHT", line, "RIGHT", -66, 0)
-        line.approve:SetText("Approve")
-        line.approve:SetScript("OnClick", function()
-            if line.item ~= nil then
-                options.onAcceptConflict(line.item.character, line.item.kind)
-            end
-        end)
-        line.deny = CreateFrame("Button", nil, line, "UIPanelButtonTemplate")
-        line.deny:SetSize(62, 18)
-        line.deny:SetPoint("RIGHT", line, "RIGHT", -2, 0)
-        line.deny:SetText("Deny")
-        line.deny:SetScript("OnClick", function()
-            if line.item ~= nil then
-                options.onRejectConflict(line.item.character, line.item.kind)
-            end
-        end)
-        review.lines[index] = line
-    end
-    review.more = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    review.more:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -itemsTop - 4 - REVIEW_LINES * RosterWindow.LINE_HEIGHT)
-    local approveAll = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    approveAll:SetSize(100, 22)
-    approveAll:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 10, 10)
-    approveAll:SetText("Approve all")
-    approveAll:SetScript("OnClick", function()
-        if review.group ~= nil then
-            options.onDecideBundle(review.group, true)
-        end
-    end)
-    local denyAll = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    denyAll:SetSize(100, 22)
-    denyAll:SetPoint("LEFT", approveAll, "RIGHT", 6, 0)
-    denyAll:SetText("Deny all")
-    denyAll:SetScript("OnClick", function()
-        if review.group ~= nil then
-            options.onDecideBundle(review.group, false)
-        end
-    end)
-    panel:HookScript("OnHide", function()
-        review.group = nil
-        options.onCloseReview()
-    end)
-    panel:Hide()
-    return review
-end
-
 local function buildConflictPanel(framework, options, frameName)
     local panel = framework:CreateSimplePanel(
         UIParent,
@@ -412,9 +212,8 @@ local function buildConflictPanel(framework, options, frameName)
     explain:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -30)
     explain:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -30)
     explain:SetJustifyH("LEFT")
-    explain:SetText("Changes to Player: Review shows a player before and with the changes, to approve or " ..
-        "deny. Note conflicts: guild notes that disagree with the roster; accepting applies the note, " ..
-        "rejecting keeps the roster. Your suggestions wait here until an officer decides them.")
+    explain:SetText("Note conflicts: guild notes that disagree with the roster; accepting applies the note, " ..
+        "rejecting keeps the roster.")
 
     local scrollHeight = CONFLICT_HEIGHT - CONFLICT_TOP - 40
     local lineAmount = math.floor(scrollHeight / CONFLICT_LINE_HEIGHT)
@@ -456,13 +255,8 @@ local function buildConflictPanel(framework, options, frameName)
     empty:SetPoint("CENTER", panel, "CENTER", 0, 0)
     empty:SetText("No conflicts. The roster and the guild notes agree.")
 
-    local review = buildReviewPanel(framework, options, frameName, panel)
-    panel:HookScript("OnHide", function()
-        review.panel:Hide()
-    end)
     panel:Hide()
-    return { panel = panel, scroll = scroll, empty = empty, acceptAll = acceptAll, rejectAll = rejectAll,
-        review = review }
+    return { panel = panel, scroll = scroll, empty = empty, acceptAll = acceptAll, rejectAll = rejectAll }
 end
 
 -- A list of rows in columns, as the Recruiters leaderboard and the Recent
@@ -875,9 +669,7 @@ end
 -- options.loadGeometry() returns saved geometry or nil;
 -- options.saveGeometry(state) stores it;
 -- options.onAcceptConflict(character, kind), onRejectConflict(character,
--- kind), onAcceptAll(), and onRejectAll() resolve conflicts;
--- options.onReviewBundle(group), onDecideBundle(group, approved) and
--- onCloseReview() drive the review of a member's bundle of suggestions.
+-- kind), onAcceptAll(), and onRejectAll() resolve conflicts.
 function RosterWindow.Create(client, options)
     local framework = frameworkFrom(client)
     if framework == nil then
@@ -924,8 +716,7 @@ function Window:SetTitle(title)
     end
 end
 
--- Shows the pending conflicts and this member's own suggestions; the footer
--- button counts only the ones to review.
+-- Shows the pending conflicts, counted on the footer button.
 function Window:SetConflicts(rows)
     return (pcall(function()
         local conflicts = self.conflicts
@@ -949,7 +740,7 @@ function Window:SetConflicts(rows)
 end
 
 -- Shows or hides the Conflicts button; hiding it also closes the conflict
--- panel and its review (members never see them).
+-- panel (members never see them).
 function Window:SetConflictsShown(shown)
     return (pcall(function()
         local conflicts = self.conflicts
@@ -959,47 +750,7 @@ function Window:SetConflictsShown(shown)
         end
         conflicts.button:Hide()
         conflicts.panel:Hide()
-        if conflicts.review ~= nil then
-            conflicts.review.panel:Hide()
-        end
     end))
-end
-
--- Shows the bundle review (see BundleReviewViewModel) beside the conflict
--- panel: who suggested it, each changed player before and after, the guild
--- notes, and its changes.
-function Window:ShowReview(model)
-    return (pcall(function()
-        local review = self.conflicts.review
-        review.group = model.group
-        if type(review.panel.SetTitle) == "function" then
-            review.panel:SetTitle(model.title)
-        elseif review.panel.Title ~= nil then
-            review.panel.Title:SetText(model.title)
-        end
-        review.suggestedBy:SetText(model.suggestedBy or "")
-        review.list:SetData(RosterWindow.ReviewLines(model))
-        review.list:Refresh()
-        local index
-        for index = 1, #review.lines do
-            local line = review.lines[index]
-            local item = model.items[index]
-            line.item = item
-            if item == nil then
-                line:Hide()
-            else
-                line.text:SetText(item.text)
-                line:Show()
-            end
-        end
-        local hidden = #model.items - #review.lines
-        review.more:SetText(hidden > 0 and ("And " .. hidden .. " more: Approve all and Deny all include them.") or "")
-        review.panel:Show()
-    end))
-end
-
-function Window:HideReview()
-    self.conflicts.review.panel:Hide()
 end
 
 -- Shows the officers' Recruiters leaderboard on the Recruitment page (see

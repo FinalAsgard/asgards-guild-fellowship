@@ -15,7 +15,7 @@ end
 -- Veterans. `characters` maps key -> { rank, days in the guild }.
 local function newGuild(characters)
     local addon = test.newAddon("Core/NameNormalizer.lua", "Core/NoteParser.lua", "Core/FellowshipStore.lua",
-        "Core/SyncFacts.lua", "Core/MembershipDates.lua", "Core/RankRequirements.lua", "Core/PromotionChecks.lua",
+        "Core/CardStore.lua", "Core/MembershipDates.lua", "Core/RankRequirements.lua", "Core/PromotionChecks.lua",
         "Core/PromotionPolicy.lua", "Core/RankUpViewModel.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 2, guilds = {} })
         :Partition({ name = "Knights of Camelot", realm = "Area 52" })

@@ -75,8 +75,9 @@ function RosterViewModel.CardSyncText(cards)
     return waiting .. DOT .. "No official roster yet"
 end
 
--- What `/agf sync` prints, one line each, from SyncSession's status (nil
--- without a guild) and CardSync's (`cards`, nil without a guild).
+-- What `/agf sync` prints, one line each, from guild sync's status ({ on,
+-- paused, lastSync }, nil without a guild) and CardSync's (`cards`, nil
+-- without a guild).
 function RosterViewModel.SyncStatusLines(status, now, cards)
     if status == nil then
         return { "Guild sync isn't available: you're not in a guild, or saved data isn't ready." }
@@ -89,14 +90,6 @@ function RosterViewModel.SyncStatusLines(status, now, cards)
         state = "Guild sync is paused while you're in combat, a boss encounter or a keystone run."
     end
     local lines = { state .. " " .. RosterViewModel.SyncText(status.lastSync, now) .. "." }
-    if status.pending ~= nil then
-        if status.pending == 0 then
-            table.insert(lines, "None of your suggestions are waiting for an officer.")
-        else
-            table.insert(lines, plural(status.pending, "suggestion") .. " of yours "
-                .. (status.pending == 1 and "is" or "are") .. " waiting for an officer.")
-        end
-    end
     if cards ~= nil then
         table.insert(lines, "Requests waiting for an officer's add-on: " .. tostring(cards.waiting or 0) .. ".")
         if cards.official then

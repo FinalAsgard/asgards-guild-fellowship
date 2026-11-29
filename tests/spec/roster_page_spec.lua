@@ -133,44 +133,6 @@ local function setup(count, online)
             table.insert(world.calls, "purge all")
             world.gone = {}
         end,
-        -- `world.waiting` are the Review rows; `world.reviews` the reviews by
-        -- group.
-        suggestions = function()
-            return world.waiting or {}
-        end,
-        onApprove = function(character, kind)
-            table.insert(world.calls, "approve " .. character .. " " .. kind)
-            table.remove(world.waiting, 1)
-        end,
-        onDeny = function(character, kind)
-            table.insert(world.calls, "deny " .. character .. " " .. kind)
-            table.remove(world.waiting, 1)
-        end,
-        onApproveAll = function()
-            table.insert(world.calls, "approve all")
-            world.waiting = {}
-        end,
-        onDenyAll = function()
-            table.insert(world.calls, "deny all")
-            world.waiting = {}
-        end,
-        onDecideBundle = function(group, approved)
-            table.insert(world.calls, (approved and "approve " or "deny ") .. group)
-            for index = #world.waiting, 1, -1 do
-                if world.waiting[index].group == group then
-                    table.remove(world.waiting, index)
-                end
-            end
-        end,
-        -- A bundle's review while any of its suggestions waits.
-        reviewOf = function(group)
-            for _, row in ipairs(world.waiting or {}) do
-                if row.group == group then
-                    return (world.reviews or {})[group]
-                end
-            end
-            return nil
-        end,
         countsTooltip = function()
             return { "Guild size", "3 players, all known", "5 of 9 characters online" }
         end,
@@ -718,10 +680,9 @@ test.test("roster page: a member gets the roster with no tabs", function()
     test.assertFalse(world.page.tabs.shown)
     test.assertTrue(world.page.membersBody.shown)
     test.assertFalse(world.page.departedBody.shown)
-    test.assertFalse(world.page.reviewBody.shown)
 end)
 
-test.test("roster page: an officer gets Members, Departed and Review tabs, on Members", function()
+test.test("roster page: an officer gets Members and Departed tabs, on Members", function()
     local world = setup(3, 1)
     world.officer = true
     world.gone = departedRows()
@@ -731,12 +692,12 @@ test.test("roster page: an officer gets Members, Departed and Review tabs, on Me
     test.assertTrue(tabs.shown)
     test.assertEqual("Members", tabs.tabs[1].label.text)
     test.assertEqual("Departed · 2", tabs.tabs[2].label.text)
-    test.assertEqual("Review", tabs.tabs[3].label.text)
+    test.assertEqual(nil, tabs.tabs[3], "no Review tab")
     test.assertEqual("members", tabs:Selected())
     test.assertTrue(world.page.membersBody.shown)
 
-    click(tabs.tabs[3])
-    test.assertTrue(world.page.reviewBody.shown)
+    click(tabs.tabs[2])
+    test.assertTrue(world.page.departedBody.shown)
     test.assertFalse(world.page.membersBody.shown)
 end)
 
@@ -805,142 +766,6 @@ test.test("roster page: an officer demoted to member loses the tabs", function()
     test.assertFalse(world.page.tabs.shown)
     test.assertTrue(world.page.membersBody.shown)
     test.assertFalse(world.page.departedBody.shown)
-end)
-
--- Review -----------------------------------------------------------------------
-
-local function waitingRows()
-    return {
-        { character = "hammer", kind = "suggested main", group = "g1", player = "TheTool", name = "Hammer",
-            suggests = "Alt of Nail", current = "Alt of Toolbox", suggestedBy = "Hammer (TheTool)", reviewable = true },
-        { character = "bolt", kind = "suggested discord", group = "g2", player = "Bolt", name = "Bolt",
-            suggests = "Discord \"bolt#1\"", current = "No Discord", suggestedBy = "Bolt", reviewable = false },
-    }
-end
-
-local function reviewShown(world)
-    local rows = {}
-    local _, frame
-    for _, frame in ipairs(world.page.reviewList:Shown()) do
-        if frame.shown then
-            table.insert(rows, frame)
-        end
-    end
-    table.sort(rows, function(a, b)
-        return a.entry.character > b.entry.character
-    end)
-    return rows
-end
-
-local function openReviewTab(world)
-    world.officer = true
-    world.waiting = waitingRows()
-    world.page:Refresh()
-    click(world.page.tabs.tabs[3])
-end
-
-test.test("roster page: Review lists each suggestion with the player, the change and who suggested it", function()
-    local world = setup(3, 1)
-    openReviewTab(world)
-
-    test.assertEqual("Review · 2", world.page.tabs.tabs[3].label.text)
-    test.assertEqual("2 suggestions are waiting.", world.page.reviewSummary.text)
-    local rows = reviewShown(world)
-    test.assertEqual("TheTool · Hammer", rows[1].name.text)
-    test.assertEqual("Alt of Nail · now Alt of Toolbox · Suggested by Hammer (TheTool)", rows[1].sub.text)
-    -- Only a change to a main or its alts offers Review.
-    test.assertTrue(rows[1].review.shown)
-    test.assertFalse(rows[2].review.shown)
-end)
-
-test.test("roster page: Approve and Deny decide one suggestion each", function()
-    local world = setup(3, 1)
-    openReviewTab(world)
-    click(reviewShown(world)[1].approve)
-
-    test.assertEqual("approve hammer suggested main", world.calls[1])
-    test.assertEqual("Review · 1", world.page.tabs.tabs[3].label.text)
-    click(reviewShown(world)[1].deny)
-    test.assertEqual("deny bolt suggested discord", world.calls[2])
-    test.assertEqual("Review", world.page.tabs.tabs[3].label.text)
-    test.assertTrue(world.page.reviewEmpty.shown)
-    test.assertFalse(world.page.approveAll.active)
-end)
-
-test.test("roster page: Approve all and Deny all decide the whole list", function()
-    local world = setup(3, 1)
-    openReviewTab(world)
-    click(world.page.approveAll)
-
-    test.assertEqual("approve all", world.calls[1])
-    test.assertEqual(0, #reviewShown(world))
-
-    world.waiting = waitingRows()
-    world.page:Refresh()
-    click(world.page.denyAll)
-    test.assertEqual("deny all", world.calls[2])
-end)
-
-test.test("roster page: Review shows the player before and after, and Back returns to the list", function()
-    local world = setup(3, 1)
-    world.reviews = { g1 = { title = "TheTool", suggestedBy = "Suggested by Hammer (TheTool)", lines = {
-        { before = "Main: Toolbox", after = "Main: Toolbox" },
-        { before = "Alt: Hammer", after = "" },
-    } } }
-    openReviewTab(world)
-    click(reviewShown(world)[1].review)
-    local view = world.page.reviewView
-
-    test.assertTrue(view.shown)
-    test.assertEqual("Review: TheTool", view.title.text)
-    test.assertEqual("Suggested by Hammer (TheTool)", view.suggestedBy.text)
-    test.assertEqual("Alt: Hammer", view.lines[2].before.text)
-    test.assertEqual("", view.lines[2].after.text)
-    click(view.back)
-    test.assertFalse(view.shown)
-end)
-
-test.test("roster page: an open review hides the list and the tab's Approve all and Deny all", function()
-    local world = setup(3, 1)
-    world.reviews = { g1 = { title = "TheTool", lines = {} } }
-    openReviewTab(world)
-    click(reviewShown(world)[1].review)
-
-    test.assertFalse(world.page.approveAll.shown)
-    test.assertFalse(world.page.denyAll.shown)
-    test.assertFalse(world.page.reviewList.shown)
-    test.assertFalse(world.page.reviewSummary.shown)
-    click(world.page.reviewView.back)
-    test.assertTrue(world.page.approveAll.shown)
-    test.assertTrue(world.page.denyAll.shown)
-    test.assertTrue(world.page.reviewList.shown)
-    test.assertFalse(world.page.reviewEmpty.shown)
-end)
-
-test.test("roster page: a review's Approve changes decides that player's bundle and closes", function()
-    local world = setup(3, 1)
-    world.reviews = { g1 = { title = "TheTool", lines = {} } }
-    openReviewTab(world)
-    click(reviewShown(world)[1].review)
-    click(world.page.reviewView.approve)
-
-    test.assertEqual("approve g1", world.calls[1])
-    test.assertFalse(world.page.reviewView.shown)
-    test.assertEqual("Review · 1", world.page.tabs.tabs[3].label.text)
-    test.assertTrue(world.page.denyAll.shown)
-    test.assertEqual(1, #reviewShown(world))
-end)
-
-test.test("roster page: a review's Deny changes decides only that player's bundle", function()
-    local world = setup(3, 1)
-    world.reviews = { g1 = { title = "TheTool", lines = {} } }
-    openReviewTab(world)
-    click(reviewShown(world)[1].review)
-    click(world.page.reviewView.deny)
-
-    test.assertEqual("deny g1", world.calls[1])
-    test.assertEqual(1, #world.waiting)
-    test.assertEqual("bolt", world.waiting[1].character)
 end)
 
 -- The panel's Rank tab --------------------------------------------------------------
@@ -1103,17 +928,17 @@ test.test("roster page: an update keeps Departed's count current from the Member
     test.assertEqual("Departed · 1", world.page.tabs.tabs[2].label.text)
 end)
 
-test.test("roster page: an officer demoted during an update loses the tabs and Review", function()
+test.test("roster page: an officer demoted during an update loses the tabs and Departed", function()
     local world = setup(3, 1)
     world.officer = true
     world.page:Refresh()
-    click(world.page.tabs.tabs[3])
-    test.assertTrue(world.page.reviewBody.shown)
+    click(world.page.tabs.tabs[2])
+    test.assertTrue(world.page.departedBody.shown)
 
     world.officer = false
     world.page:Update()
     test.assertFalse(world.page.tabs.shown)
-    test.assertFalse(world.page.reviewBody.shown)
+    test.assertFalse(world.page.departedBody.shown)
     test.assertTrue(world.page.membersBody.shown)
 end)
 

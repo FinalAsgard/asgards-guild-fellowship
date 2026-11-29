@@ -9,7 +9,7 @@ local _, addon = ...
 --
 -- Each setting is saved as { value, at, by }: its value, and when (server
 -- time) and by whom (a character key) it last changed. The newest change
--- wins, with sync's tie-break (time, then author), so every add-on settles
+-- wins, with guild sync's tie-break (time, then author), so every add-on settles
 -- on the same value. A setting nobody has changed has its default. Only
 -- changes by officers are accepted.
 local RecruitConfig = {
@@ -156,7 +156,7 @@ function Config:Apply(name, entry, judged)
         return false
     end
     local held = self:entry(name)
-    if held ~= nil and not addon.SyncFacts.IsNewer(entry.at, entry.by, held.at, held.by) then
+    if held ~= nil and not addon.CardStore.IsNewerStamp(entry.at, entry.by, held.at, held.by) then
         return false
     end
     self.settings[name] = { value = entry.value, at = entry.at, by = entry.by }
@@ -178,25 +178,6 @@ function Config:Changes()
     return changes
 end
 
--- True when `changes` (from Changes) holds, for every setting changed here,
--- the same change or a newer one: nothing here would be news to whoever
--- sent it.
-function Config:CoveredBy(changes)
-    if type(changes) ~= "table" then
-        return false
-    end
-    local name
-    for name in pairs(self.schema) do
-        local held = self:entry(name)
-        local heard = changes[name]
-        if held ~= nil and (type(heard) ~= "table" or not isStamp(heard.at, heard.by)
-            or addon.SyncFacts.IsNewer(held.at, held.by, heard.at, heard.by))
-        then
-            return false
-        end
-    end
-    return true
-end
 
 -- One ad picked at random from the usable ones, or nil when none is usable.
 -- options:
