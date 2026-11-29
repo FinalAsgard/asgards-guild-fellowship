@@ -32,7 +32,8 @@ local function daysCheck(inputs, record, n, unknown)
         return false, unknown, "unknown"
     end
     if record.beforeTracking or record.source == addon.MembershipDates.BEFORE_TRACKING then
-        return true, "before tracking", "before tracking"
+        -- Longer than anything tracked.
+        return true, "before tracking", "before tracking", nil, math.huge
     end
     local count = days(inputs, record.time)
     local approximate = record.approximate or record.source == addon.MembershipDates.FIRST_SEEN
@@ -44,7 +45,7 @@ local function daysCheck(inputs, record, n, unknown)
         text = count .. " of " .. n .. " days"
     end
     return count >= n, text .. (approximate and " (approx.)" or ""), (approximate and "≈" or "") .. count .. " d",
-        count < n and (n - count) or nil
+        count < n and (n - count) or nil, count
 end
 
 -- The characters of `key`'s player now in the guild (just `key` when it
@@ -70,7 +71,8 @@ end
 -- How each kind of item is judged for `key` (whose record is `character`):
 -- true when met, and for an automated kind the detail ("5 of 7 days") and
 -- the detail in short, for a grid cell ("5 d", "≈44 d", "level 76"); a
--- time kind also gives the days still to go (see daysCheck).
+-- time kind also gives the days still to go (see daysCheck); and the number
+-- a kind with one measures (days, or the level), for sorting.
 -- Manual kinds are met by an officer's tick; any failed automated kind can
 -- be overridden by one (see Evaluate).
 PromotionPolicy.STATUS = {
@@ -96,9 +98,9 @@ PromotionPolicy.STATUS = {
             return false, "level unknown", "unknown"
         end
         if level >= item.n then
-            return true, "level " .. level .. " (needs " .. item.n .. ")", "level " .. level
+            return true, "level " .. level .. " (needs " .. item.n .. ")", "level " .. level, nil, level
         end
-        return false, "level " .. level .. " of " .. item.n, "level " .. level
+        return false, "level " .. level .. " of " .. item.n, "level " .. level, nil, level
     end,
     -- Player-wide: any of the player's characters in the guild ever heard
     -- on add-on sync.
@@ -203,9 +205,9 @@ end
 -- in short, and a time item's days still to go.
 local function judgeItem(inputs, key, item, character)
     local judge = PromotionPolicy.STATUS[item.kind]
-    local met, detail, short, remaining = false, nil, nil, nil
+    local met, detail, short, remaining, value = false, nil, nil, nil, nil
     if judge ~= nil then
-        met, detail, short, remaining = judge(inputs, key, item, character)
+        met, detail, short, remaining, value = judge(inputs, key, item, character)
     end
     met = met == true
     local record = inputs.checks:Record(key, item.id)
@@ -217,7 +219,7 @@ local function judgeItem(inputs, key, item, character)
     if met then
         remaining = nil
     end
-    return met, detail, record, automated, overridden, short or detail, remaining
+    return met, detail, record, automated, overridden, short or detail, remaining, value
 end
 
 -- The time kinds: when a rank has any, a character whose every one is met
@@ -281,13 +283,14 @@ function PromotionPolicy.Evaluate(inputs, key, itemsOf)
     local index
     for index = 1, #items do
         local item = items[index]
-        local met, detail, record, automated, overridden, short, remaining = judgeItem(inputs, key, item, character)
+        local met, detail, record, automated, overridden, short, remaining, value =
+            judgeItem(inputs, key, item, character)
         if PromotionPolicy.TIME_KINDS[item.kind] and not met and remaining == nil then
             unknownWait = true
         end
         table.insert(result.items, { id = item.id, label = item.label, kind = item.kind, automated = automated,
             met = met, detail = detail, short = short, overridden = overridden, record = record,
-            remaining = remaining })
+            remaining = remaining, value = value })
         if remaining ~= nil and (result.remaining == nil or remaining > result.remaining) then
             result.remaining = remaining
         end

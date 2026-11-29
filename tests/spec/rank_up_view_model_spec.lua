@@ -648,6 +648,21 @@ test.test("rank up view model: a checklist for Match lists the alts, and no requ
     test.assertEqual(nil, world.addon.RankUpViewModel.Checklist(world.inputs, "nobody"))
 end)
 
+test.test("rank up view model: a column with a number sorts by it, highest first, or lowest first", function()
+    local world = newGuild({ alpha = { 4, 30 }, beta = { 4, 10 }, gamma = { 4, 50 } })
+    world.inputs.rank = 3
+    local days = world.inputs.requirements:ItemOfKind(4, "char-guild-days")
+    local view = world.due()
+    test.assertTrue(view.columns[1].numeric, "days in the guild is a number")
+    test.assertFalse(view.columns[2].numeric, "a check isn't")
+
+    world.inputs.sortBy = days.id
+    test.assertEqual("gamma Due, alpha Due, beta Due", names(world.due()))
+    test.assertEqual(50, rowOf(world.due(), "gamma").cells[1].value)
+    world.inputs.sortAscending = true
+    test.assertEqual("beta Due, alpha Due, gamma Due", names(world.due()))
+end)
+
 test.test("rank up view model: sorting the grid by a column puts the players who meet it first", function()
     local world = newGuild({ alpha = { 4, 30 }, beta = { 4, 30 }, gamma = { 4, 30 }, zed = { 4, 30 } })
     local requirements, checks = world.inputs.requirements, world.inputs.checks

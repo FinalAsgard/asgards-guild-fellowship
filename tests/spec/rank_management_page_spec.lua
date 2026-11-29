@@ -28,8 +28,8 @@ local function setup()
             waitingText = "Discord name · Interview" },
     }
     world.page = addon.RankManagementPage.Create(content, ui, {
-        model = function(search, rank, missing, sortBy)
-            table.insert(world.sorts, sortBy or "none")
+        model = function(search, rank, missing, sortBy, sortAscending)
+            table.insert(world.sorts, sortBy and (sortBy .. (sortAscending and " up" or "")) or "none")
             table.insert(world.searches, search)
             table.insert(world.ranks, rank or "any")
             table.insert(world.missings, missing or "none")
@@ -201,7 +201,7 @@ local function setup()
             footer = "0 Ready · 1 Due",
             columns = {
                 { id = "days", label = "In the guild 7 days", check = false },
-                { id = "level", label = "Level 70", check = false },
+                { id = "level", label = "Level 70", check = false, numeric = true },
                 { id = "rules", label = "Read the rules", check = true },
                 { id = "interview", label = "Interview", check = true },
             },
@@ -936,14 +936,25 @@ test.test("rank management page: clicking a grid header sorts by it, and again g
     test.assertTrue(labels[3].sorted)
     test.assertFalse(labels[2].sorted)
 
+    -- A number goes highest first, then lowest first, then back.
+    test.assertContains(labels[2].sorter.hint, "highest first")
     click(labels[2].sorter)
     test.assertEqual("level", world.sorts[#world.sorts])
     test.assertFalse(labels[3].sorted)
     test.assertTrue(labels[2].sorted)
 
     click(labels[2].sorter)
+    test.assertEqual("level up", world.sorts[#world.sorts])
+    test.assertTrue(labels[2].sorted)
+
+    click(labels[2].sorter)
     test.assertEqual("none", world.sorts[#world.sorts])
     test.assertFalse(labels[2].sorted)
+
+    -- A check goes straight back to the usual order.
+    click(labels[3].sorter)
+    click(labels[3].sorter)
+    test.assertEqual("none", world.sorts[#world.sorts])
 end)
 
 test.test("rank management page: picking another rank drops the sort", function()

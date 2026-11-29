@@ -81,6 +81,8 @@ local RankManagementPage = {
     -- The sorted column's header.
     SORTED = "green",
     SORT_HINT = "Click to put the players who meet this first. Click again for the usual order.",
+    -- A column with a number (days, level).
+    SORT_NUMBER_HINT = "Click to sort highest first, again for lowest first, and once more for the usual order.",
     MISSING = "Missing...",
     MISSING_WIDTH = 100,
     MISSING_CHIP = "Missing: ",
@@ -132,8 +134,9 @@ end
 --           it, and unticking it takes the override back
 -- `model` is called as model(search, rank, missing, sortBy), `rank` the
 -- rank promoted to that was picked, or nil for All ranks, `missing` the
--- Missing choice picked, or nil, and `sortBy` the id of the grid's sorted
--- column, or nil.
+-- Missing choice picked, or nil, `sortBy` the id of the grid's sorted
+-- column, or nil, and `sortAscending` true when a numeric column sorts
+-- lowest first.
 function RankManagementPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options, query = "", tab = "due",
         filter = "all" }, Page)
@@ -381,7 +384,7 @@ function Page:pickerMenu(anchor)
             owner.rank = rank
             owner.rankText = rank ~= nil and label or nil
             -- Another rank has other columns.
-            owner.sortBy = nil
+            owner.sortBy, owner.sortAscending = nil, false
             owner:labelPicker()
             -- A requirement of another rank isn't one this rank can miss.
             if owner.missing ~= nil and rank ~= nil and owner.missing.rank ~= rank then
@@ -430,12 +433,15 @@ local function cellLeft(index, width)
 end
 
 -- A click on column `id`'s header: the players who meet it first, or the
--- usual order again when it's the sorted one.
-function Page:sortColumn(id)
-    if self.sortBy == id then
-        self.sortBy = nil
+-- usual order again when it's the sorted one. A column with a number
+-- (`numeric`) goes highest first, then lowest first, then the usual order.
+function Page:sortColumn(id, numeric)
+    if self.sortBy ~= id then
+        self.sortBy, self.sortAscending = id, false
+    elseif numeric and not self.sortAscending then
+        self.sortAscending = true
     else
-        self.sortBy = id
+        self.sortBy, self.sortAscending = nil, false
     end
     self:rebuild(false)
 end
@@ -453,7 +459,7 @@ function Page:labelColumns(columns)
             sorter:RegisterForClicks("LeftButtonUp")
             sorter:SetScript("OnClick", function(self)
                 if self.column ~= nil then
-                    owner:sortColumn(self.column.id)
+                    owner:sortColumn(self.column.id, self.column.numeric == true)
                 end
             end)
             self.ui:Hint(sorter, RankManagementPage.SORT_HINT)
@@ -472,6 +478,7 @@ function Page:labelColumns(columns)
             label.sorter.column = column
             if column ~= nil then
                 local sorter = label.sorter
+                sorter.hint = column.numeric and RankManagementPage.SORT_NUMBER_HINT or RankManagementPage.SORT_HINT
                 sorter:ClearAllPoints()
                 sorter:SetPoint("BOTTOMLEFT", self.header, "BOTTOMLEFT", cellLeft(index, width), Theme.SPACING.xs)
                 sorter:SetWidth(width - Theme.SPACING.s)
@@ -705,7 +712,7 @@ function Page:rebuild(keepPlace)
         self:rebuildAll(keepPlace)
         return
     end
-    self.view = self.options.model(self.query, self.rank, self.missing, self.sortBy)
+    self.view = self.options.model(self.query, self.rank, self.missing, self.sortBy, self.sortAscending)
         or { rows = {}, count = 0, footer = "" }
     local grid = self.view.columns ~= nil
     self:placeList(grid)

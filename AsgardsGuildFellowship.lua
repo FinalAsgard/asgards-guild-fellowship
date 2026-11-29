@@ -1467,8 +1467,8 @@ if clientProfile.supported then
                 end,
                 draw = function(content, ui)
                     friendsUi.rankPage = addon.RankManagementPage.Create(content, ui, {
-                        model = function(search, rank, missing, sortBy)
-                            return promotions.due(search, rank, missing, sortBy)
+                        model = function(search, rank, missing, sortBy, sortAscending)
+                            return promotions.due(search, rank, missing, sortBy, sortAscending)
                         end,
                         targets = function()
                             local inputs = promotions.inputs()
@@ -3644,7 +3644,7 @@ if clientProfile.supported then
     -- typed in its search, the rank picked to promote to (nil for any) and
     -- the Missing choice picked (nil for none), or nil for a member or
     -- without a guild.
-    promotions.due = function(search, rank, missing, sortBy)
+    promotions.due = function(search, rank, missing, sortBy, sortAscending)
         local inputs = promotionInputs()
         if inputs == nil or not selfIsOfficer() then
             return nil
@@ -3656,6 +3656,7 @@ if clientProfile.supported then
         inputs.rank = rank
         inputs.missing = missing
         inputs.sortBy = sortBy
+        inputs.sortAscending = sortAscending
         return addon.RankUpViewModel.Due(inputs)
     end
     -- The Rank management page's All players list (RankUpViewModel.All) for
