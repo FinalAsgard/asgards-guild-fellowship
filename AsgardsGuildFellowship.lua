@@ -26,6 +26,9 @@ if missingLibraries ~= nil then
 end
 
 local persistence, rosterController, entryPoints, chatAnnotator, comm, syncSession, settings, settingsPanel, pages
+-- Guild sync v2: the roster's cards, sent and heard live (set up with guild
+-- sync below), and the current guild's roster on cards.
+local cardSync, rosterCardsOf
 local frameSettings
 -- The officers' guild log for the current guild, or nil for everyone else
 -- (set up with guild sync below).
@@ -270,8 +273,25 @@ if clientProfile.supported then
         onDeclaredChanged = function(key, before)
             syncSession:LocalDeclaredEdit(key, before)
         end,
+        -- An officer's edit is written as cards and sent at once.
+        onOrganized = function(operation, key, argument)
+            local author, now = rosterController:SelfKey(), client:Timestamp()
+            local roster = rosterCardsOf()
+            if roster == nil or author == nil or now == nil or not officerAuthority:IsOfficer(author) then
+                return
+            end
+            cardSync:Send(roster:Edit(operation, key, argument, author, now))
+            if roster:Active() then
+                roster:Rebuild(author, now, "local")
+            end
+        end,
         onScanFinished = function(_, result)
             syncSession:UpgradeLegacy()
+            -- Once on cards, the roster is the cards', whatever the notes say.
+            local roster = rosterCardsOf()
+            if roster ~= nil and roster:Active() then
+                roster:Restore()
+            end
             recordOwnCharacter()
             observeMembership()
             -- Once ranks are known, catch up on promotion requirements and
@@ -4130,6 +4150,10 @@ if clientProfile.supported then
             return false
         end,
         onApplied = function()
+            local roster = rosterCardsOf()
+            if roster ~= nil and roster:Active() then
+                roster:Restore()
+            end
             rosterController:Invalidate()
             if profilePage ~= nil then
                 profilePage:Refresh()
@@ -4170,6 +4194,46 @@ if clientProfile.supported then
             rosterController:Print("Guild sync failed: " .. tostring(problem))
         end,
         rolesOf = rolesOf,
+    })
+    -- Guild sync v2: a card's author is judged once, as the roster stands
+    -- when it arrives.
+    local cardRules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return officerAuthority:IsOfficer(key)
+        end,
+        now = function()
+            return client:Timestamp()
+        end,
+    })
+    rosterCardsOf = function()
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil then
+            return nil
+        end
+        return addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+    end
+    cardSync = addon.CardSync.Create({
+        comm = comm,
+        busy = function()
+            return comm:IsBusy()
+        end,
+        after = function(seconds, callback)
+            return client:After(seconds, callback)
+        end,
+        context = function()
+            local roster = rosterCardsOf()
+            if roster == nil then
+                return nil
+            end
+            return roster.store, cardRules
+        end,
+        onMerged = function(_, sender)
+            local roster = rosterCardsOf()
+            if roster ~= nil and roster:Active() then
+                roster:Rebuild(nil, client:Timestamp(), "sync", sender)
+                rosterController:Invalidate()
+            end
+        end,
     })
     guildLogSync = addon.GuildLogSync.Create({
         send = sendToOfficers,
@@ -5923,6 +5987,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             promotions.sync:OnMessage(message, sender)
         elseif addon.PromotionChecks.TYPES[message.t] ~= nil then
             promotions.ticks:OnMessage(message, sender)
+        elseif addon.CardSync.IsMessage(message) then
+            cardSync:Receive(message, sender)
         else
             syncSession:Receive(message, sender)
         end

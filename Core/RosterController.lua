@@ -35,6 +35,9 @@ Controller.__index = Controller
 --   onDeclaredChanged optional function(key, before): after `key` was
 --                 declared its player's main by hand, or that was taken back,
 --                 with whether it was declared before (for guild sync)
+--   onOrganized   optional function(operation, key, argument): after any
+--                 manual change made, with what it was (an Organize
+--                 operation, its character and argument), for guild sync v2
 --   onDiscordChanged  optional function(key, text) -> facts or nil: this
 --                 user set the Discord username of `key`'s player from the
 --                 player panel ("" clears it): official at once for an
@@ -82,6 +85,7 @@ function RosterController.Create(options)
         onDiscordChanged = options.onDiscordChanged,
         onProfileTextChanged = options.onProfileTextChanged,
         onDeclaredChanged = options.onDeclaredChanged,
+        onOrganized = options.onOrganized,
         onScanFinished = options.onScanFinished,
         onChanged = options.onChanged,
         createWindow = options.createWindow,
@@ -784,6 +788,9 @@ function Controller:Organize(operation, key, ...)
         self.onAliasChanged(key, aliasBefore)
     elseif operation == "SetDeclared" and self.onDeclaredChanged ~= nil then
         self.onDeclaredChanged(key, declaredBefore == true)
+    end
+    if ok and self.onOrganized ~= nil then
+        self.onOrganized(operation, key, ...)
     end
     self:Refresh()
     return ok == true

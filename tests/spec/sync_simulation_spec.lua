@@ -151,6 +151,21 @@ local function decode(world, sent)
     return message
 end
 
+-- What `world` sent over guild sync v1, leaving out v2's cards (CardSync),
+-- which travel alongside until v1 is retired.
+local function v1Sent(world)
+    local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+    local sent = {}
+    local index
+    for index = 1, #world.sentMessages do
+        local _, message = serializer:Deserialize(world.sentMessages[index].text)
+        if type(message) ~= "table" or message.v ~= world.addon.CardSync.PROTOCOL then
+            table.insert(sent, world.sentMessages[index])
+        end
+    end
+    return sent
+end
+
 test.test("an officer's edit reaches every online member and only sends main links", function()
     local channel = fixtures.newChannel()
     local officer = login(channel, "Toolbox-Area52")
@@ -167,8 +182,8 @@ test.test("an officer's edit reaches every online member and only sends main lin
     test.assertEqual("toolbox-area52", mainOf(wrench, "hammer-area52"))
     test.assertEqual("toolbox-area52", mainOf(officer, "hammer-area52"))
 
-    test.assertEqual(1, #officer.sentMessages)
-    local sent = officer.sentMessages[1]
+    test.assertEqual(1, #v1Sent(officer))
+    local sent = v1Sent(officer)[1]
     test.assertEqual("AGFSync", sent.prefix)
     test.assertEqual("GUILD", sent.distribution)
     test.assertEqual("BULK", sent.priority)
@@ -616,7 +631,8 @@ test.test("an officer's alias shows in members' roster and chat tags", function(
     test.assertEqual("The Tool", tag.text)
     test.assertEqual("alias", tag.kind)
 
-    local sent = decode(officer, officer.sentMessages[#officer.sentMessages])
+    local v1 = v1Sent(officer)
+    local sent = decode(officer, v1[#v1])
     test.assertEqual(1, #sent.facts)
     test.assertEqual("alias", sent.facts[1].kind)
     test.assertEqual("toolbox-area52", sent.facts[1].character)
@@ -1193,7 +1209,8 @@ test.test("sync pauses in combat and boss encounters, and catches up once they e
     officer.inEncounter = false
     fixtures.runTimers(officer, pause)
     fixtures.deliver(channel)
-    test.assertEqual(sent + 1, #officer.sentMessages)
+    -- The v1 facts and the v2 card.
+    test.assertEqual(sent + 2, #officer.sentMessages)
     test.assertEqual("wrench-area52", mainOf(member, "wrench-area52"))
 end)
 
@@ -1478,3 +1495,26 @@ for aliasIndex = 1, #ALIAS_SYNC do
         test.assertEqual(0, #partitionOf(member):GetConflicts())
     end)
 end
+
+-- Guild sync v2 ------------------------------------------------------------------
+
+test.test("an officer's roster edit travels as a card, and a member on cards builds its roster from it", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    fixtures.deliver(channel)
+    -- The member's guild already has its official roster (see Migration),
+    -- and the member's own old link isn't on any card.
+    partitionOf(member):GetCards().origin = { guild = { v = "grandmaster-area52", t = 1, a = "grandmaster-area52",
+        g = 1 } }
+    partitionOf(member):JoinPlayerOf("grandmaster-area52", "wrench-area52", "manual")
+
+    linkAlt(officer, "hammer-area52", "toolbox-area52")
+    fixtures.deliver(channel)
+
+    local store = member.addon.CardStore.Create(partitionOf(member):GetCards())
+    test.assertEqual("toolbox-area52", store:Value("belongs", "hammer-area52"))
+    test.assertEqual("toolbox-area52", mainOf(member, "hammer-area52"))
+    test.assertEqual("grandmaster-area52", mainOf(member, "grandmaster-area52"), "no card links the guild master")
+    test.assertEqual("toolbox-area52", partitionOf(member):GetPlayer(playerIdOf(member, "hammer-area52")).identity)
+end)
