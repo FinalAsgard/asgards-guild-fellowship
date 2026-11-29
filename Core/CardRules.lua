@@ -70,6 +70,7 @@ local CardRules = {
     KIND_REQUEST = "request",
     KIND_RANK_REQUIREMENT = "rankreq",
     KIND_SETTING = "setting",
+    KIND_DATE = "date",
     KIND_WELCOMED = "welcomed",
     KIND_RECEIPT = "receipt",
     WRITER_OFFICER = "officer",
@@ -118,6 +119,8 @@ CardRules.KINDS = {
     -- was welcomed (GuildWelcome).
     [CardRules.KIND_SETTING] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_WELCOMED] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    -- ... and membership dates (MembershipDates).
+    [CardRules.KIND_DATE] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
 }
 -- The profile's kinds that carry text, each a FellowshipStore profile
@@ -195,6 +198,9 @@ local function valueProblem(card)
     end
     if card.k == CardRules.KIND_DECLARED then
         return nil
+    end
+    if card.k == CardRules.KIND_DATE then
+        return addon.MembershipDates.FactOfCard(card) == nil and CardRules.REFUSED_VALUE or nil
     end
     if card.k == CardRules.KIND_SETTING then
         return addon.RecruitConfig.EntryOf(card) == nil and CardRules.REFUSED_VALUE or nil

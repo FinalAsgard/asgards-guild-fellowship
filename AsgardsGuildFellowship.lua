@@ -36,6 +36,9 @@ local shareOfficerCard = function() end
 -- (set up with guild sync below).
 local settingCards = function() end
 local settingsToCards = function() end
+-- Membership dates on cards (set up with the dates below).
+local dateCards = function() end
+local datesToCards = function() end
 -- Writes and sends a guild sync v2 profile card (set up with guild sync
 -- below).
 local writeProfileCard = function() end
@@ -3264,6 +3267,70 @@ if clientProfile.supported then
     local function shareDates(facts)
         if facts ~= nil and facts[1] ~= nil then
             syncSession:ShareOfficerFacts(facts)
+            -- And as guild sync v2 officer cards.
+            if selfIsOfficer() then
+                local index
+                for index = 1, #facts do
+                    if facts[index] ~= nil then
+                        shareOfficerCard(addon.MembershipDates.CardFor(facts[index]))
+                    end
+                end
+            end
+        end
+    end
+    -- Date cards heard from guildmates: each date settles by its kind's own
+    -- rule. Their author was judged an officer when they arrived.
+    dateCards = function(cards)
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil then
+            return
+        end
+        local roster = rosterCardsOf()
+        local touched = {}
+        local any = false
+        local index
+        for index = 1, #cards do
+            if cards[index].k == addon.MembershipDates.CARD_KIND then
+                local _, date = addon.MembershipDates.FactOfCard(cards[index])
+                if date ~= nil then
+                    touched[date], any = {}, true
+                end
+            end
+        end
+        if not any or roster == nil then
+            return
+        end
+        -- Every officer's card for each date those cards are about.
+        roster.store:Each(addon.MembershipDates.CARD_KIND, function(card)
+            local fact, date = addon.MembershipDates.FactOfCard(card)
+            if fact ~= nil and touched[date] ~= nil then
+                table.insert(touched[date], fact)
+            end
+        end)
+        local dates = datesOf(partition)
+        local changed = false
+        local _, facts
+        for _, facts in pairs(touched) do
+            if dates:Settled(addon.MembershipDates.Settle(facts)) then
+                changed = true
+            end
+        end
+        if changed then
+            promotions.changed()
+        end
+    end
+    -- The officers' dates this add-on held before guild sync v2, as its own
+    -- copy of their cards, so catching up compares and carries them.
+    datesToCards = function()
+        local guild, partition = rosterController:QuietContext()
+        local roster = rosterCardsOf()
+        if guild == nil or roster == nil then
+            return
+        end
+        local facts = datesOf(partition):Facts()
+        local index
+        for index = 1, #facts do
+            roster.store:Merge(addon.MembershipDates.CardFor(facts[index]))
         end
     end
     -- Dates from guild log entries this officer's add-on just recorded.
@@ -4645,6 +4712,7 @@ if clientProfile.supported then
             end
             promotions.requirementCards(cards)
             settingCards(cards)
+            dateCards(cards)
             local index
             for index = 1, #cards do
                 -- A (better) official roster: only its own converted cards
@@ -4681,6 +4749,7 @@ if clientProfile.supported then
             end
             promotions.requirementsToCards()
             settingsToCards()
+            datesToCards()
             local cards = migrationOf(roster):OnCaughtUp(rosterController:SelfKey())
             if cards[1] ~= nil then
                 cardSync:Publish(cards)

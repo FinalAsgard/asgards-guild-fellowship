@@ -28,6 +28,7 @@ local function load()
         "Core/SyncFacts.lua",
         "Core/RankRequirements.lua",
         "Core/RecruitConfig.lua",
+        "Core/MembershipDates.lua",
         "Core/RosterProjection.lua",
         "Core/RequestEngine.lua",
         "Core/Requests.lua",
@@ -346,6 +347,19 @@ local function cardsOf(node)
     return table.concat(parts, "\n")
 end
 
+-- The date settled from every officer's card `store` holds for (kind,
+-- character).
+local function settled(addon, store, kind, character)
+    local facts = {}
+    store:Each("date", function(card)
+        local fact, date = addon.MembershipDates.FactOfCard(card)
+        if date == addon.MembershipDates.DateSubject(kind, character) then
+            table.insert(facts, fact)
+        end
+    end)
+    return addon.MembershipDates.Settle(facts)
+end
+
 -- `count` alias cards, as an officer wrote them, on every node given.
 local function seed(count, ...)
     local nodes = { ... }
@@ -657,6 +671,18 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                     end
                     officer.sync:Send({ card })
                 end
+                -- An officer records a membership date (tier 4).
+                if officer.online and math.random(2) == 1 then
+                    local kinds = { "joined", "rankSince", "addonSeen" }
+                    local kind = kinds[math.random(#kinds)]
+                    local sources = { joined = { "log", "live", "first-seen", "officer" },
+                        rankSince = { "log", "seen", "officer" }, addonSeen = { "heard" } }
+                    local fact = { kind = kind, character = HAMMER, time = NOW - math.random(1, 20) * 86400,
+                        source = sources[kind][math.random(#sources[kind])], at = net.time, by = officer.key,
+                        rank = kind == "rankSince" and math.random(2, 4) or nil }
+                    officer.sync:Send({ officer.store:Write("date", addon.MembershipDates.DateSubject(kind, HAMMER)
+                        .. ":" .. officer.key, addon.MembershipDates.CardFor(fact).v, officer.key, net.time) })
+                end
                 -- Someone edits their own profile (tiers 2 and 3), or an
                 -- officer a guildmate's Discord.
                 local writer = nodes[math.random(#nodes)]
@@ -710,6 +736,13 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
             for index = 2, #nodes do
                 local other = nodes[index].roster:Project()
                 local key
+                local kindIndex
+                for _, kindIndex in ipairs({ "joined", "rankSince", "addonSeen" }) do
+                    local first, other = settled(addon, nodes[1].store, kindIndex, HAMMER),
+                        settled(addon, nodes[index].store, kindIndex, HAMMER)
+                    test.assertEqual(first and first.time, other and other.time, "seed " .. seedNumber .. " " ..
+                        kindIndex)
+                end
                 for key in pairs(RANKS) do
                     local field
                     for _, field in ipairs({ "discord", "location", "bio" }) do
@@ -1548,4 +1581,130 @@ test.test("guild ad and Welcome mail settings survive the officer who set them l
         test.assertEqual("Knights recruit!", record.value)
         test.assertEqual(OFFICER, record.by, "still the officer who set it")
     end)
+end)
+
+-- Membership dates on cards ---------------------------------------------------------------
+
+local function dateCard(addon, kind, character, fields)
+    local fact = { kind = kind, character = character, time = fields.time, source = fields.source,
+        tolerance = fields.tolerance, rank = fields.rank, promoter = fields.promoter,
+        at = fields.at or NOW, by = fields.by or OFFICER }
+    return addon.MembershipDates.CardFor(fact)
+end
+
+test.test("each date kind settles by its own rule", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local DAY = 86400
+
+    -- Joined: a logged join beats another officer's first-seen one, whatever
+    -- their stamps; an officer's date beats a log's.
+    store:Merge(dateCard(addon, "joined", WRENCH, { time = NOW - 10 * DAY, source = "log", at = NOW - 5 }))
+    -- (Seen an hour after the logged join: the same join.)
+    store:Merge(dateCard(addon, "joined", WRENCH, { time = NOW - 10 * DAY + 3600, source = "first-seen",
+        at = NOW + 50, by = GM }))
+    test.assertEqual("log", settled(addon, store, "joined", WRENCH).source, "first seen never beats a logged join")
+    store:Merge(dateCard(addon, "joined", WRENCH, { time = NOW - 12 * DAY, source = "officer", at = NOW + 60,
+        by = BONNIE }))
+    test.assertEqual("officer", settled(addon, store, "joined", WRENCH).source)
+    -- One officer's newer record replaces their older one.
+    store:Merge(dateCard(addon, "joined", WRENCH, { time = NOW - 11 * DAY, source = "officer", at = NOW + 70,
+        by = BONNIE }))
+    test.assertEqual(NOW - 11 * DAY, settled(addon, store, "joined", WRENCH).time)
+
+    -- Tracking: the earliest mark wins, even signed earlier.
+    store:Merge(dateCard(addon, "tracking", OFFICER, { time = NOW - 100, at = NOW }))
+    store:Merge(dateCard(addon, "tracking", GM, { time = NOW - 200, at = NOW - 50, by = GM }))
+    test.assertEqual(NOW - 200, settled(addon, store, "tracking", OFFICER).time)
+
+    -- Rank since: a newer rank's date wins.
+    store:Merge(dateCard(addon, "rankSince", WRENCH, { time = NOW - 5 * DAY, source = "seen", rank = 4 }))
+    store:Merge(dateCard(addon, "rankSince", WRENCH, { time = NOW - DAY, source = "log", rank = 3, at = NOW - 100,
+        by = GM }))
+    test.assertEqual(3, settled(addon, store, "rankSince", WRENCH).rank)
+end)
+
+test.test("date cards merged in any order settle on the same dates", function()
+    local addon = load()
+    local DAY = 86400
+    local cards = {
+        dateCard(addon, "joined", WRENCH, { time = NOW - 10 * DAY, source = "log", at = NOW - 5 }),
+        dateCard(addon, "joined", WRENCH, { time = NOW - 9 * DAY, source = "first-seen", at = NOW + 50 }),
+        dateCard(addon, "joined", WRENCH, { time = NOW - 12 * DAY, source = "officer", at = NOW, by = BONNIE }),
+        dateCard(addon, "joined", WRENCH, { time = NOW - DAY, source = "live", at = NOW + 20, by = GM }),
+        dateCard(addon, "addonSeen", WRENCH, { time = NOW - 30, source = "heard", at = NOW - 30 }),
+        dateCard(addon, "addonSeen", WRENCH, { time = NOW - 10, source = "heard", at = NOW - 10, by = GM }),
+        dateCard(addon, "tracking", OFFICER, { time = NOW - 100, at = NOW }),
+        dateCard(addon, "tracking", GM, { time = NOW - 200, at = NOW - 50, by = GM }),
+        dateCard(addon, "rankSince", WRENCH, { time = NOW - 5 * DAY, source = "seen", rank = 4 }),
+        dateCard(addon, "rankSince", WRENCH, { time = NOW - DAY, source = "log", rank = 3, at = NOW - 100, by = GM }),
+        dateCard(addon, "lastPromotion", WRENCH, { time = NOW - DAY, source = "log", rank = 3, promoter = GM }),
+    }
+    local kinds = { "joined", "addonSeen", "tracking", "rankSince", "lastPromotion" }
+    local expected
+    local seedNumber
+    for seedNumber = 1, 30 do
+        math.randomseed(seedNumber)
+        local store = addon.CardStore.Create({})
+        local order = {}
+        local index
+        for index = 1, #cards do
+            table.insert(order, math.random(#order + 1), cards[index])
+        end
+        for index = 1, #order do
+            store:Merge(copy(order[index]))
+            if math.random(3) == 1 then
+                store:Merge(copy(order[math.random(index)]))
+            end
+        end
+        local parts = {}
+        for index = 1, #kinds do
+            local winner = settled(addon, store, kinds[index], WRENCH)
+            table.insert(parts, kinds[index] .. "=" .. tostring(winner.time) .. "/" .. tostring(winner.source)
+                .. "/" .. winner.by)
+        end
+        local result = table.concat(parts, "\n")
+        expected = expected or result
+        test.assertEqual(expected, result, "seed " .. seedNumber)
+    end
+end)
+
+test.test("membership dates travel as cards, live and through catch-up", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local member = join(net, addon, HAMMER)
+    local joined = dateCard(addon, "joined", WRENCH, { time = NOW - 86400, source = "log", at = net.time })
+    officer.store:Merge(joined)
+    officer.sync:Send({ joined })
+    run(net, 2)
+    test.assertEqual(joined.v, member.store:Value("date", joined.s))
+
+    local fresh = join(net, addon, BONNIE)
+    fresh.sync:Start()
+    run(net, 300)
+    local fact = settled(addon, fresh.store, "joined", WRENCH)
+    test.assertEqual(NOW - 86400, fact.time)
+    test.assertEqual(OFFICER, fact.by)
+end)
+
+test.test("an add-on takes the officers' settled date unless its own scan's date beats it", function()
+    local addon = load()
+    local saved = {}
+    local dates = addon.MembershipDates.Create(saved, { isOfficer = function()
+        return true
+    end })
+    -- This add-on's own (unstamped) first-seen date.
+    dates:Offer(WRENCH, "joined", { time = NOW - 3600, source = "first-seen" })
+
+    local logged = { kind = "joined", character = WRENCH, time = NOW - 3 * 3600, source = "log", at = NOW,
+        by = OFFICER }
+    test.assertTrue(dates:Settled(logged))
+    test.assertEqual("log", dates:Joined(WRENCH).source)
+    test.assertFalse(dates:Settled(logged), "nothing new the second time")
+    -- Another officer's date replaces the first officer's when it settles so.
+    local set = { kind = "joined", character = WRENCH, time = NOW - 10 * 86400, source = "officer", at = NOW + 5,
+        by = GM }
+    test.assertTrue(dates:Settled(set))
+    test.assertEqual(NOW - 10 * 86400, dates:Joined(WRENCH).time)
 end)

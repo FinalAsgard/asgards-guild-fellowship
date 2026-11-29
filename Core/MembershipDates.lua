@@ -632,6 +632,112 @@ function Dates:Facts(checkpoint)
     return facts
 end
 
+-- On cards ---------------------------------------------------------------------
+
+-- Officers' dates travel as guild sync v2 cards (CardRules' "date", tier
+-- 4): one per officer and date, about "<kind>:<character>:<author>"
+-- ("tracking:guild:<author>" for the tracking-start mark), each holding
+-- that officer's record. An officer's newer record replaces their older
+-- one, as cards do. The date shown is settled from every officer's card
+-- for it by the kind's own rule (Settle), in a fixed order, so any two
+-- add-ons holding the same cards settle on the same date however they
+-- arrived: the winner rule needn't be transitive.
+MembershipDates.CARD_KIND = "date"
+
+-- The subject prefix of every officer's card for one date.
+function MembershipDates.DateSubject(kind, character)
+    if kind == MembershipDates.KIND_TRACKING then
+        return kind .. ":guild"
+    end
+    return kind .. ":" .. character
+end
+
+-- The card for date `fact` (as FactOf gives it).
+function MembershipDates.CardFor(fact)
+    return addon.SettingCards.ToCard(MembershipDates.CARD_KIND,
+        MembershipDates.DateSubject(fact.kind, fact.character) .. ":" .. fact.by, {
+            time = fact.time, source = fact.source, tolerance = fact.tolerance, rank = fact.rank,
+            promoter = fact.promoter, at = fact.at, by = fact.by,
+        })
+end
+
+-- The date fact `card` holds (stamped with its first author), and the
+-- subject of its date (DateSubject), or nil.
+function MembershipDates.FactOfCard(card)
+    local kind, character, author = string.match(card.s or "", "^(%a+):([^:]+):([^:]+)$")
+    local record = kind and MembershipDates.KINDS[kind] and addon.SettingCards.FromCard(card)
+    if record == nil or record.by ~= author then
+        return nil
+    end
+    local fact = recordOf(record)
+    fact.kind = kind
+    fact.character = kind == MembershipDates.KIND_TRACKING and record.by or character
+    if not MembershipDates.IsFact(fact) then
+        return nil
+    end
+    return fact, MembershipDates.DateSubject(kind, character)
+end
+
+-- The winner among `facts`, every officer's record of one date: folded in
+-- a fixed order (oldest stamp first, then by author) with Replaces, the
+-- earliest mark for tracking. Nil for none.
+function MembershipDates.Settle(facts)
+    local ordered = {}
+    local index
+    for index = 1, #facts do
+        table.insert(ordered, facts[index])
+    end
+    table.sort(ordered, function(a, b)
+        if a.at ~= b.at then
+            return a.at < b.at
+        end
+        return a.by < b.by
+    end)
+    local winner
+    for index = 1, #ordered do
+        local fact = ordered[index]
+        if winner == nil then
+            winner = fact
+        elseif fact.kind == MembershipDates.KIND_TRACKING then
+            if fact.time < winner.time then
+                winner = fact
+            end
+        elseif MembershipDates.Replaces(fact.kind, recordOf(winner), recordOf(fact)) then
+            winner = fact
+        end
+    end
+    return winner
+end
+
+-- Makes this add-on's date for `winner`'s date (from Settle) the officers'
+-- settled one, unless it holds a date of its own (unstamped, from its own
+-- scans) the winner doesn't replace. Returns true when it changed.
+function Dates:Settled(winner)
+    if winner == nil then
+        return false
+    end
+    if winner.kind == MembershipDates.KIND_TRACKING then
+        local tracking = self.saved.tracking
+        if tracking ~= nil and tracking.by == nil and tracking.time <= winner.time then
+            return false
+        end
+        if tracking ~= nil and tracking.time == winner.time and tracking.by == winner.by then
+            return false
+        end
+        self:Apply(winner)
+        return true
+    end
+    local held = self:held(winner.character, winner.kind)
+    if held ~= nil and held.by == nil and not MembershipDates.Replaces(winner.kind, held, recordOf(winner)) then
+        return false
+    end
+    if held ~= nil and held.at == winner.at and held.by == winner.by and held.time == winner.time then
+        return false
+    end
+    self:Apply(winner)
+    return true
+end
+
 -- Reading ---------------------------------------------------------------------
 
 -- The earliest join among `keys` (a player's characters in the guild now):
