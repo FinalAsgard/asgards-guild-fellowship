@@ -2352,7 +2352,7 @@ test.test("friends: the page is built on show, and a pinned Friend is starred", 
     test.assertEqual("Hammer Smith", page.cards[1].name.text)
 end)
 
-test.test("friends: Open in Guild Fellowship on a guildmate's menu opens the window on their player", function()
+test.test("roster: Open in Guild Fellowship on a guildmate's menu opens the Guild Roster on their player", function()
     local profile = fixtures.PROFILES[1]
     local world = fixtures.newEnvironment(profile, { guild = guild(profile), playerName = "Tool Box" })
     world.playerLevel = TOP_LEVEL[profile]
@@ -2384,14 +2384,9 @@ test.test("friends: Open in Guild Fellowship on a guildmate's menu opens the win
     root.buttons[1].onClick()
 
     test.assertTrue(addon.agfWindow:IsOpen())
-    test.assertEqual("friends", addon.agfWindow:Page())
-    local page = addon.friendsPage
+    test.assertEqual("roster", addon.agfWindow:Page())
     local _, partition, normalizer = addon.rosterController:QuietContext()
-    test.assertEqual(partition:GetCharacter(normalizer:Key("Bolt Smith")).player, page:Selected())
-    test.assertEqual("Hammer Smith", page.detail.name.text)
-    test.assertTrue(page.cards[1].empty)
-    test.assertTrue(page.detail.view.header.canToggle)
-    test.assertFalse(page.detail.view.header.isFriend)
+    test.assertEqual(partition:GetCharacter(normalizer:Key("Bolt Smith")).player, addon.rosterPage:Selected())
 end)
 
 test.test("greetings: 🗑 asks Delete? first, and an empty category says it won't prompt", function()

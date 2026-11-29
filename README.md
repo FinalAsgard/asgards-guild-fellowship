@@ -81,6 +81,7 @@ The roster is the **Guild Roster**, the **Roster** page of [the add-on's window]
 - `/agf` (or `/agf roster`) opens the window on the Guild Roster. If it's already showing it, it closes the window; on another page, it switches to the Roster. The development build uses `/agfdev`.
 - The minimap button opens the old window instead, or closes it, until everything has moved to the new one. For officers, its tooltip shows how many conflicts are waiting. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
 - On Retail, the add-on compartment has an entry for it as well.
+- **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name (in chat, for example), opens the Guild Roster on that player.
 - The guild window gets a **Guild Fellowship** button left of **Invite Member**. If the add-on can't find that button, it skips this one quietly.
 - `/agf help` lists the commands with the version, client, and library status.
 
@@ -246,7 +247,7 @@ The **Friends** page of the add-on's new window is the people you play with. Pin
 - **Most grouped with**, under your Friends, lists the guildmates you've grouped with most who aren't Friends, with their party count. Right-click one for **Add as friend** (greyed out while all 5 slots are taken).
 - Click a player to see them on the right: their name with a gold **Friend** or **Most grouped** badge, their main's level, class and rank, where they are and when they were last online, the star (click it to pin or unpin them), **Whisper** and **Invite**, and tiles for their Discord, how often and when you last grouped, and when they joined the guild. Under them, the **Characters**, **Bio**, **Grouped** (your parties together, with **Show more**) and **Log** tabs, and the **Rank** tab for officers (and on your own player), as on the Guild Roster (see [The player panel](#the-player-panel)).
 
-The page is built when you open it, and doesn't change while it's open. **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name, opens the window on that player.
+The page is built when you open it, and doesn't change while it's open.
 
 ## Guild Greet
 

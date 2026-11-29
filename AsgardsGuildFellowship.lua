@@ -5537,7 +5537,7 @@ if clientProfile.supported then
         addon.rosterPage = friendsUi.roster
     end
     -- Open in Guild Fellowship, on the game's right-click menus for a
-    -- guildmate: the new window on Friends, showing their player.
+    -- guildmate: the new window on the Guild Roster, showing their player.
     friendsUi.menu = addon.GameMenu.Create(client.environment, {
         resolve = function(name)
             local guild, partition, normalizer = rosterController:QuietContext()
@@ -5555,7 +5555,7 @@ if clientProfile.supported then
             if character == nil or not partition:IsInGuild(key) then
                 return
             end
-            local opened, failure = agfWindow:Open("friends", character.player)
+            local opened, failure = agfWindow:Open("roster", character.player)
             if not opened then
                 rosterController:Print("Couldn't open the window: " .. tostring(failure))
             end
