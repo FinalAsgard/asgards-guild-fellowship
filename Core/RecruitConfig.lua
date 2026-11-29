@@ -53,6 +53,32 @@ end
 RecruitConfig.SETTINGS.generalGapMinutes.valid = gapValidator(RecruitConfig.SETTINGS.generalGapMinutes)
 RecruitConfig.SETTINGS.tradeGapMinutes.valid = gapValidator(RecruitConfig.SETTINGS.tradeGapMinutes)
 
+-- Officer settings as guild sync v2 cards (CardRules' "setting", tier
+-- 4): one card per setting, about `<scope>:<name>`, each holding its value
+-- and stamped with its own time and author. Each scope is a set of
+-- settings in the shape of SETTINGS; GuildWelcome adds its own.
+RecruitConfig.CARD_KIND = "setting"
+RecruitConfig.SCOPES = { recruit = RecruitConfig.SETTINGS }
+
+-- The card for setting `name` in `scope`, set as `entry` ({ value, at, by }).
+function RecruitConfig.CardFor(scope, name, entry)
+    return addon.SettingCards.ToCard(RecruitConfig.CARD_KIND, scope .. ":" .. name,
+        { value = entry.value, at = entry.at, by = entry.by })
+end
+
+-- The scope, setting name and entry ({ value, at, by }) `card` holds, or nil
+-- when it isn't a valid one.
+function RecruitConfig.EntryOf(card)
+    local scope, name = string.match(card.s or "", "^(%a+):(%a+)$")
+    local settings = scope and RecruitConfig.SCOPES[scope]
+    local setting = settings and settings[name]
+    local record = setting and addon.SettingCards.FromCard(card)
+    if record == nil or not setting.valid(record.value) then
+        return nil
+    end
+    return scope, name, { value = record.value, at = record.at, by = record.by }
+end
+
 local Config = {}
 Config.__index = Config
 
@@ -117,15 +143,16 @@ function Config:Set(name, value, at, by)
 end
 
 -- A received change to a setting. Applied when its value is acceptable, its
--- author is an officer, and it's newer than the one held. Returns true when
+-- author is an officer (or, with `judged`, a card's author was judged one
+-- when it arrived), and it's newer than the one held. Returns true when
 -- applied.
-function Config:Apply(name, entry)
+function Config:Apply(name, entry, judged)
     local setting = self.schema[name]
     if setting == nil or type(entry) ~= "table" or not setting.valid(entry.value) or not isStamp(entry.at, entry.by) then
         return false
     end
     local ok, officer = pcall(self.isOfficer, entry.by)
-    if not ok or officer ~= true then
+    if judged ~= true and (not ok or officer ~= true) then
         return false
     end
     local held = self:entry(name)

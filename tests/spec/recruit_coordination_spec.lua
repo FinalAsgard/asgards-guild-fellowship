@@ -266,7 +266,7 @@ test.test("recruit coordination: an officer's guild ad reaches members online no
     test.assertEqual("Knights recruit!", anvil.addon.guildRecruit:Config():Get("guildAd"))
 end)
 
-test.test("recruit coordination: a member logging in later catches up on the guild ad, from one officer", function()
+test.test("recruit coordination: a member logging in later catches up on the guild ad through guild sync", function()
     local channel = fixtures.newChannel()
     local officers = {
         login(channel, "Toolbox-Area52", ISLE, false, nil, nil, twoOfficers()),
@@ -281,8 +281,8 @@ test.test("recruit coordination: a member logging in later catches up on the gui
     local before = sentConfigs(channel)
 
     local anvil = login(channel, "Anvil-Area52", DORNOGAL, false, nil, nil, twoOfficers())
-    tick(channel, 10)
+    tick(channel, 300)
 
     test.assertEqual("Knights recruit!", anvil.addon.guildRecruit:Config():Get("guildAd"))
-    test.assertEqual(before + 1, sentConfigs(channel))
+    test.assertEqual(before, sentConfigs(channel), "no old config was sent")
 end)

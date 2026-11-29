@@ -112,6 +112,9 @@ Recruit.__index = Recruit
 --               Optional; nobody is without it.
 --   senderIsOfficer function(sender) -> true when a message's sender is an
 --               officer. Optional; nobody is without it.
+--   shareSetting function(name, entry) -> shares an officer setting just
+--               changed here (as a guild sync v2 card). Optional; with it,
+--               no "config" or "ask-config" is ever sent or answered.
 --   send        function(text, channelNumber) -> true when posted
 --   rosterLoaded function() -> true once the guild roster has loaded
 --   view        { Show = function(view, prompts, handlers),
@@ -164,6 +167,7 @@ function GuildRecruit.Create(options)
         senderIsOfficer = options.senderIsOfficer or function()
             return false
         end,
+        shareSetting = options.shareSetting,
         -- True while this add-on's answer to an ask-config waits, and once
         -- this session's ask-config was sent.
         answeringConfig = false,
@@ -302,7 +306,11 @@ function Recruit:SetOfficerSetting(name, value)
     if entry == nil then
         return nil, "it can't be set to that"
     end
-    self:sendConfig()
+    if self.shareSetting ~= nil then
+        pcall(self.shareSetting, name, entry)
+    else
+        self:sendConfig()
+    end
     self:Refresh()
     return true
 end
@@ -502,7 +510,7 @@ function Recruit:Refresh()
     -- in), the officers' add-ons are asked for the newest settings, which
     -- may hold the only ad the user has. An officer asks too, so the officer
     -- settings they see and change are the newest.
-    if self.loginChecked and not self.askedConfig
+    if self.loginChecked and not self.askedConfig and self.shareSetting == nil
         and ((self:CanInvite() and self:IsOptedIn()) or self:IsOfficer())
     then
         self.askedConfig = true
@@ -996,7 +1004,7 @@ end
 function Recruit:OnAskConfig(message, sender)
     if type(message) ~= "table" or message.v ~= GuildRecruit.PROTOCOL or message.t ~= GuildRecruit.TYPE_ASK_CONFIG
         or not self:fromOthers(sender) or self.answeringConfig or not self:IsOfficer()
-        or self.partition() == nil or self:Config():Changes() == nil
+        or self.partition() == nil or self:Config():Changes() == nil or self.shareSetting ~= nil
     then
         return false
     end

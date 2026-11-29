@@ -1770,3 +1770,28 @@ test.test("an officer's requirement edit goes out as a card, and the old ask and
     local requirements = member.addon.RankRequirements.Create(partitionOf(member):GetRankRequirements())
     test.assertEqual("Raid twice", requirements:Items(3)[1].label)
 end)
+
+test.test("the Welcome mail and who was welcomed travel as officer cards, with no old config or welcomed sent", function()
+    local channel = fixtures.newChannel()
+    local leader = login(channel, "Grandmaster-Area52")
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Hammer-Area52")
+    fixtures.deliver(channel)
+
+    test.assertTrue(officer.addon.guildWelcome:Set({ subject = "Welcome!", body = "Hi there", on = true }))
+    test.assertTrue(officer.addon.guildWelcome:Welcomed("wrench-area52", officer.time))
+    fixtures.deliver(channel)
+
+    test.assertEqual("Welcome!", member.addon.guildWelcome:Subject(), "carried to a member")
+    test.assertEqual("Hi there", leader.addon.guildWelcome:Body())
+    test.assertTrue(leader.addon.guildWelcome:IsOn())
+    test.assertTrue(leader.addon.guildWelcome:IsWelcomed("wrench-area52"), "not welcomed again by another officer")
+    local types = {}
+    local index
+    for index = 1, #officer.sentMessages do
+        types[decode(officer, officer.sentMessages[index]).t] = true
+    end
+    test.assertFalse(types["welcome-config"] == true, "no welcome-config")
+    test.assertFalse(types["welcomed"] == true, "no welcomed message")
+    test.assertTrue(types["cards"])
+end)

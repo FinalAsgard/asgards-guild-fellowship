@@ -69,6 +69,8 @@ local CardRules = {
     KIND_MATES = "mates",
     KIND_REQUEST = "request",
     KIND_RANK_REQUIREMENT = "rankreq",
+    KIND_SETTING = "setting",
+    KIND_WELCOMED = "welcomed",
     KIND_RECEIPT = "receipt",
     WRITER_OFFICER = "officer",
     -- Only the character whose request it is.
@@ -112,6 +114,10 @@ CardRules.KINDS = {
     -- Officers' bookkeeping (tier 4): promotion requirements and rank
     -- settings (RankRequirements).
     [CardRules.KIND_RANK_REQUIREMENT] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    -- ... the guild ad and Welcome mail settings (RecruitConfig), and who
+    -- was welcomed (GuildWelcome).
+    [CardRules.KIND_SETTING] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    [CardRules.KIND_WELCOMED] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
 }
 -- The profile's kinds that carry text, each a FellowshipStore profile
@@ -189,6 +195,12 @@ local function valueProblem(card)
     end
     if card.k == CardRules.KIND_DECLARED then
         return nil
+    end
+    if card.k == CardRules.KIND_SETTING then
+        return addon.RecruitConfig.EntryOf(card) == nil and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_WELCOMED then
+        return addon.GuildWelcome.RecordOf(card) == nil and CardRules.REFUSED_VALUE or nil
     end
     if card.k == CardRules.KIND_RANK_REQUIREMENT then
         return addon.RankRequirements.RecordOf(card) == nil and CardRules.REFUSED_VALUE or nil

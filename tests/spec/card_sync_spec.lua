@@ -27,6 +27,7 @@ local function load()
         "Core/SettingCards.lua",
         "Core/SyncFacts.lua",
         "Core/RankRequirements.lua",
+        "Core/RecruitConfig.lua",
         "Core/RosterProjection.lua",
         "Core/RequestEngine.lua",
         "Core/Requests.lua",
@@ -1521,4 +1522,30 @@ test.test("a deleted requirement stays deleted everywhere", function()
     fresh.sync:Start()
     run(net, 300)
     test.assertEqual(0, #requirementsOf(addon, fresh):Items(3))
+end)
+
+test.test("guild ad and Welcome mail settings survive the officer who set them leaving", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local leader = join(net, addon, GM)
+    local card = addon.SettingCards.ToCard("setting", "recruit:guildAd",
+        { value = "Knights recruit!", at = net.time, by = OFFICER })
+    officer.store:Merge(card)
+    officer.sync:Send({ card })
+    run(net, 2)
+    test.assertTrue(leader.store:Get("setting", "recruit:guildAd") ~= nil)
+
+    withRank(OFFICER, nil, function()
+        relog(leader)
+        run(net, 150)
+        local fresh = join(net, addon, BONNIE)
+        fresh.sync:Start()
+        run(net, 300)
+        local held = fresh.store:Get("setting", "recruit:guildAd")
+        test.assertEqual(GM, held.a, "adopted")
+        local record = addon.SettingCards.FromCard(held)
+        test.assertEqual("Knights recruit!", record.value)
+        test.assertEqual(OFFICER, record.by, "still the officer who set it")
+    end)
 end)

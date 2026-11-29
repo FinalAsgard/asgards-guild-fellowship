@@ -34,6 +34,12 @@ local _, addon = ...
 --   onChange()    called when the welcome mail changed
 --   onWelcomed(key, main)  called when another officer welcomed `key`
 --                 (their player's main `main`)
+--   shareSetting(name, entry) shares a welcome mail setting just changed
+--                 here (as a guild sync v2 card); optional
+--   shareWelcomed(key, record) shares that this add-on welcomed `key`
+--                 (record { main, at, by }); optional. With these, no
+--                 "welcome-config", "ask-welcome-config" or "welcomed" is
+--                 sent or answered.
 local GuildWelcome = {
     PROTOCOL = 1,
     -- { v, t = TYPE_CONFIG, s = { [setting] = { value, at, by } } }
@@ -52,6 +58,10 @@ local GuildWelcome = {
     DUE_SECONDS = 24 * 60 * 60,
 }
 addon.GuildWelcome = GuildWelcome
+-- Who was welcomed, as guild sync v2 cards (CardRules' "welcomed", tier
+-- 4): about the welcomed character, holding their player's main, stamped
+-- with when they were welcomed and by whom.
+GuildWelcome.CARD_KIND = "welcomed"
 
 local function textUpTo(letters)
     return function(value)
@@ -70,6 +80,24 @@ GuildWelcome.SETTINGS = {
         end,
     },
 }
+
+addon.RecruitConfig.SCOPES.welcome = GuildWelcome.SETTINGS
+
+-- The card recording that `key` was welcomed (`record`, the ledger's {
+-- main, at, by }).
+function GuildWelcome.CardFor(key, record)
+    return addon.SettingCards.ToCard(GuildWelcome.CARD_KIND, key, { main = record.main, at = record.at,
+        by = record.by })
+end
+
+-- The welcomed character and record { main, at, by } `card` holds, or nil.
+function GuildWelcome.RecordOf(card)
+    local record = addon.SettingCards.FromCard(card)
+    if record == nil or type(record.main) ~= "string" or record.main == "" then
+        return nil
+    end
+    return card.s, record
+end
 
 -- Every message type, for routing.
 GuildWelcome.TYPES = {
@@ -114,6 +142,8 @@ function GuildWelcome.Create(options)
         end),
         onChange = option("onChange", function() end),
         onWelcomed = option("onWelcomed", function() end),
+        shareSetting = options.shareSetting,
+        shareWelcomed = options.shareWelcomed,
         asked = false,
         answering = false,
     }, Welcome)
@@ -197,12 +227,17 @@ function Welcome:Set(changes)
     local changed = false
     for name in pairs(changes or {}) do
         if config:Get(name) ~= changes[name] then
-            config:Set(name, changes[name], now, selfKey)
+            local entry = config:Set(name, changes[name], now, selfKey)
+            if entry ~= nil and self.shareSetting ~= nil then
+                pcall(self.shareSetting, name, entry)
+            end
             changed = true
         end
     end
     if changed then
-        self:send()
+        if self.shareSetting == nil then
+            self:send()
+        end
         pcall(self.onChange)
     end
     return true
@@ -220,7 +255,7 @@ end
 -- Asks the officers' add-ons for the newest welcome mail, once a session,
 -- when the user is an officer.
 function Welcome:AskOnce()
-    if self.asked or not self:IsOfficer() or self:Config() == nil then
+    if self.asked or self.shareSetting ~= nil or not self:IsOfficer() or self:Config() == nil then
         return false
     end
     self.asked = true
@@ -269,7 +304,7 @@ function Welcome:OnAskConfig(message, sender)
     local config = self:Config()
     if type(message) ~= "table" or message.v ~= GuildWelcome.PROTOCOL or message.t ~= GuildWelcome.TYPE_ASK_CONFIG
         or not self:fromOthers(sender) or self.answering or not self:IsOfficer()
-        or config == nil or config:Changes() == nil
+        or config == nil or config:Changes() == nil or self.shareSetting ~= nil
     then
         return false
     end
@@ -461,6 +496,10 @@ function Welcome:Welcomed(key, at)
         return false
     end
     local ledger = self:ledger()
+    if self.shareWelcomed ~= nil then
+        pcall(self.shareWelcomed, key, ledger.welcomed[key])
+        return true
+    end
     pcall(self.announce, {
         v = GuildWelcome.PROTOCOL, t = GuildWelcome.TYPE_WELCOMED, c = key, m = ledger.welcomed[key].main, a = at,
     })

@@ -29,6 +29,13 @@ local persistence, rosterController, entryPoints, chatAnnotator, comm, syncSessi
 -- Guild sync v2: the roster's cards, sent and heard live (set up with guild
 -- sync below), and the current guild's roster on cards.
 local cardSync, rosterCardsOf
+-- Takes in and sends an officer card just written here (set up with guild
+-- sync below).
+local shareOfficerCard = function() end
+-- Officer settings on cards: taken in, and those held before v2 carried
+-- (set up with guild sync below).
+local settingCards = function() end
+local settingsToCards = function() end
 -- Writes and sends a guild sync v2 profile card (set up with guild sync
 -- below).
 local writeProfileCard = function() end
@@ -4531,6 +4538,71 @@ if clientProfile.supported then
             end
         end
     end
+    -- Setting and welcomed cards heard from guildmates: their author was
+    -- judged an officer when they arrived.
+    settingCards = function(cards)
+        local selfKey = rosterController:SelfKey()
+        local recruitChanged, welcomeChanged = false, false
+        local index
+        for index = 1, #cards do
+            local card = cards[index]
+            if card.k == addon.RecruitConfig.CARD_KIND then
+                local scope, name, entry = addon.RecruitConfig.EntryOf(card)
+                if scope == "recruit" and guildRecruit:Config():Apply(name, entry, true) then
+                    recruitChanged = true
+                elseif scope == "welcome" then
+                    local config = guildWelcome:Config()
+                    if config ~= nil and config:Apply(name, entry, true) then
+                        welcomeChanged = true
+                    end
+                end
+            elseif card.k == addon.GuildWelcome.CARD_KIND then
+                local key, record = addon.GuildWelcome.RecordOf(card)
+                if key ~= nil and not guildWelcome:IsWelcomed(key) and guildWelcome:MarkWelcomed(key, record.at,
+                    record.by) and record.by ~= selfKey
+                then
+                    guildMail:OnWelcomedElsewhere(key, record.main)
+                end
+            end
+        end
+        if recruitChanged then
+            guildRecruit:Refresh()
+        end
+        if welcomeChanged then
+            guildMail:OnWelcomeChanged()
+        end
+    end
+    -- The guild ad and Welcome mail settings, and who was welcomed, that
+    -- this add-on held before guild sync v2, as its own copy of their
+    -- cards, so catching up compares and carries them.
+    settingsToCards = function()
+        local roster = rosterCardsOf()
+        local guild, partition = rosterController:QuietContext()
+        if roster == nil or guild == nil then
+            return
+        end
+        local scopes = { recruit = guildRecruit:Config(), welcome = guildWelcome:Config() }
+        local scope, config, name, entry
+        for scope, config in pairs(scopes) do
+            for name, entry in pairs(config and config:Changes() or {}) do
+                roster.store:Merge(addon.RecruitConfig.CardFor(scope, name, entry))
+            end
+        end
+        local key, record
+        for key, record in pairs(partition:GetWelcomeLedger().welcomed) do
+            if type(record) == "table" and type(record.at) == "number" and type(record.by) == "string"
+                and type(record.main) == "string"
+            then
+                roster.store:Merge(addon.GuildWelcome.CardFor(key, record))
+            end
+        end
+    end
+    shareOfficerCard = function(card)
+        local roster = rosterCardsOf()
+        if roster ~= nil and roster.store:Merge(card) then
+            cardSync:Send({ card })
+        end
+    end
     -- `key`'s player's (the user's own with nil) profile `kind` set to
     -- `value`: in the logged-in character's name for their own player, an
     -- officer's on a guildmate's main. Sent at once.
@@ -4572,6 +4644,7 @@ if clientProfile.supported then
                 return
             end
             promotions.requirementCards(cards)
+            settingCards(cards)
             local index
             for index = 1, #cards do
                 -- A (better) official roster: only its own converted cards
@@ -4607,6 +4680,7 @@ if clientProfile.supported then
                 return
             end
             promotions.requirementsToCards()
+            settingsToCards()
             local cards = migrationOf(roster):OnCaughtUp(rosterController:SelfKey())
             if cards[1] ~= nil then
                 cardSync:Publish(cards)
@@ -5032,6 +5106,13 @@ if clientProfile.supported then
         -- Another officer sent someone's welcome: it's dropped here.
         onWelcomed = function(key, main)
             guildMail:OnWelcomedElsewhere(key, main)
+        end,
+        -- The welcome mail and who was welcomed travel as officer cards.
+        shareSetting = function(name, entry)
+            shareOfficerCard(addon.RecruitConfig.CardFor("welcome", name, entry))
+        end,
+        shareWelcomed = function(key, record)
+            shareOfficerCard(addon.GuildWelcome.CardFor(key, record))
         end,
     })
     guildMail = addon.GuildMail.Create({
@@ -5753,6 +5834,10 @@ if clientProfile.supported then
         partition = function()
             local guild, partition = rosterController:QuietContext()
             return guild and partition or nil
+        end,
+        -- The guild ad's officer settings travel as officer cards.
+        shareSetting = function(name, entry)
+            shareOfficerCard(addon.RecruitConfig.CardFor("recruit", name, entry))
         end,
         selfKey = function()
             return rosterController:SelfKey()
