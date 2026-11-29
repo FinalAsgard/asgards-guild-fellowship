@@ -113,7 +113,7 @@ local function setup(pinnedNames)
                         },
                         characters = {
                             { name = player.name, isMain = true, level = 60, className = "Warrior",
-                                status = "Online", roles = "Tank" },
+                                status = "Online", roles = "Tank", online = player.characterOnline ~= false },
                             { name = player.name .. "alt", isMain = false, level = 20, className = "Priest",
                                 status = "Offline" },
                         },
@@ -498,6 +498,26 @@ test.test("friends page: a Friend whose player is gone still shows their name, w
     test.assertFalse(world.page.detail.tiles[1].shown)
     click(world.page.detail.star)
     test.assertEqual("remove " .. world.players.Anvil.playerId, world.calls[1])
+end)
+
+test.test("friends page: the online character's card glows green, and a reused card follows its character", function()
+    local world = setup({ "Anvil" })
+    local detail = world.page.detail
+    local main, alt = detail.characterCards[1], detail.characterCards[2]
+
+    test.assertTrue(main.glow.texture.shown, "online: glows")
+    test.assertEqual("green", main.glow.color)
+    test.assertFalse(alt.glow.texture.shown, "offline: no glow")
+
+    -- They go offline: the same card, drawn again, stops glowing.
+    world.players.Anvil.characterOnline = false
+    world.page:Refresh()
+    test.assertTrue(detail.characterCards[1] == main, "the card is reused")
+    test.assertFalse(main.glow.texture.shown)
+
+    -- A greyed card never glows.
+    main:ShowCharacter({ name = "Anvil", online = true, greyed = true })
+    test.assertFalse(main.glow.texture.shown)
 end)
 
 test.test("friends page: the detail tabs draw Characters, Bio, Grouped with Show more, and Log", function()

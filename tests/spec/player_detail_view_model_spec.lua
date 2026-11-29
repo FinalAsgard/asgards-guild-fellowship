@@ -220,6 +220,9 @@ test.test("player detail view model: Characters lists in-guild characters, main 
     test.assertEqual("Nail", characters[2].name)
     test.assertFalse(characters[2].isMain)
     test.assertEqual("Online, Duskwood", characters[2].status)
+    -- Which one is online, for its card's glow.
+    test.assertTrue(characters[2].online)
+    test.assertFalse(characters[1].online)
 end)
 
 test.test("player detail view model: Grouped shows only parties with this player, newest first, their characters marked", function()

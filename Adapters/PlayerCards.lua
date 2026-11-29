@@ -9,6 +9,8 @@ local Theme = addon.Theme
 local PlayerCards = {
     SMALL_HEIGHT = 44,
     CHARACTER_HEIGHT = 48,
+    -- How far an online character card's glow spreads past its edge.
+    CHARACTER_GLOW = 6,
     INITIAL_SIZE = 30,
     DOT_SIZE = 8,
     STAR_SIZE = 12,
@@ -268,7 +270,8 @@ end
 -- badge for the main, "Level 60 Dwarf Warrior", status, and the roles on
 -- the right. ShowCharacter(fields) fills and shows it: name, color
 -- ("ffrrggbb"), isMain, level, race, classToken, className, status, roles
--- (text). Given `onRightClick` (function(card)), a right
+-- (text), online (a soft green glow around the card), greyed (never
+-- glows). Given `onRightClick` (function(card)), a right
 -- click on the card calls it; `card.fields` holds what it shows.
 function PlayerCards.Character(ui, parent, onRightClick)
     local card = ui:frame(onRightClick ~= nil and "Button" or "Frame", parent)
@@ -309,9 +312,12 @@ function PlayerCards.Character(ui, parent, onRightClick)
     card.roles = ui:Text(card, "", "regular", "small", "muted")
     card.roles:SetPoint("RIGHT", card, "RIGHT", -pad - 2, 0)
     card.roles:SetJustifyH("RIGHT")
+    card.glow = ui:Glow(card, PlayerCards.CHARACTER_GLOW)
 
     function card.ShowCharacter(_, fields)
         card.fields = fields
+        -- Set on every show, so a reused card never keeps another's glow.
+        card.glow:SetGlow(fields.online == true and fields.greyed ~= true and "green" or nil)
         local initial = PlayerCards.Initial(fields.name)
         card.initial:SetText(colored(initial, fields.color))
         local coords = PlayerCards.ClassIconCoords(ui.environment, fields.classToken)
