@@ -131,27 +131,16 @@ local function registerProfileTests(profile)
         test.assertEqual("roster", addon.agfWindow:Page())
     end)
 
-    test.test(profile .. " the minimap button opens the Guild Roster, whatever page showed last", function()
-        local world, addon, _, launcher = loggedIn(profile)
+    test.test(profile .. " the minimap button opens and closes the old window, not the new one", function()
+        local world, addon, frame, launcher = loggedIn(profile)
         fakeFrames.install(world.environment)
 
         launcher.OnClick()
-        test.assertTrue(addon.agfWindow:IsOpen())
-        test.assertEqual("roster", addon.agfWindow:Page())
+        test.assertTrue(frame.shown)
+        test.assertFalse(addon.agfWindow ~= nil and addon.agfWindow:IsOpen(), "the new window stays shut")
 
-        -- Another page is showing: the button brings the Roster back
-        -- instead of closing the window.
-        addon.agfWindow:ShowPage("friends")
         launcher.OnClick()
-        test.assertTrue(addon.agfWindow:IsOpen())
-        test.assertEqual("roster", addon.agfWindow:Page())
-
-        -- Closed on another page, it reopens on the Roster.
-        addon.agfWindow:ShowPage("friends")
-        addon.agfWindow:Close()
-        launcher.OnClick()
-        test.assertTrue(addon.agfWindow:IsOpen())
-        test.assertEqual("roster", addon.agfWindow:Page())
+        test.assertFalse(frame.shown)
     end)
 
     test.test(profile .. " /agf options opens the frame on the Settings tab", function()

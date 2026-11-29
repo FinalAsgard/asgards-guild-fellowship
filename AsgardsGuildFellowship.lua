@@ -6422,6 +6422,10 @@ if clientProfile.supported then
         toggle = function()
             friendsUi.showRoster(true)
         end,
+        -- The old window, the only way to it now the roster has moved.
+        minimapToggle = function()
+            rosterController:Toggle("profile")
+        end,
         conflictCount = function()
             return rosterController:PendingConflictCount()
         end,

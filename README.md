@@ -40,7 +40,7 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 
 The add-on has two windows while its pages move over.
 
-**The window**, which `/agf`, the minimap button, the add-on compartment, the guild window's **Guild Fellowship** button and the AddOns options' **Open window** open on the **Guild Roster**. Its sidebar has:
+**The window**, which `/agf`, the add-on compartment, the guild window's **Guild Fellowship** button and the AddOns options' **Open window** open on the **Guild Roster**. Its sidebar has:
 
 - **Roster**: the guild's players, mains and alts (see [Using the roster](#using-the-roster)).
 - **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)) and **Greetings** (see [Editing greetings](#editing-greetings)).
@@ -79,7 +79,7 @@ A change made in the window, the AddOns options or a slash command shows up in t
 The roster is the **Guild Roster**, the **Roster** page of [the add-on's window](#the-add-ons-window).
 
 - `/agf` (or `/agf roster`) opens the window on the Guild Roster. If it's already showing it, it closes the window; on another page, it switches to the Roster. The development build uses `/agfdev`.
-- The minimap button does the same. For officers, its tooltip shows how many conflicts are waiting. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
+- The minimap button opens the old window instead, or closes it, until everything has moved to the new one. For officers, its tooltip shows how many conflicts are waiting. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
 - On Retail, the add-on compartment has an entry for it as well.
 - The guild window gets a **Guild Fellowship** button left of **Invite Member**. If the add-on can't find that button, it skips this one quietly.
 - `/agf help` lists the commands with the version, client, and library status.

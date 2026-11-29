@@ -24,6 +24,8 @@ Points.__index = Points
 -- options:
 --   client          the compatibility adapter
 --   toggle          function() that shows or hides the roster
+--   minimapToggle   function() for the minimap button (the old window, until
+--                   everything has moved to the new one); `toggle` when nil
 --   conflictCount   function() -> pending conflicts for the current guild,
 --                   or nil when this user doesn't review them (a member)
 --   minimapState    function() -> the saved LibDBIcon table, or nil
@@ -31,6 +33,7 @@ function EntryPoints.Create(options)
     return setmetatable({
         client = options.client,
         toggle = options.toggle,
+        minimapToggle = options.minimapToggle or options.toggle,
         conflictCount = options.conflictCount or function()
             return 0
         end,
@@ -88,7 +91,7 @@ function Points:StartMinimap()
             label = addon.Identity.displayName,
             icon = EntryPoints.ICON,
             OnClick = function()
-                self.toggle()
+                self.minimapToggle()
             end,
             OnTooltipShow = function(tooltip)
                 local lines = self:TooltipLines()
