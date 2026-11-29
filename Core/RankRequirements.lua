@@ -31,11 +31,11 @@ local _, addon = ...
 -- Only records by officers are accepted, and labels longer than MAX_LABEL
 -- are refused.
 --
--- Sharing (CreateSync): a change goes to the guild at once; at login an
--- add-on asks, and one officer's add-on that holds requirements answers
--- with all of them, unless another officer's answer already covered what
--- it holds. Records are taken only from officers' add-ons: a record names
--- its officer, and a member could otherwise send one in an officer's name.
+-- Sharing: each record is an officer card (CardRules' "rankreq", tier 4;
+-- see CardFor and RecordOf), so guild sync v2 carries it through any
+-- add-on user and it outlives the officer who set it. The saved table is
+-- this add-on's copy of the cards. CreateSync (the old ask and answer) is
+-- kept for promotion ticks until they move onto cards too.
 --
 -- Pure: the caller passes the saved table, the clock and messaging.
 local RankRequirements = {
@@ -232,6 +232,9 @@ local function rankKey(rank)
     return "r" .. tostring(rank)
 end
 
+-- The card kind requirements travel as.
+RankRequirements.CARD_KIND = "rankreq"
+
 -- Where each type of record is kept in the saved table.
 local STORES = { rank = "ranks", match = "matches", snooze = "snoozes", item = "items" }
 -- The order a snapshot lists the types in.
@@ -243,6 +246,23 @@ local function storeKey(record)
         return record.id
     end
     return rankKey(record.rank)
+end
+
+-- The card for `record`: about its type and key ("item:<id>",
+-- "rank:r3"), stamped with its own time and author.
+function RankRequirements.CardFor(record)
+    return addon.SettingCards.ToCard(RankRequirements.CARD_KIND, record.t .. ":" .. storeKey(record), record)
+end
+
+-- The record `card` carries, or nil when it isn't one.
+function RankRequirements.RecordOf(card)
+    local record = addon.SettingCards.FromCard(card)
+    if record == nil or not RankRequirements.IsRecord(record)
+        or card.s ~= record.t .. ":" .. storeKey(record)
+    then
+        return nil
+    end
+    return record
 end
 
 function Requirements:heldOf(record)

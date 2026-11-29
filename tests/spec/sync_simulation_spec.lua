@@ -1734,3 +1734,39 @@ test.test("a new officer whose guild's only officer left is asked once to adopt,
     fixtures.runTimers(member, 1000)
     test.assertFalse(prompt:IsShown())
 end)
+
+test.test("an officer's requirement edit goes out as a card, and the old ask and answer are never sent", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Hammer-Area52")
+    local round
+    for round = 1, 10 do
+        fixtures.runTimers(officer, 30)
+        fixtures.runTimers(member, 30)
+        fixtures.deliver(channel)
+    end
+
+    local ok, why = officer.addon.promotions.add(3, "Raid twice", false)
+    test.assertTrue(ok, tostring(why))
+    fixtures.deliver(channel)
+
+    local function sentTypes(world)
+        local types = {}
+        local index
+        for index = 1, #world.sentMessages do
+            local message = decode(world, world.sentMessages[index])
+            types[message.t] = true
+            local cardIndex
+            for cardIndex = 1, #(message.c or {}) do
+                types["card:" .. message.c[cardIndex].k] = true
+            end
+        end
+        return types
+    end
+    local sent = sentTypes(officer)
+    test.assertTrue(sent["card:rankreq"], "a requirement card")
+    test.assertFalse(sent["reqs"] == true or sent["reqs-ask"] == true, "no old requirements messages")
+    test.assertFalse(sentTypes(member)["reqs-ask"] == true, "members don't ask either")
+    local requirements = member.addon.RankRequirements.Create(partitionOf(member):GetRankRequirements())
+    test.assertEqual("Raid twice", requirements:Items(3)[1].label)
+end)

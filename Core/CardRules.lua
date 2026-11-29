@@ -68,6 +68,7 @@ local CardRules = {
     KIND_BIO = "bio",
     KIND_MATES = "mates",
     KIND_REQUEST = "request",
+    KIND_RANK_REQUIREMENT = "rankreq",
     KIND_RECEIPT = "receipt",
     WRITER_OFFICER = "officer",
     -- Only the character whose request it is.
@@ -108,6 +109,9 @@ CardRules.KINDS = {
     [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
     [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2 },
     [CardRules.KIND_REQUEST] = { writer = CardRules.WRITER_REQUESTER, tier = 2 },
+    -- Officers' bookkeeping (tier 4): promotion requirements and rank
+    -- settings (RankRequirements).
+    [CardRules.KIND_RANK_REQUIREMENT] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
 }
 -- The profile's kinds that carry text, each a FellowshipStore profile
@@ -185,6 +189,9 @@ local function valueProblem(card)
     end
     if card.k == CardRules.KIND_DECLARED then
         return nil
+    end
+    if card.k == CardRules.KIND_RANK_REQUIREMENT then
+        return addon.RankRequirements.RecordOf(card) == nil and CardRules.REFUSED_VALUE or nil
     end
     if card.k == CardRules.KIND_MATES then
         local key

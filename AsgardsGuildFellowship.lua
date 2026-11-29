@@ -3437,9 +3437,9 @@ if clientProfile.supported then
         end
         return log, normalizer
     end
-    -- Promotion requirements: officers edit them in Rank management;
-    -- every add-on keeps them, shares edits with the guild, and asks for
-    -- them once a session.
+    -- Promotion requirements: officers edit them in Rank management; every
+    -- add-on keeps them, and they travel as guild sync v2 cards (see
+    -- promotions.shareRequirements).
     local function requirementsOf()
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
@@ -3451,32 +3451,6 @@ if clientProfile.supported then
             end,
         })
     end
-    local requirementsSync = addon.RankRequirements.CreateSync({
-        store = requirementsOf,
-        selfKey = function()
-            return rosterController:SelfKey()
-        end,
-        senderKey = function(sender)
-            local guild, _, normalizer = rosterController:QuietContext()
-            return guild and normalizer:Key(sender) or nil
-        end,
-        isOfficer = function(key)
-            return officerAuthority:IsOfficer(key)
-        end,
-        announce = function(message)
-            return comm:Broadcast(message)
-        end,
-        after = function(seconds, callback)
-            return client:After(seconds, callback)
-        end,
-        random = function(low, high)
-            return client:Random(low, high)
-        end,
-        onChange = function()
-            promotions.changed()
-        end,
-    })
-    promotions.sync = requirementsSync
     -- Officers' ticks: shared the same way.
     local function checksOf()
         local guild, partition = rosterController:QuietContext()
@@ -3540,9 +3514,59 @@ if clientProfile.supported then
         end,
     })
     promotions.ticks = ticksSync
+    -- Requirements travel as cards (see shareRequirements); only the ticks
+    -- are still asked for.
     promotions.askOnce = function()
-        requirementsSync:AskOnce()
         ticksSync:AskOnce()
+    end
+    -- Sends requirement `records` (just made here) as officer cards.
+    promotions.shareRequirements = function(records)
+        local roster = rosterCardsOf()
+        if roster == nil then
+            return
+        end
+        local cards = {}
+        local index
+        for index = 1, #records do
+            local card = addon.RankRequirements.CardFor(records[index])
+            if roster.store:Merge(card) then
+                table.insert(cards, card)
+            end
+        end
+        cardSync:Send(cards)
+    end
+    -- Requirement cards heard from guildmates: their author was judged an
+    -- officer when they arrived.
+    promotions.requirementCards = function(cards)
+        local requirements = requirementsOf()
+        if requirements == nil then
+            return
+        end
+        local changed = false
+        local index
+        for index = 1, #cards do
+            local record = cards[index].k == addon.RankRequirements.CARD_KIND
+                and addon.RankRequirements.RecordOf(cards[index]) or nil
+            if record ~= nil and requirements:Apply(record, true) then
+                changed = true
+            end
+        end
+        if changed then
+            promotions.changed()
+        end
+    end
+    -- The requirements this add-on held before guild sync v2, as its own
+    -- copy of their cards, so catching up compares and carries them.
+    promotions.requirementsToCards = function()
+        local roster, requirements = rosterCardsOf(), requirementsOf()
+        if roster == nil or requirements == nil then
+            return
+        end
+        local records = requirements:Snapshot()
+        local index
+        for index = 1, #records do
+            roster.store:Merge(addon.RankRequirements.CardFor(records[index]))
+        end
     end
     promotions.prune = function()
         local checks = checksOf()
@@ -3787,7 +3811,9 @@ if clientProfile.supported then
         if records == nil then
             return false, reason
         end
-        requirementsSync:Share(records)
+        -- Officer cards: they reach every add-on, live and through
+        -- catch-up, and outlive the officer who set them.
+        promotions.shareRequirements(records)
         promotions.changed()
         return true
     end
@@ -4545,6 +4571,7 @@ if clientProfile.supported then
             if roster == nil then
                 return
             end
+            promotions.requirementCards(cards)
             local index
             for index = 1, #cards do
                 -- A (better) official roster: only its own converted cards
@@ -4579,6 +4606,7 @@ if clientProfile.supported then
             if roster == nil then
                 return
             end
+            promotions.requirementsToCards()
             local cards = migrationOf(roster):OnCaughtUp(rosterController:SelfKey())
             if cards[1] ~= nil then
                 cardSync:Publish(cards)
@@ -6461,7 +6489,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
         elseif addon.RankRequirements.TYPES[message.t] ~= nil then
-            promotions.sync:OnMessage(message, sender)
+            -- Requirements travel as guild sync v2 cards: an older add-on's
+            -- asks and answers are left alone.
         elseif addon.PromotionChecks.TYPES[message.t] ~= nil then
             promotions.ticks:OnMessage(message, sender)
         elseif addon.CardSync.IsMessage(message) then

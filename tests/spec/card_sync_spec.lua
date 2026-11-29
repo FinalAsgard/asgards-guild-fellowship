@@ -24,6 +24,9 @@ local function load()
         "Core/CardStore.lua",
         "Core/CardRules.lua",
         "Core/CardDigest.lua",
+        "Core/SettingCards.lua",
+        "Core/SyncFacts.lua",
+        "Core/RankRequirements.lua",
         "Core/RosterProjection.lua",
         "Core/RequestEngine.lua",
         "Core/Requests.lua",
@@ -1402,4 +1405,120 @@ test.test("convergence: a demotion, adoption and a fresh install afterwards alwa
             test.assertEqual(count, freshCount, "seed " .. seedNumber .. ": the fresh install took every alias")
         end)
     end
+end)
+
+-- Rank requirements and settings on cards ----------------------------------------------------
+
+test.test("a settings record packs into a card and comes back exactly", function()
+    local addon = load()
+    local record = { t = "item", id = "a1", rank = 3, label = "Raid twice: ICC & more", kind = "check",
+        position = 2, at = NOW, by = OFFICER }
+
+    local card = addon.RankRequirements.CardFor(record)
+    test.assertEqual("rankreq", card.k)
+    test.assertEqual("item:a1", card.s)
+    test.assertEqual(NOW, card.t)
+    test.assertEqual(OFFICER, card.a)
+    local back = addon.RankRequirements.RecordOf(card)
+    local key, value
+    for key, value in pairs(record) do
+        test.assertEqual(value, back[key], key)
+    end
+    test.assertEqual(nil, addon.RankRequirements.RecordOf({ k = "rankreq", s = "item:other", v = card.v, t = NOW,
+        a = OFFICER, g = NOW }), "the subject must match the record")
+    test.assertEqual(nil, addon.SettingCards.Unpack("nonsense"))
+end)
+
+-- `node`'s rank requirements, made from the cards it holds.
+local function requirementsOf(addon, node)
+    local requirements = addon.RankRequirements.Create({}, { isOfficer = function()
+        return true
+    end })
+    node.store:Each("rankreq", function(card)
+        requirements:Apply(addon.RankRequirements.RecordOf(card), true)
+    end)
+    return requirements
+end
+
+test.test("requirements travel as officer cards, pass from member to member, and survive their officer leaving",
+    function()
+        local addon = load()
+        local net = newNet()
+        local officer = join(net, addon, OFFICER)
+        local leader = join(net, addon, GM)
+        local hammer = join(net, addon, HAMMER)
+        local saved = {}
+        local requirements = addon.RankRequirements.Create(saved, { isOfficer = function(key)
+            return RANKS[key] ~= nil and RANKS[key] <= 1
+        end })
+        local records = requirements:Add(3, "Raid twice", "check", "Member", OFFICER, net.time)
+        local snooze = requirements:SetSnoozeDays(3, 14, OFFICER, net.time)
+        local cards = {}
+        local index
+        for index = 1, #records do
+            table.insert(cards, addon.RankRequirements.CardFor(records[index]))
+        end
+        for index = 1, #snooze do
+            table.insert(cards, addon.RankRequirements.CardFor(snooze[index]))
+        end
+        for index = 1, #cards do
+            officer.store:Merge(cards[index])
+        end
+        officer.sync:Send(cards)
+        run(net, 2)
+        test.assertEqual("Raid twice", requirementsOf(addon, hammer):Items(3)[1].label, "live")
+        test.assertEqual(14, requirementsOf(addon, hammer):SnoozeDays(3))
+
+        -- No officer online: one member passes them to another.
+        officer.online, leader.online = false, false
+        local wrench = join(net, addon, WRENCH)
+        wrench.sync:Start()
+        run(net, 300)
+        test.assertEqual("Raid twice", requirementsOf(addon, wrench):Items(3)[1].label, "through catch-up")
+
+        -- The officer leaves; the guild master adopts, and a fresh install takes them.
+        leader.online = true
+        withRank(OFFICER, nil, function()
+            relog(leader)
+            run(net, 150)
+            local fresh = join(net, addon, BONNIE)
+            fresh.sync:Start()
+            run(net, 300)
+            test.assertEqual("Raid twice", requirementsOf(addon, fresh):Items(3)[1].label)
+            test.assertEqual(14, requirementsOf(addon, fresh):SnoozeDays(3))
+            test.assertEqual(OFFICER, requirementsOf(addon, fresh):Items(3)[1].by, "still the officer who set it")
+        end)
+    end)
+
+test.test("a deleted requirement stays deleted everywhere", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local hammer = join(net, addon, HAMMER)
+    local requirements = addon.RankRequirements.Create({}, { isOfficer = function()
+        return true
+    end })
+    local added = requirements:Add(3, "Raid twice", "check", "Member", OFFICER, net.time)
+    local item
+    local index
+    for index = 1, #added do
+        if added[index].t == "item" then
+            item = added[index]
+        end
+    end
+    local original = addon.RankRequirements.CardFor(item)
+    local deleted = requirements:Delete(item.id, OFFICER, net.time + 5)
+    local tombstone = addon.RankRequirements.CardFor(deleted[1])
+    officer.store:Merge(tombstone)
+    officer.sync:Send({ tombstone })
+    run(net, 2)
+
+    -- The older card arrives late; it doesn't bring the item back.
+    hammer.sync:Receive({ v = 2, t = "cards", c = { original } }, OFFICER)
+    run(net, 2)
+    test.assertEqual(0, #requirementsOf(addon, hammer):Items(3))
+    local fresh = join(net, addon, WRENCH)
+    fresh.sync:Start()
+    run(net, 300)
+    test.assertEqual(0, #requirementsOf(addon, fresh):Items(3))
 end)
