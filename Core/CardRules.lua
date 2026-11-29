@@ -50,6 +50,34 @@ CardRules.KINDS = {
     [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
 }
+-- The tiers that hold kinds, in the order catch-up works them (who's who
+-- first).
+function CardRules.Tiers()
+    local seen, tiers = {}, {}
+    local kind, rule
+    for kind, rule in pairs(CardRules.KINDS) do
+        if not seen[rule.tier] then
+            seen[rule.tier] = true
+            table.insert(tiers, rule.tier)
+        end
+    end
+    table.sort(tiers)
+    return tiers
+end
+
+-- The kinds in tier `tier`, sorted.
+function CardRules.KindsOf(tier)
+    local kinds = {}
+    local kind, rule
+    for kind, rule in pairs(CardRules.KINDS) do
+        if rule.tier == tier then
+            table.insert(kinds, kind)
+        end
+    end
+    table.sort(kinds)
+    return kinds
+end
+
 -- The roster's kinds, in the order RosterProjection reads them.
 CardRules.ROSTER_KINDS = {
     CardRules.KIND_BELONGS, CardRules.KIND_MAIN, CardRules.KIND_ALIAS, CardRules.KIND_DECLARED,
