@@ -107,7 +107,7 @@ local function registerProfileTests(profile)
             AddLine = function(_, text) table.insert(lines, text) end,
         })
         test.assertEqual(2, #lines)
-        test.assertEqual("Click to open or close the roster.", lines[2])
+        test.assertEqual("Click to open or close the add-on's old window.", lines[2])
     end)
 
     test.test(profile .. " guild window button sits left of Invite Member and opens the roster", function()

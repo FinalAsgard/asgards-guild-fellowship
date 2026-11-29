@@ -6436,7 +6436,7 @@ if clientProfile.supported then
         end,
         -- The old window, the only way to it now the roster has moved.
         minimapToggle = function()
-            rosterController:Toggle("profile")
+            rosterController:ToggleWindow("profile")
         end,
         conflictCount = function()
             return rosterController:PendingConflictCount()

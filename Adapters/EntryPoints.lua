@@ -60,7 +60,7 @@ function Points:TooltipLines()
     local count = self.conflictCount()
     local lines = {
         addon.Identity.displayName,
-        "Click to open or close the roster.",
+        "Click to open or close the add-on's old window.",
     }
     -- No count (a member): no conflicts line at all.
     if count == nil then

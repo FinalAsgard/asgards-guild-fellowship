@@ -1187,6 +1187,16 @@ function Controller:ShowPage(entry)
     end
 end
 
+-- The minimap button: closes the old window whatever page it shows, else
+-- opens it as Toggle does on `entry`'s page.
+function Controller:ToggleWindow(entry)
+    if self.window ~= nil and self.window:IsShown() then
+        self.window:Hide()
+        return true
+    end
+    return self:Toggle(entry)
+end
+
 -- `/agf profile` and the like: opens the old window on the page `entry`
 -- opens (My Profile unless it names another), whatever page showed last. When the window is already showing that page, it closes instead.
 -- Never scans.

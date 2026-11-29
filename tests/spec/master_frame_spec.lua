@@ -141,6 +141,12 @@ local function registerProfileTests(profile)
 
         launcher.OnClick()
         test.assertFalse(frame.shown)
+
+        -- Open on another page, it still closes rather than switching.
+        fixtures.slash(world, "options")
+        test.assertTrue(frame.shown)
+        launcher.OnClick()
+        test.assertFalse(frame.shown)
     end)
 
     test.test(profile .. " /agf options opens the frame on the Settings tab", function()
