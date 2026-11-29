@@ -38,13 +38,13 @@ function Service:Official(requester, what)
     return nil
 end
 
--- `requester` asks for `what` ("alias" or "declared") about `target` to be
+-- `requester` asks for `what` (see RequestEngine) about `target` to be
 -- `text`, at `now`. Asking for what's already official withdraws an
 -- earlier request instead. Returns the written card, or nil when there was
 -- nothing to write.
 function Service:Ask(requester, what, target, text, now)
     local engine = addon.RequestEngine
-    local subject = engine.SubjectOf(requester, what)
+    local subject = engine.SubjectOf(requester, what, target)
     local held = self.store:Get(addon.CardRules.KIND_REQUEST, subject)
     if text == self:Official(requester, what) then
         if held == nil or held.v == "" then
@@ -59,10 +59,10 @@ function Service:Ask(requester, what, target, text, now)
     return self.store:Write(addon.CardRules.KIND_REQUEST, subject, value, requester, now)
 end
 
--- Takes back `requester`'s waiting request of `what`. Returns the written
--- card, or nil when none was waiting.
-function Service:Withdraw(requester, what, now)
-    local subject = addon.RequestEngine.SubjectOf(requester, what)
+-- Takes back `requester`'s waiting request of `what` (about `target`, for
+-- a link or split). Returns the written card, or nil when none was waiting.
+function Service:Withdraw(requester, what, now, target)
+    local subject = addon.RequestEngine.SubjectOf(requester, what, target)
     local held = self.store:Get(addon.CardRules.KIND_REQUEST, subject)
     if not addon.RequestEngine.IsWaiting(self.store, held) then
         return nil
@@ -121,8 +121,9 @@ function Service:Overlay(selfKey)
                 character.declared = (text ~= "" and keys[keyIndex] == text) or nil
             end
             player.waiting.declared = true
-        elseif what == engine.WHAT_DISCORD and target ~= nil then
-            player.waiting.discord = true
+        elseif target ~= nil then
+            -- A Discord username, link or split: marked, not shown.
+            player.waiting[what] = true
         end
     end
 end

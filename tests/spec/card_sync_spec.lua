@@ -27,6 +27,7 @@ local function load()
         "Core/RosterProjection.lua",
         "Core/RequestEngine.lua",
         "Core/Requests.lua",
+        "Core/AccountMates.lua",
         "Core/RosterCards.lua",
         "Core/CardSync.lua",
         "Core/Migration.lua"
@@ -64,6 +65,11 @@ local function join(net, addon, key, options)
     local character
     for character in pairs(RANKS) do
         partition:RecordCharacter(character, { name = character, level = 80, rankIndex = RANKS[character] })
+    end
+    -- The characters this account logged in on.
+    local ownIndex
+    for ownIndex = 1, #(options.own or {}) do
+        partition:RecordOwnCharacter(options.own[ownIndex], NOW - 1000)
     end
     if options.v1 ~= nil then
         options.v1(partition)
@@ -161,6 +167,12 @@ local function join(net, addon, key, options)
         onCaughtUp = function()
             if options.v1 ~= nil then
                 node.sync:Publish(node.migration:OnCaughtUp(key))
+            end
+            if options.own ~= nil then
+                local mates = addon.AccountMates.Publish(partition, node.store, key, net.time)
+                if mates ~= nil then
+                    node.sync:Send({ mates })
+                end
             end
             node.handle()
             node.tell()
@@ -1076,4 +1088,135 @@ test.test("a request is refused unless the requester wrote it", function()
     member.sync:Receive({ v = 2, t = "cards", c = { receipt } }, BONNIE)
     run(net, 1)
     test.assertEqual(nil, member.store:Get("receipt", receipt.s), "only an officer writes receipts")
+end)
+
+-- Account mates -------------------------------------------------------------------------
+
+-- Hammer and Wrench share a WoW account; Bonnie is on another.
+local ACCOUNT = { HAMMER, WRENCH }
+
+local function playerOfKey(node, key)
+    return node.partition:GetCharacter(key).player
+end
+
+test.test("logging in writes the character's account-mates card, listing only guild characters", function()
+    local addon = load()
+    local net = newNet()
+    -- One of the account's characters is in another guild.
+    local hammer = join(net, addon, HAMMER, { own = { HAMMER, WRENCH, "elsewhere-area52" } })
+    local officer = join(net, addon, OFFICER)
+
+    hammer.sync:Start()
+    run(net, 120)
+
+    local card = officer.store:Get("mates", HAMMER)
+    test.assertEqual(HAMMER .. "," .. WRENCH, card.v)
+    test.assertEqual(HAMMER, card.a)
+    -- Nothing new to say at the next login.
+    local sent = #sentOf(hammer, "cards")
+    relog(hammer)
+    run(net, 120)
+    test.assertEqual(sent, #sentOf(hammer, "cards"))
+end)
+
+test.test("a link applies only when both characters' cards list each other, and never changes the main", function()
+    local addon = load()
+    local net = newNet()
+    local hammer = join(net, addon, HAMMER, { own = ACCOUNT })
+    local wrench = join(net, addon, WRENCH, { own = ACCOUNT })
+    -- Bonnie's account never logged in on Hammer, so its card lists only
+    -- Bonnie, and Hammer's doesn't list Bonnie.
+    local bonnie = join(net, addon, BONNIE, { own = { BONNIE } })
+    local officer = join(net, addon, OFFICER)
+    -- Hammer's player has an alt already.
+    officer.sync:Send({ officer.store:Write("belongs", GM, HAMMER, OFFICER, net.time) })
+    local index
+    for index = 1, #net.nodes do
+        net.nodes[index].sync:Start()
+    end
+    run(net, 200)
+
+    wrench.ask("link", WRENCH, HAMMER)
+    bonnie.ask("link", BONNIE, HAMMER)
+    run(net, 10)
+
+    test.assertEqual(HAMMER, officer.store:Value("belongs", WRENCH), "Wrench is an alt of Hammer")
+    test.assertEqual(playerOfKey(officer, HAMMER), playerOfKey(officer, WRENCH))
+    test.assertEqual(HAMMER, mainOf(officer, WRENCH), "the main is untouched")
+    test.assertEqual(nil, officer.store:Get("main", HAMMER), "no main was written")
+    test.assertEqual(playerOfKey(officer, HAMMER), playerOfKey(officer, GM), "only Wrench moved")
+    test.assertEqual(nil, officer.store:Get("belongs", BONNIE), "Bonnie's claim on Hammer isn't proven")
+    test.assertEqual(1, #bonnie.told)
+    test.assertEqual(addon.RequestEngine.REASON_NOT_PROVEN, bonnie.told[1].reason)
+end)
+
+test.test("a split applies when requested from a character on the same account", function()
+    local addon = load()
+    local net = newNet()
+    local hammer = join(net, addon, HAMMER, { own = ACCOUNT })
+    local wrench = join(net, addon, WRENCH, { own = ACCOUNT })
+    local bonnie = join(net, addon, BONNIE, { own = { BONNIE } })
+    local officer = join(net, addon, OFFICER)
+    officer.sync:Send({ officer.store:Write("belongs", WRENCH, HAMMER, OFFICER, net.time) })
+    local index
+    for index = 1, #net.nodes do
+        net.nodes[index].sync:Start()
+    end
+    run(net, 200)
+
+    bonnie.ask("split", WRENCH, "")
+    run(net, 10)
+    test.assertEqual(HAMMER, officer.store:Value("belongs", WRENCH), "not from another account")
+    test.assertEqual(addon.RequestEngine.REASON_NOT_PROVEN, bonnie.told[1].reason)
+
+    local request = hammer.ask("split", WRENCH, "")
+    run(net, 10)
+    test.assertEqual(WRENCH .. "#" .. request.t, officer.store:Value("belongs", WRENCH))
+    test.assertEqual(WRENCH, mainOf(officer, WRENCH))
+    test.assertEqual(WRENCH, mainOf(wrench, WRENCH))
+end)
+
+test.test("a character two accounts claim is flagged for an officer and nothing is applied", function()
+    local addon = load()
+    local net = newNet()
+    local hammer = join(net, addon, HAMMER, { own = ACCOUNT })
+    local wrench = join(net, addon, WRENCH, { own = ACCOUNT })
+    -- Wrench was handed over: Bonnie's account lists it too.
+    local bonnie = join(net, addon, BONNIE, { own = { BONNIE, WRENCH } })
+    local officer = join(net, addon, OFFICER)
+    local index
+    for index = 1, #net.nodes do
+        net.nodes[index].sync:Start()
+    end
+    run(net, 200)
+    test.assertTrue(addon.RequestEngine.ClaimedTwice(officer.store, WRENCH))
+
+    wrench.ask("link", WRENCH, HAMMER)
+    run(net, 10)
+
+    test.assertEqual(nil, officer.store:Get("belongs", WRENCH))
+    test.assertEqual(addon.RequestEngine.REASON_CLAIMED_TWICE, wrench.told[1].reason)
+end)
+
+test.test("a fresh install keeps the guild's existing account-mates card valid", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    -- From an earlier install: Wrench vouched for Hammer.
+    officer.store:Merge({ k = "mates", s = WRENCH, v = HAMMER .. "," .. WRENCH, t = NOW - 500, a = WRENCH,
+        g = NOW - 500 })
+    officer.store:Merge({ k = "mates", s = HAMMER, v = HAMMER .. "," .. WRENCH, t = NOW - 500, a = HAMMER,
+        g = NOW - 500 })
+    -- Reinstalled: this install has only met Wrench.
+    local wrench = join(net, addon, WRENCH, { own = { WRENCH } })
+
+    wrench.sync:Start()
+    run(net, 200)
+
+    test.assertEqual(HAMMER .. "," .. WRENCH, wrench.store:Value("mates", WRENCH), "still vouches for Hammer")
+    test.assertEqual(NOW - 500, officer.store:Get("mates", WRENCH).t, "nothing needed rewriting")
+    wrench.ask("link", WRENCH, HAMMER)
+    officer.sync:Start()
+    run(net, 200)
+    test.assertEqual(HAMMER, officer.store:Value("belongs", WRENCH))
 end)

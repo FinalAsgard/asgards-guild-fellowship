@@ -82,7 +82,8 @@ end
 --                optional
 --   requests     this member's own waiting guild sync v2 requests (request
 --                cards, Requests:Waiting), optional; each is listed with
---                kind "request:<what>" for undo
+--                kind "request:<what>" (":<moved key>" for a link or split)
+--                for undo
 -- Returns { message, dnd } when there's no player to show, or:
 --   { label, alias, aliasMax, main, mainName, declared, about, characters,
 --     suggested, waiting, dnd }
@@ -159,9 +160,11 @@ function ProfileViewModel.Build(inputs)
     for index = 1, #requests do
         local request = requests[index]
         local _, what = addon.RequestEngine.ParseSubject(request.s)
+        -- A link or split names the character it moves.
+        local moved = string.match(request.s, "^[^|]+|%a+|(.+)$")
         table.insert(waiting, {
             character = inputs.selfKey,
-            kind = "request:" .. tostring(what),
+            kind = "request:" .. tostring(what) .. (moved and (":" .. moved) or ""),
             at = request.t,
             text = addon.RequestEngine.Describe(request, function(key)
                 local character = partition:GetCharacter(key)

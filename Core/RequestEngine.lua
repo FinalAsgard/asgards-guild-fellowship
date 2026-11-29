@@ -4,12 +4,23 @@ local _, addon = ...
 -- any officer's add-on makes it official, with no click.
 --
 -- A request is a card (CardRules' "request") in the requester's name:
---   subject  requester .. "|" .. what   ("alias", "declared" or "discord")
+--   subject  requester .. "|" .. what   ("alias", "declared" or "discord"),
+--            or requester .. "|" .. what .. "|" .. target ("link" or
+--            "split", one per character moved)
 --   value    target .. "=" .. text      ("" once withdrawn)
 -- `target` is the character the request is about, and `text` what it
 -- asks for: an alias ("" clears it), the character declared main ("" takes
--- it back), or a Discord username ("" clears it). Asking again replaces
--- the request; there's one per requester and kind.
+-- it back), a Discord username ("" clears it), the character whose player
+-- `target` joins (link), or nothing (split: `target` becomes its own
+-- player). Asking again replaces the request; there's one per requester
+-- and kind.
+--
+-- Links and splits are proven by account mates (AccountMates): a link
+-- applies only when the moving character's and the anchor's cards list
+-- each other, and both only when asked from the moving character's own
+-- account. A character listed by two accounts (a sold or handed-over
+-- character) is flagged for an officer and never applied. A link moves
+-- only that character and never changes the player's main.
 --
 -- An officer's add-on answers with a receipt (CardRules' "receipt", same
 -- subject), whose value records the outcome and the request it answered:
@@ -28,6 +39,8 @@ local RequestEngine = {
     WHAT_ALIAS = "alias",
     WHAT_DECLARED = "declared",
     WHAT_DISCORD = "discord",
+    WHAT_LINK = "link",
+    WHAT_SPLIT = "split",
     -- Why a request was rejected, as receipts carry it.
     REASON_NOT_OWN = "not-own",
     REASON_ALIAS_TAKEN = "alias-taken",
@@ -36,11 +49,15 @@ local RequestEngine = {
     REASON_DISCORD_INVALID = "discord-invalid",
     REASON_DISCORD_TAKEN = "discord-taken",
     REASON_UNREADABLE = "unreadable",
+    REASON_NOT_PROVEN = "not-proven",
+    REASON_CLAIMED_TWICE = "claimed-twice",
 }
 RequestEngine.WHATS = {
     [RequestEngine.WHAT_ALIAS] = true,
     [RequestEngine.WHAT_DECLARED] = true,
     [RequestEngine.WHAT_DISCORD] = true,
+    [RequestEngine.WHAT_LINK] = true,
+    [RequestEngine.WHAT_SPLIT] = true,
 }
 -- Each reason in words, for the member.
 RequestEngine.REASONS = {
@@ -51,12 +68,20 @@ RequestEngine.REASONS = {
     [RequestEngine.REASON_DISCORD_INVALID] = "that isn't a Discord username",
     [RequestEngine.REASON_DISCORD_TAKEN] = "another player already has that Discord username",
     [RequestEngine.REASON_UNREADABLE] = "the request couldn't be read",
+    [RequestEngine.REASON_NOT_PROVEN] = "both characters need to have logged in with the add-on on the same "
+        .. "WoW account",
+    [RequestEngine.REASON_CLAIMED_TWICE] = "the character is listed by two WoW accounts, so an officer has to decide",
 }
 addon.RequestEngine = RequestEngine
 
 local MAX_ALIAS_LENGTH = 48
 
-function RequestEngine.SubjectOf(requester, what)
+-- The subject of `requester`'s request of `what`. Links and splits are one
+-- per character moved (`target`), the rest one per kind.
+function RequestEngine.SubjectOf(requester, what, target)
+    if (what == RequestEngine.WHAT_LINK or what == RequestEngine.WHAT_SPLIT) and target ~= nil then
+        return requester .. "|" .. what .. "|" .. target
+    end
     return requester .. "|" .. what
 end
 
@@ -69,7 +94,13 @@ function RequestEngine.ParseSubject(subject)
     if type(subject) ~= "string" then
         return nil
     end
-    local requester, what = string.match(subject, "^(.+)|(%a+)$")
+    local requester, what = string.match(subject, "^([^|]+)|(%a+)$")
+    if requester == nil then
+        requester, what = string.match(subject, "^([^|]+)|(%a+)|[^|]+$")
+        if what ~= RequestEngine.WHAT_LINK and what ~= RequestEngine.WHAT_SPLIT then
+            return nil
+        end
+    end
     if requester == nil or not RequestEngine.WHATS[what] then
         return nil
     end
@@ -152,6 +183,71 @@ local function discordOf(store, projection)
     return byPlayer
 end
 
+-- The characters `key`'s account-mates card lists, as a set (empty
+-- without one).
+function RequestEngine.MatesOf(store, key)
+    local mates = {}
+    local value = store:Value(addon.CardRules.KIND_MATES, key)
+    local mate
+    for mate in string.gmatch(value or "", "[^,]+") do
+        mates[mate] = true
+    end
+    return mates
+end
+
+-- Whether `a` and `b` are proven to share a WoW account: the same
+-- character, or each one's card lists the other.
+function RequestEngine.SameAccount(store, a, b)
+    if a == b then
+        return true
+    end
+    return RequestEngine.MatesOf(store, a)[b] == true and RequestEngine.MatesOf(store, b)[a] == true
+end
+
+-- Whether `key` is listed by the cards of two characters that aren't on
+-- one account with each other (two accounts claim it).
+function RequestEngine.ClaimedTwice(store, key)
+    local listers = {}
+    store:Each(addon.CardRules.KIND_MATES, function(card)
+        if card.s ~= key and RequestEngine.MatesOf(store, card.s)[key] then
+            table.insert(listers, card.s)
+        end
+    end)
+    local first, second
+    for first = 1, #listers do
+        for second = first + 1, #listers do
+            if not RequestEngine.SameAccount(store, listers[first], listers[second]) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- A link or split's outcome (see Plan).
+local function planMove(store, projection, request, requester, what, target, text)
+    local rules = addon.CardRules
+    local function rejected(reason)
+        return { status = RequestEngine.STATUS_REJECTED, reason = reason }
+    end
+    if RequestEngine.ClaimedTwice(store, target) or (text ~= "" and RequestEngine.ClaimedTwice(store, text)) then
+        return rejected(RequestEngine.REASON_CLAIMED_TWICE)
+    end
+    if not RequestEngine.SameAccount(store, requester, target) then
+        return rejected(RequestEngine.REASON_NOT_PROVEN)
+    end
+    if what == RequestEngine.WHAT_SPLIT then
+        -- An identity no add-on can pick differently: from the request.
+        return { status = RequestEngine.STATUS_APPLIED,
+            card = { k = rules.KIND_BELONGS, s = target, v = target .. "#" .. request.t } }
+    end
+    if text == "" or not RequestEngine.SameAccount(store, target, text) then
+        return rejected(RequestEngine.REASON_NOT_PROVEN)
+    end
+    local identity = projection.playerOf[text] or addon.RosterProjection.IdentityOf(store, text)
+    return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_BELONGS, s = target, v = identity } }
+end
+
 -- The outcome of `request` (a request card) against the cards in `store`
 -- and the players they make (`projection`, RosterProjection.Project):
 --   { status, reason?, card = { k, s, v }? }
@@ -165,6 +261,9 @@ function RequestEngine.Plan(store, projection, request)
     end
     if requester == nil or target == nil then
         return rejected(RequestEngine.REASON_UNREADABLE)
+    end
+    if what == RequestEngine.WHAT_LINK or what == RequestEngine.WHAT_SPLIT then
+        return planMove(store, projection, request, requester, what, target, text)
     end
     local identity = projection.playerOf[requester] or addon.RosterProjection.IdentityOf(store, requester)
     local targetIdentity = projection.playerOf[target] or addon.RosterProjection.IdentityOf(store, target)
@@ -227,6 +326,12 @@ function RequestEngine.Describe(request, name)
     end
     if what == RequestEngine.WHAT_DISCORD then
         return text == "" and "No Discord" or ("Discord: " .. text)
+    end
+    if what == RequestEngine.WHAT_LINK then
+        return name(target) .. " as an alt of " .. name(text)
+    end
+    if what == RequestEngine.WHAT_SPLIT then
+        return name(target) .. " as its own player"
     end
     return "A change"
 end

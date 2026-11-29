@@ -233,8 +233,13 @@ test.test("a member's own edit is only a suggestion, and facts by a non-officer 
     local wrench = login(channel, "Wrench-Area52")
 
     linkAlt(hammer, "wrench-area52", "hammer-area52")
-    test.assertEqual(1, #hammer.sentMessages)
-    test.assertEqual("suggest", decode(hammer, hammer.sentMessages[1]).t)
+    test.assertEqual(1, #v1Sent(hammer))
+    test.assertEqual("suggest", decode(hammer, v1Sent(hammer)[1]).t)
+    -- And a guild sync v2 link request, for account mates to prove.
+    local request = decode(hammer, hammer.sentMessages[#hammer.sentMessages]).c[1]
+    test.assertEqual("request", request.k)
+    test.assertEqual("hammer-area52|link|wrench-area52", request.s)
+    test.assertEqual("wrench-area52=hammer-area52", request.v)
     test.assertEqual("hammer-area52", mainOf(hammer, "wrench-area52"))
     fixtures.deliver(channel)
     test.assertEqual("wrench-area52", mainOf(officer, "wrench-area52"), "a suggestion changes nothing by itself")
@@ -1068,7 +1073,7 @@ test.test("a member's suggestions wait until an officer is online", function()
     fixtures.fire(hammer, "GUILD_ROSTER_UPDATE")
 
     linkAlt(hammer, "wrench-area52", "hammer-area52")
-    test.assertEqual(0, #hammer.sentMessages, "no officer online: nothing sent")
+    test.assertEqual(0, #v1Sent(hammer), "no officer online: nothing sent")
     test.assertTrue(#pendingOf(hammer) > 0)
 
     -- An officer logs in, and their announcement shows they're online.

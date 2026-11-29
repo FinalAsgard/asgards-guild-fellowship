@@ -63,6 +63,7 @@ local MANIFEST_FILES = {
     "Core/RosterProjection.lua",
     "Core/RequestEngine.lua",
     "Core/Requests.lua",
+    "Core/AccountMates.lua",
     "Core/RosterCards.lua",
     "Core/CardSync.lua",
     "Core/Migration.lua",

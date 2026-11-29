@@ -24,6 +24,10 @@ local _, addon = ...
 -- may also be written by an officer, for a guildmate (on that player's
 -- main). The player's value is the newest across its characters.
 --
+-- Account mates (see AccountMates), tier 2, a character's own: the guild
+-- characters its WoW account has logged in on with the add-on, as a
+-- sorted, comma-separated list of keys.
+--
 -- Requests and receipts (see RequestEngine), tier 2: a request is its
 -- requester's own (its subject starts with the requester's key), a
 -- receipt an officer's.
@@ -54,6 +58,7 @@ local CardRules = {
     KIND_DISCORD = "discord",
     KIND_LOCATION = "location",
     KIND_BIO = "bio",
+    KIND_MATES = "mates",
     KIND_REQUEST = "request",
     KIND_RECEIPT = "receipt",
     WRITER_OFFICER = "officer",
@@ -93,6 +98,7 @@ CardRules.KINDS = {
     [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
     [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
     [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
+    [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2 },
     [CardRules.KIND_REQUEST] = { writer = CardRules.WRITER_REQUESTER, tier = 2 },
     [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
 }
@@ -170,6 +176,15 @@ local function valueProblem(card)
         return nil
     end
     if card.k == CardRules.KIND_DECLARED then
+        return nil
+    end
+    if card.k == CardRules.KIND_MATES then
+        local key
+        for key in string.gmatch(card.v .. ",", "([^,]*),") do
+            if key == "" then
+                return CardRules.REFUSED_VALUE
+            end
+        end
         return nil
     end
     if card.k == CardRules.KIND_REQUEST then

@@ -3125,10 +3125,11 @@ if clientProfile.supported then
             -- A member takes back a change still waiting for an officer.
             undo = function(character, kind)
                 -- A guild sync v2 request is withdrawn.
-                local what = string.match(kind or "", "^request:(%a+)$")
+                local what, target = string.match(kind or "", "^request:(%a+):?(.*)$")
                 if what ~= nil then
                     local roster, now = rosterCardsOf(), client:Timestamp()
-                    local card = roster and now and addon.Requests.Create(roster):Withdraw(character, what, now)
+                    local card = roster and now and addon.Requests.Create(roster):Withdraw(character, what, now,
+                        target ~= "" and target or nil)
                     if card ~= nil then
                         cardSync:Send({ card })
                         if roster:Active() then
@@ -4285,19 +4286,30 @@ if clientProfile.supported then
     local REQUESTS = {
         SetAlias = addon.RequestEngine.WHAT_ALIAS,
         SetDeclared = addon.RequestEngine.WHAT_DECLARED,
+        -- Link as alt of… and Split off as own player, proven by account
+        -- mates (AccountMates).
+        SetMainPlayer = addon.RequestEngine.WHAT_LINK,
+        Detach = addon.RequestEngine.WHAT_SPLIT,
     }
     askFor = function(roster, operation, key, argument, author, now)
         local what = REQUESTS[operation]
         if what == nil then
             return
         end
-        local text
+        local text = ""
         if what == addon.RequestEngine.WHAT_ALIAS then
             local character = roster.partition:GetCharacter(key)
             local player = character and roster.partition:GetPlayer(character.player)
             text = player and player.alias or ""
-        else
+        elseif what == addon.RequestEngine.WHAT_DECLARED then
             text = argument == true and key or ""
+        elseif what == addon.RequestEngine.WHAT_LINK then
+            -- The player joined, named by its main.
+            local player = roster.partition:GetPlayer(argument)
+            if player == nil then
+                return
+            end
+            text = player.main
         end
         local card = addon.Requests.Create(roster):Ask(author, what, key, text, now)
         if card ~= nil then
@@ -4321,6 +4333,19 @@ if clientProfile.supported then
             cardSync:Publish(cards)
             roster:Rebuild(selfKey, now, "local")
             rosterController:Invalidate()
+        end
+        -- A character two accounts claim needs a person.
+        local index
+        for index = 1, #cards do
+            local card = cards[index]
+            local _, reason, value = addon.RequestEngine.ParseReceipt(card.k == addon.CardRules.KIND_RECEIPT
+                and card.v or nil)
+            if reason == addon.RequestEngine.REASON_CLAIMED_TWICE then
+                local target, anchor = addon.RequestEngine.ParseValue(value)
+                rosterController:Print("A request needs an officer: " .. tostring(target) ..
+                    (anchor ~= "" and (" as an alt of " .. tostring(anchor)) or " as its own player") ..
+                    " wasn't applied, because two WoW accounts list that character. Set it by hand if it's right.")
+            end
         end
     end
     -- Tells the member how their requests went, once each, even when an
@@ -4426,6 +4451,13 @@ if clientProfile.supported then
             if cards[1] ~= nil then
                 cardSync:Publish(cards)
                 rosterController:Invalidate()
+            end
+            -- This character vouches for the guild characters on its
+            -- account, keeping every one the guild's card already lists.
+            local mates = addon.AccountMates.Publish(roster.partition, roster.store, rosterController:SelfKey(),
+                client:Timestamp())
+            if mates ~= nil then
+                cardSync:Send({ mates })
             end
             handleRequests(roster)
             tellOutcomes(roster)
