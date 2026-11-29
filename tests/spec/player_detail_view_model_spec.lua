@@ -166,26 +166,55 @@ test.test("player detail view model: the tiles, with Not set and Never when a fa
     test.assertEqual("Not set", tiles[4].value)
     test.assertTrue(tiles[4].notSet)
 
-    world.partition:SetProfileText(world.keys.Bolt, "discord", "bolt1", 1790000000, world.keys.Bolt)
-    world.grouped.Bolt = { 1, 1790000000 }
+    local day = 86400
+    local now = 1790000000
+    world.partition:SetProfileText(world.keys.Bolt, "discord", "bolt1", now, world.keys.Bolt)
+    world.grouped.Bolt = { 1, now - 3 * day }
     tiles = world.build("Bolt", {
+        now = now,
         joined = function()
-            return "2026-10-01"
+            return { time = now - 70 * day, source = "log" }
         end,
     }).tiles
     test.assertEqual("bolt1", tiles[1].value)
     test.assertFalse(tiles[1].notSet)
     test.assertEqual("1 time", tiles[2].value)
-    test.assertEqual("day 1790000000", tiles[3].value)
+    -- Dates read as how long ago, the date itself on hover.
+    test.assertEqual("3 days ago", tiles[3].value)
+    test.assertEqual("day " .. (now - 3 * day), tiles[3].hint)
     test.assertFalse(tiles[3].notSet)
-    test.assertEqual("2026-10-01", tiles[4].value)
+    test.assertEqual("2 months ago", tiles[4].value)
+    test.assertEqual("day " .. (now - 70 * day), tiles[4].hint)
+
+    -- An approximate join says so.
+    local approximate = world.build("Bolt", { now = now, joined = function()
+        return { time = now - 10 * day, source = "first-seen" }
+    end }).tiles[4]
+    test.assertEqual("≈10 days ago", approximate.value)
+    test.assertEqual("day " .. (now - 10 * day) .. " (approx.)", approximate.hint)
 
     -- A join date nobody knows is not set.
     test.assertTrue(world.build("Bolt", {
         joined = function()
-            return "unknown"
+            return nil
         end,
     }).tiles[4].notSet)
+end)
+
+test.test("player detail view model: dates read as how long ago, in their largest unit", function()
+    local relative = test.newAddon("Core/NameNormalizer.lua", "Core/NoteParser.lua", "Core/FellowshipStore.lua",
+        "Core/RosterViewModel.lua", "Core/PlayerPanelViewModel.lua", "Core/PlayerDetailViewModel.lua")
+        .PlayerDetailViewModel.RelativeDate
+    local now, day = 1790000000, 86400
+    test.assertEqual("today", relative(now - 3600, now))
+    test.assertEqual("yesterday", relative(now - day, now))
+    test.assertEqual("5 days ago", relative(now - 5 * day, now))
+    test.assertEqual("3 weeks ago", relative(now - 21 * day, now))
+    test.assertEqual("1 month ago", relative(now - 45 * day, now))
+    test.assertEqual("11 months ago", relative(now - 364 * day, now))
+    test.assertEqual("1 year ago", relative(now - 400 * day, now))
+    test.assertEqual("today", relative(now + 30, now), "a clock that runs a little behind")
+    test.assertEqual(nil, relative(now, nil))
 end)
 
 test.test("player detail view model: a player who no longer exists has no view", function()

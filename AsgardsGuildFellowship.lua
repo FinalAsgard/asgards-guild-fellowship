@@ -3418,8 +3418,7 @@ if clientProfile.supported then
         if guild == nil or not selfIsOfficer() then
             return nil
         end
-        return addon.MembershipDates.Describe(datesOf(partition):EarliestJoin(inGuildKeys(partition, keys)),
-            formatDate)
+        return datesOf(partition):EarliestJoin(inGuildKeys(partition, keys))
     end
     membershipLines = function(keys)
         local guild, partition, normalizer = rosterController:QuietContext()
@@ -5339,6 +5338,7 @@ if clientProfile.supported then
             formatDate = function(timestamp)
                 return client:FormatDate(timestamp)
             end,
+            now = client:Timestamp(),
             grouped = function(keys)
                 local _, partition = rosterController:QuietContext()
                 return addon.GroupHistory.Create(partition):Stats(keys)

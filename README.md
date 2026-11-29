@@ -147,7 +147,7 @@ Changes show up right away. An officer's changes reach the rest of the guild thr
 
 ### The player panel
 
-The player panel, on the Guild Roster and the [Friends](#friends) page, shows the player's alias (else their main's name) with their main's level, class and rank and where they are, the **Friend** star, and four tiles: **Discord**, **Grouped** (how often you grouped with them, 0 times included), **Last grouped** and **Joined guild** (officers only). Its tabs:
+The player panel, on the Guild Roster and the [Friends](#friends) page, shows the player's alias (else their main's name) with their main's level, class and rank and where they are, the **Friend** star, and four tiles: **Discord**, **Grouped** (how often you grouped with them, 0 times included), **Last grouped** and **Joined guild** (officers only). The two dates read as how long ago ("3 days ago", "2 months ago", with ≈ before an approximate join); hover one for the date itself. Its tabs:
 
 - **Characters**: their characters in the guild, main first, each with its role preferences. The one they're on glows soft green.
 - **Bio**: their **Location** and **Bio** (see [About me](#about-me)), each "Not set" until it is. On your own player, or anyone's if you're an officer, each has an **Edit** button. Empty either and save to clear it. Your own player's Location and Bio go to the guild at once with no officer approval, and an officer's edit of anyone's does too; the Bio's count is in bytes, since an accented letter takes two.

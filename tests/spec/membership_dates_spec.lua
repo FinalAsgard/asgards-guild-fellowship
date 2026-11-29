@@ -393,7 +393,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         -- The Joined guild tile's earliest join, and each character's dates
         -- in the Log.
         local joined, log = panelOf(tool, names[2])
-        test.assertEqual("before tracking", joined.value)
+        test.assertEqual("Before tracking", joined.value)
         test.assertContains(log, "joined before tracking, at this rank since before tracking")
         -- A member gets neither.
         joined, log = panelOf(hammer, names[2])

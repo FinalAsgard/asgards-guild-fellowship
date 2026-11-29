@@ -21,6 +21,34 @@ function PlayerDetailViewModel.NeverGrouped(name)
 end
 addon.PlayerDetailViewModel = PlayerDetailViewModel
 
+local DAY = 24 * 60 * 60
+
+local function plural(count, word)
+    return count .. " " .. word .. (count == 1 and "" or "s")
+end
+
+-- How long before `now` the time `at` was, in its largest unit: "today",
+-- "yesterday", "5 days ago", "3 weeks ago", "2 months ago", "1 year ago".
+-- Nil without `now`.
+function PlayerDetailViewModel.RelativeDate(at, now)
+    if type(now) ~= "number" then
+        return nil
+    end
+    local days = math.floor(math.max(0, now - at) / DAY)
+    if days == 0 then
+        return "today"
+    elseif days == 1 then
+        return "yesterday"
+    elseif days < 14 then
+        return plural(days, "day") .. " ago"
+    elseif days < 30 then
+        return plural(math.floor(days / 7), "week") .. " ago"
+    elseif days < 365 then
+        return plural(math.min(11, math.floor(days / 30)), "month") .. " ago"
+    end
+    return plural(math.floor(days / 365), "year") .. " ago"
+end
+
 local DOT = " · "
 
 -- An optional input's answer (up to two values), or nil when it's missing
@@ -107,7 +135,11 @@ end
 --   isFriend, full (every Friend slot is taken), canToggle (the star button
 --   can add or remove them) }
 -- tiles: Discord, Grouped, Last grouped and Joined guild, each { id, label,
---   value, notSet }.
+--   value, notSet, hint }: Last grouped and Joined guild read as how long
+--   ago ("3 days ago", "≈2 months ago" for an approximate join), with the
+--   date itself as `hint`. `inputs.now` is the time to count from, and
+--   `inputs.joined(keys)` gives the player's earliest join record
+--   (MembershipDates), or nil.
 -- characters: the in-guild characters, main first, each { key, name,
 --   color, level, race, classToken, className, isMain, status, roles,
 --   online } (the Characters tab; departed characters are left out).
@@ -210,17 +242,32 @@ function PlayerDetailViewModel.Build(inputs)
     if type(count) ~= "number" then
         count = 0
     end
-    local joined = ask(inputs.joined, keys)
-    if joined == "unknown" then
-        joined = nil
+    -- Dates read as how long ago, with the date itself as the hint.
+    local now = type(inputs.now) == "number" and inputs.now or nil
+    local lastGrouped = tile("lastGrouped", "Last grouped",
+        count > 0 and type(last) == "number" and (PlayerDetailViewModel.RelativeDate(last, now) or formatDate(last))
+            or nil,
+        PlayerDetailViewModel.NEVER)
+    if count > 0 and type(last) == "number" then
+        lastGrouped.hint = formatDate(last)
+    end
+    local record = ask(inputs.joined, keys)
+    local joined = tile("joined", "Joined guild", nil, PlayerDetailViewModel.NOT_SET)
+    if type(record) == "table" and (record.beforeTracking or record.source == "before-tracking") then
+        joined = tile("joined", "Joined guild", "Before tracking", PlayerDetailViewModel.NOT_SET)
+    elseif type(record) == "table" and type(record.time) == "number" then
+        local approximate = record.approximate or record.source == "first-seen" or record.source == "seen"
+        joined = tile("joined", "Joined guild", (approximate and "≈" or "")
+            .. (PlayerDetailViewModel.RelativeDate(record.time, now) or formatDate(record.time)),
+            PlayerDetailViewModel.NOT_SET)
+        joined.hint = formatDate(record.time) .. (approximate and " (approx.)" or "")
     end
     local tiles = {
         tile("discord", "Discord", panel.discord, PlayerDetailViewModel.NOT_SET),
         tile("grouped", "Grouped", count > 0 and (count .. (count == 1 and " time" or " times")) or nil,
             PlayerDetailViewModel.NEVER),
-        tile("lastGrouped", "Last grouped", count > 0 and type(last) == "number" and formatDate(last) or nil,
-            PlayerDetailViewModel.NEVER),
-        tile("joined", "Joined guild", joined, PlayerDetailViewModel.NOT_SET),
+        lastGrouped,
+        joined,
     }
 
     -- The Characters tab: in-guild characters, main first (as the old
