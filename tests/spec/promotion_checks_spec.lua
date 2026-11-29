@@ -617,7 +617,7 @@ for profileIndex = 1, #fixtures.PROFILES do
     local profile = fixtures.PROFILES[profileIndex]
     local names = NAMES[profile]
 
-    test.test(profile .. " an officer ticks a checklist item with a note, and it reaches a member's add-on", function()
+    test.test(profile .. " an officer ticks a checklist item with a note, and a member's add-on never gets it", function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, names[1])
         local hammer = login(profile, channel, names[2])
@@ -641,9 +641,10 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(promotions.readyKeys()[boltKey])
         settle(channel, 5)
 
+        -- Ticks are officers' eyes only.
         local _, memberPartition = hammer.addon.rosterController:QuietContext()
-        local _, tick = next(memberPartition:GetPromotionChecks().records)
-        test.assertEqual(boltKey, tick.character, "the tick reaches a member's add-on")
+        test.assertEqual(nil, next(memberPartition:GetPromotionChecks().records), "no tick on a member's add-on")
+        test.assertEqual(nil, next(hammer.addon.CardStore.Create(memberPartition:GetCards()).data.tick or {}))
         local refused, why = hammer.addon.promotions.tick(boltKey, item.item, false)
         test.assertFalse(refused)
         test.assertEqual("only officers can tick promotion requirements", why)
@@ -718,8 +719,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         settle(channel, 5)
         test.assertContains(select(2, panelOf(tool, names[3])).text, "1 of 1")
         local _, memberPartition = hammer.addon.rosterController:QuietContext()
-        local _, override = next(memberPartition:GetPromotionChecks().records)
-        test.assertEqual("Raid leader on another server", override.note, "the override reaches members")
+        test.assertEqual(nil, next(memberPartition:GetPromotionChecks().records), "overrides are officers' only")
 
         test.assertTrue(promotions.tick(boltKey, itemId, false))
         test.assertContains(select(2, panelOf(tool, names[3])).text, "0 of 1")
@@ -751,7 +751,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertContains(table.concat(hammer.messages, "\n"), "Only officers")
     end)
 
-    test.test(profile .. " Snooze puts a Due player off for the rank's length, shared, and Ready still shows",
+    test.test(profile .. " Snooze puts a Due player off for the rank's length, and Ready still shows",
         function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, names[1])
@@ -781,15 +781,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(promotions.snoozeDays(rank, "30"))
         settle(channel, 5)
         local _, memberPartition = hammer.addon.rosterController:QuietContext()
-        local found
-        local _, record
-        for _, record in pairs(memberPartition:GetPromotionChecks().records) do
-            if record.t == "snooze" then
-                found = record
-            end
-        end
-        test.assertEqual(boltKey, found.character, "the snooze reaches a member's add-on")
-        test.assertEqual(clicked + 3 * DAY, found.untilTime)
+        test.assertEqual(nil, next(memberPartition:GetPromotionChecks().records), "snoozes are officers' only")
         local refused = hammer.addon.promotions.snooze(boltKey)
         test.assertFalse(refused, "members can't snooze")
 

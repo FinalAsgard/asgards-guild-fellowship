@@ -370,3 +370,57 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertContains(table.concat(hammer.messages, "\n"), "Only officers can probe the officer channel.")
     end)
 end
+
+test.test("promotion ticks reach other officers live and through catch-up, never the guild channel or a member",
+    function()
+        local names = NAMES.Retail
+        local channel = fixtures.newChannel()
+        local tool = login("Retail", channel, names[1])
+        local hammer = login("Retail", channel, names[3])
+        settle(channel, 120)
+        local promotions = tool.addon.promotions
+        test.assertTrue(promotions.add(3, "Attend an event", false))
+        local itemId = promotions.editor(3).items[1].id
+        test.assertTrue(promotions.tick("hammer-area52", itemId, true, ""))
+        settle(channel, 5)
+
+        -- An officer logging in later catches up on it.
+        local anvil = login("Retail", channel, names[2])
+        settle(channel, 300)
+        local function checksOf(world)
+            local _, partition = world.addon.rosterController:QuietContext()
+            return world.addon.PromotionChecks.Create(partition:GetPromotionChecks(), {
+                rankOf = function(key)
+                    local character = partition:GetCharacter(key)
+                    return character and character.rank
+                end,
+            })
+        end
+        test.assertTrue(checksOf(anvil):IsTicked("hammer-area52", itemId), "through catch-up")
+        test.assertFalse(checksOf(hammer):IsTicked("hammer-area52", itemId), "never on a member's add-on")
+
+        -- Live, and a snooze too.
+        test.assertTrue(promotions.snooze("hammer-area52"))
+        settle(channel, 5)
+        test.assertTrue(checksOf(anvil):SnoozeOf("hammer-area52") ~= nil, "live")
+
+        -- Officer-only cards never go out on the guild channel.
+        local serializer = tool.environment.LibStub.libs["AceSerializer-3.0"]
+        local index, cardIndex
+        for index = 1, #tool.sentMessages do
+            local sent = tool.sentMessages[index]
+            local _, message = serializer:Deserialize(sent.text)
+            for cardIndex = 1, #(type(message) == "table" and message.c or {}) do
+                if message.c[cardIndex].k == "tick" or message.c[cardIndex].k == "logentry" then
+                    test.assertTrue(sent.distribution ~= "GUILD", "an officer-only card on " .. sent.distribution)
+                end
+            end
+            test.assertFalse(type(message) == "table" and (message.t == "ticks" or message.t == "ticks-ask"
+                or message.t == "logdigest" or message.t == "logentries"), "no old ticks or log messages")
+        end
+
+        -- A tick for another rank (Hammer promoted) is stale: ignored here.
+        local _, partition = anvil.addon.rosterController:QuietContext()
+        partition:GetCharacter("hammer-area52").rank = 2
+        test.assertFalse(checksOf(anvil):IsTicked("hammer-area52", itemId), "a stale tick is ignored")
+    end)

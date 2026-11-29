@@ -71,6 +71,12 @@ local CardRules = {
     KIND_RANK_REQUIREMENT = "rankreq",
     KIND_SETTING = "setting",
     KIND_DATE = "date",
+    KIND_LOG_ENTRY = "logentry",
+    KIND_TICK = "tick",
+    -- Officers' eyes only: the Guild Log and promotion ticks and snoozes.
+    -- Its cards travel only on the officer channel, and only officers'
+    -- add-ons keep them.
+    OFFICER_TIER = 5,
     KIND_WELCOMED = "welcomed",
     KIND_RECEIPT = "receipt",
     WRITER_OFFICER = "officer",
@@ -121,6 +127,8 @@ CardRules.KINDS = {
     [CardRules.KIND_WELCOMED] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     -- ... and membership dates (MembershipDates).
     [CardRules.KIND_DATE] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    [CardRules.KIND_LOG_ENTRY] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
+    [CardRules.KIND_TICK] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
     [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
 }
 -- The profile's kinds that carry text, each a FellowshipStore profile
@@ -156,6 +164,17 @@ function CardRules.Tiers()
     end
     table.sort(tiers)
     return tiers
+end
+
+-- Whether `kind`'s cards are officers' eyes only.
+function CardRules.IsOfficerOnly(kind)
+    local rule = CardRules.KINDS[kind]
+    return rule ~= nil and rule.officerOnly == true
+end
+
+-- Whether tier `tier` is the officers-only one.
+function CardRules.IsOfficerTier(tier)
+    return tier == CardRules.OFFICER_TIER
 end
 
 -- The kinds in tier `tier`, sorted.
@@ -198,6 +217,12 @@ local function valueProblem(card)
     end
     if card.k == CardRules.KIND_DECLARED then
         return nil
+    end
+    if card.k == CardRules.KIND_LOG_ENTRY then
+        return addon.GuildLog.EntryOf(card) == nil and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_TICK then
+        return addon.PromotionChecks.RecordOf(card) == nil and CardRules.REFUSED_VALUE or nil
     end
     if card.k == CardRules.KIND_DATE then
         return addon.MembershipDates.FactOfCard(card) == nil and CardRules.REFUSED_VALUE or nil

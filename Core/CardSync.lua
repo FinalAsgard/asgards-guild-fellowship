@@ -31,6 +31,13 @@ local _, addon = ...
 -- every chunk was kept. Everyone merges every "cards" message they hear,
 -- so bystanders catch up too.
 --
+-- Officers' eyes only (CardRules.OFFICER_TIER: the Guild Log, promotion
+-- ticks and snoozes): those cards, and that tier's catch-up, go only to the
+-- officer channel (`sendOfficers`), only an officer's add-on works through
+-- that tier, and an officer-only card is merged only when it came on the
+-- officer channel to an officer's add-on. Members never send, hear or keep
+-- one.
+--
 -- Every message is { v = PROTOCOL, t = type, ... }. A message with another
 -- protocol version, or a type this version doesn't know, is ignored, so
 -- v1 and v2 add-ons in one guild never touch each other's data.
@@ -66,6 +73,8 @@ local _, addon = ...
 --                    officer's add-on
 --   onCaughtUp()  called each time a catch-up went through every tier
 --                    (see Migration)
+--   sendOfficers(message, live) sends to the guild's officers only
+--   selfIsOfficer() -> whether the logged-in character is an officer
 local CardSync = {
     PROTOCOL = 2,
     TYPE_CARDS = "cards",
@@ -155,6 +164,12 @@ function CardSync.Create(options)
             return 0
         end,
         onCaughtUp = options.onCaughtUp or function() end,
+        sendOfficers = options.sendOfficers or function()
+            return false
+        end,
+        selfIsOfficer = options.selfIsOfficer or function()
+            return false
+        end,
         -- Announcer key .. "#" .. tier -> a reply this add-on is waiting to send.
         replies = {},
         -- This add-on's own catch-up: { tier (an index into the tiers),
@@ -259,33 +274,75 @@ end
 
 -- Sending -----------------------------------------------------------------------
 
--- Sends catch-up `message` to the guild (Comm's default BULK priority),
--- now or once the player isn't busy.
+-- Whether `message` belongs on the officer channel: the officers' tier's,
+-- or carrying officer-only cards.
+local function forOfficers(message)
+    if message.tier ~= nil and addon.CardRules.IsOfficerTier(message.tier) then
+        return true
+    end
+    local index
+    for index = 1, #(message.c or {}) do
+        if addon.CardRules.IsOfficerOnly(message.c[index].k) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Sends `message` where it belongs, at `priority` (live when given).
+function Sync:deliver(message, priority)
+    if forOfficers(message) then
+        self.sendOfficers(message, priority ~= nil)
+    else
+        self.comm:Broadcast(message, priority)
+    end
+end
+
+-- Sends catch-up `message` (Comm's default BULK priority), now or once the
+-- player isn't busy.
 function Sync:Broadcast(message)
     message.v = CardSync.PROTOCOL
     if self.busy() then
         self:Queue(function()
-            self.comm:Broadcast(message)
+            self:deliver(message)
         end)
         return
     end
-    self.comm:Broadcast(message)
+    self:deliver(message)
 end
 
--- Sends `cards` (a list, as Write returned them) to the guild live, ahead
--- of catch-up traffic, now or once the player isn't busy.
+-- `cards` split into those for everyone and the officer-only ones.
+local function split(cards)
+    local everyone, officers = {}, {}
+    local index
+    for index = 1, #cards do
+        table.insert(addon.CardRules.IsOfficerOnly(cards[index].k) and officers or everyone, cards[index])
+    end
+    return everyone, officers
+end
+
+-- Sends `cards` (a list, as Write returned them) live, ahead of catch-up
+-- traffic, now or once the player isn't busy: officer-only ones to the
+-- officers alone.
 function Sync:Send(cards)
     if type(cards) ~= "table" or cards[1] == nil then
         return
     end
-    local message = { v = CardSync.PROTOCOL, t = CardSync.TYPE_CARDS, c = cards }
-    if self.busy() then
-        self:Queue(function()
-            self.comm:Broadcast(message, CardSync.LIVE_PRIORITY)
-        end)
-        return
+    local everyone, officers = split(cards)
+    local lists = { everyone, officers }
+    local index
+    for index = 1, #lists do
+        if lists[index][1] ~= nil then
+            local message = { v = CardSync.PROTOCOL, t = CardSync.TYPE_CARDS, c = lists[index] }
+            if self.busy() then
+                self:Queue(function()
+                    self:deliver(message, CardSync.LIVE_PRIORITY)
+                end)
+            else
+                self:deliver(message, CardSync.LIVE_PRIORITY)
+            end
+        end
     end
-    self.comm:Broadcast(message, CardSync.LIVE_PRIORITY)
 end
 
 -- Sends `cards` in chunks of CHUNK, each a "cards" message with `fields`;
@@ -312,7 +369,13 @@ end
 -- guild in chunks, at catch-up's priority.
 function Sync:Publish(cards)
     if type(cards) == "table" and cards[1] ~= nil then
-        self:SendChunks(cards)
+        local everyone, officers = split(cards)
+        if everyone[1] ~= nil then
+            self:SendChunks(everyone)
+        end
+        if officers[1] ~= nil then
+            self:SendChunks(officers)
+        end
     end
 end
 
@@ -363,6 +426,11 @@ end
 function Sync:SendDigest(index, round)
     local tiers = addon.CardRules.Tiers()
     local tier = tiers[index]
+    -- The officers' tier is for officers' add-ons alone.
+    while tier ~= nil and addon.CardRules.IsOfficerTier(tier) and not self.selfIsOfficer() do
+        index = index + 1
+        tier = tiers[index]
+    end
     if tier == nil then
         self.catchUp = nil
         -- At least once this session: officers' add-ons handle requests
@@ -534,20 +602,30 @@ end
 
 -- Hearing ------------------------------------------------------------------------
 
--- A message heard from `sender` (a name as the game reports it): worked on
--- in the background, after anything heard before it.
-function Sync:Receive(message, sender)
+-- A message heard from `sender` (a name as the game reports it), on the
+-- officer channel when `officerChannel`: worked on in the background,
+-- after anything heard before it.
+function Sync:Receive(message, sender, officerChannel)
     if not CardSync.IsMessage(message) then
         return
     end
+    -- The officers' tier only ever comes on the officer channel, and only
+    -- an officer's add-on works on it.
+    if message.tier ~= nil and addon.CardRules.IsOfficerTier(message.tier)
+        and (not officerChannel or not self.selfIsOfficer())
+    then
+        return
+    end
     self:Queue(function()
-        self:Process(message, sender)
+        self:Process(message, sender, officerChannel)
     end)
 end
 
--- Merges each of `cards`, heard from `sender`, that the rules accept.
--- Returns the accepted cards (an empty list when nothing was).
-function Sync:Merge(cards, sender)
+-- Merges each of `cards`, heard from `sender`, that the rules accept;
+-- officer-only ones only when they came on the officer channel
+-- (`officerChannel`) to an officer's add-on. Returns the accepted cards (an
+-- empty list when nothing was).
+function Sync:Merge(cards, sender, officerChannel)
     local accepted = {}
     local store, rules = self.context()
     if store == nil or type(cards) ~= "table" then
@@ -563,9 +641,10 @@ function Sync:Merge(cards, sender)
             table.insert(ordered, cards[index])
         end
     end
+    local officers = officerChannel == true and self.selfIsOfficer()
     for index = 1, #ordered do
         local card = ordered[index]
-        if rules:Judge(card) and store:Merge(card) then
+        if (officers or not addon.CardRules.IsOfficerOnly(card.k)) and rules:Judge(card) and store:Merge(card) then
             table.insert(accepted, card)
         end
         self:Checkpoint()
@@ -577,7 +656,7 @@ function Sync:Merge(cards, sender)
 end
 
 -- Works on one heard message.
-function Sync:Process(message, sender)
+function Sync:Process(message, sender, officerChannel)
     local store = self.context()
     if store == nil then
         return
@@ -592,7 +671,7 @@ function Sync:Process(message, sender)
         if type(message.c) ~= "table" then
             return
         end
-        self:Merge(message.c, sender)
+        self:Merge(message.c, sender, officerChannel)
         self.onSynced()
         if message.re ~= nil and message.re == selfKey then
             self:OnReplyChunk(message, senderKey, store)

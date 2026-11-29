@@ -29,6 +29,7 @@ local function load()
         "Core/RankRequirements.lua",
         "Core/RecruitConfig.lua",
         "Core/MembershipDates.lua",
+        "Core/PromotionChecks.lua",
         "Core/RosterProjection.lua",
         "Core/RequestEngine.lua",
         "Core/Requests.lua",
@@ -385,7 +386,8 @@ test.test("two add-ons that agree exchange only the announcement", function()
     hammer.sync:Start()
     run(net, 120)
 
-    test.assertEqual(#addon.CardRules.Tiers(), #hammer.sent, "one announcement per tier")
+    -- A member's add-on skips the officers' tier.
+    test.assertEqual(#addon.CardRules.Tiers() - 1, #hammer.sent, "one announcement per tier")
     test.assertEqual("digest", hammer.sent[1].message.t)
     test.assertEqual(nil, hammer.sent[1].priority, "catch-up goes at the default (bulk) priority")
     test.assertEqual(0, #wrench.sent)
@@ -1707,4 +1709,41 @@ test.test("an add-on takes the officers' settled date unless its own scan's date
         by = GM }
     test.assertTrue(dates:Settled(set))
     test.assertEqual(NOW - 10 * 86400, dates:Joined(WRENCH).time)
+end)
+
+-- Officers' eyes only ----------------------------------------------------------------------
+
+test.test("officer-only cards go only to the officer channel, and only officers' add-ons keep them", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local officerSent = {}
+    officer.sync.sendOfficers = function(message)
+        table.insert(officerSent, copy(message))
+    end
+    local member = join(net, addon, HAMMER)
+    local leader = join(net, addon, GM)
+    leader.sync.selfIsOfficer = function()
+        return true
+    end
+    local tick = addon.SettingCards.ToCard("tick", "tick:" .. WRENCH .. ":item1",
+        { t = "tick", character = WRENCH, rank = 3, item = "item1", ticked = true, at = NOW, by = OFFICER })
+    local alias = officer.store:Write("alias", WRENCH, "Sparky", OFFICER, NOW)
+
+    officer.sync:Send({ tick, alias })
+    test.assertEqual(1, #officerSent, "the tick went to the officers")
+    test.assertEqual("tick", officerSent[1].c[1].k)
+    test.assertEqual(1, #officer.sent, "the alias to the guild")
+    test.assertEqual("alias", officer.sent[1].message.c[1].k)
+
+    -- Heard on the guild channel, an officer-only card is ignored.
+    leader.sync:Receive({ v = 2, t = "cards", c = { tick } }, OFFICER)
+    run(net, 1)
+    test.assertEqual(nil, leader.store:Get("tick", tick.s))
+    -- On the officer channel: an officer keeps it, a member never does.
+    leader.sync:Receive({ v = 2, t = "cards", c = { tick } }, OFFICER, true)
+    member.sync:Receive({ v = 2, t = "cards", c = { tick } }, OFFICER, true)
+    run(net, 1)
+    test.assertTrue(leader.store:Get("tick", tick.s) ~= nil)
+    test.assertEqual(nil, member.store:Get("tick", tick.s))
 end)

@@ -29,6 +29,9 @@ local _, addon = ...
 -- other, so an older snooze can't come back in its place. There's no
 -- unsnooze; Ready ignores snoozes.
 --
+-- Stale records travel as cards like any other (a card is never
+-- re-judged), and are ignored here when applied.
+--
 -- Pure: the caller passes the saved table and the facts.
 local PromotionChecks = {
     PROTOCOL = 1,
@@ -80,6 +83,32 @@ local function keyOf(record)
         return snoozeKey(record.character)
     end
     return record.character .. "\31" .. record.item
+end
+
+-- Ticks and snoozes as guild sync v2 officer-only cards (CardRules'
+-- "tick"): about "<t>:<character>[:<item>]", each holding the record with
+-- its own stamp. They travel only among officers' add-ons.
+PromotionChecks.CARD_KIND = "tick"
+
+local function subjectOf(record)
+    if record.t == "snooze" then
+        return "snooze:" .. record.character
+    end
+    return "tick:" .. record.character .. ":" .. record.item
+end
+
+-- The card for `record`.
+function PromotionChecks.CardFor(record)
+    return addon.SettingCards.ToCard(PromotionChecks.CARD_KIND, subjectOf(record), record)
+end
+
+-- The record `card` carries, or nil when it isn't one.
+function PromotionChecks.RecordOf(card)
+    local record = addon.SettingCards.FromCard(card)
+    if record == nil or not PromotionChecks.IsRecord(record) or card.s ~= subjectOf(record) then
+        return nil
+    end
+    return record
 end
 
 local function copy(record)

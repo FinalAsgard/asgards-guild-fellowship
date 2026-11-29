@@ -604,6 +604,39 @@ function Log:Merge(entries, checkpoint)
     return self:RecordBatch(events, checkpoint)
 end
 
+-- Entries as guild sync v2 officer-only cards (CardRules' "logentry"):
+-- each about "e<hash>" (HashOf), holding the entry, signed by the officer
+-- whose add-on shared it. The same event recorded by two officers' add-ons
+-- at slightly different times makes two cards; Merge settles them into one
+-- entry, so every officer's log comes out the same.
+GuildLog.CARD_KIND = "logentry"
+
+-- The card for `entry`, signed by `author` at `now`.
+function GuildLog.CardFor(entry, author, now)
+    -- The entry's own time is packed as `when`: a card's stamp is its own.
+    local packed = {}
+    local field, value
+    for field, value in pairs(entry) do
+        packed[field] = value
+    end
+    packed.when, packed.at = entry.at, nil
+    return { k = GuildLog.CARD_KIND, s = "e" .. GuildLog.HashOf(entry), v = addon.SettingCards.Pack(packed),
+        t = now, a = author, g = now }
+end
+
+-- The entry `card` holds, or nil when it isn't one.
+function GuildLog.EntryOf(card)
+    local entry = addon.SettingCards.Unpack(card.v)
+    if entry ~= nil then
+        entry.at, entry.when = entry.when, nil
+    end
+    entry = entry and GuildLog.Clean(entry)
+    if entry == nil or card.s ~= "e" .. GuildLog.HashOf(entry) then
+        return nil
+    end
+    return entry
+end
+
 -- What happened, in words: "Joined", "Invited", "Left", "Kicked",
 -- "Promoted to Officer", "Demoted to Member". `rankName(index)` names a
 -- rank by its index (nil when unknown); the name the game gave is used

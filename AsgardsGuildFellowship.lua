@@ -39,6 +39,14 @@ local settingsToCards = function() end
 -- Membership dates on cards (set up with the dates below).
 local dateCards = function() end
 local datesToCards = function() end
+-- Officers' eyes only: the Guild Log and promotion ticks on cards (set up
+-- with the guild log below).
+local shareLogEntries = function() end
+local officerCards = function() end
+local officerToCards = function() end
+-- The officer channel probe's own messages (set up with the guild log
+-- below).
+local onOfficerLogMessage = function() end
 -- Writes and sends a guild sync v2 profile card (set up with guild sync
 -- below).
 local writeProfileCard = function() end
@@ -3560,38 +3568,25 @@ if clientProfile.supported then
             end,
         })
     end
-    local ticksSync = addon.RankRequirements.CreateSync({
-        store = checksOf,
-        stateType = addon.PromotionChecks.TYPE_STATE,
-        askType = addon.PromotionChecks.TYPE_ASK,
-        selfKey = function()
-            return rosterController:SelfKey()
-        end,
-        senderKey = function(sender)
-            local guild, _, normalizer = rosterController:QuietContext()
-            return guild and normalizer:Key(sender) or nil
-        end,
-        isOfficer = function(key)
-            return officerAuthority:IsOfficer(key)
-        end,
-        announce = function(message)
-            return comm:Broadcast(message)
-        end,
-        after = function(seconds, callback)
-            return client:After(seconds, callback)
-        end,
-        random = function(low, high)
-            return client:Random(low, high)
-        end,
-        onChange = function()
-            promotions.changed()
-        end,
-    })
-    promotions.ticks = ticksSync
-    -- Requirements travel as cards (see shareRequirements); only the ticks
-    -- are still asked for.
-    promotions.askOnce = function()
-        ticksSync:AskOnce()
+    -- Requirements and ticks travel as cards (see shareRequirements and
+    -- shareTicks): nothing is asked for.
+    promotions.askOnce = function() end
+    promotions.checks = checksOf
+    -- Tick and snooze `records` (just made here) as officer-only cards.
+    promotions.shareTicks = function(records)
+        local roster = rosterCardsOf()
+        if roster == nil then
+            return
+        end
+        local cards = {}
+        local index
+        for index = 1, #records do
+            local card = addon.PromotionChecks.CardFor(records[index])
+            if roster.store:Merge(card) then
+                table.insert(cards, card)
+            end
+        end
+        cardSync:Send(cards)
     end
     -- Sends requirement `records` (just made here) as officer cards.
     promotions.shareRequirements = function(records)
@@ -3784,7 +3779,7 @@ if clientProfile.supported then
         if records == nil then
             return false, reason
         end
-        ticksSync:Share(records)
+        promotions.shareTicks(records)
         promotions.changed()
         return true
     end
@@ -3838,7 +3833,7 @@ if clientProfile.supported then
         if records == nil then
             return false, reason
         end
-        ticksSync:Share(records)
+        promotions.shareTicks(records)
         promotions.changed()
         return true
     end
@@ -4008,7 +4003,7 @@ if clientProfile.supported then
         local _, changed = log:RecordBatch(events)
         if changed[1] ~= nil then
             rosterController:RefreshGuildLog()
-            guildLogSync:Share(changed)
+            shareLogEntries(changed)
             datesFromLog(changed)
         end
     end
@@ -4023,7 +4018,7 @@ if clientProfile.supported then
         local _, changed = log:RecordLive(eventType, key, now, name)
         if changed[1] ~= nil then
             rosterController:RefreshGuildLog()
-            guildLogSync:Share(changed)
+            shareLogEntries(changed)
             datesFromLog(changed)
         end
     end
@@ -4063,6 +4058,76 @@ if clientProfile.supported then
             if not sent or comm:RankHasFlag(officers[index].rank, addon.Comm.OFFICER_CHAT_LISTEN_FLAG) == false then
                 comm:Whisper(message, officers[index].name, live)
             end
+        end
+    end
+    -- Guild Log entries this officer's add-on just recorded, as
+    -- officer-only cards: they reach the other officers' add-ons alone.
+    shareLogEntries = function(entries)
+        local roster, author, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+        if roster == nil or author == nil or now == nil then
+            return
+        end
+        local cards = {}
+        local index
+        for index = 1, #entries do
+            local card = addon.GuildLog.CardFor(entries[index], author, now)
+            if roster.store:Merge(card) then
+                table.insert(cards, card)
+            end
+        end
+        cardSync:Send(cards)
+    end
+    -- Officer-only cards heard from other officers: log entries merge into
+    -- this officer's log, ticks and snoozes into the checklists (stale ones
+    -- are ignored there).
+    officerCards = function(cards)
+        local entries, ticked = {}, false
+        local checks = promotions.checks()
+        local index
+        for index = 1, #cards do
+            local card = cards[index]
+            if card.k == addon.GuildLog.CARD_KIND then
+                table.insert(entries, addon.GuildLog.EntryOf(card))
+            elseif card.k == addon.PromotionChecks.CARD_KIND and checks ~= nil then
+                local record = addon.PromotionChecks.RecordOf(card)
+                if record ~= nil and checks:Apply(record, true) then
+                    ticked = true
+                end
+            end
+        end
+        local log = guildLogOf()
+        if entries[1] ~= nil and log ~= nil then
+            local _, changed = log:Merge(entries)
+            if changed ~= nil and changed[1] ~= nil then
+                rosterController:RefreshGuildLog()
+                datesFromLog(changed)
+            end
+        end
+        if ticked then
+            promotions.changed()
+        end
+    end
+    -- This officer's log and ticks from before guild sync v2, as its own
+    -- copy of their cards, so the officers' catch-up compares and carries
+    -- them.
+    officerToCards = function()
+        local roster, author, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+        local log = guildLogOf()
+        if roster == nil or log == nil or author == nil or now == nil then
+            return
+        end
+        local entries = log:Entries()
+        local index
+        for index = 1, #entries do
+            local card = addon.GuildLog.CardFor(entries[index], author, now)
+            if roster.store:Get(card.k, card.s) == nil then
+                roster.store:Merge(card)
+            end
+        end
+        local checks = promotions.checks()
+        local records = checks and checks:Snapshot() or {}
+        for index = 1, #records do
+            roster.store:Merge(addon.PromotionChecks.CardFor(records[index]))
         end
     end
     -- Pings the officer channel only, so the officers it misses show.
@@ -4691,6 +4756,13 @@ if clientProfile.supported then
     end
     cardSync = addon.CardSync.Create({
         comm = comm,
+        -- The officers' eyes-only cards and catch-up.
+        sendOfficers = function(message, live)
+            sendToOfficers(message, live)
+        end,
+        selfIsOfficer = function()
+            return selfIsOfficer()
+        end,
         busy = function()
             return comm:IsBusy()
         end,
@@ -4713,6 +4785,7 @@ if clientProfile.supported then
             promotions.requirementCards(cards)
             settingCards(cards)
             dateCards(cards)
+            officerCards(cards)
             local index
             for index = 1, #cards do
                 -- A (better) official roster: only its own converted cards
@@ -4750,6 +4823,7 @@ if clientProfile.supported then
             promotions.requirementsToCards()
             settingsToCards()
             datesToCards()
+            officerToCards()
             local cards = migrationOf(roster):OnCaughtUp(rosterController:SelfKey())
             if cards[1] ~= nil then
                 cardSync:Publish(cards)
@@ -4809,6 +4883,13 @@ if clientProfile.supported then
             rosterController:Print("Guild sync failed: " .. tostring(problem))
         end,
     })
+    -- Only `/agf probe officer`'s ping and pong are still the log's own
+    -- messages: entries travel as officer-only cards.
+    onOfficerLogMessage = function(message, sender)
+        if message.t == addon.GuildLogSync.TYPE_PING or message.t == addon.GuildLogSync.TYPE_PONG then
+            guildLogSync:Receive(message, sender)
+        end
+    end
     guildLogSync = addon.GuildLogSync.Create({
         send = sendToOfficers,
         -- The probe and its answers go out live, so a sync backlog doesn't
@@ -6646,7 +6727,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             -- Requirements travel as guild sync v2 cards: an older add-on's
             -- asks and answers are left alone.
         elseif addon.PromotionChecks.TYPES[message.t] ~= nil then
-            promotions.ticks:OnMessage(message, sender)
+            -- Ticks travel as officer-only cards: an older add-on's asks
+            -- and answers are left alone.
         elseif addon.CardSync.IsMessage(message) then
             cardSync:Receive(message, sender)
         else
@@ -6662,20 +6744,25 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             or message.t == addon.LfgProtocol.TYPE_ROLE
         then
             onLfgMessage(message, sender, prefix)
+        elseif addon.CardSync.IsMessage(message) then
+            -- Officers' cards whispered to an officer who can't hear the
+            -- officer channel.
+            cardSync:Receive(message, sender, true)
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
-            guildLogSync:Receive(message, sender)
+            onOfficerLogMessage(message, sender)
         elseif addon.Resync.TYPES[message.t] ~= nil then
             resync:OnMessage(message, sender)
         end
     end, function(message, sender)
         -- Only guild log messages go to the officer channel.
-        if addon.GuildLogSync.TYPES[message.t] ~= nil then
-            guildLogSync:Receive(message, sender)
+        if addon.CardSync.IsMessage(message) then
+            cardSync:Receive(message, sender, true)
+        elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
+            onOfficerLogMessage(message, sender)
         end
     end) then
         syncSession:Start()
         cardSync:Start()
-        guildLogSync:Start()
         startLocations()
     end
     -- The minimap button needs saved data for its position.
