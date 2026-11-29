@@ -386,21 +386,3 @@ function Rules:Adopt(store, officer, now)
     return adopted
 end
 
--- Whether this add-on's user, `author`, may write a card of `kind` about
--- `subject` now.
-function Rules:MayWrite(kind, subject, author)
-    local rule = CardRules.KINDS[kind]
-    if rule == nil then
-        return false
-    end
-    if rule.writer == CardRules.WRITER_SELF then
-        return subject == author
-    end
-    if rule.writer == CardRules.WRITER_REQUESTER then
-        return addon.RequestEngine.ParseSubject(subject) == author
-    end
-    if rule.writer == CardRules.WRITER_SELF_OR_OFFICER and subject == author then
-        return true
-    end
-    return self.isOfficer(author) == true
-end

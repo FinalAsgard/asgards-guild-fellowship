@@ -3088,7 +3088,7 @@ if clientProfile.supported then
             -- The player's own Discord, location and bio: saved and sent to
             -- the guild at once, with no officer involved.
             -- The alias goes through the roster, like Set alias…: official
-            -- at once for an officer, a suggestion for a member.
+            -- at once for an officer, a request for a member.
             setText = function(kind, text)
                 if kind == "alias" then
                     local selfKey = rosterController:SelfKey()
@@ -3166,7 +3166,7 @@ if clientProfile.supported then
                 end
             end,
             -- Officer data, like the other identity edits: official at
-            -- once for an officer, a suggestion for a member.
+            -- once for an officer, a request for a member.
             declare = function(key)
                 rosterController:SetDeclared(key, true)
             end,

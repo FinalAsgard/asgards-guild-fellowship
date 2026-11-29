@@ -581,24 +581,6 @@ function Dates:Apply(fact)
     self:entry(fact.character, true)[fact.kind] = recordOf(fact)
 end
 
--- Re-stamps this officer's own record of `kind` about `key` at `at`, to
--- correct a forgery in their name. Returns its fact, or nil when there's
--- none.
-function Dates:Restamp(key, kind, author, at)
-    if kind == MembershipDates.KIND_TRACKING then
-        local tracking = self.saved.tracking
-        if tracking == nil then
-            return nil
-        end
-        tracking.at, tracking.by = at, author
-        return self:FactOf(nil, kind)
-    end
-    if self:held(key, kind) == nil then
-        return nil
-    end
-    return self:stamp(key, kind, author, at)
-end
-
 -- Every date fact this add-on can pass on: stamped records whose author is
 -- an officer now, the tracking mark first, then by character. `checkpoint`,
 -- when given, is called after each character.
