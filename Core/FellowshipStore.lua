@@ -196,6 +196,11 @@ local function playerProblem(player)
     if player.aliasFor ~= nil and not isText(player.aliasFor) then
         return "player alias anchor is invalid"
     end
+    -- Guild sync v2: the player's identity, the same on every add-on (see
+    -- CardRules).
+    if player.identity ~= nil and not isText(player.identity) then
+        return "player identity is invalid"
+    end
     -- "Don't sync": this client keeps its own version of the player.
     if player.noSync ~= nil and player.noSync ~= true then
         return "player don't sync flag is invalid"
@@ -242,7 +247,7 @@ local function validatePartition(data)
         "characters", "players", "quarantine", "conflicts", "suggestions", "ledger", "forgeries", "unapplied",
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
-        "rankRequirements", "promotionChecks", "slowModeConfig",
+        "rankRequirements", "promotionChecks", "slowModeConfig", "cards",
     }
     local index
     for index = 1, #containers do
@@ -277,7 +282,7 @@ local function validatePartition(data)
         unapplied = true, ledger = true, forgeries = true, recruitLedger = true, recruitConfig = true,
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
-        rankRequirements = true, promotionChecks = true, slowModeConfig = true,
+        rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -2074,6 +2079,95 @@ function Partition:GetPromotionChecks()
     return self.data.promotionChecks
 end
 
+-- Guild sync v2's cards (see CardStore), created on first use.
+function Partition:GetCards()
+    if self.data.cards == nil then
+        self.data.cards = {}
+    end
+    return self.data.cards
+end
+
+-- Makes the stored players match `projection` (RosterProjection.Project),
+-- the roster as the cards say it is: every character on its player, and
+-- each player's identity, main, alias and declared main. A player keeps its
+-- local id (and with it its history, Log and friends) while it keeps its
+-- identity, or else most of its characters; a player left with no
+-- characters is removed.
+function Partition:ApplyRoster(projection)
+    local players = self.data.players
+    local characters = self.data.characters
+    local assigned, claimed = {}, {}
+    local id, player
+    for id, player in pairs(players) do
+        local identity = player.identity
+        if identity ~= nil and projection.players[identity] ~= nil and assigned[identity] == nil then
+            assigned[identity], claimed[id] = id, true
+        end
+    end
+    local identities = {}
+    local identity
+    for identity in pairs(projection.players) do
+        if assigned[identity] == nil then
+            table.insert(identities, identity)
+        end
+    end
+    table.sort(identities)
+    local index, memberIndex
+    for index = 1, #identities do
+        identity = identities[index]
+        local counts = {}
+        local keys = projection.players[identity].characters
+        for memberIndex = 1, #keys do
+            local character = characters[keys[memberIndex]]
+            if character ~= nil and not claimed[character.player] then
+                counts[character.player] = (counts[character.player] or 0) + 1
+            end
+        end
+        local best
+        local count
+        for id, count in pairs(counts) do
+            if best == nil or count > counts[best] or (count == counts[best] and id < best) then
+                best = id
+            end
+        end
+        if best == nil or players[best] == nil then
+            best = self.data.nextPlayerId
+            self.data.nextPlayerId = best + 1
+            players[best] = {}
+        end
+        assigned[identity], claimed[best] = best, true
+    end
+    local key
+    for key, identity in pairs(projection.playerOf) do
+        local character = characters[key]
+        if character ~= nil then
+            character.player = assigned[identity]
+        end
+    end
+    for identity, id in pairs(assigned) do
+        local projected = projection.players[identity]
+        player = players[id]
+        local oldAlias = player.alias
+        player.identity = identity
+        player.main = projected.main
+        player.alias = projected.alias
+        self:AliasesChanged(oldAlias, projected.alias)
+        for memberIndex = 1, #projected.characters do
+            key = projected.characters[memberIndex]
+            if characters[key] ~= nil then
+                characters[key].declared = (projected.declared and key == projected.main) or nil
+            end
+        end
+    end
+    for id in pairs(players) do
+        if not claimed[id] then
+            players[id] = nil
+        end
+    end
+    self.members = nil
+    return assigned
+end
+
 -- The guild's membership dates (see MembershipDates), created on first use.
 function Partition:GetMembershipDates()
     if self.data.membershipDates == nil then
@@ -2551,7 +2645,8 @@ end
 -- was `from`) or "left" (`character` went to the player whose main is
 -- `to`). `by` is who made the edit (a character key) and `via` where it
 -- came from: "local" (this user), "sync" (a guildmate's add-on) or
--- "resync" (copied whole from an officer's add-on, see Resync).
+-- "resync" (copied whole from an officer's add-on, see Resync), and, for a
+-- card heard over guild sync v2, `relay`: who passed it on (a name).
 function Partition:LogChange(playerId, entry)
     local player = self.data.players[playerId]
     if player == nil or type(entry) ~= "table" or not isText(entry.kind) then

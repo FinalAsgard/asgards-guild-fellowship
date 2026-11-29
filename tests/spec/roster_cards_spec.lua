@@ -1,0 +1,502 @@
+local test = require("tests.test_helper")
+
+-- The roster on cards: officers' edits become cards, the roster is built
+-- from cards alone, and several add-ons hearing the same cards in any
+-- order end with the same roster.
+local GUILD = { name = "Knights of Camelot", realm = "Area 52" }
+local NOW = 1790000000
+local GM = "grandmaster-area52"
+local OFFICER = "toolbox-area52"
+local KITT = "kitt-area52"
+local MICHAEL = "michael-area52"
+local KARR = "karr-area52"
+local DEVON = "devon-area52"
+local BONNIE = "bonnie-area52"
+
+local CHARACTERS = {
+    { key = GM, level = 80, rank = 0 },
+    { key = OFFICER, level = 80, rank = 1 },
+    { key = KITT, level = 80, rank = 3 },
+    { key = MICHAEL, level = 70, rank = 3 },
+    { key = KARR, level = 60, rank = 3 },
+    { key = DEVON, level = 75, rank = 3 },
+    { key = BONNIE, level = 50, rank = 3 },
+}
+
+local function load()
+    return test.newAddon(
+        "Core/NameNormalizer.lua",
+        "Core/NoteParser.lua",
+        "Core/FellowshipStore.lua",
+        "Core/ReconcileEngine.lua",
+        "Core/PlayerService.lua",
+        "Core/PlayerAudit.lua",
+        "Core/SyncFacts.lua",
+        "Core/SyncDigest.lua",
+        "Core/SuggestionService.lua",
+        "Core/SyncLedger.lua",
+        "Core/SyncSession.lua",
+        "Core/CardStore.lua",
+        "Core/CardRules.lua",
+        "Core/RosterProjection.lua",
+        "Core/RosterCards.lua",
+        "Core/CardSync.lua"
+    )
+end
+
+local function copy(value)
+    if type(value) ~= "table" then
+        return value
+    end
+    local result = {}
+    local key, item
+    for key, item in pairs(value) do
+        result[key] = copy(item)
+    end
+    return result
+end
+
+-- One add-on: its own saved partition (every character known, each its
+-- own player), cards and clock. With `options.active` false it holds no
+-- origin card, so its stored players stay as they are.
+local function newAddOn(addon, name, options)
+    options = options or {}
+    local database = { schemaVersion = 1, guilds = {} }
+    local partition = addon.FellowshipStore.Create(database):Partition(GUILD)
+    local index
+    for index = 1, #CHARACTERS do
+        local character = CHARACTERS[index]
+        partition:RecordCharacter(character.key, {
+            name = character.key, level = character.level, rankIndex = character.rank,
+        })
+    end
+    if options.active ~= false then
+        -- As the official roster's publishing will leave it (see Migration).
+        partition:GetCards().origin = { guild = { v = GM, t = 1, a = GM, g = 1 } }
+    end
+    local node = { name = name, partition = partition, clock = options.now or NOW, sent = {} }
+    node.store = addon.CardStore.Create(partition:GetCards())
+    node.roster = addon.RosterCards.Create(partition, node.store)
+    node.rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            local character = partition:GetCharacter(key)
+            return character ~= nil and partition:IsInGuild(key) and character.rank <= 1
+        end,
+        now = function()
+            return node.clock
+        end,
+    })
+    node.sync = addon.CardSync.Create({
+        comm = {
+            Broadcast = function(_, message, priority)
+                table.insert(node.sent, { message = copy(message), priority = priority })
+                return true
+            end,
+        },
+        context = function()
+            return node.store, node.rules
+        end,
+        -- As the add-on does it.
+        onMerged = function(_, sender)
+            if node.roster:Active() then
+                node.roster:Rebuild(nil, node.clock, "sync", sender)
+            end
+        end,
+    })
+    node.service = addon.PlayerService.Create(partition, { now = function()
+        return node.clock
+    end })
+    return node
+end
+
+-- `node`'s user (`author`) makes `operation` by hand, as RosterController's
+-- Organize does: the edit, then its cards, sent, then the rebuild.
+local function edit(node, author, operation, key, argument)
+    local ok = node.service[operation](node.service, key, argument)
+    if not ok then
+        return false
+    end
+    local cards = node.roster:Edit(operation, key, argument, author, node.clock)
+    node.sync:Send(cards)
+    if node.roster:Active() then
+        node.roster:Rebuild(author, node.clock, "local")
+    end
+    return true, cards
+end
+
+local function playerIdOf(node, key)
+    return node.partition:GetCharacter(key).player
+end
+
+local function playerOf(node, key)
+    return node.partition:GetPlayer(playerIdOf(node, key))
+end
+
+local function deliverAll(nodes)
+    local index, other, sentIndex
+    for index = 1, #nodes do
+        local sent = nodes[index].sent
+        nodes[index].sent = {}
+        for sentIndex = 1, #sent do
+            for other = 1, #nodes do
+                if other ~= index then
+                    nodes[other].sync:Receive(copy(sent[sentIndex].message), nodes[index].name)
+                end
+            end
+        end
+    end
+end
+
+-- Edits ------------------------------------------------------------------------
+
+test.test("each officer roster edit is one card, sent live", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+
+    local ok, cards = edit(node, OFFICER, "SetMainPlayer", MICHAEL, playerIdOf(node, KITT))
+    test.assertTrue(ok)
+    test.assertEqual(1, #cards)
+    test.assertEqual("belongs", cards[1].k)
+    test.assertEqual(MICHAEL, cards[1].s)
+    test.assertEqual(KITT, cards[1].v, "Kitt's player's identity is Kitt's own key")
+    test.assertEqual(OFFICER, cards[1].a)
+    test.assertEqual(1, #node.sent)
+    test.assertEqual(2, node.sent[1].message.v)
+    test.assertEqual("cards", node.sent[1].message.t)
+    test.assertEqual("NORMAL", node.sent[1].priority)
+
+    _, cards = edit(node, OFFICER, "MakeMain", MICHAEL)
+    test.assertEqual(1, #cards)
+    test.assertEqual("main", cards[1].k)
+    test.assertEqual(KITT, cards[1].s)
+    test.assertEqual(MICHAEL, cards[1].v)
+
+    _, cards = edit(node, OFFICER, "SetAlias", KITT, "Knight Industries")
+    test.assertEqual(1, #cards)
+    test.assertEqual("alias", cards[1].k)
+    test.assertEqual(KITT, cards[1].s)
+    test.assertEqual("Knight Industries", cards[1].v)
+
+    _, cards = edit(node, OFFICER, "SetDeclared", MICHAEL, true)
+    test.assertEqual("declared", cards[1].k)
+    test.assertEqual(MICHAEL, cards[1].v)
+    test.assertTrue(node.partition:IsDeclared(MICHAEL))
+
+    _, cards = edit(node, OFFICER, "Detach", KITT)
+    test.assertEqual(1, #cards)
+    test.assertEqual("belongs", cards[1].k)
+    test.assertEqual(KITT .. "#" .. NOW, cards[1].v, "a split gets a new identity")
+end)
+
+test.test("an alias stays with its player when the main changes", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+
+    edit(node, OFFICER, "SetMainPlayer", MICHAEL, playerIdOf(node, KITT))
+    edit(node, OFFICER, "SetAlias", KITT, "Knight Industries")
+    node.clock = NOW + 10
+    edit(node, OFFICER, "MakeMain", MICHAEL)
+
+    test.assertEqual(MICHAEL, playerOf(node, KITT).main)
+    test.assertEqual("Knight Industries", playerOf(node, MICHAEL).alias)
+    test.assertEqual(playerIdOf(node, KITT), playerIdOf(node, MICHAEL))
+end)
+
+test.test("a character with no cards is its own player", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+
+    node.roster:Restore()
+
+    local projection = node.roster:Project()
+    test.assertEqual(KARR, projection.playerOf[KARR])
+    test.assertEqual(KARR, projection.players[KARR].main)
+    test.assertEqual(nil, projection.players[KARR].alias)
+    test.assertEqual(KARR, playerOf(node, KARR).main)
+    test.assertEqual(KARR, playerOf(node, KARR).identity)
+end)
+
+test.test("the stand-in main while a main is out of the guild is never written into a card", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+    edit(node, OFFICER, "SetMainPlayer", MICHAEL, playerIdOf(node, KITT))
+    edit(node, OFFICER, "SetMainPlayer", KARR, playerIdOf(node, KITT))
+
+    node.partition:MarkDeparted(KITT, NOW)
+    node.roster:Restore()
+
+    test.assertEqual(MICHAEL, playerOf(node, KARR).main, "the highest-level one in the guild stands in")
+    test.assertEqual(nil, node.store:Get("main", KITT), "nobody wrote a main")
+    -- An alias set while the stand-in shows goes on the player, not the main.
+    local _, cards = edit(node, OFFICER, "SetAlias", MICHAEL, "Knight Industries")
+    test.assertEqual(KITT, cards[1].s)
+    test.assertEqual(nil, node.store:Get("main", KITT))
+    -- Kitt's return puts Kitt back.
+    node.partition:MarkRejoined(KITT)
+    node.roster:Restore()
+    test.assertEqual(KITT, playerOf(node, MICHAEL).main)
+end)
+
+test.test("two add-ons splitting off the same character in the same second settle on one identity", function()
+    local addon = load()
+    local first = newAddOn(addon, "Toolbox")
+    local second = newAddOn(addon, "Grandmaster")
+    local nodes = { first, second }
+    edit(first, OFFICER, "SetMainPlayer", MICHAEL, playerIdOf(first, KITT))
+    deliverAll(nodes)
+
+    edit(first, OFFICER, "Detach", MICHAEL)
+    edit(second, GM, "Detach", MICHAEL)
+    deliverAll(nodes)
+
+    test.assertEqual(first.store:Value("belongs", MICHAEL), second.store:Value("belongs", MICHAEL))
+    test.assertEqual(MICHAEL .. "#" .. NOW, playerOf(second, MICHAEL).identity)
+end)
+
+test.test("the Log records each change with its author and who passed it on", function()
+    local addon = load()
+    local officer = newAddOn(addon, "Toolbox")
+    local member = newAddOn(addon, "Wrench")
+
+    edit(officer, OFFICER, "SetMainPlayer", MICHAEL, playerIdOf(officer, KITT))
+    edit(officer, OFFICER, "SetAlias", KITT, "Knight Industries")
+    deliverAll({ officer, member })
+
+    local changes = member.partition:GetChanges(playerIdOf(member, KITT))
+    test.assertEqual(2, #changes)
+    test.assertEqual("joined", changes[1].kind)
+    test.assertEqual(MICHAEL, changes[1].character)
+    test.assertEqual(OFFICER, changes[1].by)
+    test.assertEqual("sync", changes[1].via)
+    test.assertEqual("Toolbox", changes[1].relay)
+    test.assertEqual("alias", changes[2].kind)
+    test.assertEqual("Knight Industries", changes[2].to)
+    local text = addon.PlayerAudit.ChangeText(changes[2], function(key)
+        return key
+    end)
+    test.assertContains(text, "by " .. OFFICER)
+    test.assertContains(text, "passed on by Toolbox")
+end)
+
+test.test("a member's add-on refuses roster cards a member wrote", function()
+    local addon = load()
+    local member = newAddOn(addon, "Wrench")
+    local forged = addon.CardStore.Create({}):Write("belongs", KARR, KITT, "wrench-area52", NOW)
+
+    member.sync:Receive({ v = 2, t = "cards", c = { forged } }, "Wrench")
+
+    test.assertEqual(nil, member.store:Get("belongs", KARR))
+    test.assertEqual(KARR, playerOf(member, KARR).main)
+end)
+
+test.test("before the official roster is published, cards are kept and the stored players left alone", function()
+    local addon = load()
+    local officer = newAddOn(addon, "Toolbox")
+    local member = newAddOn(addon, "Wrench", { active = false })
+    -- The member's own v1 link, from before v2.
+    member.partition:JoinPlayerOf(KARR, BONNIE, "manual")
+
+    edit(officer, OFFICER, "SetMainPlayer", MICHAEL, playerIdOf(officer, KITT))
+    deliverAll({ officer, member })
+
+    test.assertEqual(KITT, member.store:Value("belongs", MICHAEL))
+    test.assertFalse(member.roster:Active())
+    test.assertEqual(MICHAEL, playerOf(member, MICHAEL).main)
+    test.assertEqual(BONNIE, playerOf(member, KARR).main)
+end)
+
+-- Protocol isolation -------------------------------------------------------------
+
+test.test("protocol 2 messages are ignored by protocol 1 code and vice versa", function()
+    local addon = load()
+    local node = newAddOn(addon, "Wrench")
+    local card = addon.CardStore.Create({}):Write("belongs", MICHAEL, KITT, OFFICER, NOW)
+
+    -- A v1 facts message, and v1's types under v2.
+    node.sync:Receive({ v = 1, t = "cards", c = { card } }, "Toolbox")
+    node.sync:Receive({ v = 1, t = "facts", facts = {} }, "Toolbox")
+    node.sync:Receive({ v = 2, t = "facts", c = { card } }, "Toolbox")
+    test.assertEqual(nil, node.store:Get("belongs", MICHAEL))
+
+    -- v1 hears a v2 message and does nothing with it.
+    local applied = 0
+    local session = addon.SyncSession.Create({
+        comm = { Broadcast = function() end },
+        context = function()
+            return node.partition, addon.NameNormalizer.Create({ twoPartNames = false, homeRealm = "Area52" })
+        end,
+        selfKey = function()
+            return BONNIE
+        end,
+        isOfficer = function()
+            return true
+        end,
+        now = function()
+            return NOW
+        end,
+        onApplied = function()
+            applied = applied + 1
+        end,
+    })
+    session:Receive({ v = 2, t = "cards", c = { card } }, "Toolbox")
+    session:Receive({ v = 2, t = "facts", facts = {
+        { kind = "main", character = MICHAEL, main = KITT, at = NOW, by = OFFICER },
+    } }, "Toolbox")
+    test.assertEqual(0, applied)
+    test.assertEqual(MICHAEL, playerOf(node, MICHAEL).main)
+end)
+
+test.test("live cards wait while the player is busy", function()
+    local addon = load()
+    local busy = true
+    local timers = {}
+    local sent = 0
+    local sync = addon.CardSync.Create({
+        comm = { Broadcast = function()
+            sent = sent + 1
+        end },
+        context = function() end,
+        busy = function()
+            return busy
+        end,
+        after = function(_, callback)
+            table.insert(timers, callback)
+            return true
+        end,
+    })
+    local card = addon.CardStore.Create({}):Write("alias", KITT, "Knight", OFFICER, NOW)
+
+    sync:Send({ card })
+    sync:Send({ card })
+    test.assertEqual(0, sent)
+    table.remove(timers, 1)()
+    test.assertEqual(0, sent, "still busy")
+    busy = false
+    table.remove(timers, 1)()
+    test.assertEqual(2, sent)
+end)
+
+-- Convergence simulation -----------------------------------------------------------
+
+-- The roster `node` shows, as one comparable string: each player's
+-- identity, characters, main, alias and declared main.
+local function rosterOf(node)
+    local lines = {}
+    node.partition:EachPlayer(function(id, player)
+        local keys = node.partition:CharactersOf(id)
+        table.insert(lines, table.concat({
+            tostring(player.identity), table.concat(keys, ","), player.main, tostring(player.alias),
+            tostring(node.partition:IsDeclared(player.main)),
+        }, "|"))
+    end)
+    table.sort(lines)
+    return table.concat(lines, "\n")
+end
+
+local function cardsOf(node, kinds)
+    local cards = node.store:List(kinds)
+    local parts = {}
+    local index
+    for index = 1, #cards do
+        table.insert(parts, table.concat({ cards[index].k, cards[index].s, cards[index].v, cards[index].t,
+            cards[index].a, cards[index].g }, "|"))
+    end
+    return table.concat(parts, "\n")
+end
+
+local OPERATIONS = { "SetMainPlayer", "SetMainPlayer", "MakeMain", "Detach", "SetAlias", "SetDeclared" }
+local ALIASES = { "Knight Industries", "The Foundation", "", "Goliath" }
+
+local function randomEdit(node, author)
+    local key = CHARACTERS[math.random(#CHARACTERS)].key
+    local operation = OPERATIONS[math.random(#OPERATIONS)]
+    local argument
+    if operation == "SetMainPlayer" then
+        argument = playerIdOf(node, CHARACTERS[math.random(#CHARACTERS)].key)
+    elseif operation == "SetAlias" then
+        argument = ALIASES[math.random(#ALIASES)]
+    elseif operation == "SetDeclared" then
+        key = playerOf(node, key).main
+        argument = math.random(2) == 1
+    end
+    edit(node, author, operation, key, argument)
+end
+
+test.test("convergence: random live delivery across several add-ons always ends with identical rosters", function()
+    local addon = load()
+    local kinds = addon.CardRules.ROSTER_KINDS
+    local seed
+    for seed = 1, 40 do
+        math.randomseed(seed)
+        local nodes = {
+            newAddOn(addon, "Grandmaster"),
+            newAddOn(addon, "Toolbox"),
+            newAddOn(addon, "Kitt"),
+            newAddOn(addon, "Bonnie"),
+        }
+        local authors = { GM, OFFICER }
+        -- Messages in flight, each to one add-on.
+        local flight = {}
+        local function post(from)
+            local sent = nodes[from].sent
+            nodes[from].sent = {}
+            local index, to
+            for index = 1, #sent do
+                for to = 1, #nodes do
+                    if to ~= from then
+                        table.insert(flight, { to = to, from = nodes[from].name, message = sent[index].message })
+                    end
+                end
+            end
+        end
+        local function deliverOne()
+            local item = table.remove(flight, math.random(#flight))
+            nodes[item.to].sync:Receive(copy(item.message), item.from)
+            -- Some arrive twice.
+            if math.random(5) == 1 then
+                table.insert(flight, item)
+            end
+        end
+        local step
+        for step = 1, 30 do
+            local clock = NOW + math.floor(step / 3)
+            local index
+            for index = 1, #nodes do
+                nodes[index].clock = clock
+            end
+            -- Both officers often edit before hearing each other: concurrent
+            -- edits, sometimes to the same player.
+            local officer = math.random(2)
+            randomEdit(nodes[officer], authors[officer])
+            post(officer)
+            if math.random(3) == 1 then
+                randomEdit(nodes[3 - officer], authors[3 - officer])
+                post(3 - officer)
+            end
+            -- A main leaves the guild, seen by everyone's own roster scan.
+            if step == 15 then
+                for index = 1, #nodes do
+                    nodes[index].partition:MarkDeparted(KITT, clock)
+                    nodes[index].roster:Restore()
+                end
+            end
+            local deliveries = math.random(0, #flight)
+            for index = 1, deliveries do
+                deliverOne()
+            end
+        end
+        while flight[1] ~= nil do
+            deliverOne()
+        end
+
+        local expected = rosterOf(nodes[1])
+        local expectedCards = cardsOf(nodes[1], kinds)
+        local index
+        for index = 2, #nodes do
+            test.assertEqual(expectedCards, cardsOf(nodes[index], kinds), "seed " .. seed .. ": " .. nodes[index].name ..
+                " holds the same cards")
+            test.assertEqual(expected, rosterOf(nodes[index]), "seed " .. seed .. ": " .. nodes[index].name ..
+                " shows the same roster")
+        end
+    end
+end)

@@ -1,0 +1,152 @@
+local _, addon = ...
+
+-- Guild sync v2's shared data: a set of cards. Each card says one thing
+-- about one subject, and carries when its value was set, who signed it and
+-- when it was signed:
+--
+--   { k = kind, s = subject, v = value, t = value time, a = author, g = signing time }
+--
+-- That's also how a card travels. It's held as data[kind][subject] =
+-- { v, t, a, g }. A value only ever changes through Write, which stamps a
+-- new card later than the one it replaces, or through Merge, which keeps
+-- the newer of two cards. So any two add-ons holding the same cards hold
+-- the same data, however the cards reached them.
+--
+-- Holding a card never depends on knowing what it's about: a card about a
+-- character this add-on hasn't seen is kept like any other.
+--
+-- Pure: the saved table is passed in, and who may write a card is
+-- CardRules' business, judged before Merge.
+local CardStore = {
+    REFUSED_OLDER = "an equal or newer card is already held",
+    REFUSED_MALFORMED = "the card is malformed",
+}
+addon.CardStore = CardStore
+
+local Store = {}
+Store.__index = Store
+
+local function isText(value)
+    return type(value) == "string" and value ~= ""
+end
+
+local function isTimestamp(value)
+    return type(value) == "number" and value > 0 and value == math.floor(value)
+end
+
+-- Whether `card` has a card's shape: text kind, subject and author, a
+-- string value (empty for none), and whole-second times with the signing
+-- no earlier than the value.
+function CardStore.IsCard(card)
+    return type(card) == "table" and isText(card.k) and isText(card.s) and type(card.v) == "string"
+        and isTimestamp(card.t) and isText(card.a) and isTimestamp(card.g) and card.g >= card.t
+end
+
+-- Whether card `a` beats card `b`, two cards about the same thing: the
+-- later value time, then the greater author, then the later signing. The
+-- value settles the last tie, so even two cards that agree on everything
+-- else are ordered the same way everywhere.
+function CardStore.IsNewer(a, b)
+    if a.t ~= b.t then
+        return a.t > b.t
+    end
+    if a.a ~= b.a then
+        return a.a > b.a
+    end
+    if a.g ~= b.g then
+        return a.g > b.g
+    end
+    return a.v > b.v
+end
+
+-- `data` is the saved table the cards live in (created by the caller).
+function CardStore.Create(data)
+    return setmetatable({ data = data }, Store)
+end
+
+-- The card held for (kind, subject), in its travelling form, or nil.
+function Store:Get(kind, subject)
+    local held = self.data[kind] and self.data[kind][subject]
+    if held == nil then
+        return nil
+    end
+    return { k = kind, s = subject, v = held.v, t = held.t, a = held.a, g = held.g }
+end
+
+-- The value held for (kind, subject), or nil.
+function Store:Value(kind, subject)
+    local held = self.data[kind] and self.data[kind][subject]
+    return held and held.v
+end
+
+function Store:put(card)
+    self.data[card.k] = self.data[card.k] or {}
+    self.data[card.k][card.s] = { v = card.v, t = card.t, a = card.a, g = card.g }
+end
+
+-- Stamps a new card saying (kind, subject) is `value`, signed by `author`
+-- at `now`: at the later of `now` and one second after the held card, so a
+-- new card always beats the one it replaces. The only way to change a
+-- value. Returns the card.
+function Store:Write(kind, subject, value, author, now)
+    local held = self:Get(kind, subject)
+    local at = now
+    if held ~= nil and held.t >= at then
+        at = held.t + 1
+    end
+    local card = { k = kind, s = subject, v = value, t = at, a = author, g = at }
+    self:put(card)
+    return card
+end
+
+-- Takes in a received card: keeps it when it beats the held one. Returns
+-- true, or false and why it was refused. Order-independent and idempotent:
+-- the same cards merged in any order, any number of times, end the same.
+function Store:Merge(card)
+    if not CardStore.IsCard(card) then
+        return false, CardStore.REFUSED_MALFORMED
+    end
+    local held = self:Get(card.k, card.s)
+    if held ~= nil and not CardStore.IsNewer(card, held) then
+        return false, CardStore.REFUSED_OLDER
+    end
+    self:put(card)
+    return true
+end
+
+-- Calls `callback(card)` for every held card of `kind`.
+function Store:Each(kind, callback)
+    local subject, held
+    for subject, held in pairs(self.data[kind] or {}) do
+        callback({ k = kind, s = subject, v = held.v, t = held.t, a = held.a, g = held.g })
+    end
+end
+
+-- Every held card of the given kinds (a list), sorted by kind and subject.
+function Store:List(kinds)
+    local cards = {}
+    local index
+    for index = 1, #kinds do
+        self:Each(kinds[index], function(card)
+            table.insert(cards, card)
+        end)
+    end
+    table.sort(cards, function(a, b)
+        if a.k ~= b.k then
+            return a.k < b.k
+        end
+        return a.s < b.s
+    end)
+    return cards
+end
+
+-- Whether any card of the given kinds is held.
+function Store:Holds(kinds)
+    local index
+    for index = 1, #kinds do
+        if next(self.data[kinds[index]] or {}) ~= nil then
+            return true
+        end
+    end
+    return false
+end
