@@ -1591,11 +1591,16 @@ if clientProfile.supported then
             rosterController:Print(text)
         end,
     })
-    local function openBoard()
-        local opened, failure = agfWindow:Open("lfg")
+    -- Opens the window on `page` (or switches it there), saying so in chat
+    -- when it can't.
+    local function openPage(page, title)
+        local opened, failure = agfWindow:Open(page)
         if not opened then
-            rosterController:Print("The Guild LFG Board can't open on this client: " .. tostring(failure))
+            rosterController:Print("The " .. title .. " can't open on this client: " .. tostring(failure))
         end
+    end
+    local function openBoard()
+        openPage("lfg", "Guild LFG Board")
     end
     lfgButton = addon.LfgButton.Create(client, {
         frameName = addon.Identity.addonName .. "LfgButton",
@@ -1603,6 +1608,12 @@ if clientProfile.supported then
             return settings:Get("lfgButton") == true
         end,
         onOpenBoard = openBoard,
+        onOpenRoster = function()
+            openPage("roster", "Guild Roster")
+        end,
+        onOpenFriends = function()
+            openPage("friends", "Friends page")
+        end,
         onAskInGuild = function(line)
             client:OpenGuildChat(line)
         end,
