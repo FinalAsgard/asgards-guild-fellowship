@@ -934,3 +934,29 @@ test.test("an alias change that doesn't change the alias's spelling ignoring cas
     test.assertTrue(addon ~= nil)
 end)
 
+
+test.test("once the guild is on cards, notes are requests: no note links, aliases or conflicts", function()
+    local addon = load()
+    local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
+        :Partition({ name = "Knights", realm = RETAIL.homeRealm })
+    local members, normalizer = roster(addon, RETAIL, {
+        { "Toolbox-Area52", "@TheTool" },
+        { "Hammer-Area52", ">Toolbox" },
+    })
+
+    local result = addon.ReconcileEngine.Plan({
+        partition = partition,
+        members = members,
+        normalizer = normalizer,
+        rules = RETAIL,
+        mode = "initial",
+        notesAreRequests = true,
+    })
+    addon.ReconcileEngine.Apply(partition, result)
+
+    test.assertEqual(nil, next(result.links))
+    test.assertEqual(nil, next(result.aliases))
+    test.assertEqual(0, #result.conflicts)
+    test.assertEqual("hammer-area52", playerOf(partition, "hammer-area52").main)
+    test.assertEqual(nil, playerOf(partition, "toolbox-area52").alias)
+end)

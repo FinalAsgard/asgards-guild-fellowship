@@ -34,6 +34,15 @@ local cardSync, rosterCardsOf
 local writeProfileCard = function() end
 -- A member's roster edit as their request (set up with guild sync below).
 local askFor = function() end
+-- Guild notes as requests: an officer's add-on handles them, and the
+-- guild's NoteInbox for showing them (set up with guild sync below).
+local handleNotes = function() end
+local noteInboxOf, liveNotes
+-- The officers' view of guild notes as requests (set up with the guild
+-- roster overlay below), and a counter that changes whenever cards that
+-- could change it do.
+local noteView = function() end
+local noteVersion = 0
 local frameSettings
 -- The officers' guild log for the current guild, or nil for everyone else
 -- (set up with guild sync below).
@@ -307,10 +316,12 @@ if clientProfile.supported then
         end,
         onScanFinished = function(_, result)
             syncSession:UpgradeLegacy()
-            -- Once on cards, the roster is the cards', whatever the notes say.
+            -- Once on cards, the roster is the cards', and notes are
+            -- requests.
             local roster = rosterCardsOf()
             if roster ~= nil and roster:Active() then
                 roster:Restore()
+                handleNotes()
             end
             recordOwnCharacter()
             observeMembership()
@@ -1425,6 +1436,35 @@ if clientProfile.supported then
                 onShow = function()
                     if greetingsUi.page ~= nil then
                         greetingsUi.page:Refresh()
+                    end
+                end },
+            -- Officers only, once the guild is on cards: guild notes whose
+            -- requests were handled and need clearing.
+            { id = "notes", label = "Note requests", title = "Note requests", group = "Officer",
+                visible = function()
+                    return noteView() ~= nil
+                end,
+                badge = function()
+                    local view = noteView()
+                    local count = 0
+                    local _, described
+                    for _, described in pairs(view and view.byKey or {}) do
+                        count = count + (described.clear and 1 or 0)
+                    end
+                    return count
+                end,
+                draw = function(content, ui)
+                    friendsUi.notesPage = addon.NoteRequestsPage.Create(content, ui, {
+                        rows = function()
+                            local view = noteView()
+                            return view and addon.NoteInbox.PageRows(view.read, view.name) or nil
+                        end,
+                    })
+                    addon.noteRequestsPage = friendsUi.notesPage
+                end,
+                onShow = function()
+                    if friendsUi.notesPage ~= nil then
+                        friendsUi.notesPage:Refresh()
                     end
                 end },
             -- Officers only, under the Officer label at the bottom.
@@ -4263,6 +4303,32 @@ if clientProfile.supported then
             return roster and roster.store:Get(addon.CardRules.KIND_ORIGIN, addon.CardRules.ORIGIN_SUBJECT)
         end,
     })
+    -- Every member's guild note, from the live roster: key -> text.
+    liveNotes = function()
+        local guild, _, normalizer = rosterController:QuietContext()
+        local notes = {}
+        if guild == nil then
+            return notes
+        end
+        local key, member
+        for key, member in pairs(rosterController:LiveMembers(normalizer)) do
+            if type(member.note) == "string" and member.note ~= "" then
+                notes[key] = member.note
+            end
+        end
+        return notes
+    end
+    -- Guild notes as requests: names in them are exact character names.
+    noteInboxOf = function(roster)
+        local _, _, normalizer = rosterController:QuietContext()
+        return addon.NoteInbox.Create(roster, {
+            keyOf = function(name)
+                local key = normalizer and normalizer:Key(name)
+                return key ~= nil and roster.partition:GetCharacter(key) ~= nil and key or nil
+            end,
+            twoPartNames = clientProfile.nameRules.twoPartNames == true,
+        })
+    end
     local function migrationOf(roster)
         return addon.Migration.Create(roster, {
             isOfficer = function(key)
@@ -4271,7 +4337,27 @@ if clientProfile.supported then
             now = function()
                 return client:Timestamp()
             end,
+            notes = liveNotes,
+            inbox = noteInboxOf(roster),
         })
+    end
+    -- An officer's add-on makes every new request in the guild's notes
+    -- official, as for add-on requests: after catching up, on cards.
+    handleNotes = function()
+        local roster = rosterCardsOf()
+        local selfKey, now = rosterController:SelfKey(), client:Timestamp()
+        if roster == nil or not cardSync.caughtUp or selfKey == nil or now == nil
+            or not officerAuthority:IsOfficer(selfKey) or not roster:Active()
+        then
+            return
+        end
+        local cards = noteInboxOf(roster):Handle(liveNotes(), selfKey, now)
+        if cards[1] ~= nil then
+            noteVersion = noteVersion + 1
+            cardSync:Publish(cards)
+            roster:Rebuild(selfKey, now, "local")
+            rosterController:Invalidate()
+        end
     end
     rosterCardsOf = function()
         local guild, partition = rosterController:QuietContext()
@@ -4409,6 +4495,7 @@ if clientProfile.supported then
             return roster.store, cardRules
         end,
         onMerged = function(cards, sender)
+            noteVersion = noteVersion + 1
             local roster = rosterCardsOf()
             if roster == nil then
                 return
@@ -4460,6 +4547,7 @@ if clientProfile.supported then
                 cardSync:Send({ mates })
             end
             handleRequests(roster)
+            handleNotes()
             tellOutcomes(roster)
         end,
         waitingRequests = function()
@@ -5143,6 +5231,26 @@ if clientProfile.supported then
                 return promotions.checklist(id)
             end,
         })
+        -- Officers see what happened to each of the player's notes'
+        -- requests, and what each note should now read.
+        local view = fields and noteView()
+        if view ~= nil then
+            local lines = {}
+            local keys = fields.partition:CharactersOf(fields.playerId)
+            local index, lineIndex
+            for index = 1, #keys do
+                local described = view.byKey[keys[index]]
+                if described ~= nil then
+                    for lineIndex = 1, #described.lines do
+                        table.insert(lines, view.name(keys[index]) .. "'s note: " .. described.lines[lineIndex])
+                    end
+                    if described.clear then
+                        table.insert(lines, addon.NoteInbox.SHOULD_READ .. addon.NoteInbox.Shown(described))
+                    end
+                end
+            end
+            fields.noteLines = lines[1] ~= nil and lines or nil
+        end
         return fields and addon.PlayerDetailViewModel.Build(fields) or nil
     end
     -- The Friends page: the Friend slots and the picker, built from saved
@@ -5779,6 +5887,35 @@ if clientProfile.supported then
     })
     -- Officers see out-of-date guild notes in the game's guild roster. The
     -- audit is cached until the roster's data changes.
+    -- Guild notes as requests, for officers once the guild is on cards:
+    -- each note's read requests and what to show for it, worked out again
+    -- when the roster or the cards change.
+    local noteCache
+    noteView = function()
+        local guild, partition, normalizer = rosterController:QuietContext()
+        local roster = rosterCardsOf and rosterCardsOf()
+        if guild == nil or roster == nil or not roster:Active()
+            or not officerAuthority:IsOfficer(rosterController:SelfKey())
+        then
+            return nil
+        end
+        local stamp = rosterController:AuditStamp(partition)
+        if noteCache == nil or noteCache.stamp ~= stamp or noteCache.version ~= noteVersion then
+            local read = noteInboxOf(roster):Read(liveNotes())
+            local function name(key)
+                local character = partition:GetCharacter(key)
+                return normalizer:Display((character and character.name) or key) or key
+            end
+            local byKey = {}
+            local key, entry
+            for key, entry in pairs(read) do
+                byKey[key] = addon.NoteInbox.Describe(entry, name)
+            end
+            noteCache = { stamp = stamp, version = noteVersion, read = read, byKey = byKey, name = name,
+                normalizer = normalizer }
+        end
+        return noteCache
+    end
     local auditCache
     local function noteAudit()
         local guild, partition, normalizer = rosterController:QuietContext()
@@ -5809,6 +5946,29 @@ if clientProfile.supported then
             return officerAuthority:IsOfficer(rosterController:SelfKey())
         end,
         rowFor = function(name)
+            -- On cards, notes are requests: what happened to them, and
+            -- what each should read once cleared. No out-of-date notes.
+            local view = noteView()
+            if view ~= nil then
+                local key = view.normalizer:Key(name)
+                local described = key and view.byKey[key]
+                if described == nil then
+                    return nil
+                end
+                return {
+                    key = key,
+                    label = addon.NoteInbox.SHOULD_READ,
+                    suggested = addon.NoteInbox.Shown(described),
+                    problems = described.lines,
+                    noIgnore = true,
+                    -- A waiting Alt: has its line, and no marker.
+                    noMarker = not described.clear,
+                }
+            end
+            local guild, partition = rosterController:QuietContext()
+            if guild ~= nil and partition:IsOnCards() then
+                return nil
+            end
             local audit = noteAudit()
             local key = audit and audit.normalizer:Key(name)
             return key and audit.byKey[key] or nil

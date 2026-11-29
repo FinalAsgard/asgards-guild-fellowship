@@ -43,6 +43,8 @@ local function load()
         "Core/RequestEngine.lua",
         "Core/Requests.lua",
         "Core/AccountMates.lua",
+        "Core/NoteRequests.lua",
+        "Core/NoteInbox.lua",
         "Core/RosterCards.lua",
         "Core/CardSync.lua"
     )
@@ -569,4 +571,155 @@ test.test("the player shows the newest profile value across its characters, and 
     local forged = addon.CardStore.Create({}):Write("bio", KITT, "forged", BONNIE, NOW + 11)
     member.sync:Receive({ v = 2, t = "cards", c = { forged } }, "Bonnie")
     test.assertEqual(nil, member.partition:PlayerProfileText(playerId, "bio"))
+end)
+
+-- Guild notes as requests -------------------------------------------------------------
+
+local function inboxOf(addon, node)
+    return addon.NoteInbox.Create(node.roster, {
+        keyOf = function(name)
+            local key = string.lower(name)
+            if not string.find(key, "-", 1, true) then
+                key = key .. "-area52"
+            end
+            return node.partition:GetCharacter(key) ~= nil and key or nil
+        end,
+    })
+end
+
+local function itemOf(read, key, kind)
+    local index
+    for index = 1, #((read[key] or {}).items or {}) do
+        if read[key].items[index].kind == kind then
+            return read[key].items[index]
+        end
+    end
+    return nil
+end
+
+test.test("a note's requests go through the same checks and apply once", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+    local inbox = inboxOf(addon, node)
+    node.store:Write("alias", BONNIE, "Goliath", OFFICER, NOW)
+    local notes = {
+        [KITT] = "Alias: Knight Industries Discord: kitt.2000",
+        [KARR] = "Alias: goliath",
+        [DEVON] = "Discord: no..dots",
+    }
+
+    local written = inbox:Handle(notes, OFFICER, NOW)
+    node.roster:Rebuild(OFFICER, NOW, "local")
+    test.assertTrue(#written > 0)
+    test.assertEqual("Knight Industries", node.store:Value("alias", KITT))
+    test.assertEqual("kitt.2000", node.store:Value("discord", KITT))
+    test.assertEqual(OFFICER, node.store:Get("alias", KITT).a)
+    test.assertEqual(nil, node.store:Get("alias", KARR), "a taken alias, ignoring case")
+    test.assertEqual(nil, node.store:Get("discord", DEVON))
+
+    local read = inbox:Read(notes)
+    test.assertEqual("applied", itemOf(read, KITT, "alias").status)
+    test.assertEqual("rejected", itemOf(read, KARR, "alias").status)
+    test.assertEqual(addon.RequestEngine.REASON_ALIAS_TAKEN, itemOf(read, KARR, "alias").reason)
+    test.assertEqual(addon.RequestEngine.REASON_DISCORD_INVALID, itemOf(read, DEVON, "discord").reason)
+    test.assertEqual(0, #inbox:Handle(notes, GM, NOW + 5), "never twice, by any officer")
+
+    -- A later edit stands; the stale note doesn't come back.
+    node.store:Write("alias", KITT, "Kitt", GM, NOW + 10)
+    test.assertEqual(0, #inbox:Handle(notes, OFFICER, NOW + 20))
+    test.assertEqual("Kitt", node.store:Value("alias", KITT))
+    -- A new note (other text) is a new request.
+    notes[KITT] = "Alias: KITT"
+    inbox:Handle(notes, OFFICER, NOW + 30)
+    test.assertEqual("KITT", node.store:Value("alias", KITT))
+end)
+
+test.test("Alt: applies only with Confirm: on the exact named main in the same read", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+    local inbox = inboxOf(addon, node)
+    local notes = { [MICHAEL] = "crafter Alt: Kitt", [KARR] = "Alt: Knight" }
+
+    inbox:Handle(notes, OFFICER, NOW)
+    local read = inbox:Read(notes)
+    test.assertEqual(addon.NoteInbox.WAITING, itemOf(read, MICHAEL, "alt").status)
+    test.assertEqual(nil, node.store:Get("belongs", MICHAEL))
+    test.assertEqual(addon.RequestEngine.REASON_NO_CHARACTER, itemOf(read, KARR, "alt").reason,
+        "an alias isn't a name")
+    local described = addon.NoteInbox.Describe(read[MICHAEL], function(key)
+        return key
+    end)
+    test.assertContains(described.lines[1], "waiting for Confirm: on " .. KITT)
+    test.assertFalse(described.clear, "a waiting Alt: has no marker")
+
+    -- Confirm: on another character doesn't count.
+    notes[KITT] = "Confirm: Devon"
+    inbox:Handle(notes, OFFICER, NOW + 1)
+    test.assertEqual(nil, node.store:Get("belongs", MICHAEL))
+
+    notes[KITT] = "Confirm: Michael"
+    inbox:Handle(notes, OFFICER, NOW + 2)
+    node.roster:Rebuild(OFFICER, NOW + 2, "local")
+    test.assertEqual(KITT, node.store:Value("belongs", MICHAEL))
+    test.assertEqual(KITT, playerOf(node, MICHAEL).main, "the main is unchanged")
+    read = inbox:Read(notes)
+    test.assertEqual("applied", itemOf(read, MICHAEL, "alt").status)
+    test.assertEqual(addon.NoteInbox.CONFIRMED, itemOf(read, KITT, "confirm").status)
+    described = addon.NoteInbox.Describe(read[KITT], function(key)
+        return key
+    end)
+    test.assertTrue(described.clear)
+    test.assertEqual("(empty)", addon.NoteInbox.Shown(described))
+    described = addon.NoteInbox.Describe(read[MICHAEL], function(key)
+        return key
+    end)
+    test.assertEqual("crafter", described.shouldRead, "the rest of the note stays")
+end)
+
+test.test("notes as they read when the official roster was published never apply; a changed one does, once", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+    local inbox = inboxOf(addon, node)
+    local notes = { [KITT] = ">Michael @Hoff", [MICHAEL] = "^" }
+
+    local skipped = inbox:Launch(notes, OFFICER, NOW)
+    test.assertEqual(3, #skipped)
+    test.assertEqual(0, #inbox:Handle(notes, OFFICER, NOW + 1))
+    test.assertEqual(nil, node.store:Get("alias", KITT))
+    local read = inbox:Read(notes)
+    test.assertEqual("skipped", itemOf(read, KITT, "alias").status)
+    test.assertEqual(nil, addon.NoteInbox.Describe(read[KITT], function(key)
+        return key
+    end), "nothing to show for a launch note")
+
+    notes[KITT] = ">Michael @Hoffy"
+    test.assertTrue(#inbox:Handle(notes, OFFICER, NOW + 2) > 0)
+    test.assertEqual("Hoffy", node.store:Value("alias", KITT))
+    test.assertEqual(0, #inbox:Handle(notes, OFFICER, NOW + 3))
+end)
+
+test.test("the Note requests page lists notes to clear with reasons, and waiting Alt:s", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+    local inbox = inboxOf(addon, node)
+    node.store:Write("alias", BONNIE, "Goliath", OFFICER, NOW)
+    local notes = { [KITT] = "Alias: Knight", [KARR] = "Alias: Goliath", [MICHAEL] = "Alt: Kitt",
+        [DEVON] = "DiscordId: 1234" }
+    inbox:Handle(notes, OFFICER, NOW)
+
+    local rows = addon.NoteInbox.PageRows(inbox:Read(notes), function(key)
+        return key
+    end)
+    local texts = {}
+    local index
+    for index = 1, #rows do
+        table.insert(texts, rows[index].kind .. ": " .. rows[index].text)
+    end
+    local text = table.concat(texts, "\n")
+    test.assertContains(text, "name: " .. KARR .. "\nline: alias: Goliath - rejected: another player already goes by")
+    test.assertContains(text, "should: Note should now read: (empty)")
+    test.assertContains(text, "line: discordId: 1234 - rejected: Discord IDs aren't supported yet")
+    test.assertContains(text, "line: alias: Knight - saved to the guild")
+    test.assertContains(text, "line: alt: Kitt - waiting for Confirm: on " .. KITT)
+    test.assertEqual("empty", addon.NoteInbox.PageRows({}, tostring)[1].kind)
 end)

@@ -208,7 +208,10 @@ end
 -- inputs: partition, members (key -> roster facts with `note`), normalizer,
 -- rules (client name rules), mode ("initial", "full", or "incremental"),
 -- force (reprocess every character), and checkpoint (called between
--- characters so a scheduler can spread the work across frames).
+-- characters so a scheduler can spread the work across frames), and
+-- notesAreRequests: once the guild is on guild sync v2's cards, notes say
+-- nothing about the roster (they're requests, see NoteInbox), so none is
+-- read for markers and none can conflict.
 -- Returns a plan:
 --   members      key -> roster facts to record
 --   fingerprints key -> note fingerprint (never the note text)
@@ -240,6 +243,15 @@ function ReconcileEngine.Plan(inputs)
     local mode = inputs.mode or "initial"
     local resolver = ReconcileEngine.NewResolver(members, inputs.normalizer, rules.twoPartNames == true, partition)
     local sizes = playerSizes(partition)
+    local parseNote, noteAlias = addon.NoteParser.Parse, addon.NoteParser.Alias
+    if inputs.notesAreRequests then
+        parseNote = function()
+            return { mainRef = nil, alias = nil }
+        end
+        noteAlias = function()
+            return nil
+        end
+    end
     local plan = {
         aliases = {},
         fingerprints = {},
@@ -283,7 +295,7 @@ function ReconcileEngine.Plan(inputs)
     local storedParses = {}
     local function storedParseOf(key)
         if storedParses[key] == nil and members[key] ~= nil then
-            storedParses[key] = addon.NoteParser.Parse(members[key].note, resolver, rules, storedAliasResolver, key)
+            storedParses[key] = parseNote(members[key].note, resolver, rules, storedAliasResolver, key)
         end
         return storedParses[key]
     end
@@ -366,7 +378,7 @@ function ReconcileEngine.Plan(inputs)
     local parses = {}
     local function parseOf(key)
         if parses[key] == nil and members[key] ~= nil then
-            parses[key] = addon.NoteParser.Parse(members[key].note, resolver, rules, aliasResolver, key)
+            parses[key] = parseNote(members[key].note, resolver, rules, aliasResolver, key)
         end
         return parses[key]
     end
@@ -427,7 +439,7 @@ function ReconcileEngine.Plan(inputs)
     for index = 1, #keys do
         key = keys[index]
         seedable[key] = not hasRelationship(partition, sizes, key)
-        local alias = addon.NoteParser.Alias(members[key].note)
+        local alias = noteAlias(members[key].note)
         if alias ~= nil then
             local folded = string.lower(alias)
             noteAliases[folded] = noteAliases[folded] or {}

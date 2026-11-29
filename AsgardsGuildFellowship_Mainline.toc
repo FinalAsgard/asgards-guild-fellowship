@@ -31,6 +31,7 @@ Adapters/FriendsPage.lua
 Adapters/RosterPage.lua
 Adapters/RequirementsEditor.lua
 Adapters/RankManagementPage.lua
+Adapters/NoteRequestsPage.lua
 Adapters/GameMenu.lua
 Adapters/AgfGreetingsPage.lua
 Adapters/LfgButton.lua
@@ -79,6 +80,8 @@ Core/RosterProjection.lua
 Core/RequestEngine.lua
 Core/Requests.lua
 Core/AccountMates.lua
+Core/NoteRequests.lua
+Core/NoteInbox.lua
 Core/RosterCards.lua
 Core/CardSync.lua
 Core/Migration.lua

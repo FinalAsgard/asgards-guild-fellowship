@@ -36,6 +36,9 @@ local _, addon = ...
 local RequestEngine = {
     STATUS_APPLIED = "applied",
     STATUS_REJECTED = "rejected",
+    -- A note's request as it read when the official roster was published:
+    -- handled by being left alone (see NoteInbox).
+    STATUS_SKIPPED = "skipped",
     WHAT_ALIAS = "alias",
     WHAT_DECLARED = "declared",
     WHAT_DISCORD = "discord",
@@ -51,6 +54,8 @@ local RequestEngine = {
     REASON_UNREADABLE = "unreadable",
     REASON_NOT_PROVEN = "not-proven",
     REASON_CLAIMED_TWICE = "claimed-twice",
+    REASON_NO_CHARACTER = "no-character",
+    REASON_DISCORD_ID = "discord-id",
 }
 RequestEngine.WHATS = {
     [RequestEngine.WHAT_ALIAS] = true,
@@ -71,6 +76,8 @@ RequestEngine.REASONS = {
     [RequestEngine.REASON_NOT_PROVEN] = "both characters need to have logged in with the add-on on the same "
         .. "WoW account",
     [RequestEngine.REASON_CLAIMED_TWICE] = "the character is listed by two WoW accounts, so an officer has to decide",
+    [RequestEngine.REASON_NO_CHARACTER] = "no character in the guild has that name",
+    [RequestEngine.REASON_DISCORD_ID] = "Discord IDs aren't supported yet",
 }
 addon.RequestEngine = RequestEngine
 
@@ -89,6 +96,12 @@ function RequestEngine.ValueOf(target, text)
     return target .. "=" .. text
 end
 
+-- The subject of the receipt for a guild note's request of `what` on
+-- `key`'s note (see NoteInbox): kept apart from the add-on's requests.
+function RequestEngine.NoteSubject(key, what)
+    return key .. "|" .. what .. "|note"
+end
+
 -- The requester and kind a request's (or receipt's) subject names, or nil.
 function RequestEngine.ParseSubject(subject)
     if type(subject) ~= "string" then
@@ -96,8 +109,9 @@ function RequestEngine.ParseSubject(subject)
     end
     local requester, what = string.match(subject, "^([^|]+)|(%a+)$")
     if requester == nil then
-        requester, what = string.match(subject, "^([^|]+)|(%a+)|[^|]+$")
-        if what ~= RequestEngine.WHAT_LINK and what ~= RequestEngine.WHAT_SPLIT then
+        local third
+        requester, what, third = string.match(subject, "^([^|]+)|(%a+)|([^|]+)$")
+        if third ~= "note" and what ~= RequestEngine.WHAT_LINK and what ~= RequestEngine.WHAT_SPLIT then
             return nil
         end
     end
@@ -129,7 +143,9 @@ function RequestEngine.ParseReceipt(value)
         return nil
     end
     local status, reason, request = string.match(value, "^(%a+):([^:]*):(.*)$")
-    if status ~= RequestEngine.STATUS_APPLIED and status ~= RequestEngine.STATUS_REJECTED then
+    if status ~= RequestEngine.STATUS_APPLIED and status ~= RequestEngine.STATUS_REJECTED
+        and status ~= RequestEngine.STATUS_SKIPPED
+    then
         return nil
     end
     return status, reason, request
@@ -225,7 +241,7 @@ function RequestEngine.ClaimedTwice(store, key)
 end
 
 -- A link or split's outcome (see Plan).
-local function planMove(store, projection, request, requester, what, target, text)
+local function planMove(store, projection, request, requester, what, target, text, confirmed)
     local rules = addon.CardRules
     local function rejected(reason)
         return { status = RequestEngine.STATUS_REJECTED, reason = reason }
@@ -233,7 +249,7 @@ local function planMove(store, projection, request, requester, what, target, tex
     if RequestEngine.ClaimedTwice(store, target) or (text ~= "" and RequestEngine.ClaimedTwice(store, text)) then
         return rejected(RequestEngine.REASON_CLAIMED_TWICE)
     end
-    if not RequestEngine.SameAccount(store, requester, target) then
+    if not confirmed and not RequestEngine.SameAccount(store, requester, target) then
         return rejected(RequestEngine.REASON_NOT_PROVEN)
     end
     if what == RequestEngine.WHAT_SPLIT then
@@ -241,7 +257,7 @@ local function planMove(store, projection, request, requester, what, target, tex
         return { status = RequestEngine.STATUS_APPLIED,
             card = { k = rules.KIND_BELONGS, s = target, v = target .. "#" .. request.t } }
     end
-    if text == "" or not RequestEngine.SameAccount(store, target, text) then
+    if text == "" or (not confirmed and not RequestEngine.SameAccount(store, target, text)) then
         return rejected(RequestEngine.REASON_NOT_PROVEN)
     end
     local identity = projection.playerOf[text] or addon.RosterProjection.IdentityOf(store, text)
@@ -251,8 +267,10 @@ end
 -- The outcome of `request` (a request card) against the cards in `store`
 -- and the players they make (`projection`, RosterProjection.Project):
 --   { status, reason?, card = { k, s, v }? }
--- `card` is the official card to write when it's applied.
-function RequestEngine.Plan(store, projection, request)
+-- `card` is the official card to write when it's applied. With
+-- `options.confirmed`, a link was proven another way (a guild note's
+-- `Alt:` and `Confirm:` handshake) instead of by account mates.
+function RequestEngine.Plan(store, projection, request, options)
     local rules = addon.CardRules
     local requester, what = RequestEngine.ParseSubject(request.s)
     local target, text = RequestEngine.ParseValue(request.v)
@@ -263,7 +281,8 @@ function RequestEngine.Plan(store, projection, request)
         return rejected(RequestEngine.REASON_UNREADABLE)
     end
     if what == RequestEngine.WHAT_LINK or what == RequestEngine.WHAT_SPLIT then
-        return planMove(store, projection, request, requester, what, target, text)
+        return planMove(store, projection, request, requester, what, target, text,
+            options ~= nil and options.confirmed == true)
     end
     local identity = projection.playerOf[requester] or addon.RosterProjection.IdentityOf(store, requester)
     local targetIdentity = projection.playerOf[target] or addon.RosterProjection.IdentityOf(store, target)

@@ -28,6 +28,8 @@ local function load()
         "Core/RequestEngine.lua",
         "Core/Requests.lua",
         "Core/AccountMates.lua",
+        "Core/NoteRequests.lua",
+        "Core/NoteInbox.lua",
         "Core/RosterCards.lua",
         "Core/CardSync.lua",
         "Core/Migration.lua"

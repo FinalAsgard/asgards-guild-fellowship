@@ -1640,3 +1640,51 @@ test.test("a member's alias shows waiting, an officer's add-on saves it, and the
     end
     test.assertEqual("The Tool", store:Value("alias", "toolbox-area52"))
 end)
+
+test.test("on cards, an officer's add-on applies a note changed after launch, and shows the note to clear", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    -- A note from before launch is never a request.
+    officer.guild.members[3].note = "Alias: Hammy"
+    member.guild.members[3].note = "Alias: Hammy"
+    fixtures.fire(officer, "GUILD_ROSTER_UPDATE")
+    fixtures.fire(member, "GUILD_ROSTER_UPDATE")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local store = officer.addon.CardStore.Create(partitionOf(officer):GetCards())
+    -- v1 read it into the roster before launch, so it's official as
+    -- converted roster data; as a request it was skipped.
+    test.assertEqual(officer.addon.CardRules.CONVERTED_TIME, store:Get("alias", "hammer-area52").t)
+    test.assertContains(store:Value("receipt", "hammer-area52|alias|note"), "skipped:")
+
+    -- Wrench writes a request in their own note.
+    officer.guild.members[4].note = "Raids Fridays. Alias: Sparky"
+    member.guild.members[4].note = "Raids Fridays. Alias: Sparky"
+    fixtures.fire(officer, "GUILD_ROSTER_UPDATE")
+    fixtures.fire(member, "GUILD_ROSTER_UPDATE")
+    for round = 1, 4 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+
+    test.assertEqual("Sparky", store:Value("alias", "wrench-area52"))
+    test.assertEqual("Sparky", aliasOf(member, "wrench-area52"))
+    test.assertEqual(officer.addon.CardRules.CONVERTED_TIME, store:Get("alias", "hammer-area52").t,
+        "the launch note never applies as a request")
+    test.assertEqual(nil, officer.addon.guildNoteOverlay.rowFor("Hammer-Area52"), "nothing to clear")
+    local row = officer.addon.guildNoteOverlay.rowFor("Wrench-Area52")
+    test.assertEqual("Note should now read: Raids Fridays.", row.label .. row.suggested)
+    test.assertContains(table.concat(row.problems, "\n"), "alias: Sparky - saved to the guild")
+    test.assertEqual(nil, member.addon.guildNoteOverlay.rowFor("Wrench-Area52"), "members see nothing")
+    -- Only officers' add-ons write receipts.
+    local memberStore = member.addon.CardStore.Create(partitionOf(member):GetCards())
+    memberStore:Each("receipt", function(card)
+        test.assertEqual("toolbox-area52", card.a)
+    end)
+end)

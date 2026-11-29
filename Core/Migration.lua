@@ -8,7 +8,9 @@ local _, addon = ...
 -- real edit, so every edit made since launch wins over them):
 --   * every character in a player with others belongs to that player,
 --     whose identity is its main's key;
---   * a player's alias, and its main when declared.
+--   * a player's alias, and its main when declared;
+--   * a "skipped" receipt for every request in every guild note as it reads
+--     then (NoteInbox), so only notes changed after launch are requests.
 -- When two officers publish at nearly the same moment, the earliest origin
 -- wins, then the lesser author (CardStore.EARLIEST_WINS). Converted cards
 -- count only from the winning origin's author (CardRules), and an add-on
@@ -31,7 +33,10 @@ local Run = {}
 Run.__index = Run
 
 -- `roster` is the guild's RosterCards; `options.isOfficer(key)` the officer
--- rule, `options.now()` the server time.
+-- rule, `options.now()` the server time, and, optionally,
+-- `options.notes()` -> every member's guild note (key -> text) with
+-- `options.inbox` its NoteInbox: every request in them as they read when
+-- the official roster is published is skipped, never applied.
 function Migration.Create(roster, options)
     return setmetatable({
         roster = roster,
@@ -39,6 +44,8 @@ function Migration.Create(roster, options)
         store = roster.store,
         isOfficer = options.isOfficer,
         now = options.now,
+        notes = options.notes,
+        inbox = options.inbox,
     }, Run)
 end
 
@@ -121,6 +128,13 @@ function Run:OnCaughtUp(selfKey)
         self.store:Merge(origin)
         table.insert(cards, origin)
         self:ConvertRoster(selfKey, cards)
+        if self.inbox ~= nil and self.notes ~= nil then
+            local skipped = self.inbox:Launch(self.notes(), selfKey, now)
+            local index
+            for index = 1, #skipped do
+                table.insert(cards, skipped[index])
+            end
+        end
     end
     if self.partition:ArchiveV1(now) then
         self:ConvertOwn(cards)

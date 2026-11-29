@@ -2089,6 +2089,13 @@ function Partition:GetCards()
     return self.data.cards
 end
 
+-- Whether the guild is on guild sync v2's cards: it holds the origin of
+-- an official roster (see Migration). Creates nothing.
+function Partition:IsOnCards()
+    return type(self.data.cards) == "table" and type(self.data.cards.origin) == "table"
+        and next(self.data.cards.origin) ~= nil
+end
+
 -- Makes the stored players match `projection` (RosterProjection.Project),
 -- the roster as the cards say it is: every character on its player, and
 -- each player's identity, main, alias and declared main. A player keeps its
