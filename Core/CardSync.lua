@@ -365,6 +365,9 @@ function Sync:SendDigest(index, round)
     local tier = tiers[index]
     if tier == nil then
         self.catchUp = nil
+        -- At least once this session: officers' add-ons handle requests
+        -- only after that, judging them against current data.
+        self.caughtUp = true
         self.onCaughtUp()
         return
     end

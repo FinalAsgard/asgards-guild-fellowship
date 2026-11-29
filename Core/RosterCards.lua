@@ -28,9 +28,17 @@ local Roster = {}
 Roster.__index = Roster
 
 -- `partition` is the guild's FellowshipStore partition; `store` its
--- CardStore (over partition:GetCards()).
-function RosterCards.Create(partition, store)
-    return setmetatable({ partition = partition, store = store }, Roster)
+-- CardStore (over partition:GetCards()); `selfKey`, when given, the
+-- logged-in character, whose own waiting requests show on the stored
+-- players (see Requests:Overlay).
+function RosterCards.Create(partition, store, selfKey)
+    return setmetatable({ partition = partition, store = store, selfKey = selfKey }, Roster)
+end
+
+function Roster:overlay()
+    if self.selfKey ~= nil then
+        addon.Requests.Create(self):Overlay(self.selfKey)
+    end
 end
 
 -- The identity of the stored player `playerId`: its own, else (before any
@@ -187,6 +195,7 @@ function Roster:Rebuild(by, at, via, relay)
     local after = self:Project()
     local assigned = self.partition:ApplyRoster(after)
     self:ApplyProfiles()
+    self:overlay()
     local changes = addon.RosterProjection.Changes(before, after)
     -- A player's Discord, location or bio that changed.
     local textsAfter = self:ProfileTexts(after)
@@ -247,4 +256,5 @@ end
 function Roster:Restore()
     self.partition:ApplyRoster(self:Project())
     self:ApplyProfiles()
+    self:overlay()
 end

@@ -304,6 +304,9 @@ function PlayerDetailViewModel.Build(inputs)
             online = onlineKey ~= nil,
             left = left,
             status = status,
+            -- The user's own change, not saved to the guild yet.
+            waiting = (partition:GetPlayer(playerId) or {}).waiting ~= nil and addon.RosterViewModel.WAITING_TEXT
+                or nil,
             target = target,
             key = (partition:IsInGuild(mainKey) and mainKey) or inGuild[1] or mainKey,
             isFriend = isFriend,

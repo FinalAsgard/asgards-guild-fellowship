@@ -6,6 +6,11 @@ local _, addon = ...
 local RosterViewModel = {}
 addon.RosterViewModel = RosterViewModel
 
+-- Marks the user's own change that isn't saved to the guild yet (a
+-- request waiting for an officer's add-on), and says what it means.
+RosterViewModel.WAITING_MARK = "⏳"
+RosterViewModel.WAITING_TEXT = "⏳ not saved to the guild yet"
+
 -- Separates the footer's parts.
 local DOT = " · "
 

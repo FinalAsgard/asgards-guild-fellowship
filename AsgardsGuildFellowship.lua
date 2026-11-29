@@ -32,6 +32,8 @@ local cardSync, rosterCardsOf
 -- Writes and sends a guild sync v2 profile card (set up with guild sync
 -- below).
 local writeProfileCard = function() end
+-- A member's roster edit as their request (set up with guild sync below).
+local askFor = function() end
 local frameSettings
 -- The officers' guild log for the current guild, or nil for everyone else
 -- (set up with guild sync below).
@@ -286,11 +288,16 @@ if clientProfile.supported then
         onDeclaredChanged = function(key, before)
             syncSession:LocalDeclaredEdit(key, before)
         end,
-        -- An officer's edit is written as cards and sent at once.
+        -- An officer's edit is written as cards and sent at once; a
+        -- member's alias or declared main becomes their request.
         onOrganized = function(operation, key, argument)
             local author, now = rosterController:SelfKey(), client:Timestamp()
             local roster = rosterCardsOf()
-            if roster == nil or author == nil or now == nil or not officerAuthority:IsOfficer(author) then
+            if roster == nil or author == nil or now == nil then
+                return
+            end
+            if not officerAuthority:IsOfficer(author) then
+                askFor(roster, operation, key, argument, author, now)
                 return
             end
             cardSync:Send(roster:Edit(operation, key, argument, author, now))
@@ -3035,6 +3042,8 @@ if clientProfile.supported then
                     end,
                     dnd = settings:Get("dnd") == true,
                     pending = guild and syncSession:Suggestions(partition):Pending() or {},
+                    requests = guild and rosterCardsOf() and addon.Requests.Create(rosterCardsOf())
+                        :Waiting(rosterController:SelfKey()) or {},
                 })
             end,
             setRole = function(role, enabled)
@@ -3115,6 +3124,20 @@ if clientProfile.supported then
             end,
             -- A member takes back a change still waiting for an officer.
             undo = function(character, kind)
+                -- A guild sync v2 request is withdrawn.
+                local what = string.match(kind or "", "^request:(%a+)$")
+                if what ~= nil then
+                    local roster, now = rosterCardsOf(), client:Timestamp()
+                    local card = roster and now and addon.Requests.Create(roster):Withdraw(character, what, now)
+                    if card ~= nil then
+                        cardSync:Send({ card })
+                        if roster:Active() then
+                            roster:Restore()
+                        end
+                        rosterController:Invalidate()
+                    end
+                    return
+                end
                 local undone, why = syncSession:Undo(character, kind)
                 if not undone then
                     rosterController:Print("That change can't be undone: " .. tostring(why) .. ".")
@@ -4254,7 +4277,77 @@ if clientProfile.supported then
         if guild == nil then
             return nil
         end
-        return addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+        return addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()),
+            rosterController:SelfKey())
+    end
+    -- A member's Set alias… or Declare as my main, made on their own side:
+    -- sent as a request any officer's add-on makes official.
+    local REQUESTS = {
+        SetAlias = addon.RequestEngine.WHAT_ALIAS,
+        SetDeclared = addon.RequestEngine.WHAT_DECLARED,
+    }
+    askFor = function(roster, operation, key, argument, author, now)
+        local what = REQUESTS[operation]
+        if what == nil then
+            return
+        end
+        local text
+        if what == addon.RequestEngine.WHAT_ALIAS then
+            local character = roster.partition:GetCharacter(key)
+            local player = character and roster.partition:GetPlayer(character.player)
+            text = player and player.alias or ""
+        else
+            text = argument == true and key or ""
+        end
+        local card = addon.Requests.Create(roster):Ask(author, what, key, text, now)
+        if card ~= nil then
+            cardSync:Send({ card })
+        end
+        if roster:Active() then
+            roster:Restore()
+        end
+    end
+    -- An officer's add-on applies every waiting request, once it has
+    -- caught up with the guild and the guild has an official roster.
+    local function handleRequests(roster)
+        local selfKey, now = rosterController:SelfKey(), client:Timestamp()
+        if not cardSync.caughtUp or selfKey == nil or now == nil or not officerAuthority:IsOfficer(selfKey)
+            or not roster:Active()
+        then
+            return
+        end
+        local cards = addon.Requests.Create(roster):Handle(selfKey, now)
+        if cards[1] ~= nil then
+            cardSync:Publish(cards)
+            roster:Rebuild(selfKey, now, "local")
+            rosterController:Invalidate()
+        end
+    end
+    -- Tells the member how their requests went, once each, even when an
+    -- officer's add-on handled them while they were offline.
+    local function tellOutcomes(roster)
+        local selfKey = rosterController:SelfKey()
+        if selfKey == nil then
+            return
+        end
+        local outcomes = addon.Requests.Create(roster):Outcomes(selfKey)
+        local _, _, normalizer = rosterController:QuietContext()
+        local function name(key)
+            local character = roster.partition:GetCharacter(key)
+            local raw = character and character.name or key
+            return normalizer and normalizer:Display(raw) or raw
+        end
+        local index
+        for index = 1, #outcomes do
+            local outcome = outcomes[index]
+            local text = addon.RequestEngine.Describe(outcome.request, name)
+            if outcome.status == addon.RequestEngine.STATUS_APPLIED then
+                rosterController:Print("Saved to the guild: " .. text .. ".")
+            else
+                rosterController:Print("Not saved to the guild: " .. text .. " ("
+                    .. tostring(addon.RequestEngine.REASONS[outcome.reason] or outcome.reason) .. ").")
+            end
+        end
     end
     -- `key`'s player's (the user's own with nil) profile `kind` set to
     -- `value`: in the logged-in character's name for their own player, an
@@ -4309,6 +4402,18 @@ if clientProfile.supported then
                 roster:Rebuild(nil, client:Timestamp(), "sync", sender)
                 rosterController:Invalidate()
             end
+            for index = 1, #cards do
+                if cards[index].k == addon.CardRules.KIND_REQUEST then
+                    handleRequests(roster)
+                    break
+                end
+            end
+            for index = 1, #cards do
+                if cards[index].k == addon.CardRules.KIND_RECEIPT then
+                    tellOutcomes(roster)
+                    break
+                end
+            end
         end,
         -- The first officer's add-on to find no official roster publishes
         -- its own; every add-on converts its own profile once.
@@ -4322,6 +4427,15 @@ if clientProfile.supported then
                 cardSync:Publish(cards)
                 rosterController:Invalidate()
             end
+            handleRequests(roster)
+            tellOutcomes(roster)
+        end,
+        waitingRequests = function()
+            local roster, selfKey = rosterCardsOf(), rosterController:SelfKey()
+            if roster == nil or selfKey == nil then
+                return 0
+            end
+            return #addon.Requests.Create(roster):Waiting(selfKey)
         end,
         -- Catching up waits for the first scan, so ranks are known.
         ready = function()

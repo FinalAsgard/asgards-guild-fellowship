@@ -40,6 +40,8 @@ local function load()
         "Core/CardRules.lua",
         "Core/CardDigest.lua",
         "Core/RosterProjection.lua",
+        "Core/RequestEngine.lua",
+        "Core/Requests.lua",
         "Core/RosterCards.lua",
         "Core/CardSync.lua"
     )

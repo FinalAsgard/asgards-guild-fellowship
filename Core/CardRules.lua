@@ -24,6 +24,10 @@ local _, addon = ...
 -- may also be written by an officer, for a guildmate (on that player's
 -- main). The player's value is the newest across its characters.
 --
+-- Requests and receipts (see RequestEngine), tier 2: a request is its
+-- requester's own (its subject starts with the requester's key), a
+-- receipt an officer's.
+--
 -- The origin (subject "guild") says the guild's official roster was
 -- published, and by whom; the earliest wins, then the lesser author. A
 -- roster card converted from v1 (stamped CONVERTED_TIME) counts only when
@@ -50,7 +54,11 @@ local CardRules = {
     KIND_DISCORD = "discord",
     KIND_LOCATION = "location",
     KIND_BIO = "bio",
+    KIND_REQUEST = "request",
+    KIND_RECEIPT = "receipt",
     WRITER_OFFICER = "officer",
+    -- Only the character whose request it is.
+    WRITER_REQUESTER = "requester",
     -- Only the character the card is about.
     WRITER_SELF = "self",
     -- That character, or an officer.
@@ -85,6 +93,8 @@ CardRules.KINDS = {
     [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
     [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
     [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
+    [CardRules.KIND_REQUEST] = { writer = CardRules.WRITER_REQUESTER, tier = 2 },
+    [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
 }
 -- The profile's kinds that carry text, each a FellowshipStore profile
 -- field of the same name.
@@ -162,6 +172,20 @@ local function valueProblem(card)
     if card.k == CardRules.KIND_DECLARED then
         return nil
     end
+    if card.k == CardRules.KIND_REQUEST then
+        local engine = addon.RequestEngine
+        if engine.ParseSubject(card.s) == nil or (card.v ~= "" and engine.ParseValue(card.v) == nil) then
+            return CardRules.REFUSED_VALUE
+        end
+        return nil
+    end
+    if card.k == CardRules.KIND_RECEIPT then
+        local engine = addon.RequestEngine
+        if engine.ParseSubject(card.s) == nil or engine.ParseReceipt(card.v) == nil then
+            return CardRules.REFUSED_VALUE
+        end
+        return nil
+    end
     if card.k == CardRules.KIND_ROLES then
         return CardRules.RolesOf(card.v) == nil and CardRules.REFUSED_VALUE or nil
     end
@@ -213,6 +237,9 @@ function Rules:Judge(card)
     if rule.writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s and not self.isOfficer(card.a) then
         return false, CardRules.REFUSED_NOT_SELF
     end
+    if rule.writer == CardRules.WRITER_REQUESTER and addon.RequestEngine.ParseSubject(card.s) ~= card.a then
+        return false, CardRules.REFUSED_NOT_SELF
+    end
     return true
 end
 
@@ -225,6 +252,9 @@ function Rules:MayWrite(kind, subject, author)
     end
     if rule.writer == CardRules.WRITER_SELF then
         return subject == author
+    end
+    if rule.writer == CardRules.WRITER_REQUESTER then
+        return addon.RequestEngine.ParseSubject(subject) == author
     end
     if rule.writer == CardRules.WRITER_SELF_OR_OFFICER and subject == author then
         return true

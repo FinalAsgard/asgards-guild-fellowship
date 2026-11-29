@@ -248,6 +248,7 @@ local function validatePartition(data)
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
         "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
+        "requestOutcomes",
     }
     local index
     for index = 1, #containers do
@@ -283,7 +284,7 @@ local function validatePartition(data)
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
         rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
-        archive = true,
+        archive = true, requestOutcomes = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -2167,6 +2168,16 @@ function Partition:ApplyRoster(projection)
     end
     self.members = nil
     return assigned
+end
+
+-- Which of this user's request receipts they were told about, by
+-- request subject (see Requests:Outcomes), created on first use. Local
+-- only, never synced.
+function Partition:RequestOutcomes()
+    if self.data.requestOutcomes == nil then
+        self.data.requestOutcomes = {}
+    end
+    return self.data.requestOutcomes
 end
 
 -- Moves guild sync v1's own data (the officer's ledger and forgery log,

@@ -80,6 +80,9 @@ end
 --   dnd          whether Do Not Disturb is on
 --   pending      this member's pending suggestions (SuggestionService:Pending),
 --                optional
+--   requests     this member's own waiting guild sync v2 requests (request
+--                cards, Requests:Waiting), optional; each is listed with
+--                kind "request:<what>" for undo
 -- Returns { message, dnd } when there's no player to show, or:
 --   { label, alias, aliasMax, main, mainName, declared, about, characters,
 --     suggested, waiting, dnd }
@@ -151,8 +154,25 @@ function ProfileViewModel.Build(inputs)
             table.insert(suggested, candidateEntry(inputs, inputs.members, inputs.classColor, key, character))
         end
     end
+    local waiting = addon.SuggestionBundles.MemberItems(partition, inputs.normalizer, own.player, inputs.pending)
+    local requests = inputs.requests or {}
+    for index = 1, #requests do
+        local request = requests[index]
+        local _, what = addon.RequestEngine.ParseSubject(request.s)
+        table.insert(waiting, {
+            character = inputs.selfKey,
+            kind = "request:" .. tostring(what),
+            at = request.t,
+            text = addon.RequestEngine.Describe(request, function(key)
+                local character = partition:GetCharacter(key)
+                local raw = character and character.name or key
+                return inputs.normalizer and inputs.normalizer:Display(raw) or raw
+            end),
+            canUndo = true,
+        })
+    end
     return {
-        waiting = addon.SuggestionBundles.MemberItems(partition, inputs.normalizer, own.player, inputs.pending),
+        waiting = waiting,
         suggested = suggested,
         about = about,
         label = player.alias and (player.alias .. " (" .. main.name .. ")") or main.name,

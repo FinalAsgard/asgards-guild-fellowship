@@ -127,6 +127,10 @@ local function card(inputs, playerId, player, friends)
     end
     local mainName = nameOf(leadKey)
     local name = alias or mainName
+    -- The member's own change, not saved to the guild yet.
+    if player and player.waiting ~= nil then
+        name = name .. " " .. addon.RosterViewModel.WAITING_MARK
+    end
     local shownKey = onlineKey or leadKey
     local shownName = nameOf(shownKey)
     local parts = {}

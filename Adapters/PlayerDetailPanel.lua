@@ -101,6 +101,9 @@ local function subLine(header)
     if header.status ~= nil and header.status ~= "" then
         table.insert(parts, header.status)
     end
+    if header.waiting ~= nil then
+        table.insert(parts, header.waiting)
+    end
     return table.concat(parts, DOT)
 end
 

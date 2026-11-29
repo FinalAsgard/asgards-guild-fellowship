@@ -25,6 +25,8 @@ local function load()
         "Core/CardRules.lua",
         "Core/CardDigest.lua",
         "Core/RosterProjection.lua",
+        "Core/RequestEngine.lua",
+        "Core/Requests.lua",
         "Core/RosterCards.lua",
         "Core/CardSync.lua",
         "Core/Migration.lua"
@@ -68,9 +70,10 @@ local function join(net, addon, key, options)
     else
         partition:GetCards().origin = { guild = { v = GM, t = 1, a = GM, g = 1 } }
     end
-    local node = { key = key, online = true, busy = false, sent = {}, partition = partition }
+    local node = { key = key, online = true, busy = false, sent = {}, partition = partition, told = {} }
     node.store = addon.CardStore.Create(partition:GetCards())
-    node.roster = addon.RosterCards.Create(partition, node.store)
+    node.roster = addon.RosterCards.Create(partition, node.store, key)
+    node.requests = addon.Requests.Create(node.roster)
     local function isOfficer(other)
         return RANKS[other] ~= nil and RANKS[other] <= 1
     end
@@ -136,23 +139,59 @@ local function join(net, addon, key, options)
         onMerged = function(cards, sender)
             node.merged = (node.merged or 0) + #cards
             local index
+            local requests, receipts
             for index = 1, #cards do
                 if cards[index].k == "origin" then
                     node.migration:OnOrigin()
                     node.sync:Announce(1)
-                    break
                 end
+                requests = requests or cards[index].k == "request"
+                receipts = receipts or cards[index].k == "receipt"
             end
             if node.roster:Active() then
                 node.roster:Rebuild(nil, net.time, "sync", sender)
+            end
+            if requests then
+                node.handle()
+            end
+            if receipts then
+                node.tell()
             end
         end,
         onCaughtUp = function()
             if options.v1 ~= nil then
                 node.sync:Publish(node.migration:OnCaughtUp(key))
             end
+            node.handle()
+            node.tell()
         end,
     })
+    -- An officer's add-on applies waiting requests once caught up.
+    function node.handle()
+        if node.sync.caughtUp and isOfficer(key) and node.roster:Active() then
+            local cards = node.requests:Handle(key, net.time)
+            if cards[1] ~= nil then
+                node.sync:Publish(cards)
+                node.roster:Rebuild(key, net.time, "local")
+            end
+        end
+    end
+    function node.tell()
+        local outcomes = node.requests:Outcomes(key)
+        local index
+        for index = 1, #outcomes do
+            table.insert(node.told, outcomes[index])
+        end
+    end
+    -- The member asks, as the add-on does after their own edit.
+    function node.ask(what, target, text)
+        local card = node.requests:Ask(key, what, target, text, net.time)
+        if card ~= nil then
+            node.sync:Send({ card })
+        end
+        node.roster:Restore()
+        return card
+    end
     table.insert(net.nodes, node)
     return node
 end
@@ -859,4 +898,182 @@ test.test("convergence: simultaneous origins and late upgraders always end with 
         test.assertEqual(hammerMain, mainOf(leader, HAMMER), "seed " .. seedNumber)
         test.assertEqual(winner == GM and GM or WRENCH, mainOf(officer, WRENCH), "seed " .. seedNumber)
     end
+end)
+
+-- Requests ------------------------------------------------------------------------------
+
+local function aliasOf(node, key)
+    return node.partition:GetPlayer(node.partition:GetCharacter(key).player).alias
+end
+
+local function waitingOf(node, key)
+    return node.partition:GetPlayer(node.partition:GetCharacter(key).player).waiting
+end
+
+test.test("a member's alias request shows waiting on their own add-on only", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local bystander = join(net, addon, HAMMER)
+
+    local card = member.ask("alias", WRENCH, "Sparky")
+    run(net, 2)
+
+    test.assertEqual("request", card.k)
+    test.assertEqual(WRENCH, card.a)
+    test.assertEqual("Sparky", aliasOf(member, WRENCH))
+    test.assertTrue(waitingOf(member, WRENCH).alias)
+    test.assertEqual(1, #member.requests:Waiting(WRENCH))
+    -- The guildmate holds the request and passes it on, but sees only
+    -- official data.
+    test.assertEqual(card.v, bystander.store:Value("request", card.s))
+    test.assertEqual(nil, aliasOf(bystander, WRENCH))
+    test.assertEqual(nil, waitingOf(bystander, WRENCH))
+end)
+
+test.test("a guildmate carries a request to an officer who logs in later, and the member hears the outcome", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local bystander = join(net, addon, HAMMER)
+    member.ask("alias", WRENCH, "Sparky")
+    member.ask("declared", WRENCH, WRENCH)
+    run(net, 2)
+    member.online = false
+
+    local officer = join(net, addon, OFFICER)
+    officer.sync:Start()
+    run(net, 300)
+
+    test.assertEqual("Sparky", officer.store:Value("alias", WRENCH), "applied with no click")
+    test.assertEqual(OFFICER, officer.store:Get("alias", WRENCH).a)
+    test.assertEqual(WRENCH, officer.store:Value("declared", WRENCH))
+    local receipt = officer.store:Get("receipt", "wrench-area52|alias")
+    test.assertEqual("applied", (addon.RequestEngine.ParseReceipt(receipt.v)))
+    test.assertEqual("Sparky", aliasOf(bystander, WRENCH))
+
+    -- The member logs in later, catches up and is told.
+    member.online = true
+    relog(member)
+    run(net, 300)
+    test.assertEqual(2, #member.told)
+    test.assertEqual("applied", member.told[1].status)
+    test.assertEqual(0, #member.requests:Waiting(WRENCH))
+    test.assertEqual(nil, waitingOf(member, WRENCH), "official now")
+    test.assertEqual("Sparky", aliasOf(member, WRENCH))
+    relog(member)
+    run(net, 300)
+    test.assertEqual(2, #member.told, "told once")
+end)
+
+test.test("a request is applied once, even by a second officer", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local officer = join(net, addon, OFFICER)
+    officer.sync:Start()
+    run(net, 120)
+    member.ask("alias", WRENCH, "Sparky")
+    run(net, 5)
+    test.assertEqual("Sparky", officer.store:Value("alias", WRENCH))
+
+    -- Someone else renames the player later; the stale request stays handled.
+    officer.sync:Send({ officer.store:Write("alias", WRENCH, "Sparks", OFFICER, net.time + 1) })
+    run(net, 5)
+    local leader = join(net, addon, GM)
+    leader.sync:Start()
+    run(net, 300)
+    test.assertEqual("Sparks", leader.store:Value("alias", WRENCH))
+    test.assertEqual(0, #leader.requests:Handle(GM, net.time), "nothing left to handle")
+    test.assertEqual("Sparks", aliasOf(member, WRENCH))
+end)
+
+test.test("a rejected request drops from the preview with its reason, and nothing is reverted", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local officer = join(net, addon, OFFICER)
+    officer.sync:Send({ officer.store:Write("alias", HAMMER, "Knight", OFFICER, net.time) })
+    officer.sync:Send({ officer.store:Write("alias", WRENCH, "Wrenchy", OFFICER, net.time) })
+    officer.sync:Start()
+    run(net, 120)
+
+    member.ask("alias", WRENCH, "knight")
+    test.assertEqual("knight", aliasOf(member, WRENCH), "shown at once")
+    run(net, 5)
+
+    test.assertEqual(1, #member.told)
+    test.assertEqual("rejected", member.told[1].status)
+    test.assertEqual(addon.RequestEngine.REASON_ALIAS_TAKEN, member.told[1].reason)
+    test.assertEqual("Wrenchy", aliasOf(member, WRENCH), "the official alias shows again")
+    test.assertEqual(nil, waitingOf(member, WRENCH))
+    test.assertEqual("Wrenchy", officer.store:Value("alias", WRENCH))
+end)
+
+test.test("re-editing replaces a request, editing back drops it, and Undo withdraws it", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+
+    member.ask("alias", WRENCH, "Sparky")
+    member.ask("alias", WRENCH, "Sparks")
+    local waiting = member.requests:Waiting(WRENCH)
+    test.assertEqual(1, #waiting)
+    test.assertEqual("wrench-area52=Sparks", waiting[1].v)
+    -- Back to the official (none).
+    member.ask("alias", WRENCH, "")
+    test.assertEqual(0, #member.requests:Waiting(WRENCH))
+    test.assertEqual(nil, aliasOf(member, WRENCH))
+
+    member.ask("alias", WRENCH, "Sparky")
+    test.assertTrue(member.requests:Withdraw(WRENCH, "alias", net.time) ~= nil)
+    member.roster:Restore()
+    test.assertEqual(0, #member.requests:Waiting(WRENCH))
+    test.assertEqual(nil, aliasOf(member, WRENCH))
+    test.assertEqual(nil, member.requests:Withdraw(WRENCH, "alias", net.time), "nothing left to withdraw")
+end)
+
+test.test("requests about another player, taken aliases, and bad or taken Discord names are rejected", function()
+    local addon = load()
+    local net = newNet()
+    local node = join(net, addon, OFFICER)
+    local store = node.store
+    store:Write("alias", HAMMER, "Knight", OFFICER, NOW)
+    store:Write("discord", HAMMER, "hammer.time", HAMMER, NOW)
+    local engine = addon.RequestEngine
+    local function plan(requester, what, target, text)
+        local request = { k = "request", s = engine.SubjectOf(requester, what), v = engine.ValueOf(target, text),
+            t = NOW, a = requester, g = NOW }
+        return engine.Plan(store, node.roster:Project(), request)
+    end
+
+    test.assertEqual(engine.REASON_NOT_OWN, plan(WRENCH, "alias", HAMMER, "Mine").reason)
+    test.assertEqual(engine.REASON_NOT_OWN, plan(WRENCH, "declared", BONNIE, BONNIE).reason)
+    test.assertEqual(engine.REASON_ALIAS_TAKEN, plan(WRENCH, "alias", WRENCH, "KNIGHT").reason)
+    test.assertEqual("applied", plan(HAMMER, "alias", HAMMER, "knight").status, "a player's own alias, recased")
+    test.assertEqual(engine.REASON_DISCORD_INVALID, plan(WRENCH, "discord", WRENCH, "no spaces allowed").reason)
+    test.assertEqual(engine.REASON_DISCORD_INVALID, plan(WRENCH, "discord", WRENCH, "a..b").reason)
+    test.assertEqual(engine.REASON_DISCORD_TAKEN, plan(WRENCH, "discord", WRENCH, "Hammer.Time").reason)
+    local ok = plan(WRENCH, "discord", WRENCH, " Wrench_42 ")
+    test.assertEqual("applied", ok.status)
+    test.assertEqual("wrench_42", ok.card.v)
+    test.assertEqual("applied", plan(WRENCH, "alias", WRENCH, "Sparky").status)
+    -- The same inputs always give the same outcome.
+    test.assertEqual(plan(WRENCH, "alias", WRENCH, "KNIGHT").reason, plan(WRENCH, "alias", WRENCH, "KNIGHT").reason)
+end)
+
+test.test("a request is refused unless the requester wrote it", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local forged = { k = "request", s = "hammer-area52|alias", v = "hammer-area52=Pwned", t = NOW, a = WRENCH, g = NOW }
+
+    member.sync:Receive({ v = 2, t = "cards", c = { forged } }, BONNIE)
+    run(net, 1)
+    test.assertEqual(nil, member.store:Get("request", forged.s))
+    local receipt = { k = "receipt", s = "wrench-area52|alias", v = "applied::wrench-area52=X", t = NOW, a = HAMMER,
+        g = NOW }
+    member.sync:Receive({ v = 2, t = "cards", c = { receipt } }, BONNIE)
+    run(net, 1)
+    test.assertEqual(nil, member.store:Get("receipt", receipt.s), "only an officer writes receipts")
 end)

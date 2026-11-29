@@ -893,3 +893,28 @@ local index
 for index = 1, #fixtures.PROFILES do
     registerProfileTests(fixtures.PROFILES[index])
 end
+
+test.test("My Profile lists a member's guild sync v2 requests as waiting, and Undo withdraws one", function()
+    local world, addon = loggedIn("Retail", "Hammer-Area52")
+    local selfKey = addon.rosterController:SelfKey()
+    local page = openProfile(world)
+
+    test.assertTrue(addon.rosterController:SetAlias(selfKey, "Sparky"))
+    local model = page.model()
+    local found
+    local index
+    for index = 1, #model.waiting do
+        if model.waiting[index].kind == "request:alias" then
+            found = model.waiting[index]
+        end
+    end
+    test.assertTrue(found ~= nil, "the request is listed")
+    test.assertEqual("Alias: Sparky", found.text)
+    test.assertTrue(found.canUndo)
+
+    page.undo(found.character, found.kind)
+    local _, partition = addon.rosterController:QuietContext()
+    local roster = addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+    test.assertEqual(0, #addon.Requests.Create(roster):Waiting(selfKey))
+    test.assertEqual("", roster.store:Value("request", selfKey .. "|alias"), "withdrawn")
+end)

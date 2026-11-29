@@ -664,8 +664,14 @@ test.test("a member's own alias is only a suggestion", function()
     test.assertTrue(member.addon.rosterController:SetAlias("wrench-area52", "Sparky"))
     fixtures.deliver(channel)
 
-    test.assertEqual(1, #member.sentMessages)
-    test.assertEqual("suggest", decode(member, member.sentMessages[1]).t)
+    local v1 = v1Sent(member)
+    test.assertEqual(1, #v1)
+    test.assertEqual("suggest", decode(member, v1[1]).t)
+    -- And a guild sync v2 request, in the member's name.
+    local request = decode(member, member.sentMessages[#member.sentMessages])
+    test.assertEqual("request", request.c[1].k)
+    test.assertEqual("wrench-area52|alias", request.c[1].s)
+    test.assertEqual("wrench-area52=Sparky", request.c[1].v)
     test.assertEqual("Sparky", aliasOf(member, "wrench-area52"))
     test.assertEqual(nil, aliasOf(officer, "wrench-area52"))
 end)
@@ -1577,4 +1583,55 @@ test.test("the first officer's add-on to catch up publishes the official roster,
     test.assertEqual("toolbox-area52", store:Value("belongs", "hammer-area52"))
     test.assertEqual("toolbox-area52", mainOf(member, "hammer-area52"))
     test.assertContains(syncStatus(member), "Your guild has an official roster.")
+end)
+
+test.test("a member's alias shows waiting, an officer's add-on saves it, and the member is told", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local page = rosterPage(member)
+
+    test.assertTrue(member.addon.rosterController:SetAlias("wrench-area52", "Sparky"))
+    test.assertEqual("Sparky", aliasOf(member, "wrench-area52"))
+    test.assertContains(syncStatus(member), "Requests waiting for an officer's add-on: 1.")
+    page:Update()
+    local card = rosterCard(member, "Sparky", "Wrench")
+    test.assertEqual("Sparky ⏳", card.name, "marked on the member's own roster")
+
+    local printed = #member.messages
+    for round = 1, 4 do
+        fixtures.deliver(channel)
+        fixtures.runTimers(officer, 2)
+        fixtures.runTimers(member, 2)
+    end
+    local store = officer.addon.CardStore.Create(partitionOf(officer):GetCards())
+    test.assertEqual("Sparky", store:Value("alias", "wrench-area52"))
+    test.assertEqual("toolbox-area52", store:Get("alias", "wrench-area52").a)
+    local told = {}
+    local index
+    for index = printed + 1, #member.messages do
+        table.insert(told, member.messages[index])
+    end
+    test.assertContains(table.concat(told, "\n"), "Saved to the guild: Alias: Sparky.")
+    test.assertContains(syncStatus(member), "Requests waiting for an officer's add-on: 0.")
+    page:Update()
+    test.assertEqual("Sparky", rosterCard(member, "Sparky", "Wrench").name, "official now")
+
+    -- An officer's own edit is direct: no request.
+    local sent = #officer.sentMessages
+    test.assertTrue(officer.addon.rosterController:SetAlias("toolbox-area52", "The Tool"))
+    for index = sent + 1, #officer.sentMessages do
+        local message = decode(officer, officer.sentMessages[index])
+        local cardIndex
+        for cardIndex = 1, #(message.c or {}) do
+            test.assertFalse(message.c[cardIndex].k == "request", "no request from an officer")
+        end
+    end
+    test.assertEqual("The Tool", store:Value("alias", "toolbox-area52"))
 end)
