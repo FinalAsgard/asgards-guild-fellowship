@@ -375,8 +375,10 @@ function Rules:Adopt(store, officer, now)
     for index = 1, #orphans do
         local card = orphans[index]
         local first = addon.CardStore.FirstAuthor(card)
+        -- Always an adoption, even by its first author back (`d` == `a`),
+        -- so it orders after the held adoption of the same edit.
         local copy = { k = card.k, s = card.s, v = card.v, t = card.t, a = officer, g = math.max(now, card.g),
-            d = first ~= officer and first or nil }
+            d = first }
         if store:Merge(copy) then
             table.insert(adopted, copy)
         end

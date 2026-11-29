@@ -138,7 +138,7 @@ While the Guild Roster is open, selecting a member in the game's guild roster se
 
 A player card marks a **declared main** (a player who said "this is my main" on purpose), so confirmed players stand apart from characters nobody has organized yet. Players declare their main on [My Profile](#my-profile), or by starting the character's note with `^` (see [Guild notes as requests](#guild-notes-as-requests)). Like the other organizing changes, an officer's declaration is official at once and a member's is a [request](#requests).
 
-Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. **Link as alt of…** and **Merge into player…** swap the panel for a player picker with a search box; **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name: an officer's edit is saved at once, and a member's is a [request](#requests).
+Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. **Link as alt of…** and **Merge into player…** swap the panel for a player picker with a search box; **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name, saved at once for your own player or by an officer for anyone.
 
 Members can change only their own player: on anyone else's player, the menus offer only what they may do (**View player…**, **Whisper**, **Invite**). A member can link a character only if the add-on knows it's theirs (it's on their player, or they've logged in on it with this install), and only to a player the add-on knows is theirs: **Link as alt of…** and My Profile's **Add alt** list nobody else. The link is applied once both characters have logged in with the add-on on the same WoW account (see [Account mates](#account-mates)). Officers can change anyone's. **Merge into player…** links the player's main as an alt of another player, the same as **Link as alt of…** on the main. A main that still has alts can't be moved: move its alts or split them off first.
 
@@ -188,13 +188,13 @@ The first officer's add-on to run this version publishes its roster as the guild
 
 ### Requests
 
-Players maintain their own data. A member's **Set alias…**, **Set Discord…**, declared main, **Link as alt of…** and **Split off as own player** on their own player are requests, and so are the requests in [guild notes](#guild-notes-as-requests).
+Players maintain their own data. A member's **Set alias…**, declared main, **Link as alt of…** and **Split off as own player** on their own player are requests, and so are the requests in [guild notes](#guild-notes-as-requests). (Your Discord, location, bio and role preferences are your own to set, and reach the guild at once; see [About me](#about-me).)
 
 - Your own waiting change shows in your roster at once, marked ⏳ (not saved to the guild yet). Nobody else sees it until it's official.
 - Any officer's add-on that has caught up with the guild checks the request and makes it official, with no click from anyone. A receipt records that it was handled, so it's applied once, whichever officers are online.
 - You don't need to be online at the same time as an officer: guildmates' add-ons carry your request.
 - Chat tells you the outcome, even if you were offline when it happened: "Saved to the guild: …", or "Not saved to the guild: … (why)". A rejected change simply drops from your roster, which shows the official value again.
-- A request is rejected when it's about a player you aren't on, asks for an alias another player already goes by (ignoring case), or asks for a Discord username that isn't valid or that another player already has.
+- A request is rejected when it's about a player you aren't on, or asks for an alias another player already goes by (ignoring case). A guild note's `Discord:` is also rejected when the username isn't valid or another player already has it.
 - [My Profile](#my-profile) lists your waiting requests under **Waiting for an officer** in plain words, for example "Wrench as an alt of Hammer" or "Alias: Hammers". **Undo** withdraws one. Changing the same thing again replaces your earlier request, and changing it back to the official value drops it.
 
 ### Account mates
@@ -639,7 +639,7 @@ The button never glows while you're in a party, in combat or inside an instance 
 
 Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), log into that character and untick it on the [My Profile](#my-profile) tab. Only the roles that character's class can fill are listed. The player panel's **Characters** tab shows each character's role preferences.
 
-Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself can set them, not officers or anyone else. If your add-on sees a change in your character's name that you never made, it sends your real preferences back out to correct it, and warns you who passed it on.
+Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself can set them, not officers or anyone else.
 
 ### Group history
 
@@ -694,13 +694,13 @@ Below the heading are the same edits as the roster's right-click menu, for your 
 
 These follow the same rules as the roster. An officer's edits are official at once and reach the whole guild. A member's are [requests](#requests). The page shows each change straight away.
 
-Below your characters, **Your other characters on this computer** lists the characters you've logged in on with this game install, in this guild, that aren't linked to your player yet. Each has **Add as alt**, which links it to your player, and **Dismiss**, which stops offering it on this computer for good. Nothing is ever linked by itself, so on a shared or family computer someone else's characters never end up as yours. The list of characters you've logged in on stays on your computer and is never sent to anyone.
+Below your characters, **Your other characters on this computer** lists the characters you've logged in on with this game install, in this guild, that aren't linked to your player yet. Each has **Add as alt**, which links it to your player, and **Dismiss**, which stops offering it on this computer for good. Nothing is ever linked by itself, so on a shared or family computer someone else's characters never end up as yours. Which of them are in this guild is shared as your [account mates](#account-mates), so your own links can be proven; characters in other guilds are never sent.
 
 ### About me
 
 Below the alias are your **Discord** username (up to 32 characters), **Location** (up to 40, for example "Ohio, evenings") and a **Bio** (up to 500, in a taller box that wraps onto several lines). Each box shows how many characters you've used. Type in one and press Enter (or click elsewhere) to save it; Escape puts back what was saved. Empty a box and save to stop sharing it.
 
-These belong to your player, not to one character: whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them, and only your own characters and officers can change your location and bio (officers from your player panel's **Bio** tab). Your Discord name can also be set or cleared by an officer with **Set Discord…** (in the player panel's **⋯** menu). Other members can't change any of them. If someone's add-on passes on a change in your name that you never made, yours sends your real values back out, and you're warned who passed it on, as for role preferences. Guildmates see your Discord on your player panel's **Discord** tile, and your location and bio on its **Bio** tab, where you can also edit them.
+These belong to your player, not to one character: whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them, and only your own characters and officers can change your location and bio (officers from your player panel's **Bio** tab). Your Discord name can also be set or cleared by an officer with **Set Discord…** (in the player panel's **⋯** menu). Other members can't change any of them. Guildmates see your Discord on your player panel's **Discord** tile, and your location and bio on its **Bio** tab, where you can also edit them.
 
 ### Characters and roles
 

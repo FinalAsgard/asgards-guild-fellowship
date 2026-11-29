@@ -144,7 +144,7 @@ function Service:Handle(officer, now)
             table.insert(written, self.store:Write(plan.card.k, plan.card.s, plan.card.v, officer, now))
         end
         table.insert(written, self.store:Write(rules.KIND_RECEIPT, request.s,
-            engine.ReceiptValue(plan.status, plan.reason, request.v), officer, now))
+            engine.ReceiptValue(plan.status, plan.reason, request.v, request.t), officer, now))
     end
     return written
 end

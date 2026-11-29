@@ -10,18 +10,19 @@ local _, addon = ...
 -- order (CardRules.Tiers, who's who first), one at a time. Nobody needs to
 -- be an officer for this, so members who never play at the same time as
 -- an officer still get officers' cards through anyone who has them.
---   1. "digest" { tier, p }: the announcement, the tier's pile checksums
---      (CardDigest). An add-on whose piles match says nothing, so two
+--   1. "digest" { tier, p, x }: the announcement, the tier's pile checksums
+--      (CardDigest), and `x` naming this exchange, which every reply below
+--      carries back so a late part of an earlier one doesn't count. An add-on whose piles match says nothing, so two
 --      add-ons that agree exchange one short message per tier.
---   2. "subs" { re, tier, s }: a reply with the replier's sub-pile
+--   2. "subs" { re, tier, s, x }: a reply with the replier's sub-pile
 --      checksums for the piles that differ. Every add-on that could reply
 --      waits a random short delay first, and stays silent once it hears
 --      someone else's reply to the same announcement. Officers wait less,
 --      and only another officer's reply silences them, so whenever an
 --      officer is online, data comes from that officer.
---   3. "want" { to, tier, w }: the announcer names the sub-piles that
+--   3. "want" { to, tier, w, x }: the announcer names the sub-piles that
 --      differ, and the replier sends its cards in them,
---   4. "cards" { re, tier, c, last }: in chunks, each merged as it
+--   4. "cards" { re, tier, c, last, x }: in chunks, each merged as it
 --      arrives. The announcer then sends its own cards there that the
 --      reply lacked or held older ("cards" with no `re`), and announces
 --      the tier again. When nobody replies, the tier agrees with everyone
@@ -73,6 +74,9 @@ local _, addon = ...
 --                    officer's add-on
 --   onCaughtUp()  called each time a catch-up went through every tier
 --                    (see Migration)
+--   prepare()     called as each catch-up starts, before its first digest:
+--                    data this add-on holds outside cards becomes cards
+--                    then, so the catch-up compares and carries it
 --   sendOfficers(message, live) sends to the guild's officers only
 --   selfIsOfficer() -> whether the logged-in character is an officer
 local CardSync = {
@@ -164,6 +168,7 @@ function CardSync.Create(options)
             return 0
         end,
         onCaughtUp = options.onCaughtUp or function() end,
+        prepare = options.prepare or function() end,
         sendOfficers = options.sendOfficers or function()
             return false
         end,
@@ -448,16 +453,27 @@ function Sync:SendDigest(index, round)
         end)
         return
     end
+    if index == 1 and round == 1 then
+        self.prepare()
+    end
     local digest = addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
     local token = {}
-    self.catchUp = { tier = index, round = round, phase = "announced", token = token }
-    self:Broadcast({ t = CardSync.TYPE_DIGEST, tier = tier, p = digest.piles })
+    -- Each announcement is its own exchange, so a late part of an earlier
+    -- one never counts toward this one.
+    self.exchanges = (self.exchanges or 0) + 1
+    local exchange = self.exchanges
+    self.catchUp = { tier = index, round = round, phase = "announced", token = token, x = exchange }
+    self:Broadcast({ t = CardSync.TYPE_DIGEST, tier = tier, p = digest.piles, x = exchange })
     self:Later(CardSync.ANSWER_SECONDS, function()
-        local state = self.catchUp
-        if state ~= nil and state.token == token and state.phase == "announced" then
-            -- Nobody disagreed.
-            self:Announce(index + 1)
-        end
+        -- Checked in turn, after any reply heard before it: one queued
+        -- while work was paused still counts.
+        self:Queue(function()
+            local state = self.catchUp
+            if state ~= nil and state.token == token and state.phase == "announced" then
+                -- Nobody disagreed.
+                self:SendDigest(index + 1, 1)
+            end
+        end)
     end)
 end
 
@@ -489,7 +505,7 @@ end
 function Sync:OnSubs(message, senderKey, store)
     local state = self.catchUp
     local tier = state and addon.CardRules.Tiers()[state.tier]
-    if state == nil or state.phase ~= "announced" or message.tier ~= tier then
+    if state == nil or state.phase ~= "announced" or message.tier ~= tier or message.x ~= state.x then
         return
     end
     local digest = addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
@@ -503,14 +519,17 @@ function Sync:OnSubs(message, senderKey, store)
         return
     end
     state.phase, state.from, state.wanted, state.heard, state.chunks = "wanting", senderKey, wanted, {}, 0
-    self:Broadcast({ t = CardSync.TYPE_WANT, to = senderKey, tier = tier, w = wanted })
+    self:Broadcast({ t = CardSync.TYPE_WANT, to = senderKey, tier = tier, w = wanted, x = state.x })
     self:WatchTransfer(state)
 end
 
 -- A chunk of the reply this add-on asked for.
 function Sync:OnReplyChunk(message, senderKey, store)
     local state = self.catchUp
-    if state == nil or state.phase ~= "wanting" or state.from ~= senderKey then
+    if state == nil or state.phase ~= "wanting" or state.from ~= senderKey or message.x ~= state.x
+        or message.tier ~= addon.CardRules.Tiers()[state.tier]
+    then
+        -- A late part of another exchange: its cards were merged anyway.
         return
     end
     state.chunks = state.chunks + 1
@@ -581,7 +600,7 @@ function Sync:OnDigest(message, announcer, store)
             local differing = digests.DifferingPiles(now.piles, message.p)
             if differing[1] ~= nil then
                 self:Broadcast({ t = CardSync.TYPE_SUBS, re = announcer, tier = message.tier,
-                    s = digests.SubsOf(now, differing) })
+                    s = digests.SubsOf(now, differing), x = message.x })
             end
         end)
     end
@@ -597,7 +616,7 @@ function Sync:OnWant(message, announcer, store)
         return
     end
     local cards = addon.CardDigest.CardsIn(self:TierCards(store, message.tier), message.w, self:checkpointer())
-    self:SendChunks(cards, { re = announcer, tier = message.tier })
+    self:SendChunks(cards, { re = announcer, tier = message.tier, x = message.x })
 end
 
 -- Hearing ------------------------------------------------------------------------

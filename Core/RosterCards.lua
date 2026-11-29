@@ -101,16 +101,26 @@ function Roster:ProfileEdit(kind, key, value, author, now, isOfficer)
 end
 
 -- Makes every stored character's profile what its cards say: each card's
--- value and stamp, and nothing where there's no card.
+-- value and stamp, and nothing where there's no card. Until this add-on
+-- converted its own profile (Migration, when it archives v1's data), its
+-- own characters' values without a card are kept for that conversion.
 function Roster:ApplyProfiles()
     local rules = addon.CardRules
     local partition, store = self.partition, self.store
+    local unconverted = {}
+    if partition:GetV1Archive() == nil then
+        local own = partition:OwnCharacters()
+        local ownIndex
+        for ownIndex = 1, #own do
+            unconverted[own[ownIndex]] = true
+        end
+    end
     partition:EachCharacter(function(key)
         local card = store:Get(rules.KIND_ROLES, key)
         local roles = card and rules.RolesOf(card.v)
         if roles ~= nil then
             partition:SetRoles(key, roles, card.t, card.a)
-        else
+        elseif not unconverted[key] then
             partition:ClearRoles(key)
         end
         local index
@@ -119,7 +129,7 @@ function Roster:ApplyProfiles()
             card = store:Get(kind, key)
             if card ~= nil then
                 partition:SetProfileText(key, kind, card.v, card.t, card.a)
-            else
+            elseif not unconverted[key] then
                 partition:ClearProfileText(key, kind)
             end
         end

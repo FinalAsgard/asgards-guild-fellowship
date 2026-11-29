@@ -24,11 +24,11 @@ local _, addon = ...
 --
 -- An officer's add-on answers with a receipt (CardRules' "receipt", same
 -- subject), whose value records the outcome and the request it answered:
---   status .. ":" .. reason .. ":" .. request value
--- with status "applied" or "rejected". A request is waiting while no
--- receipt answers its very value, so each request is handled once,
--- however many officers see it, and a new one (another value) is handled
--- anew.
+--   status .. ":" .. reason .. ":@" .. request time .. ":" .. request value
+-- with status "applied" or "rejected" (a note's receipt has no time). A
+-- request is waiting while no receipt answers its very value and time, so
+-- each request is handled once, however many officers see it, and a new
+-- one (another value, or the same value asked again) is handled anew.
 --
 -- Plan decides one request's outcome from the cards alone, so two
 -- officers' add-ons handling the same request decide the same. It never
@@ -131,28 +131,36 @@ function RequestEngine.ParseValue(value)
     return target, text
 end
 
--- A receipt's value for an outcome.
-function RequestEngine.ReceiptValue(status, reason, requestValue)
-    return status .. ":" .. (reason or "") .. ":" .. requestValue
+-- A receipt's value for an outcome. `revision`, for an add-on request, is
+-- the request card's value time: asking for the same value again is a new
+-- request, answered anew (a note's request has none: its text is all).
+function RequestEngine.ReceiptValue(status, reason, requestValue, revision)
+    local answered = revision ~= nil and ("@" .. string.format("%d", revision) .. ":") or ""
+    return status .. ":" .. (reason or "") .. ":" .. answered .. requestValue
 end
 
--- A receipt's status, reason ("" for none) and the request value it
--- answered, or nil.
+-- A receipt's status, reason ("" for none), the request value it answered
+-- and that request's revision (nil for a note's), or nil.
 function RequestEngine.ParseReceipt(value)
     if type(value) ~= "string" then
         return nil
     end
     local status, reason, request = string.match(value, "^(%a+):([^:]*):(.*)$")
+    local revision, rest = string.match(request or "", "^@(%d+):(.*)$")
+    if revision ~= nil then
+        request = rest
+    end
     if status ~= RequestEngine.STATUS_APPLIED and status ~= RequestEngine.STATUS_REJECTED
         and status ~= RequestEngine.STATUS_SKIPPED
     then
         return nil
     end
-    return status, reason, request
+    return status, reason, request, tonumber(revision)
 end
 
 -- Whether `request` (a request card) still waits for an officer's add-on:
--- not withdrawn, and no receipt in `store` answers this very value.
+-- not withdrawn, and no receipt in `store` answers this very request (its
+-- value, and its revision when the receipt has one).
 function RequestEngine.IsWaiting(store, request)
     if request == nil or request.v == "" then
         return false
@@ -161,8 +169,8 @@ function RequestEngine.IsWaiting(store, request)
     if receipt == nil then
         return true
     end
-    local _, _, answered = RequestEngine.ParseReceipt(receipt.v)
-    return answered ~= request.v
+    local _, _, answered, revision = RequestEngine.ParseReceipt(receipt.v)
+    return answered ~= request.v or (revision ~= nil and revision ~= request.t)
 end
 
 -- A Discord username in its normalized form (lowercase, trimmed), or nil
@@ -220,21 +228,41 @@ function RequestEngine.SameAccount(store, a, b)
     return RequestEngine.MatesOf(store, a)[b] == true and RequestEngine.MatesOf(store, b)[a] == true
 end
 
--- Whether `key` is listed by the cards of two characters that aren't on
--- one account with each other (two accounts claim it).
+-- Whether `key` is listed by the cards of characters on two accounts (two
+-- accounts claim it). A card lists only its own account's characters, so
+-- one listing either way puts two listers on one account; listers count as
+-- two accounts only when no chain of listings joins them, so an account
+-- whose characters haven't all listed each other yet isn't mistaken for
+-- two.
 function RequestEngine.ClaimedTwice(store, key)
-    local listers = {}
+    local listers, mates = {}, {}
     store:Each(addon.CardRules.KIND_MATES, function(card)
-        if card.s ~= key and RequestEngine.MatesOf(store, card.s)[key] then
+        local listed = RequestEngine.MatesOf(store, card.s)
+        if card.s ~= key and listed[key] then
             table.insert(listers, card.s)
+            mates[card.s] = listed
         end
     end)
-    local first, second
-    for first = 1, #listers do
-        for second = first + 1, #listers do
-            if not RequestEngine.SameAccount(store, listers[first], listers[second]) then
-                return true
+    if listers[2] == nil then
+        return false
+    end
+    -- Every lister joined to the first, through listings either way.
+    local joined, pending = { [listers[1]] = true }, { listers[1] }
+    while pending[1] ~= nil do
+        local from = table.remove(pending)
+        local index
+        for index = 1, #listers do
+            local other = listers[index]
+            if not joined[other] and (mates[from][other] or mates[other][from]) then
+                joined[other] = true
+                table.insert(pending, other)
             end
+        end
+    end
+    local index
+    for index = 1, #listers do
+        if not joined[listers[index]] then
+            return true
         end
     end
     return false

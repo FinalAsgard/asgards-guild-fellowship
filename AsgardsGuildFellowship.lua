@@ -4399,9 +4399,9 @@ if clientProfile.supported then
         end
         if cardRules:HasLiveOfficerCards(roster.store) then
             adopt()
-        elseif not roster.partition:AdoptionAsked(selfKey) then
+        elseif not roster.partition:AdoptionAsked(selfKey) and adoptPrompt:Ask(#orphans, adopt) then
+            -- Asked once: only when the question could show.
             roster.partition:MarkAdoptionAsked(selfKey)
-            adoptPrompt:Ask(#orphans, adopt)
         end
     end
     -- An officer's add-on makes every new request in the guild's notes
@@ -4712,6 +4712,17 @@ if clientProfile.supported then
                     break
                 end
             end
+        end,
+        -- Officer settings, dates and the Guild Log held from before guild
+        -- sync v2 become this add-on's cards before it compares.
+        prepare = function()
+            if rosterCardsOf() == nil then
+                return
+            end
+            promotions.requirementsToCards()
+            settingsToCards()
+            datesToCards()
+            officerToCards()
         end,
         -- The first officer's add-on to find no official roster publishes
         -- its own; every add-on converts its own profile once.

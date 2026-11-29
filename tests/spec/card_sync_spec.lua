@@ -171,6 +171,11 @@ local function join(net, addon, key, options)
                 node.tell()
             end
         end,
+        prepare = function()
+            if options.prepare ~= nil then
+                options.prepare(node)
+            end
+        end,
         onCaughtUp = function()
             if options.v1 ~= nil then
                 node.sync:Publish(node.migration:OnCaughtUp(key))
@@ -883,6 +888,26 @@ test.test("converted cards lose to any real edit made after launch", function()
     test.assertEqual(HAMMER, mainOf(member, HAMMER))
 end)
 
+test.test("a member who takes in the official roster before converting keeps their own profile", function()
+    local addon = load()
+    local net = newNet()
+    -- Wrench is the member's own character, not the officer's.
+    local officer = join(net, addon, OFFICER, { v1 = leaderRoster })
+    local member = join(net, addon, WRENCH, { v1 = officerRoster })
+
+    -- The officer publishes first; the member's add-on hears the origin
+    -- live, then catches up later.
+    officer.sync:Start()
+    run(net, 300)
+    test.assertEqual("tank", table.concat(member.partition:GetRoles(WRENCH) or {}, ","), "kept until converted")
+    member.sync:Start()
+    run(net, 300)
+
+    test.assertEqual("tank", officer.store:Value("roles", WRENCH))
+    test.assertEqual("Tanks on Fridays", officer.store:Value("bio", WRENCH))
+    test.assertEqual("tank", table.concat(member.partition:GetRoles(WRENCH), ","))
+end)
+
 test.test("each add-on converts its own characters' profile, and archives v1's data unused", function()
     local addon = load()
     local net = newNet()
@@ -1070,6 +1095,69 @@ test.test("a note left alone at launch is never told to its member as not saved"
     test.assertContains(table.concat(member.sync:ProbeLines(tostring), "\n"), "Receipts: 1")
 end)
 
+test.test("a setting held from before guild sync v2 reaches guildmates through the catch-up it starts", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    member.sync:Start()
+    run(net, 300)
+    -- The officer upgrades with a guild ad saved under the old sync.
+    local officer = join(net, addon, OFFICER, { prepare = function(node)
+        node.store:Merge(addon.RecruitConfig.CardFor("recruit", "guildAd",
+            { value = "Join us!", at = NOW - 500, by = OFFICER }))
+    end })
+    officer.sync:Start()
+    run(net, 300)
+
+    local card = member.store:Get("setting", "recruit:guildAd")
+    test.assertTrue(card ~= nil, "carried by the officer's catch-up")
+    local _, _, entry = addon.RecruitConfig.EntryOf(card)
+    test.assertEqual("Join us!", entry.value)
+end)
+
+test.test("a late last part of an earlier exchange doesn't finish the current transfer", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local tier = addon.CardRules.Tiers()[1]
+    local state = { tier = 1, round = 2, phase = "wanting", from = OFFICER, x = 2, wanted = {}, heard = {},
+        chunks = 0, token = {} }
+    member.sync.catchUp = state
+
+    member.sync:OnReplyChunk({ t = "cards", c = {}, last = true, re = WRENCH, tier = tier, x = 1 }, OFFICER,
+        member.store)
+    test.assertTrue(member.sync.catchUp == state, "still waiting for this exchange's reply")
+    test.assertEqual(0, state.chunks)
+
+    member.sync:OnReplyChunk({ t = "cards", c = {}, last = true, re = WRENCH, tier = tier, x = 2 }, OFFICER,
+        member.store)
+    test.assertEqual(1, state.chunks)
+    test.assertTrue(member.sync.catchUp ~= state, "this exchange's last part finishes it")
+end)
+
+test.test("asking again for a value rejected earlier is a new request, handled anew", function()
+    local addon = load()
+    local net = newNet()
+    local member = join(net, addon, WRENCH)
+    local officer = join(net, addon, OFFICER)
+    officer.sync:Send({ officer.store:Write("alias", HAMMER, "Knight", OFFICER, net.time) })
+    officer.sync:Start()
+    run(net, 120)
+    member.ask("alias", WRENCH, "Knight")
+    run(net, 5)
+    test.assertEqual("rejected", member.told[1].status)
+
+    -- Hammer's player gives the alias up; Wrench asks for it again.
+    officer.sync:Send({ officer.store:Write("alias", HAMMER, "Hammers", OFFICER, net.time) })
+    run(net, 5)
+    test.assertTrue(member.ask("alias", WRENCH, "Knight") ~= nil, "a new request card")
+    run(net, 5)
+
+    test.assertEqual("Knight", officer.store:Value("alias", WRENCH))
+    test.assertEqual(2, #member.told)
+    test.assertEqual("applied", member.told[2].status)
+end)
+
 test.test("a rejected request drops from the preview with its reason, and nothing is reverted", function()
     local addon = load()
     local net = newNet()
@@ -1246,6 +1334,27 @@ test.test("a split applies when requested from a character on the same account",
     test.assertEqual(WRENCH, mainOf(wrench, WRENCH))
 end)
 
+test.test("an account whose characters haven't all listed each other yet isn't two accounts", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local function mates(key, list)
+        store:Merge({ k = "mates", s = key, v = list, t = NOW, a = key, g = NOW })
+    end
+    -- Logged in on Hammer, Wrench, Hammer again, then Bonnie: Bonnie's card
+    -- lists all three, Hammer's and Wrench's not Bonnie yet.
+    mates(HAMMER, HAMMER .. "," .. WRENCH)
+    mates(WRENCH, HAMMER .. "," .. WRENCH)
+    mates(BONNIE, HAMMER .. "," .. WRENCH .. "," .. BONNIE)
+
+    test.assertFalse(addon.RequestEngine.ClaimedTwice(store, WRENCH))
+    test.assertTrue(addon.RequestEngine.SameAccount(store, WRENCH, HAMMER))
+
+    -- A second account listing Wrench, with no listing joining it to these,
+    -- is two accounts.
+    mates(OFFICER, OFFICER .. "," .. WRENCH)
+    test.assertTrue(addon.RequestEngine.ClaimedTwice(store, WRENCH))
+end)
+
 test.test("a character two accounts claim is flagged for an officer and nothing is applied", function()
     local addon = load()
     local net = newNet()
@@ -1353,6 +1462,32 @@ test.test("adopted cards never replace a newer real edit", function()
         test.assertFalse(other:Merge(adopted[1]), "the adoption loses to the newer edit")
         test.assertEqual("Newer", other:Value("alias", WRENCH))
     end)
+end)
+
+test.test("an officer restored to rank adopts back their own card that a former officer adopted", function()
+    local addon = load()
+    local officers = { [GM] = true }
+    local rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return officers[key] == true
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    -- Bonnie adopted the guild master's card, then lost her rank.
+    local store = addon.CardStore.Create({})
+    store:Merge({ k = "alias", s = WRENCH, v = "Sparky", t = NOW - 100, a = BONNIE, g = NOW - 50, d = GM })
+
+    local back = rules:Adopt(store, GM, NOW)[1]
+
+    test.assertTrue(back ~= nil, "adopted back")
+    test.assertEqual(GM, store:Get("alias", WRENCH).a)
+    test.assertEqual(NOW - 100, store:Get("alias", WRENCH).t, "the value time stays")
+    -- A fresh install accepts it.
+    local fresh = addon.CardStore.Create({})
+    test.assertTrue(fresh:Merge(back))
+    test.assertEqual("Sparky", fresh:Value("alias", WRENCH))
 end)
 
 test.test("two officers adopting the same card settle on the same result", function()

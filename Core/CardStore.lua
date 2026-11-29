@@ -42,11 +42,12 @@ end
 
 -- Whether `card` has a card's shape: text kind, subject and author, a
 -- string value (empty for none), and whole-second times with the signing
--- no earlier than the value.
+-- no earlier than the value. An adopted card's first author (`d`) may be
+-- its signer: an officer who adopts back a card first their own.
 function CardStore.IsCard(card)
     return type(card) == "table" and isText(card.k) and isText(card.s) and type(card.v) == "string"
         and isTimestamp(card.t) and isText(card.a) and isTimestamp(card.g) and card.g >= card.t
-        and (card.d == nil or (isText(card.d) and card.d ~= card.a))
+        and (card.d == nil or isText(card.d))
 end
 
 -- Newest wins, for a settings record's own stamp (when, by whom): the later
