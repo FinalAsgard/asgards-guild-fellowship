@@ -554,6 +554,20 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                     end
                     officer.sync:Send({ card })
                 end
+                -- Someone edits their own profile (tiers 2 and 3), or an
+                -- officer a guildmate's Discord.
+                local writer = nodes[math.random(#nodes)]
+                if writer.online then
+                    local kinds = { "roles", "discord", "location", "bio" }
+                    local kind = kinds[math.random(#kinds)]
+                    local value = kind == "roles" and ({ "", "tank", "healer,dps" })[math.random(3)]
+                        or (kind .. " " .. math.random(9))
+                    local subject = writer.key
+                    if kind == "discord" and RANKS[writer.key] <= 1 and math.random(2) == 1 then
+                        subject = HAMMER
+                    end
+                    writer.sync:Send({ writer.store:Write(kind, subject, value, writer.key, net.time) })
+                end
                 -- Someone goes offline, or comes back and logs in.
                 local node = nodes[math.random(#nodes)]
                 if math.random(4) == 1 then
@@ -594,6 +608,13 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                 local other = nodes[index].roster:Project()
                 local key
                 for key in pairs(RANKS) do
+                    local field
+                    for _, field in ipairs({ "discord", "location", "bio" }) do
+                        test.assertEqual(nodes[1].partition:GetProfileText(key, field),
+                            nodes[index].partition:GetProfileText(key, field), "seed " .. seedNumber .. " " .. field)
+                    end
+                    test.assertEqual(table.concat(nodes[1].partition:GetRoles(key) or { "none" }, ","),
+                        table.concat(nodes[index].partition:GetRoles(key) or { "none" }, ","), "seed " .. seedNumber)
                     test.assertEqual(projection.playerOf[key], other.playerOf[key], "seed " .. seedNumber)
                     test.assertEqual(projection.players[projection.playerOf[key]].main,
                         other.players[other.playerOf[key]].main, "seed " .. seedNumber)

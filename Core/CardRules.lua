@@ -15,6 +15,15 @@ local _, addon = ...
 -- A player's identity is the same on every add-on. A character no card
 -- places is its own player, whose identity is its own key.
 --
+-- Profile cards are a character's own (subject: a character key):
+--   roles    tier 2, the roles it's willing to play ("tank,healer"; "" for none)
+--   discord  tier 2, the player's Discord username ("" clears it)
+--   location tier 3, where the player is
+--   bio      tier 3, the player's bio
+-- Only the character itself writes its roles. Discord, location and bio
+-- may also be written by an officer, for a guildmate (on that player's
+-- main). The player's value is the newest across its characters.
+--
 -- Whatever the kind, a card signed further ahead of server time than
 -- FUTURE_SECONDS is refused, so nobody can plant one that beats every real
 -- edit.
@@ -30,7 +39,15 @@ local CardRules = {
     -- The guild's official roster was published (see Migration): from then
     -- on its players are built from cards alone.
     KIND_ORIGIN = "origin",
+    KIND_ROLES = "roles",
+    KIND_DISCORD = "discord",
+    KIND_LOCATION = "location",
+    KIND_BIO = "bio",
     WRITER_OFFICER = "officer",
+    -- Only the character the card is about.
+    WRITER_SELF = "self",
+    -- That character, or an officer.
+    WRITER_SELF_OR_OFFICER = "self or officer",
     -- Enough for clocks that disagree a little.
     FUTURE_SECONDS = 300,
     -- The same limit "Set alias…" enforces.
@@ -38,6 +55,7 @@ local CardRules = {
     REFUSED_UNKNOWN = "this add-on doesn't know that kind of card",
     REFUSED_FUTURE = "it's dated in the future",
     REFUSED_NOT_OFFICER = "its author isn't an officer",
+    REFUSED_NOT_SELF = "its author isn't the character it's about",
     REFUSED_NO_CLOCK = "the server time isn't known yet",
     REFUSED_VALUE = "its value is invalid",
 }
@@ -49,7 +67,31 @@ CardRules.KINDS = {
     [CardRules.KIND_MAIN] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
+    [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2 },
+    [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
+    [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
+    [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
 }
+-- The profile's kinds that carry text, each a FellowshipStore profile
+-- field of the same name.
+CardRules.TEXT_KINDS = { CardRules.KIND_DISCORD, CardRules.KIND_LOCATION, CardRules.KIND_BIO }
+
+-- The roles a roles card's value names, as a list, or nil when it isn't
+-- one.
+function CardRules.RolesOf(value)
+    local roles = {}
+    if type(value) ~= "string" then
+        return nil
+    end
+    local role
+    for role in string.gmatch(value, "[^,]+") do
+        table.insert(roles, role)
+    end
+    if table.concat(roles, ",") ~= value or not addon.FellowshipStore.IsRoleList(roles) then
+        return nil
+    end
+    return roles
+end
 -- The tiers that hold kinds, in the order catch-up works them (who's who
 -- first).
 function CardRules.Tiers()
@@ -103,6 +145,12 @@ local function valueProblem(card)
     if card.k == CardRules.KIND_DECLARED then
         return nil
     end
+    if card.k == CardRules.KIND_ROLES then
+        return CardRules.RolesOf(card.v) == nil and CardRules.REFUSED_VALUE or nil
+    end
+    if addon.FellowshipStore.PROFILE_FIELDS[card.k] ~= nil then
+        return not addon.FellowshipStore.IsProfileText(card.k, card.v) and CardRules.REFUSED_VALUE or nil
+    end
     -- A belongs-to or main card always names something.
     if card.v == "" then
         return CardRules.REFUSED_VALUE
@@ -134,17 +182,27 @@ function Rules:Judge(card)
     if rule.writer == CardRules.WRITER_OFFICER and not self.isOfficer(card.a) then
         return false, CardRules.REFUSED_NOT_OFFICER
     end
+    if rule.writer == CardRules.WRITER_SELF and card.a ~= card.s then
+        return false, CardRules.REFUSED_NOT_SELF
+    end
+    if rule.writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s and not self.isOfficer(card.a) then
+        return false, CardRules.REFUSED_NOT_SELF
+    end
     return true
 end
 
--- Whether this add-on's user, `author`, may write a card of `kind` now.
-function Rules:MayWrite(kind, author)
+-- Whether this add-on's user, `author`, may write a card of `kind` about
+-- `subject` now.
+function Rules:MayWrite(kind, subject, author)
     local rule = CardRules.KINDS[kind]
     if rule == nil then
         return false
     end
-    if rule.writer == CardRules.WRITER_OFFICER then
-        return self.isOfficer(author) == true
+    if rule.writer == CardRules.WRITER_SELF then
+        return subject == author
     end
-    return false
+    if rule.writer == CardRules.WRITER_SELF_OR_OFFICER and subject == author then
+        return true
+    end
+    return self.isOfficer(author) == true
 end

@@ -73,14 +73,82 @@ function Roster:Edit(operation, key, argument, author, now)
     return { card }
 end
 
+-- The card for a profile edit: `kind` (CardRules' roles, discord,
+-- location or bio) set to `value` by `author` at `now`, for `key`'s player.
+-- The user's own player's goes in the logged-in character's name; an
+-- officer's for a guildmate (not roles) goes on that player's main.
+-- Returns the written card, or nil when `author` may not make the edit.
+function Roster:ProfileEdit(kind, key, value, author, now, isOfficer)
+    local subject = author
+    local own = self.partition:GetCharacter(author)
+    local character = key and self.partition:GetCharacter(key)
+    if key ~= nil and key ~= author and (own == nil or character == nil or own.player ~= character.player) then
+        local player = character and self.partition:GetPlayer(character.player)
+        if kind == addon.CardRules.KIND_ROLES or player == nil or not isOfficer(author) then
+            return nil
+        end
+        subject = player.main
+    end
+    return self.store:Write(kind, subject, value, author, now)
+end
+
+-- Makes every stored character's profile what its cards say: each card's
+-- value and stamp, and nothing where there's no card.
+function Roster:ApplyProfiles()
+    local rules = addon.CardRules
+    local partition, store = self.partition, self.store
+    partition:EachCharacter(function(key)
+        local card = store:Get(rules.KIND_ROLES, key)
+        local roles = card and rules.RolesOf(card.v)
+        if roles ~= nil then
+            partition:SetRoles(key, roles, card.t, card.a)
+        else
+            partition:ClearRoles(key)
+        end
+        local index
+        for index = 1, #rules.TEXT_KINDS do
+            local kind = rules.TEXT_KINDS[index]
+            card = store:Get(kind, key)
+            if card ~= nil then
+                partition:SetProfileText(key, kind, card.v, card.t, card.a)
+            else
+                partition:ClearProfileText(key, kind)
+            end
+        end
+    end)
+end
+
+-- Each player's profile text, by identity, as it's stored now.
+function Roster:ProfileTexts(projection)
+    local texts = {}
+    local identity
+    for identity in pairs(projection.players) do
+        texts[identity] = {}
+    end
+    local seen = {}
+    self.partition:EachCharacter(function(key, character)
+        local identity = projection.playerOf[key]
+        if identity ~= nil and not seen[identity] then
+            seen[identity] = true
+            local index
+            for index = 1, #addon.CardRules.TEXT_KINDS do
+                local kind = addon.CardRules.TEXT_KINDS[index]
+                texts[identity][kind] = self.partition:PlayerProfileText(character.player, kind) or ""
+            end
+        end
+    end)
+    return texts
+end
+
 -- The players the cards make of the stored characters.
 function Roster:Project()
     return addon.RosterProjection.Project(self.store, addon.RosterProjection.CharactersOf(self.partition))
 end
 
--- The author of the card behind `change` (see RosterProjection.Changes),
--- or nil when no card made it (a stand-in main shown in its place).
-function Roster:authorOf(change)
+-- The author of the card behind `change` (see RosterProjection.Changes) to
+-- the stored player `playerId`, or nil when no card made it (a stand-in
+-- main shown in its place).
+function Roster:authorOf(change, playerId)
     local rules = addon.CardRules
     local entry = change.entry
     local card
@@ -93,9 +161,20 @@ function Roster:authorOf(change)
         end
     elseif entry.kind == "alias" then
         card = self.store:Get(rules.KIND_ALIAS, change.identity)
+    elseif rules.KINDS[entry.kind] ~= nil then
+        -- The newest of its kind across the player's characters.
+        local keys = self.partition:CharactersOf(playerId)
+        local index
+        for index = 1, #keys do
+            local held = self.store:Get(entry.kind, keys[index])
+            if held ~= nil and (card == nil or addon.CardStore.IsNewer(held, card)) then
+                card = held
+            end
+        end
     end
     return card and card.a
 end
+
 
 -- Rebuilds the stored players from the cards, and logs each change to its
 -- player at `at`, as made by its card's author (else `by`, a character
@@ -104,14 +183,37 @@ end
 -- RosterProjection.Changes).
 function Roster:Rebuild(by, at, via, relay)
     local before = self:CurrentProjection()
+    local textsBefore = self:ProfileTexts(before)
     local after = self:Project()
     local assigned = self.partition:ApplyRoster(after)
+    self:ApplyProfiles()
     local changes = addon.RosterProjection.Changes(before, after)
-    local index
+    -- A player's Discord, location or bio that changed.
+    local textsAfter = self:ProfileTexts(after)
+    local identities = {}
+    local identity
+    for identity in pairs(textsAfter) do
+        if textsBefore[identity] ~= nil then
+            table.insert(identities, identity)
+        end
+    end
+    table.sort(identities)
+    local index, kindIndex
+    for index = 1, #identities do
+        identity = identities[index]
+        for kindIndex = 1, #addon.CardRules.TEXT_KINDS do
+            local kind = addon.CardRules.TEXT_KINDS[kindIndex]
+            local was, now = textsBefore[identity][kind], textsAfter[identity][kind]
+            if was ~= now then
+                table.insert(changes, { identity = identity, entry = { kind = kind, from = was, to = now } })
+            end
+        end
+    end
     for index = 1, #changes do
         local entry = changes[index].entry
-        entry.at, entry.by, entry.via, entry.relay = at, self:authorOf(changes[index]) or by, via, relay
-        self.partition:LogChange(assigned[changes[index].identity], entry)
+        local playerId = assigned[changes[index].identity]
+        entry.at, entry.by, entry.via, entry.relay = at, self:authorOf(changes[index], playerId) or by, via, relay
+        self.partition:LogChange(playerId, entry)
     end
     return changes
 end
@@ -144,4 +246,5 @@ end
 -- or v1 sync) changed them.
 function Roster:Restore()
     self.partition:ApplyRoster(self:Project())
+    self:ApplyProfiles()
 end

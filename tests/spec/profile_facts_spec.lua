@@ -443,12 +443,18 @@ local function registerProfileTests(profile)
         local _, partition = addon.rosterController:QuietContext()
         test.assertEqual("dps", table.concat(partition:GetRoles(selfKey), ","))
         -- The change went to the guild as the character's own fact.
-        local sent = world.sentMessages[#world.sentMessages]
-        local _, message = world.environment.LibStub.libs["AceSerializer-3.0"]:Deserialize(sent.text)
+        local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+        local _, message = serializer:Deserialize(world.sentMessages[#world.sentMessages - 1].text)
         test.assertEqual("facts", message.t)
         test.assertEqual("roles", message.facts[1].kind)
         test.assertEqual(selfKey, message.facts[1].by)
         test.assertEqual("dps", table.concat(message.facts[1].roles, ","))
+        -- And as a guild sync v2 card, in the character's own name.
+        local _, card = serializer:Deserialize(world.sentMessages[#world.sentMessages].text)
+        test.assertEqual("cards", card.t)
+        test.assertEqual("roles", card.c[1].k)
+        test.assertEqual(selfKey, card.c[1].a)
+        test.assertEqual("dps", card.c[1].v)
 
         test.assertTrue(settings:Set("role_tank", true))
         test.assertEqual("tank,dps", table.concat(partition:GetRoles(selfKey), ","))

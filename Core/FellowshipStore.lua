@@ -2478,6 +2478,19 @@ function Partition:SetRoles(key, roles, at, by)
     return true
 end
 
+-- Forgets `key`'s role preferences and their stamp, so its class's roles
+-- apply again. False for an unknown character.
+function Partition:ClearRoles(key)
+    local character = self.data.characters[key]
+    if character == nil then
+        return false
+    end
+    character.roles = nil
+    character.rolesAt = nil
+    character.rolesBy = nil
+    return true
+end
+
 -- Whether `text` can be a value of profile field `field`: text no longer
 -- than the field allows ("" clears it).
 function FellowshipStore.IsProfileText(field, text)

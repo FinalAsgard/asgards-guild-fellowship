@@ -712,10 +712,17 @@ local function registerProfileTests(profile)
         local _, partition = addon.rosterController:QuietContext()
         test.assertEqual("Raids on Fridays", partition:GetProfileText(selfKey, "bio"))
         test.assertEqual("Raids on Fridays", page.aboutRows[4].box.text)
-        local sent = world.sentMessages[#world.sentMessages]
-        local _, message = world.environment.LibStub.libs["AceSerializer-3.0"]:Deserialize(sent.text)
+        local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+        local _, message = serializer:Deserialize(world.sentMessages[#world.sentMessages - 1].text)
         test.assertEqual("bio", message.facts[1].kind)
         test.assertEqual(selfKey, message.facts[1].by)
+        -- And as a guild sync v2 card, in the character's own name.
+        local _, card = serializer:Deserialize(world.sentMessages[#world.sentMessages].text)
+        test.assertEqual(2, card.v)
+        test.assertEqual("bio", card.c[1].k)
+        test.assertEqual(selfKey, card.c[1].s)
+        test.assertEqual(selfKey, card.c[1].a)
+        test.assertEqual("Raids on Fridays", card.c[1].v)
     end)
 
     test.test(profile .. " an officer's identity edits on My Profile are official at once", function()

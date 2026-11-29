@@ -8,7 +8,7 @@ local GM = "grandmaster-area52"
 local MEMBER = "wrench-area52"
 
 local function load()
-    return test.newAddon("Core/CardStore.lua", "Core/CardRules.lua")
+    return test.newAddon("Core/FellowshipStore.lua", "Core/CardStore.lua", "Core/CardRules.lua")
 end
 
 local function card(fields)
@@ -201,4 +201,30 @@ test.test("without the server time nothing is judged", function()
     local ok, why = judge:Judge(card({}))
     test.assertFalse(ok)
     test.assertEqual(addon.CardRules.REFUSED_NO_CLOCK, why)
+end)
+
+test.test("a profile card is refused unless its author is its character, or an officer for text", function()
+    local addon = load()
+    local judge = rules(addon, { [OFFICER] = true })
+    local rules = addon.CardRules
+
+    test.assertTrue(judge:Judge(card({ k = "roles", s = MEMBER, a = MEMBER, v = "tank,healer" })))
+    local ok, why = judge:Judge(card({ k = "roles", s = MEMBER, a = OFFICER, v = "dps" }))
+    test.assertFalse(ok, "nobody else sets a character's roles, not even an officer")
+    test.assertEqual(rules.REFUSED_NOT_SELF, why)
+    local kind
+    for _, kind in ipairs({ "discord", "location", "bio" }) do
+        test.assertTrue(judge:Judge(card({ k = kind, s = MEMBER, a = MEMBER, v = "own" })), kind .. " by itself")
+        test.assertTrue(judge:Judge(card({ k = kind, s = MEMBER, a = OFFICER, v = "set" })), kind .. " by an officer")
+        test.assertFalse(judge:Judge(card({ k = kind, s = MEMBER, a = "hammer-area52", v = "x" })),
+            kind .. " by another member")
+    end
+    test.assertFalse(judge:Judge(card({ k = "roles", s = MEMBER, a = MEMBER, v = "tank,wizard" })))
+    test.assertFalse(judge:Judge(card({ k = "roles", s = MEMBER, a = MEMBER, v = "tank,tank" })))
+    test.assertTrue(judge:Judge(card({ k = "roles", s = MEMBER, a = MEMBER, v = "" })), "none")
+    test.assertFalse(judge:Judge(card({ k = "discord", s = MEMBER, a = MEMBER, v = string.rep("x", 33) })))
+    test.assertEqual(2, rules.KINDS.roles.tier)
+    test.assertEqual(2, rules.KINDS.discord.tier)
+    test.assertEqual(3, rules.KINDS.location.tier)
+    test.assertEqual(3, rules.KINDS.bio.tier)
 end)

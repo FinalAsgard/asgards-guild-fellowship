@@ -29,6 +29,9 @@ local persistence, rosterController, entryPoints, chatAnnotator, comm, syncSessi
 -- Guild sync v2: the roster's cards, sent and heard live (set up with guild
 -- sync below), and the current guild's roster on cards.
 local cardSync, rosterCardsOf
+-- Writes and sends a guild sync v2 profile card (set up with guild sync
+-- below).
+local writeProfileCard = function() end
 local frameSettings
 -- The officers' guild log for the current guild, or nil for everyone else
 -- (set up with guild sync below).
@@ -260,15 +263,25 @@ if clientProfile.supported then
             syncSession:LocalAliasEdit(key, before)
         end,
         onDiscordChanged = function(key, text)
-            return syncSession:LocalDiscordEdit(key, text)
+            local facts = syncSession:LocalDiscordEdit(key, text)
+            if facts ~= nil then
+                writeProfileCard("discord", key, text)
+            end
+            return facts
         end,
         -- Their own player's is their own edit; an officer's for someone
         -- else is stamped on that player's main.
         onProfileTextChanged = function(key, kind, text)
+            local facts
             if rosterController:IsOwnPlayer(key) then
-                return syncSession:LocalProfileEdit(kind, text)
+                facts = syncSession:LocalProfileEdit(kind, text)
+            else
+                facts = syncSession:LocalPlayerTextEdit(key, kind, text)
             end
-            return syncSession:LocalPlayerTextEdit(key, kind, text)
+            if facts ~= nil then
+                writeProfileCard(kind, key, text)
+            end
+            return facts
         end,
         onDeclaredChanged = function(key, before)
             syncSession:LocalDeclaredEdit(key, before)
@@ -1013,6 +1026,7 @@ if clientProfile.supported then
                 if syncSession:LocalRolesEdit(changed) == nil then
                     return nil, "the server time isn't known yet"
                 end
+                writeProfileCard("roles", nil, table.concat(changed, ","))
                 rosterController:Invalidate()
                 return true
             end,
@@ -3052,6 +3066,7 @@ if clientProfile.supported then
                         " or the server time isn't known yet.")
                     return
                 end
+                writeProfileCard(kind, nil, text)
                 rosterController:Invalidate()
             end,
             -- Main and alts go through the roster's own actions (Make this
@@ -4226,6 +4241,25 @@ if clientProfile.supported then
             return nil
         end
         return addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+    end
+    -- `key`'s player's (the user's own with nil) profile `kind` set to
+    -- `value`: in the logged-in character's name for their own player, an
+    -- officer's on a guildmate's main. Sent at once.
+    writeProfileCard = function(kind, key, value)
+        local roster, author, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+        if roster == nil or author == nil or now == nil then
+            return
+        end
+        local card = roster:ProfileEdit(kind, key, value, author, now, function(other)
+            return officerAuthority:IsOfficer(other)
+        end)
+        if card == nil then
+            return
+        end
+        cardSync:Send({ card })
+        if roster:Active() then
+            roster:Restore()
+        end
     end
     cardSync = addon.CardSync.Create({
         comm = comm,
