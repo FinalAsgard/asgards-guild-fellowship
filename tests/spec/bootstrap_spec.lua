@@ -44,7 +44,6 @@ local MANIFEST_FILES = {
     "Core/ListWindow.lua",
     "Core/RosterViewModel.lua",
     "Core/RosterListModel.lua",
-    "Core/ConflictViewModel.lua",
     "Core/PlayerPanelViewModel.lua",
     "Core/FriendsViewModel.lua",
     "Core/PlayerDetailViewModel.lua",

@@ -1,8 +1,7 @@
 local test = require("tests.test_helper")
 
--- Manual organization is the source of truth: notes may only suggest a
--- change to it through the conflict queue, even when a scan yields while
--- the player edits, or is cut short.
+-- Manual organization is the source of truth: notes never change it, even
+-- when a scan yields while the player edits, or is cut short.
 local function load()
     return test.newAddon(
         "Core/NameNormalizer.lua",
@@ -56,17 +55,6 @@ local function setup()
         return partition:GetPlayer(partition:GetCharacter(key).player)
     end
 
-    function state.hasConflict(key, kind)
-        local conflicts = partition:GetConflicts() or {}
-        local index
-        for index = 1, #conflicts do
-            if conflicts[index].character == key and conflicts[index].kind == kind then
-                return true
-            end
-        end
-        return false
-    end
-
     return state
 end
 
@@ -83,10 +71,9 @@ test.test("a detached character is not linked again by its note on a forced resc
     state.scan(LINKED, "full", true)
 
     test.assertEqual("hammer-area52", state.playerOf("hammer-area52").main)
-    test.assertTrue(state.hasConflict("hammer-area52", "main"), "the note becomes a conflict to review")
 end)
 
-test.test("a detached character whose note changes gets a conflict, not a new link", function()
+test.test("a detached character whose note changes is not linked by it", function()
     local state = setup()
     state.scan({ { "Toolbox-Area52", "" }, { "Hammer-Area52", ">Toolbox" }, { "Anvil-Area52", "" } }, "initial")
     test.assertTrue(state.service():Detach("hammer-area52"))
@@ -94,7 +81,6 @@ test.test("a detached character whose note changes gets a conflict, not a new li
     state.scan({ { "Toolbox-Area52", "" }, { "Hammer-Area52", "Main: Anvil" }, { "Anvil-Area52", "" } })
 
     test.assertEqual("hammer-area52", state.playerOf("hammer-area52").main)
-    test.assertTrue(state.hasConflict("hammer-area52", "main"))
 end)
 
 test.test("an alias cleared by hand is not set again by a note", function()
@@ -105,7 +91,6 @@ test.test("an alias cleared by hand is not set again by a note", function()
     state.scan({ { "Toolbox-Area52", "@TheTool" } }, "full", true)
 
     test.assertEqual(nil, state.playerOf("toolbox-area52").alias)
-    test.assertTrue(state.hasConflict("toolbox-area52", "alias"))
 end)
 
 test.test("a link planned before a manual change is not applied over it", function()
@@ -120,10 +105,9 @@ test.test("a link planned before a manual change is not applied over it", functi
     state.addon.ReconcileEngine.Apply(state.partition, plan)
 
     test.assertEqual("anvil-area52", state.playerOf("hammer-area52").main)
-    -- The note still disagrees, so the next ordinary scan queues it.
+    -- The note still disagrees, and the next ordinary scan leaves it be.
     state.scan({ { "Toolbox-Area52", "" }, { "Hammer-Area52", ">Toolbox" }, { "Anvil-Area52", "" } })
     test.assertEqual("anvil-area52", state.playerOf("hammer-area52").main)
-    test.assertTrue(state.hasConflict("hammer-area52", "main"), "the skipped note becomes a conflict")
 end)
 
 test.test("an alias planned before a manual alias is not applied over it", function()
@@ -138,7 +122,6 @@ test.test("an alias planned before a manual alias is not applied over it", funct
     test.assertEqual("Tooly", state.playerOf("toolbox-area52").alias)
     state.scan({ { "Toolbox-Area52", "@TheTool" } })
     test.assertEqual("Tooly", state.playerOf("toolbox-area52").alias)
-    test.assertTrue(state.hasConflict("toolbox-area52", "alias"), "the skipped note becomes a conflict")
 end)
 
 test.test("a scan cut short leaves its notes to be processed by the next scan", function()
@@ -257,7 +240,7 @@ test.test("a new member whose pickup was cut short is finished by the next picku
     test.assertEqual("toolbox-area52", state.playerOf("hammer-area52").main)
 end)
 
-test.test("a player organized by hand with no alias gets the alias a note adds, without a conflict", function()
+test.test("a player organized by hand with no alias gets the alias a note adds", function()
     local state = setup()
     state.scan({ { "Toolbox-Area52", "" }, { "Hammer-Area52", "" } }, "initial")
     local toolbox = state.partition:GetCharacter("toolbox-area52").player
@@ -267,7 +250,6 @@ test.test("a player organized by hand with no alias gets the alias a note adds, 
 
     test.assertEqual("Bity", state.playerOf("toolbox-area52").alias)
     test.assertEqual("toolbox-area52", state.playerOf("hammer-area52").main)
-    test.assertFalse(state.hasConflict("hammer-area52", "alias"))
 end)
 
 test.test("an alias an officer cleared through sync is not set again by a note", function()
@@ -279,26 +261,4 @@ test.test("an alias an officer cleared through sync is not set again by a note",
     state.scan({ { "Toolbox-Area52", "@TheTool" } }, "full", true)
 
     test.assertEqual(nil, state.playerOf("toolbox-area52").alias)
-    test.assertTrue(state.hasConflict("toolbox-area52", "alias"))
-end)
-
-test.test("a pending alias conflict that now qualifies is applied when its note is next scanned", function()
-    local state = setup()
-    state.scan({ { "Toolbox-Area52", "" }, { "Hammer-Area52", ">Toolbox" } }, "initial")
-    -- As an earlier version left it: the note was read and queued as a
-    -- conflict.
-    local note = ">Toolbox @Bity"
-    state.partition:SetNoteFingerprint("hammer-area52", state.addon.NoteParser.Fingerprint(note))
-    state.partition:SetConflicts({ { character = "hammer-area52", kind = "alias", suggestion = { alias = "Bity" } } })
-    local entries = { { "Toolbox-Area52", "" }, { "Hammer-Area52", note } }
-
-    -- An unchanged note isn't read again by an ordinary scan, so the
-    -- conflict still waits to be accepted.
-    state.scan(entries)
-    test.assertTrue(state.hasConflict("hammer-area52", "alias"))
-
-    -- Rescan reads every note.
-    state.scan(entries, "full", true)
-    test.assertEqual("Bity", state.playerOf("toolbox-area52").alias)
-    test.assertFalse(state.hasConflict("hammer-area52", "alias"))
 end)

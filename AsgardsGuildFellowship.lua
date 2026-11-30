@@ -452,18 +452,6 @@ if clientProfile.supported then
                         store:SetFrameState(state)
                     end
                 end,
-                onAcceptConflict = function(character, kind)
-                    rosterController:AcceptConflict(character, kind)
-                end,
-                onRejectConflict = function(character, kind)
-                    rosterController:RejectConflict(character, kind)
-                end,
-                onAcceptAll = function()
-                    rosterController:AcceptAllConflicts()
-                end,
-                onRejectAll = function()
-                    rosterController:RejectAllConflicts()
-                end,
             })
         end,
     })
@@ -6437,9 +6425,6 @@ if clientProfile.supported then
         -- The old window, the only way to it now the roster has moved.
         minimapToggle = function()
             rosterController:ToggleWindow("profile")
-        end,
-        conflictCount = function()
-            return rosterController:PendingConflictCount()
         end,
         minimapState = function()
             local store = rosterController:Store()

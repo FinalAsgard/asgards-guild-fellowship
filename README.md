@@ -55,7 +55,7 @@ The add-on has two windows while its pages move over.
 - **Recruitment**: your [Guild Recruit](#guild-recruit) settings, and for officers the guild's settings and the **Recruiters** leaderboard (see [Ad counts](#ad-counts)).
 - **Recent Guild Advertisements**: where the guild advertised lately, who posted, and how long ago (see [Ad counts](#ad-counts)).
 - **Guild Log** (officers only): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
-- **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), the version you're running, and for officers the guild note **Conflicts** button, used only until your guild has an [official roster](#the-official-roster).
+- **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), and the version you're running.
 
 Every page scrolls when it's taller than the window. Escape or the close button closes it. It remembers its size and position, and you can resize it down to a minimum.
 
@@ -79,7 +79,7 @@ A change made in the window, the AddOns options or a slash command shows up in t
 The roster is the **Guild Roster**, the **Roster** page of [the add-on's window](#the-add-ons-window).
 
 - `/agf` (or `/agf roster`) opens the window on the Guild Roster. If it's already showing it, it closes the window; on another page, it switches to the Roster. The development build uses `/agfdev`.
-- The minimap button opens the old window instead, or closes it, until everything has moved to the new one. For officers, its tooltip shows how many conflicts are waiting. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
+- The minimap button opens the old window instead, or closes it, until everything has moved to the new one. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
 - On Retail, the add-on compartment has an entry for it as well.
 - **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name (in chat, for example), opens the Guild Roster on that player.
 - The guild window gets a **Guild Fellowship** button left of **Invite Member**. If the add-on can't find that button, it skips this one quietly.
@@ -184,7 +184,7 @@ The first officer's add-on to run this version publishes its roster as the guild
 - Every other add-on then converges to it. Data converted this way counts as older than any real edit, so any edit made after launch wins over it.
 - If two officers publish at the same moment, the earlier one wins (then by name), and the guild settles on that one roster, never a mix of both.
 - Every add-on converts its own characters' role preferences, Discord, location and bio, so nobody's profile is lost.
-- Data from the earlier version of guild sync (pending suggestions, note conflicts, forgery records) is archived on your computer and never used. Members resubmit as requests.
+- Data from the earlier version of guild sync (pending suggestions, forgery records) is archived on your computer and never used. Members resubmit as requests. Guild note conflicts are gone: the saved list of them is deleted when you load in.
 - Add-ons on this version ignore the earlier version's sync messages, and the earlier version ignores this one's.
 
 ### Requests

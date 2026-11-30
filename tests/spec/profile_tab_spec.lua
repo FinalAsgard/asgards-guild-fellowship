@@ -582,7 +582,6 @@ local function loggedIn(profile, playerName, database)
         return true
     end
     function frame:SetTitle() end
-    function frame:SetConflicts() return true end
     function frame:SetRecruiters() return true end
     function frame:SetRecentAds() return true end
     local create = addon.ProfilePage.Create

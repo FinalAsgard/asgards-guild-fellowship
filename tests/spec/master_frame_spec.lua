@@ -70,7 +70,6 @@ local function newFrame()
     function frame:Show() self.shown = true end
     function frame:Hide() self.shown = false end
     function frame:SetTitle() end
-    function frame:SetConflicts() return true end
     function frame:SetRecruiters() return true end
     function frame:ShowPage(id)
         table.insert(self.pages, id)
@@ -302,13 +301,13 @@ test.test("no window closes on a right-click: every framework panel turns that o
         end
     end
     listing:close()
-    test.assertTrue(checked >= 2, "found the panels")
+    test.assertTrue(checked >= 1, "found the panels")
 end)
 
 -- The specs stand in for RosterWindow.Create, so the real window's parts are
 -- checked in its source: every part Create keeps must come back from build.
 -- The patterns read RosterWindow.lua's layout: build's one-line
--- "    return host, conflicts, ..." and Create's "local ok, host, ... = pcall(build,".
+-- "    return host, ..." and Create's "local ok, host, ... = pcall(build,".
 -- A failure on "found build's return" means that layout changed, not a part.
 test.test("the roster window keeps every part build makes, the Guild Log page included", function()
     local handle = assert(io.open("Adapters/RosterWindow.lua", "r"))
@@ -322,7 +321,7 @@ test.test("the roster window keeps every part build makes, the Guild Log page in
         end
         return set
     end
-    local returned = string.match(source, "\n    return (host, conflicts, [^\n]+)\nend\n")
+    local returned = string.match(source, "\n    return (host, [^\n]+)\nend\n")
     local captured = string.match(source, "local ok, (host, [^=]+)=%s*pcall%(build,")
     test.assertTrue(returned ~= nil and captured ~= nil, "found build's return and Create's call")
     returned, captured = names(returned), names(captured)
@@ -336,7 +335,7 @@ test.test("the roster window keeps every part build makes, the Guild Log page in
             kept = kept + 1
         end
     end
-    test.assertTrue(kept >= 5, "found the window's parts")
+    test.assertTrue(kept >= 4, "found the window's parts")
     test.assertTrue(returned.guildLog, "build returns the Guild Log page")
 end)
 
@@ -397,14 +396,12 @@ test.test("a pop-out panel opens where it was left, else beside the master frame
     test.assertEqual(master, fallback.point[2])
 end)
 
--- The old window draws no roster; its Settings page holds the guild note
--- Conflicts button (see RosterWindow's build), until conflicts are retired.
-test.test("the old window has no roster, and its Settings page holds the Conflicts button", function()
+-- The old window draws no roster, and note conflicts are retired: its
+-- Settings page has no Conflicts button and there's no conflict panel.
+test.test("the old window has no roster, and no Conflicts button or panel", function()
     local handle = assert(io.open("Adapters/RosterWindow.lua", "r"))
     local source = handle:read("*a")
     handle:close()
     test.assertFalse(string.find(source, "host:Content(\"roster\")", 1, true) ~= nil, "no Roster page")
-    test.assertTrue(string.find(source, "local settingsPage = host:Content(\"settings\")", 1, true) ~= nil)
-    test.assertTrue(string.find(source, "CreateFrame(\"Button\", nil, settingsPage, \"UIPanelButtonTemplate\")", 1,
-        true) ~= nil, "the Conflicts button is made on the Settings page")
+    test.assertFalse(string.find(source, "Conflicts", 1, true) ~= nil, "no Conflicts button or panel")
 end)

@@ -372,7 +372,6 @@ local function registerProfileTests(profile)
             function window:Hide() self.shown = false end
             function window:ShowPage(id) self.page = id end
             function window:SetTitle() end
-            function window:SetConflicts() return true end
             function window:SetRecruiters() return true end
             function window:SetRecentAds() return true end
             world.addon.RosterWindow.Create = function()

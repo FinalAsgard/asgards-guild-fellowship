@@ -16,14 +16,6 @@ local function newWindow()
     function window:SetTitle(title)
         self.title = title
     end
-    function window:SetConflicts(rows)
-        self.conflicts = rows
-        return true
-    end
-    function window:SetConflictsShown(shown)
-        self.conflictsShown = shown
-        return true
-    end
     -- `window.recruiters` is false once told to hide the Recruiters view.
     function window:SetRecruiters(rows)
         self.recruiters = rows or false
@@ -45,7 +37,6 @@ local MODULES = {
     "Core/ReconcileEngine.lua",
     "Core/PlayerService.lua",
     "Core/RosterViewModel.lua",
-    "Core/ConflictViewModel.lua",
     "Core/ScanScheduler.lua",
     "Core/RecruitStats.lua",
     "Core/RosterController.lua",
@@ -269,8 +260,8 @@ test.test("scan descriptions name what was found", function()
     local describe = addon.RosterController.DescribeScan
 
     test.assertEqual("0 new characters", describe({ newCharacters = 0 }))
-    test.assertEqual("1 new character, 2 alts linked, 2 aliases set, 3 new conflicts to review",
-        describe({ newCharacters = 1, linked = 2, aliased = 2, conflicts = 3 }))
+    test.assertEqual("1 new character, 2 alts linked, 2 aliases set",
+        describe({ newCharacters = 1, linked = 2, aliased = 2 }))
 end)
 
 test.test("the Recruiters leaderboard is for officers only, and recent ads for everyone", function()
@@ -315,52 +306,16 @@ test.test("the Recruiters leaderboard is for officers only, and recent ads for e
     test.assertEqual("No recent ads known.", setup.window.recentAds[2].label)
 end)
 
-local conflictProfile
-for _, conflictProfile in ipairs({ "Forever", "Retail" }) do
-    test.test(conflictProfile .. ": Conflicts are for officers only, following a change of rank", function()
-        local officer = false
-        local setup = build(conflictProfile, {
-            isOfficer = function()
-                return officer
-            end,
-        })
-        setup.login()
-        setup.controller:Toggle()
+test.test("a scan that found nothing isn't reported, and one that found something is", function()
+    local setup = build("Retail")
+    setup.login()
+    local said = #setup.world.messages
 
-        test.assertEqual(false, setup.window.conflictsShown, "a member's window hides them")
-        test.assertEqual(nil, setup.controller:PendingConflictCount(), "and the minimap tooltip has no count")
-
-        -- Promoted: shown at the next redraw, no reload.
-        officer = true
-        setup.controller:Refresh()
-        test.assertEqual(true, setup.window.conflictsShown)
-        test.assertEqual(0, setup.controller:PendingConflictCount())
-
-        officer = false
-        setup.controller:Refresh()
-        test.assertEqual(false, setup.window.conflictsShown)
-    end)
-
-    test.test(conflictProfile .. ": a member's scan report leaves out conflicts", function()
-        local officer = false
-        local setup = build(conflictProfile, {
-            isOfficer = function()
-                return officer
-            end,
-        })
-        setup.login()
-        local said = #setup.world.messages
-
-        setup.controller:OnScanFinished({}, { mode = "full", newCharacters = 0, conflicts = 2 })
-        test.assertEqual(said, #setup.world.messages, "nothing else found: nothing said")
-        setup.controller:OnScanFinished({}, { mode = "full", newCharacters = 1, conflicts = 2 })
-        test.assertContains(setup.world.messages[#setup.world.messages], "Roster scanned: 1 new character.")
-
-        officer = true
-        setup.controller:OnScanFinished({}, { mode = "full", newCharacters = 0, conflicts = 2 })
-        test.assertContains(setup.world.messages[#setup.world.messages], "2 new conflicts to review")
-    end)
-end
+    setup.controller:OnScanFinished({}, { mode = "full", newCharacters = 0 })
+    test.assertEqual(said, #setup.world.messages, "nothing found: nothing said")
+    setup.controller:OnScanFinished({}, { mode = "full", newCharacters = 1 })
+    test.assertContains(setup.world.messages[#setup.world.messages], "Roster scanned: 1 new character.")
+end)
 
 test.test("without a stats source, nobody gets the Recruiters view", function()
     local setup = build("Retail", { isOfficer = function() return true end })

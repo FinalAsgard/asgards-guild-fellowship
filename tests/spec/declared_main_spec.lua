@@ -44,16 +44,6 @@ local function scanned(entries, later)
         scan = scan }
 end
 
-local function conflictKinds(partition)
-    local kinds = {}
-    local conflicts = partition:GetConflicts()
-    local index
-    for index = 1, #conflicts do
-        kinds[conflicts[index].character] = conflicts[index].kind
-    end
-    return kinds
-end
-
 -- Notes ------------------------------------------------------------------------
 
 test.test("a note naming its own character as main declares it, seeded on the first scan", function()
@@ -67,7 +57,6 @@ test.test("a note naming its own character as main declares it, seeded on the fi
     test.assertTrue(world.partition:IsDeclared("hammer-area52"))
     test.assertFalse(world.partition:IsDeclared("wrench-area52"))
     test.assertEqual(2, world.result.declared)
-    test.assertEqual(nil, next(conflictKinds(world.partition)))
     test.assertEqual("TheTool", world.partition:GetPlayer(world.partition:GetCharacter("toolbox-area52").player).alias)
 end)
 
@@ -101,7 +90,6 @@ test.test("on an alt linked by notes, a self marker splits it off as a declared 
         { "Hammer-Area52", ">Hammer" },
     })
 
-    test.assertEqual(nil, conflictKinds(world.partition)["hammer-area52"])
     test.assertEqual("hammer-area52", world.partition:GetPlayer(world.partition:GetCharacter("hammer-area52").player).main)
     test.assertTrue(world.partition:IsDeclared("hammer-area52"))
 end)
@@ -113,7 +101,6 @@ test.test("a main's note naming itself next to an alias reads as declared, with 
     })
     test.assertTrue(fresh.partition:IsDeclared("toolbox-area52"))
     test.assertEqual("TheTool", fresh.partition:GetPlayer(fresh.partition:GetCharacter("toolbox-area52").player).alias)
-    test.assertEqual(nil, next(conflictKinds(fresh.partition)))
 end)
 
 -- Facts ------------------------------------------------------------------------

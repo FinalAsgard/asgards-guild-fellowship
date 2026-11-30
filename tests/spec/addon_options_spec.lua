@@ -11,7 +11,6 @@ local function newFrame()
     function frame:Show() self.shown = true end
     function frame:Hide() self.shown = false end
     function frame:SetTitle() end
-    function frame:SetConflicts() return true end
     function frame:SetRecruiters() return true end
     function frame:ShowPage(id)
         table.insert(self.pages, id)

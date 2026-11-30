@@ -18,7 +18,6 @@ local function load()
         "Core/CardStore.lua",
         "Core/RoleCatalog.lua",
         "Core/PlayerService.lua",
-        "Core/ConflictViewModel.lua",
         "Core/ScanScheduler.lua",
         "Core/RosterController.lua"
     )

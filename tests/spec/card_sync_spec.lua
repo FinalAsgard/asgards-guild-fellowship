@@ -769,7 +769,7 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
 
 -- A v1 roster: Hammer an alt of the officer, whose player goes by "The
 -- Tool"; Wrench's own roles and bio, set on this install; an officer's
--- Discord for Bonnie; and v1's pending suggestions, conflicts and ledger.
+-- Discord for Bonnie; and v1's pending suggestions and ledger.
 local function officerRoster(partition)
     partition:JoinPlayerOf(HAMMER, OFFICER, "manual")
     partition:SetAlias(partition:GetCharacter(OFFICER).player, "The Tool", "manual")
@@ -778,7 +778,6 @@ local function officerRoster(partition)
     partition:SetProfileText(BONNIE, "discord", "bonnie.b", NOW - 300, OFFICER)
     partition:RecordOwnCharacter(WRENCH, NOW - 600)
     partition.data.suggestions = { { character = HAMMER, kind = "suggested main", from = WRENCH, at = NOW - 10 } }
-    partition:SetConflicts({ { character = BONNIE, kind = "main", fingerprint = "abc" } })
     partition.data.ledger = { entries = { "kept" } }
 end
 
@@ -928,10 +927,8 @@ test.test("each add-on converts its own characters' profile, and archives v1's d
 
     local archive = member.partition:GetV1Archive()
     test.assertEqual(1, #archive.suggestions)
-    test.assertEqual(1, #archive.conflicts)
     test.assertEqual("kept", archive.ledger.entries[1])
     test.assertEqual(0, #member.partition.data.suggestions)
-    test.assertEqual(0, #member.partition:GetConflicts())
     test.assertEqual(nil, member.partition.data.ledger)
     test.assertFalse(member.partition:ArchiveV1(net.time), "once")
     test.assertEqual(1, #member.partition:GetV1Archive().suggestions, "nothing is deleted")

@@ -205,7 +205,6 @@ local function controllerSetup(_, options)
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
         "Core/RosterViewModel.lua",
-        "Core/ConflictViewModel.lua",
         "Core/PlayerPanelViewModel.lua",
         "Core/ScanScheduler.lua",
         "Core/RosterController.lua"
@@ -217,7 +216,6 @@ local function controllerSetup(_, options)
     function window:Show() self.shown = true end
     function window:Hide() self.shown = false end
     function window:SetTitle() end
-    function window:SetConflicts() return true end
     local controller = addon.RosterController.Create({
         client = client,
         nameRules = client:GetClientProfile().nameRules,

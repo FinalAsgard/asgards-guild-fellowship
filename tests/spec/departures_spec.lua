@@ -63,17 +63,6 @@ local function setup()
         return partition:GetPlayer(partition:GetCharacter(key).player)
     end
 
-    function state.conflictsOf(kind)
-        local found = {}
-        local index
-        for index = 1, #partition:GetConflicts() do
-            if partition:GetConflicts()[index].kind == kind then
-                table.insert(found, partition:GetConflicts()[index])
-            end
-        end
-        return found
-    end
-
     return state
 end
 
@@ -143,8 +132,6 @@ test.test("when a main departs the highest-level alt becomes acting main and his
     test.assertEqual("main", history.role)
     test.assertEqual(START + 2 * DAY, history["until"])
     test.assertEqual("departed", history.reason)
-    -- Recorded in history, with nothing to confirm.
-    test.assertEqual(0, #state.partition:GetConflicts())
 end)
 
 test.test("ties on level go to whoever is online, then most recently online", function()
@@ -201,7 +188,7 @@ test.test("a player with any in-guild character always has an in-guild acting ma
     test.assertEqual("solo-area52", state.playerOf("solo-area52").main)
 end)
 
-test.test("accepting a main conflict leaves the old player with an in-guild acting main", function()
+test.test("moving a main away by hand leaves the old player with an in-guild acting main", function()
     local state = setup()
     state.scan({
         { "Toolbox-Area52", "", 80 },
@@ -210,17 +197,15 @@ test.test("accepting a main conflict leaves the old player with an in-guild acti
         { "Other-Area52", "", 60 },
     }, "initial")
     local player = state.partition:GetCharacter("toolbox-area52").player
-    -- Toolbox was then placed by hand; Hammer leaves, and Toolbox's note
-    -- now names another main.
-    state.partition:GetCharacter("toolbox-area52").source = "manual"
+    -- Hammer leaves; then Toolbox is split off and linked to Other by hand.
     state.scan({
-        { "Toolbox-Area52", ">Other", 80 },
+        { "Toolbox-Area52", "", 80 },
         { "Lowbie-Area52", ">Toolbox", 20 },
         { "Other-Area52", "", 60 },
     })
-    test.assertEqual(1, #state.conflictsOf("main"))
-
-    test.assertTrue(state.service():AcceptConflict("toolbox-area52", "main"))
+    test.assertTrue(state.service():Detach("toolbox-area52"))
+    test.assertTrue(state.service():SetMainPlayer("toolbox-area52",
+        state.partition:GetCharacter("other-area52").player))
 
     test.assertEqual(state.playerOf("other-area52"), state.playerOf("toolbox-area52"))
     -- The departed Hammer outranks Lowbie by level, but can't lead the player.
@@ -240,7 +225,6 @@ test.test("an alt pointing at a main who left links to that main's player and ge
     test.assertEqual("newalt-area52", player.main)
     test.assertEqual("TheTool", player.alias)
     test.assertEqual("Toolbox-Area52", player.history[1].name)
-    test.assertEqual(0, #state.partition:GetConflicts())
 end)
 
 test.test("a new acting main can be reassigned, with nothing to confirm", function()
@@ -252,7 +236,6 @@ test.test("a new acting main can be reassigned, with nothing to confirm", functi
     }, "initial")
     state.scan({ { "Hammer-Area52", ">Toolbox", 70 }, { "Wrench-Area52", ">Toolbox", 60 } })
     test.assertEqual("hammer-area52", state.playerOf("hammer-area52").main)
-    test.assertEqual(0, #state.partition:GetConflicts())
 
     test.assertTrue(state.service():MakeMain("wrench-area52"))
 

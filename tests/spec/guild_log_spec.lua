@@ -500,7 +500,6 @@ local function loggedIn(profile, options)
         return true
     end
     function frame:SetTitle() end
-    function frame:SetConflicts() return true end
     function frame:SetRecruiters() return true end
     function frame:SetRecentAds() return true end
     function frame:SetGuildLog(rows)

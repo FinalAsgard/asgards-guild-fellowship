@@ -2,8 +2,7 @@ local _, addon = ...
 
 -- Connects the guild roster, the store and the scan scheduler, for the AGF
 -- window's Guild Roster and `/agf rescan`, and draws the old window's
--- pages (My Profile, Recruitment, Recent ads, Guild Log, Settings) and its
--- guild note Conflicts.
+-- pages (My Profile, Recruitment, Recent ads, Guild Log, Settings).
 --
 -- Opening the window never scans: it only reads live roster facts for
 -- display. Scans are the ScanScheduler's job (daily at login, new members
@@ -231,19 +230,6 @@ function Controller:Context()
     return guild, partition, normalizer
 end
 
--- Pending note conflicts for the current guild, for the minimap tooltip.
--- Nil for a member, who never sees conflicts.
-function Controller:PendingConflictCount()
-    if not self:IsOfficerUser() then
-        return nil
-    end
-    local guild, partition = self:QuietContext()
-    if guild == nil then
-        return 0
-    end
-    return addon.ConflictViewModel.CountQueue(partition)
-end
-
 -- Saved data is ready (after login): let the scheduler run its daily check.
 function Controller:OnSavedDataReady()
     self.scheduler:OnSavedDataReady()
@@ -307,30 +293,16 @@ function RosterController.DescribeScan(summary)
     if (summary.promoted or 0) > 0 then
         table.insert(parts, plural(summary.promoted, "new acting main"))
     end
-    if (summary.conflicts or 0) > 0 then
-        table.insert(parts, plural(summary.conflicts, "new conflict") .. " to review")
-    end
     return table.concat(parts, ", ")
 end
 
 function Controller:OnScanFinished(result, summary)
     -- A Rescan, the first scan, and any scan that found something are
-    -- reported; a login scan or a quiet check that found nothing is not. A
-    -- member never hears about conflicts.
-    local described = summary
-    if not self:IsOfficerUser() and (summary.conflicts or 0) > 0 then
-        described = {}
-        local key, value
-        for key, value in pairs(summary) do
-            described[key] = value
-        end
-        described.conflicts = nil
-    end
-    local found = (described.newCharacters or 0) + (described.linked or 0) + (described.aliased or 0)
-        + (described.departed or 0) + (described.rejoined or 0) + (described.promoted or 0)
-        + (described.conflicts or 0)
-    if described.forced or described.mode == "initial" or found > 0 then
-        self:Print("Roster scanned: " .. RosterController.DescribeScan(described) .. ".")
+    -- reported; a login scan or a quiet check that found nothing is not.
+    local found = (summary.newCharacters or 0) + (summary.linked or 0) + (summary.aliased or 0)
+        + (summary.departed or 0) + (summary.rejoined or 0) + (summary.promoted or 0)
+    if summary.forced or summary.mode == "initial" or found > 0 then
+        self:Print("Roster scanned: " .. RosterController.DescribeScan(summary) .. ".")
     end
     self:Invalidate()
     if self.onScanFinished ~= nil then
@@ -365,52 +337,6 @@ function Controller:ScanProbeLines()
         table.insert(lines, "A scan is running now.")
     end
     return lines
-end
-
--- Conflict review: note conflicts resolve through PlayerService; then the
--- roster and the conflict list are redrawn.
-function Controller:ResolveConflicts(action, character, kind)
-    -- Only officers decide conflicts, even from a window left open across
-    -- a demotion.
-    if self.current == nil or not self:IsOfficerUser() then
-        return false
-    end
-    local service = self:Service()
-    local ok, reason
-    if action == "accept" then
-        ok, reason = service:AcceptConflict(character, kind)
-    elseif action == "reject" then
-        ok, reason = service:RejectConflict(character, kind)
-    elseif action == "acceptAll" then
-        local accepted, dismissed = service:AcceptAll()
-        self:Print("Accepted " .. plural(accepted, "conflict") .. " and dismissed " .. dismissed .. ".")
-        ok = true
-    elseif action == "rejectAll" then
-        local rejected = service:RejectAll()
-        self:Print("Rejected " .. plural(rejected, "conflict") .. ".")
-        ok = true
-    end
-    if not ok and reason ~= nil then
-        self:Print("That conflict can't be accepted: " .. reason .. ".")
-    end
-    self:Refresh()
-    return ok == true
-end
-
-function Controller:AcceptConflict(character, kind)
-    return self:ResolveConflicts("accept", character, kind)
-end
-
-function Controller:RejectConflict(character, kind)
-    return self:ResolveConflicts("reject", character, kind)
-end
-
-function Controller:AcceptAllConflicts()
-    return self:ResolveConflicts("acceptAll")
-end
-
-function Controller:RejectAllConflicts()
-    return self:ResolveConflicts("rejectAll")
 end
 
 function Controller:Service()
@@ -848,9 +774,8 @@ function Controller:Invalidate(fromRoster)
     self:NotifyChanged()
 end
 
--- Draws the old window's guild note Conflicts from the store plus live
--- roster facts, only when the revision or guild changed since the last
--- draw.
+-- Titles the old window for the current guild, only when the revision or
+-- guild changed since the last draw.
 function Controller:Redraw()
     if self.window == nil or self.current == nil then
         return
@@ -858,20 +783,7 @@ function Controller:Redraw()
     local stamp = self.current.partition.key .. "#" .. tostring(self.revision or 0)
     if self.drawnStamp ~= stamp then
         self.drawnStamp = stamp
-        local normalizer = self:Normalizer(self.current.guild)
-        local members = self:LiveMembers(normalizer)
         self.window:SetTitle(addon.Identity.displayName .. " - " .. self.current.guild.name)
-        local conflictRows = addon.ConflictViewModel.Build({
-            partition = self.current.partition,
-            members = members,
-            normalizer = normalizer,
-        })
-        self.window:SetConflicts(conflictRows)
-        -- Only officers see Conflicts; this follows a promotion or
-        -- demotion at the next redraw.
-        if type(self.window.SetConflictsShown) == "function" then
-            self.window:SetConflictsShown(self:IsOfficerUser())
-        end
     end
     self:RefreshRecruiters()
 end
