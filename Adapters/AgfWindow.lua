@@ -33,6 +33,10 @@ local AgfWindow = {
     POPUP_ROW_HEIGHT = 30,
     POPUP_ACTION_HEIGHT = 34,
     POPUP_CHOICE_HEIGHT = 58,
+    -- A switch row with a description line under its label, and the room
+    -- a divider above a row takes.
+    POPUP_DESCRIBED_HEIGHT = 42,
+    POPUP_DIVIDER_HEIGHT = 13,
     MODULE_ROW_HEIGHT = 32,
     GROUP_LABEL_HEIGHT = 24,
     SETTINGS_ROW_HEIGHT = 44,
@@ -62,6 +66,9 @@ Window.__index = Window
 --                 and a choice as a segmented control under its label.
 --                 label defaults to the entry's; info (text, or true for
 --                 the entry's own info) puts an info icon by the label,
+--                 divider (true) draws a line above the row, and a
+--                 switch's description (text) is a muted line under its
+--                 semibold label,
 --                 headerSwitch (optional, { id, label, on, off }: a toggle
 --                 in `settings`, and its text while on and off) is a
 --                 switch beside the gear while the module shows, and
@@ -835,6 +842,17 @@ function Window:buildPopupRow(body, row, top)
     local settings = self.options.settings
     local entry = settings:Entry(row.id) or {}
     local text = row.label or entry.label or row.id
+    local above = 0
+    if row.divider then
+        local divider = body:CreateTexture(nil, "ARTWORK")
+        divider:SetTexture(Theme.TEXTURES.white)
+        divider:SetVertexColor(Theme.Color("border"))
+        divider:SetHeight(1)
+        divider:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top - 6)
+        divider:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+        above = AgfWindow.POPUP_DIVIDER_HEIGHT
+        top = top + above
+    end
     local function info(anchor)
         if row.info == nil then
             return
@@ -862,9 +880,9 @@ function Window:buildPopupRow(body, row, top)
         button.setting = row
         self.actionRows[row.id] = self.actionRows[row.id] or {}
         table.insert(self.actionRows[row.id], button)
-        return AgfWindow.POPUP_ACTION_HEIGHT
+        return above + AgfWindow.POPUP_ACTION_HEIGHT
     end
-    local label = ui:Text(body, text, "regular", "body", "text")
+    local label = ui:Text(body, text, row.description ~= nil and "semibold" or "regular", "body", "text")
     label:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top - 4)
     info(label)
     if entry.kind == "choice" then
@@ -885,11 +903,16 @@ function Window:buildPopupRow(body, row, top)
         self.choiceRows[row.id] = self.choiceRows[row.id] or {}
         table.insert(self.choiceRows[row.id], strip)
         self:refreshSwitch(row.id)
-        return AgfWindow.POPUP_CHOICE_HEIGHT
+        return above + AgfWindow.POPUP_CHOICE_HEIGHT
     end
     local switch = self:newSwitch(body, { id = row.id, label = text })
     switch:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, -top)
-    return AgfWindow.POPUP_ROW_HEIGHT
+    if row.description ~= nil then
+        local description = ui:Text(body, row.description, "regular", "small", "muted")
+        description:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+        return above + AgfWindow.POPUP_DESCRIBED_HEIGHT
+    end
+    return above + AgfWindow.POPUP_ROW_HEIGHT
 end
 
 -- Ends every mode a popup action row turned on that lasts only while the

@@ -273,6 +273,43 @@ local function registerProfileTests(profile)
         test.assertTrue(switch:IsOn())
     end)
 
+    test.test(profile .. " the LFG gear popup ends with Do Not Disturb, the same setting as /agf dnd", function()
+        local world, addon = loggedIn(profile)
+        addon.agfWindow:Open("lfg")
+        addon.agfWindow:ToggleSettingsPopup()
+        local function shown(text)
+            local index
+            for index = 1, #world.environment.pages do
+                if fakeFrames.contains(world.environment.pages[index].texts, text) then
+                    return true
+                end
+            end
+            return false
+        end
+        test.assertTrue(shown("Do Not Disturb"))
+        test.assertTrue(shown("No group requests reach you, on every character."))
+        local switch = addon.agfWindow:Switches("dnd")[1]
+        test.assertFalse(switch:IsOn())
+
+        -- Changed by the slash command: the switch follows.
+        fixtures.slash(world, "dnd")
+        test.assertTrue(switch:IsOn())
+
+        switch.scripts.OnClick(switch)
+        test.assertFalse(addon.settings:Get("dnd"))
+        switch.scripts.OnClick(switch)
+        test.assertTrue(addon.settings:Get("dnd"))
+
+        -- Account-wide: another character on the same account is on DND too.
+        local other = fixtures.newEnvironment(profile)
+        other.database = world.database
+        other.environment.UnitGUID = function()
+            return "Player-1-SomeoneElse"
+        end
+        local _, otherAddon = loggedIn(profile, other)
+        test.assertTrue(otherAddon.settings:Get("dnd"))
+    end)
+
     test.test(profile .. " the LFG button is hidden or shown per character", function()
         local world, addon = loggedIn(profile)
         addon.settings:Set("lfgButton", false)

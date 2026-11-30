@@ -1338,6 +1338,9 @@ if clientProfile.supported then
                     { id = "lfgShareParty", label = "Show my party on the guild's board", info = true },
                     { id = "lfgChatLine", label = "Chat line for new groups",
                         info = "A line in chat for each new group you could join." },
+                    -- The same account-wide setting as /agf dnd.
+                    { id = "dnd", label = "Do Not Disturb", divider = true,
+                        description = "No group requests reach you, on every character." },
                 },
                 draw = function(content, ui)
                     drawLfgBoard(content, ui)
