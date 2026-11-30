@@ -9,7 +9,7 @@ local _, addon = ...
 --
 -- Each setting is saved as { value, at, by }: its value, and when (server
 -- time) and by whom (a character key) it last changed. The newest change
--- wins, with sync's tie-break (time, then author), so every add-on settles
+-- wins, with guild sync's tie-break (time, then author), so every add-on settles
 -- on the same value. A setting nobody has changed has its default. Only
 -- changes by officers are accepted.
 local RecruitConfig = {
@@ -52,6 +52,32 @@ local function gapValidator(setting)
 end
 RecruitConfig.SETTINGS.generalGapMinutes.valid = gapValidator(RecruitConfig.SETTINGS.generalGapMinutes)
 RecruitConfig.SETTINGS.tradeGapMinutes.valid = gapValidator(RecruitConfig.SETTINGS.tradeGapMinutes)
+
+-- Officer settings as guild sync v2 cards (CardRules' "setting", tier
+-- 4): one card per setting, about `<scope>:<name>`, each holding its value
+-- and stamped with its own time and author. Each scope is a set of
+-- settings in the shape of SETTINGS; GuildWelcome adds its own.
+RecruitConfig.CARD_KIND = "setting"
+RecruitConfig.SCOPES = { recruit = RecruitConfig.SETTINGS }
+
+-- The card for setting `name` in `scope`, set as `entry` ({ value, at, by }).
+function RecruitConfig.CardFor(scope, name, entry)
+    return addon.SettingCards.ToCard(RecruitConfig.CARD_KIND, scope .. ":" .. name,
+        { value = entry.value, at = entry.at, by = entry.by })
+end
+
+-- The scope, setting name and entry ({ value, at, by }) `card` holds, or nil
+-- when it isn't a valid one.
+function RecruitConfig.EntryOf(card)
+    local scope, name = string.match(card.s or "", "^(%a+):(%a+)$")
+    local settings = scope and RecruitConfig.SCOPES[scope]
+    local setting = settings and settings[name]
+    local record = setting and addon.SettingCards.FromCard(card)
+    if record == nil or not setting.valid(record.value) then
+        return nil
+    end
+    return scope, name, { value = record.value, at = record.at, by = record.by }
+end
 
 local Config = {}
 Config.__index = Config
@@ -117,19 +143,20 @@ function Config:Set(name, value, at, by)
 end
 
 -- A received change to a setting. Applied when its value is acceptable, its
--- author is an officer, and it's newer than the one held. Returns true when
+-- author is an officer (or, with `judged`, a card's author was judged one
+-- when it arrived), and it's newer than the one held. Returns true when
 -- applied.
-function Config:Apply(name, entry)
+function Config:Apply(name, entry, judged)
     local setting = self.schema[name]
     if setting == nil or type(entry) ~= "table" or not setting.valid(entry.value) or not isStamp(entry.at, entry.by) then
         return false
     end
     local ok, officer = pcall(self.isOfficer, entry.by)
-    if not ok or officer ~= true then
+    if judged ~= true and (not ok or officer ~= true) then
         return false
     end
     local held = self:entry(name)
-    if held ~= nil and not addon.SyncFacts.IsNewer(entry.at, entry.by, held.at, held.by) then
+    if held ~= nil and not addon.CardStore.IsNewerStamp(entry.at, entry.by, held.at, held.by) then
         return false
     end
     self.settings[name] = { value = entry.value, at = entry.at, by = entry.by }
@@ -151,25 +178,6 @@ function Config:Changes()
     return changes
 end
 
--- True when `changes` (from Changes) holds, for every setting changed here,
--- the same change or a newer one: nothing here would be news to whoever
--- sent it.
-function Config:CoveredBy(changes)
-    if type(changes) ~= "table" then
-        return false
-    end
-    local name
-    for name in pairs(self.schema) do
-        local held = self:entry(name)
-        local heard = changes[name]
-        if held ~= nil and (type(heard) ~= "table" or not isStamp(heard.at, heard.by)
-            or addon.SyncFacts.IsNewer(held.at, held.by, heard.at, heard.by))
-        then
-            return false
-        end
-    end
-    return true
-end
 
 -- One ad picked at random from the usable ones, or nil when none is usable.
 -- options:

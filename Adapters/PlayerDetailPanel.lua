@@ -101,6 +101,9 @@ local function subLine(header)
     if header.status ~= nil and header.status ~= "" then
         table.insert(parts, header.status)
     end
+    if header.waiting ~= nil then
+        table.insert(parts, header.waiting)
+    end
     return table.concat(parts, DOT)
 end
 
@@ -244,6 +247,9 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         box.value:SetPoint("RIGHT", box, "RIGHT", -Theme.SPACING.s, 0)
         box.value:SetJustifyH("LEFT")
         box.value:SetWordWrap(false)
+        -- A date's tile shows the date itself on hover (fact.hint).
+        box:EnableMouse(true)
+        ui:Hint(box, nil)
         panel.tiles[index] = box
     end
     -- The tiles sit under Whisper and Invite, or under the sub line when
@@ -694,6 +700,7 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
                 box.value:SetText(fact.value or "")
                 box.value:SetTextColor(Theme.Color(fact.notSet and "muted" or "text"))
                 box.notSet = fact.notSet
+                box.hint = fact.hint
                 box:Show()
             else
                 box:Hide()

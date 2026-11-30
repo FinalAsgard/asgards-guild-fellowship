@@ -198,7 +198,8 @@ end
 -- last grouped with this user, and each character's dates, wrapped, then
 -- the Changes section (what changed about the player, and who changed it,
 -- newest first), then the History section (characters that left the
--- player):
+-- player), then, for an officer (`inputs.noteLines`), the Guild note
+-- section (what happened to the requests in the player's notes):
 --   { kind = "log", text }, { kind = "section", text },
 --   { kind = "history", name, role, dates, reason } or { kind = "empty", text }
 -- and `rows` is a flat list for the Profile tab's scroll list:
@@ -334,6 +335,14 @@ function PlayerPanelViewModel.Build(inputs)
     end
     if history[1] == nil then
         table.insert(logRows, { kind = "empty", text = "No former characters" })
+    end
+    -- An officer's view of the player's guild notes as requests.
+    if inputs.noteLines ~= nil then
+        table.insert(logRows, { kind = "section", text = "Guild note" })
+        local noteIndex
+        for noteIndex = 1, #inputs.noteLines do
+            log(inputs.noteLines[noteIndex])
+        end
     end
 
     local mainName = mainRow.name

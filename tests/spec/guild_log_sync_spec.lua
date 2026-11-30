@@ -1,7 +1,8 @@
 local test = require("tests.test_helper")
 local fixtures = require("tests.client_fixtures")
 
--- Sharing the officers' guild log between officers' add-ons.
+-- The officer channel probe, and the officers' guild log travelling between
+-- officers' add-ons (as officer-only cards).
 local NOW = 1790000000
 local DAY = 86400
 
@@ -43,11 +44,14 @@ local function newHub(names, officers)
     for index = 1, #names do
         local node = { name = names[index], key = string.lower(names[index]), merged = 0 }
         node.log = addon.GuildLog.Create({})
+        local function send(message)
+            hub.sent = hub.sent + 1
+            table.insert(hub.queue, { from = node, message = copy(message) })
+            return true
+        end
         node.sync = addon.GuildLogSync.Create({
-            send = function(message)
-                hub.sent = hub.sent + 1
-                table.insert(hub.queue, { from = node, message = copy(message) })
-            end,
+            probe = send,
+            answer = send,
             log = function()
                 if officerKeys[node.key] then
                     return node.log, normalizer
@@ -64,15 +68,7 @@ local function newHub(names, officers)
                 Queue = function(_, work)
                     work()
                 end,
-                Checkpoint = function() end,
             },
-            after = function(_, callback)
-                table.insert(hub.timers, callback)
-                return true
-            end,
-            onMerged = function(entries)
-                node.merged = node.merged + #entries
-            end,
         })
         hub.nodes[names[index]] = node
         table.insert(hub.nodes, node)
@@ -95,94 +91,6 @@ local function newHub(names, officers)
     end
     return hub, addon
 end
-
-test.test("a newly recorded entry reaches the other officers' logs, and no member's", function()
-    local hub = newHub({ "Tool", "Anvil", "Hammer" }, { "Tool", "Anvil" })
-    local tool = hub.nodes.Tool
-    local _, changed = tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-
-    tool.sync:Share(changed)
-    hub:deliver()
-
-    test.assertEqual(1, #hub.nodes.Anvil.log:Entries())
-    test.assertEqual("Bolt", hub.nodes.Anvil.log:Entries()[1].name)
-    test.assertEqual(1, hub.nodes.Anvil.merged)
-    test.assertEqual(0, #hub.nodes.Hammer.log:Entries())
-    -- The echo of its own message changes nothing on the sender.
-    test.assertEqual(1, #tool.log:Entries())
-    test.assertEqual(0, tool.merged)
-end)
-
-test.test("entries from a member's add-on are ignored", function()
-    local hub = newHub({ "Tool", "Hammer" }, { "Tool" })
-    local hammer = hub.nodes.Hammer
-    local _, changed = hammer.log:RecordLive("kick", "bolt", NOW, "Bolt")
-
-    hammer.sync:Share(changed)
-    hub:deliver()
-
-    test.assertEqual(0, #hub.nodes.Tool.log:Entries())
-end)
-
-test.test("an officer who was offline catches up after login, and the logs settle both ways", function()
-    local hub = newHub({ "Tool", "Anvil" }, { "Tool", "Anvil" })
-    local tool, anvil = hub.nodes.Tool, hub.nodes.Anvil
-    -- What Tool recorded while Anvil was away, and an old entry only Anvil has.
-    tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-    tool.log:RecordLive("leave", "nail", NOW - 40 * DAY, "Nail")
-    anvil.log:RecordLive("kick", "rust", NOW - 400 * DAY, "Rust")
-    -- Both have the same event.
-    tool.log:RecordLive("join", "wrench", NOW - 3 * DAY, "Wrench")
-    anvil.log:RecordLive("join", "wrench", NOW - 3 * DAY + 60, "Wrench")
-
-    anvil.sync:Start()
-    hub:runTimers()
-
-    test.assertEqual(4, #anvil.log:Entries())
-    test.assertEqual(4, #tool.log:Entries())
-    local addon = load()
-    test.assertEqual(0, #addon.GuildLog.DifferingMonths(tool.log:Digest(), anvil.log:Digest()))
-end)
-
-test.test("officers who agree exchange one digest and nothing else", function()
-    local hub = newHub({ "Tool", "Anvil" }, { "Tool", "Anvil" })
-    hub.nodes.Tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-    hub.nodes.Anvil.log:RecordLive("join", "bolt", NOW, "Bolt")
-
-    hub.nodes.Anvil.sync:Start()
-    hub:runTimers()
-
-    test.assertEqual(1, hub.sent)
-end)
-
-test.test("each announcement gets one reply, and members never announce", function()
-    local hub = newHub({ "Tool", "Anvil", "Rivet", "Hammer" }, { "Tool", "Anvil", "Rivet" })
-    hub.nodes.Tool.log:RecordLive("join", "bolt", NOW, "Bolt")
-    hub.nodes.Anvil.log:RecordLive("join", "bolt", NOW, "Bolt")
-
-    hub.nodes.Rivet.sync:Start()
-    hub.nodes.Hammer.sync:Start()
-    hub:runTimers()
-
-    -- Rivet's digest and one reply; Hammer sends nothing.
-    test.assertEqual(2, hub.sent)
-    test.assertEqual(1, #hub.nodes.Rivet.log:Entries())
-end)
-
-test.test("a long catch-up goes out in parts", function()
-    local hub, addon = newHub({ "Tool", "Anvil" }, { "Tool", "Anvil" })
-    local index
-    for index = 1, 120 do
-        hub.nodes.Tool.log:RecordLive("join", "c" .. index, NOW - index * DAY, "C" .. index)
-    end
-
-    hub.nodes.Anvil.sync:Start()
-    hub:runTimers()
-
-    test.assertEqual(120, #hub.nodes.Anvil.log:Entries())
-    test.assertTrue(addon.GuildLogSync.ENTRIES_PER_MESSAGE < 120)
-    test.assertEqual(0, #addon.GuildLog.DifferingMonths(hub.nodes.Tool.log:Digest(), hub.nodes.Anvil.log:Digest()))
-end)
 
 test.test("a ping is answered by every other officer's add-on that hears it", function()
     local hub, addon = newHub({ "Tool", "Anvil", "Hammer" }, { "Tool", "Anvil" })
@@ -370,3 +278,57 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertContains(table.concat(hammer.messages, "\n"), "Only officers can probe the officer channel.")
     end)
 end
+
+test.test("promotion ticks reach other officers live and through catch-up, never the guild channel or a member",
+    function()
+        local names = NAMES.Retail
+        local channel = fixtures.newChannel()
+        local tool = login("Retail", channel, names[1])
+        local hammer = login("Retail", channel, names[3])
+        settle(channel, 120)
+        local promotions = tool.addon.promotions
+        test.assertTrue(promotions.add(3, "Attend an event", false))
+        local itemId = promotions.editor(3).items[1].id
+        test.assertTrue(promotions.tick("hammer-area52", itemId, true, ""))
+        settle(channel, 5)
+
+        -- An officer logging in later catches up on it.
+        local anvil = login("Retail", channel, names[2])
+        settle(channel, 300)
+        local function checksOf(world)
+            local _, partition = world.addon.rosterController:QuietContext()
+            return world.addon.PromotionChecks.Create(partition:GetPromotionChecks(), {
+                rankOf = function(key)
+                    local character = partition:GetCharacter(key)
+                    return character and character.rank
+                end,
+            })
+        end
+        test.assertTrue(checksOf(anvil):IsTicked("hammer-area52", itemId), "through catch-up")
+        test.assertFalse(checksOf(hammer):IsTicked("hammer-area52", itemId), "never on a member's add-on")
+
+        -- Live, and a snooze too.
+        test.assertTrue(promotions.snooze("hammer-area52"))
+        settle(channel, 5)
+        test.assertTrue(checksOf(anvil):SnoozeOf("hammer-area52") ~= nil, "live")
+
+        -- Officer-only cards never go out on the guild channel.
+        local serializer = tool.environment.LibStub.libs["AceSerializer-3.0"]
+        local index, cardIndex
+        for index = 1, #tool.sentMessages do
+            local sent = tool.sentMessages[index]
+            local _, message = serializer:Deserialize(sent.text)
+            for cardIndex = 1, #(type(message) == "table" and message.c or {}) do
+                if message.c[cardIndex].k == "tick" or message.c[cardIndex].k == "logentry" then
+                    test.assertTrue(sent.distribution ~= "GUILD", "an officer-only card on " .. sent.distribution)
+                end
+            end
+            test.assertFalse(type(message) == "table" and (message.t == "ticks" or message.t == "ticks-ask"
+                or message.t == "logdigest" or message.t == "logentries"), "no old ticks or log messages")
+        end
+
+        -- A tick for another rank (Hammer promoted) is stale: ignored here.
+        local _, partition = anvil.addon.rosterController:QuietContext()
+        partition:GetCharacter("hammer-area52").rank = 2
+        test.assertFalse(checksOf(anvil):IsTicked("hammer-area52", itemId), "a stale tick is ignored")
+    end)

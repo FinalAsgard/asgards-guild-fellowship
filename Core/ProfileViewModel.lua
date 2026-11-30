@@ -78,14 +78,16 @@ end
 --   roles        the client's RoleCatalog
 --   classColor   function(classToken) -> "ffrrggbb" or nil (optional)
 --   dnd          whether Do Not Disturb is on
---   pending      this member's pending suggestions (SuggestionService:Pending),
---                optional
+--   requests     this member's own waiting guild sync requests (request
+--                cards, Requests:Waiting), optional; each is listed with
+--                kind "request:<what>" (":<moved key>" for a link or split)
+--                for undo
 -- Returns { message, dnd } when there's no player to show, or:
 --   { label, alias, aliasMax, main, mainName, declared, about, characters,
 --     suggested, waiting, dnd }
 -- where `declared` is whether the player declared its main, and
--- `waiting` lists what this player asked officers for and is still
--- pending (SuggestionBundles.MemberItems), and
+-- `waiting` lists this member's requests still waiting for an officer's
+-- add-on ({ character, kind, at, text, canUndo }), and
 -- `alias` is "" without one, `aliasMax` its longest length and `main`
 -- the main's key, and
 -- `about` lists the player's Discord, location and bio, each
@@ -151,8 +153,27 @@ function ProfileViewModel.Build(inputs)
             table.insert(suggested, candidateEntry(inputs, inputs.members, inputs.classColor, key, character))
         end
     end
+    local waiting = {}
+    local requests = inputs.requests or {}
+    for index = 1, #requests do
+        local request = requests[index]
+        local _, what = addon.RequestEngine.ParseSubject(request.s)
+        -- A link or split names the character it moves.
+        local moved = string.match(request.s, "^[^|]+|%a+|(.+)$")
+        table.insert(waiting, {
+            character = inputs.selfKey,
+            kind = "request:" .. tostring(what) .. (moved and (":" .. moved) or ""),
+            at = request.t,
+            text = addon.RequestEngine.Describe(request, function(key)
+                local character = partition:GetCharacter(key)
+                local raw = character and character.name or key
+                return inputs.normalizer and inputs.normalizer:Display(raw) or raw
+            end),
+            canUndo = true,
+        })
+    end
     return {
-        waiting = addon.SuggestionBundles.MemberItems(partition, inputs.normalizer, own.player, inputs.pending),
+        waiting = waiting,
         suggested = suggested,
         about = about,
         label = player.alias and (player.alias .. " (" .. main.name .. ")") or main.name,

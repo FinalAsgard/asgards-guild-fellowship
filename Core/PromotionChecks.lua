@@ -9,7 +9,7 @@ local _, addon = ...
 -- `note` what the officer typed for an item that needs one. On an
 -- automated item (RankRequirements.IsAutomated) a tick is an officer's
 -- override of a failed check, and `note` its optional reason. The newest
--- record wins per character and item, with sync's tie-break, and only
+-- record wins per character and item, with guild sync's tie-break, and only
 -- officers' records are accepted. Unticking is stamped too, so it beats
 -- older ticks everywhere.
 --
@@ -29,20 +29,16 @@ local _, addon = ...
 -- other, so an older snooze can't come back in its place. There's no
 -- unsnooze; Ready ignores snoozes.
 --
+-- Stale records travel as cards like any other (a card is never
+-- re-judged), and are ignored here when applied.
+--
 -- Pure: the caller passes the saved table and the facts.
 local PromotionChecks = {
-    PROTOCOL = 1,
-    TYPE_STATE = "ticks",
-    TYPE_ASK = "ticks-ask",
     -- The longest note.
     MAX_NOTE = 100,
 }
 addon.PromotionChecks = PromotionChecks
 
-PromotionChecks.TYPES = {
-    [PromotionChecks.TYPE_STATE] = true,
-    [PromotionChecks.TYPE_ASK] = true,
-}
 
 local Checks = {}
 Checks.__index = Checks
@@ -80,6 +76,32 @@ local function keyOf(record)
         return snoozeKey(record.character)
     end
     return record.character .. "\31" .. record.item
+end
+
+-- Ticks and snoozes as guild sync v2 officer-only cards (CardRules'
+-- "tick"): about "<t>:<character>[:<item>]", each holding the record with
+-- its own stamp. They travel only among officers' add-ons.
+PromotionChecks.CARD_KIND = "tick"
+
+local function subjectOf(record)
+    if record.t == "snooze" then
+        return "snooze:" .. record.character
+    end
+    return "tick:" .. record.character .. ":" .. record.item
+end
+
+-- The card for `record`.
+function PromotionChecks.CardFor(record)
+    return addon.SettingCards.ToCard(PromotionChecks.CARD_KIND, subjectOf(record), record)
+end
+
+-- The record `card` carries, or nil when it isn't one.
+function PromotionChecks.RecordOf(card)
+    local record = addon.SettingCards.FromCard(card)
+    if record == nil or not PromotionChecks.IsRecord(record) or card.s ~= subjectOf(record) then
+        return nil
+    end
+    return record
 end
 
 local function copy(record)
@@ -166,7 +188,7 @@ function Checks:Apply(record, fromOfficer)
     end
     local held = self.saved.records[keyOf(record)]
     if PromotionChecks.IsRecord(held) and self:current(held)
-        and not addon.SyncFacts.IsNewer(record.at, record.by, held.at, held.by)
+        and not addon.CardStore.IsNewerStamp(record.at, record.by, held.at, held.by)
     then
         return false
     end
@@ -320,25 +342,3 @@ function Checks:Snapshot()
     return records
 end
 
--- True when `records` holds, for every current record here, the same one
--- or a newer one.
-function Checks:CoveredBy(records)
-    if type(records) ~= "table" then
-        return false
-    end
-    local heard = {}
-    local index
-    for index = 1, #records do
-        if PromotionChecks.IsRecord(records[index]) then
-            heard[keyOf(records[index])] = records[index]
-        end
-    end
-    local held = self:Snapshot()
-    for index = 1, #held do
-        local other = heard[keyOf(held[index])]
-        if other == nil or addon.SyncFacts.IsNewer(held[index].at, held[index].by, other.at, other.by) then
-            return false
-        end
-    end
-    return true
-end

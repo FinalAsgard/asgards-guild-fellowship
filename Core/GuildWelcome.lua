@@ -4,11 +4,10 @@ local _, addon = ...
 -- (with Guild Mail's placeholders) and an on/off switch that starts off.
 -- Officers change it; it's kept per guild as officer settings in Guild
 -- Recruit's way (RecruitConfig: { value, at, by }, newest change wins, only
--- officers' changes accepted), so it lasts across reloads, and it's shared
--- with the guild's other add-on users the same way: a "welcome-config"
--- message with every changed setting after each change and in answer to an
--- "ask-welcome-config". When the switch was last turned on is kept: only
--- characters first seen after it get the welcome.
+-- officers' changes accepted), so it lasts across reloads, and it travels
+-- to the guild's other add-on users as guild sync officer cards
+-- (`shareSetting`; see RecruitConfig's cards). When the switch was last
+-- turned on is kept: only characters first seen after it get the welcome.
 --
 -- Newcomers: a character this add-on first sees in the guild while welcome
 -- mail is on (the "has joined the guild" message, or new in a roster scan)
@@ -19,39 +18,30 @@ local _, addon = ...
 -- before it, or that has been welcomed. Each player is welcomed once: of a
 -- new player's noted characters, only their main is due (else the first
 -- seen). A noted character that leaves is dropped. Welcomes are recorded
--- (MarkWelcomed) with the player's main, when, and by whom, and kept.
+-- (MarkWelcomed) with the player's main, when, and by whom, and kept; each
+-- is a guild sync officer card too (`shareWelcomed`, CardFor), so no other
+-- officer welcomes them again.
 --
--- Pure: the saved data, the clock and messaging are handed in.
+-- Pure: the saved data and the clock are handed in.
 --   partition()   -> the current guild's partition, or nil
 --   keyOf(rawName) -> a character key for a name from a game message
 --   selfKey()     -> the logged-in character's key, or nil
 --   isOfficer(key) -> true when that character is an officer
---   senderIsOfficer(sender) -> true when a message's sender is an officer
---   isOwn(sender) -> true when a message came from this add-on
 --   now()         -> wall-clock seconds, or nil
---   announce(message) -> sends a message to the guild's add-on users
---   random(low, high), after(seconds, callback)   for answering an ask
 --   onChange()    called when the welcome mail changed
---   onWelcomed(key, main)  called when another officer welcomed `key`
---                 (their player's main `main`)
+--   shareSetting(name, entry) shares a welcome mail setting just changed
+--                 here; optional
+--   shareWelcomed(key, record) shares that this add-on welcomed `key`
+--                 (record { main, at, by }); optional
 local GuildWelcome = {
-    PROTOCOL = 1,
-    -- { v, t = TYPE_CONFIG, s = { [setting] = { value, at, by } } }
-    TYPE_CONFIG = "welcome-config",
-    -- { v, t = TYPE_ASK_CONFIG }: who has the welcome mail?
-    TYPE_ASK_CONFIG = "ask-welcome-config",
-    -- { v, t = TYPE_WELCOMED, c = the welcomed character's key, m = their
-    -- player's main's key, a = when (wall-clock seconds) }: the sender
-    -- welcomed them, so nobody else does.
-    TYPE_WELCOMED = "welcomed",
-    -- An officer's add-on answers an ask after a random wait in this range,
-    -- so one answer usually covers everyone.
-    ANSWER_DELAY_MIN = 1,
-    ANSWER_DELAY_MAX = 5,
     -- How long after first being seen a newcomer is due a welcome.
     DUE_SECONDS = 24 * 60 * 60,
 }
 addon.GuildWelcome = GuildWelcome
+-- Who was welcomed, as guild sync v2 cards (CardRules' "welcomed", tier
+-- 4): about the welcomed character, holding their player's main, stamped
+-- with when they were welcomed and by whom.
+GuildWelcome.CARD_KIND = "welcomed"
 
 local function textUpTo(letters)
     return function(value)
@@ -71,12 +61,23 @@ GuildWelcome.SETTINGS = {
     },
 }
 
--- Every message type, for routing.
-GuildWelcome.TYPES = {
-    [GuildWelcome.TYPE_CONFIG] = "OnConfig",
-    [GuildWelcome.TYPE_ASK_CONFIG] = "OnAskConfig",
-    [GuildWelcome.TYPE_WELCOMED] = "OnWelcomed",
-}
+addon.RecruitConfig.SCOPES.welcome = GuildWelcome.SETTINGS
+
+-- The card recording that `key` was welcomed (`record`, the ledger's {
+-- main, at, by }).
+function GuildWelcome.CardFor(key, record)
+    return addon.SettingCards.ToCard(GuildWelcome.CARD_KIND, key, { main = record.main, at = record.at,
+        by = record.by })
+end
+
+-- The welcomed character and record { main, at, by } `card` holds, or nil.
+function GuildWelcome.RecordOf(card)
+    local record = addon.SettingCards.FromCard(card)
+    if record == nil or type(record.main) ~= "string" or record.main == "" then
+        return nil
+    end
+    return card.s, record
+end
 
 local Welcome = {}
 Welcome.__index = Welcome
@@ -96,26 +97,10 @@ function GuildWelcome.Create(options)
         isOfficer = option("isOfficer", function()
             return false
         end),
-        senderIsOfficer = option("senderIsOfficer", function()
-            return false
-        end),
-        isOwn = option("isOwn", function()
-            return true
-        end),
         now = option("now", none),
-        announce = option("announce", function()
-            return false
-        end),
-        random = option("random", function(low)
-            return low
-        end),
-        after = option("after", function()
-            return false
-        end),
         onChange = option("onChange", function() end),
-        onWelcomed = option("onWelcomed", function() end),
-        asked = false,
-        answering = false,
+        shareSetting = option("shareSetting", function() end),
+        shareWelcomed = option("shareWelcomed", function() end),
     }, Welcome)
 end
 
@@ -197,106 +182,17 @@ function Welcome:Set(changes)
     local changed = false
     for name in pairs(changes or {}) do
         if config:Get(name) ~= changes[name] then
-            config:Set(name, changes[name], now, selfKey)
-            changed = true
-        end
-    end
-    if changed then
-        self:send()
-        pcall(self.onChange)
-    end
-    return true
-end
-
--- Sends every changed setting, if any.
-function Welcome:send()
-    local config = self:Config()
-    local changes = config and config:Changes() or nil
-    if changes ~= nil then
-        pcall(self.announce, { v = GuildWelcome.PROTOCOL, t = GuildWelcome.TYPE_CONFIG, s = changes })
-    end
-end
-
--- Asks the officers' add-ons for the newest welcome mail, once a session,
--- when the user is an officer.
-function Welcome:AskOnce()
-    if self.asked or not self:IsOfficer() or self:Config() == nil then
-        return false
-    end
-    self.asked = true
-    pcall(self.announce, { v = GuildWelcome.PROTOCOL, t = GuildWelcome.TYPE_ASK_CONFIG })
-    return true
-end
-
-function Welcome:fromOthers(sender)
-    return type(sender) == "string" and ask(self.isOwn, sender) == false
-end
-
--- A "welcome-config": applied setting by setting, newest wins, when the
--- sender and each change's author are officers. Hearing one that holds
--- everything this add-on knows stops its own answer to an ask. Returns
--- true when anything changed.
-function Welcome:OnConfig(message, sender)
-    if type(message) ~= "table" or message.v ~= GuildWelcome.PROTOCOL or message.t ~= GuildWelcome.TYPE_CONFIG
-        or type(message.s) ~= "table" or not self:fromOthers(sender) or ask(self.senderIsOfficer, sender) ~= true
-    then
-        return false
-    end
-    local config = self:Config()
-    if config == nil then
-        return false
-    end
-    if self.answering and config:CoveredBy(message.s) then
-        self.answering = false
-    end
-    local changed = false
-    local name
-    for name in pairs(GuildWelcome.SETTINGS) do
-        if config:Apply(name, message.s[name]) then
+            local entry = config:Set(name, changes[name], now, selfKey)
+            if entry ~= nil then
+                pcall(self.shareSetting, name, entry)
+            end
             changed = true
         end
     end
     if changed then
         pcall(self.onChange)
     end
-    return changed
-end
-
--- Another add-on user's "ask-welcome-config": an officer's add-on with
--- settings answers after a random short wait, unless an answer holding
--- them all is heard first. Returns true when an answer was scheduled.
-function Welcome:OnAskConfig(message, sender)
-    local config = self:Config()
-    if type(message) ~= "table" or message.v ~= GuildWelcome.PROTOCOL or message.t ~= GuildWelcome.TYPE_ASK_CONFIG
-        or not self:fromOthers(sender) or self.answering or not self:IsOfficer()
-        or config == nil or config:Changes() == nil
-    then
-        return false
-    end
-    self.answering = true
-    local function answer()
-        if self.answering then
-            self.answering = false
-            self:send()
-        end
-    end
-    local delay = ask(self.random, GuildWelcome.ANSWER_DELAY_MIN, GuildWelcome.ANSWER_DELAY_MAX)
-    if type(delay) ~= "number" or delay < 0 then
-        delay = GuildWelcome.ANSWER_DELAY_MIN
-    end
-    if ask(self.after, delay, answer) ~= true then
-        answer()
-    end
     return true
-end
-
--- Hands a received welcome message to its handler. False for any other.
-function Welcome:OnMessage(message, sender)
-    local handler = type(message) == "table" and GuildWelcome.TYPES[message.t] or nil
-    if handler == nil then
-        return false
-    end
-    return self[handler](self, message, sender)
 end
 
 -- The welcome ledger, or nil outside a guild.
@@ -454,34 +350,14 @@ function Welcome:IsWelcomed(key)
     return ledger ~= nil and ledger.welcomed[key] ~= nil
 end
 
--- This add-on welcomed `key` at `at`: recorded, and the guild's add-on
--- users are told so they don't welcome them too.
+-- This add-on welcomed `key` at `at`: recorded, and shared so no other
+-- officer welcomes them too.
 function Welcome:Welcomed(key, at)
     if not self:MarkWelcomed(key, at, ask(self.selfKey)) then
         return false
     end
     local ledger = self:ledger()
-    pcall(self.announce, {
-        v = GuildWelcome.PROTOCOL, t = GuildWelcome.TYPE_WELCOMED, c = key, m = ledger.welcomed[key].main, a = at,
-    })
-    return true
-end
-
--- Another officer's "welcomed": recorded, and Guild Mail drops them (and
--- their player) from its own Welcome mails. Ignored from a non-officer.
--- Returns true when recorded.
-function Welcome:OnWelcomed(message, sender)
-    if type(message) ~= "table" or message.v ~= GuildWelcome.PROTOCOL or message.t ~= GuildWelcome.TYPE_WELCOMED
-        or type(message.c) ~= "string" or message.c == "" or type(message.a) ~= "number"
-        or not self:fromOthers(sender) or ask(self.senderIsOfficer, sender) ~= true
-    then
-        return false
-    end
-    if not self:MarkWelcomed(message.c, message.a, ask(self.keyOf, sender)) then
-        return false
-    end
-    local main = type(message.m) == "string" and message.m or nil
-    pcall(self.onWelcomed, message.c, main)
+    pcall(self.shareWelcomed, key, ledger.welcomed[key])
     return true
 end
 

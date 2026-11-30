@@ -127,6 +127,10 @@ local function card(inputs, playerId, player, friends)
     end
     local mainName = nameOf(leadKey)
     local name = alias or mainName
+    -- The member's own change, not saved to the guild yet.
+    if player and player.waiting ~= nil then
+        name = name .. " " .. addon.RosterViewModel.WAITING_MARK
+    end
     local shownKey = onlineKey or leadKey
     local shownName = nameOf(shownKey)
     local parts = {}
@@ -278,6 +282,7 @@ end
 --   friendKeys  the pinned Friend keys (FellowshipStore:GetFriends)
 --   selected    the player id the page has selected, or nil
 --   lastSync    when guild sync last finished, or nil
+--   cardSync    guild sync v2's status (CardSync:Status), or nil
 --   now         the current timestamp
 --   search      text to find in aliases, character names and Discord
 --               names, ignoring case
@@ -372,6 +377,10 @@ function RosterListModel.Build(inputs)
     end
     view.header = plural(view.players, "player") .. DOT .. view.online .. " online"
     view.sync = addon.RosterViewModel.SyncText(inputs.lastSync, inputs.now)
+    local cards = addon.RosterViewModel.CardSyncText(inputs.cardSync)
+    if cards ~= "" then
+        view.sync = view.sync .. DOT .. cards
+    end
     view.default = view.cards[1] and view.cards[1].playerId or nil
     return view
 end
@@ -428,36 +437,3 @@ function RosterListModel.Departed(inputs)
     return rows
 end
 
--- The officers' Review tab, from ConflictViewModel.Build's rows: one row per
--- member's suggestion, guild note conflicts left out (they stay with the
--- old window until notes stop being read for links). Each row is
--- { character, kind, group (its bundle, for Review), player (the
--- suggesting member's player, whose characters a member may only suggest
--- changes to), name (the character), suggests, current, suggestedBy,
--- reviewable (a change to a main or its alts, which Review shows before
--- and after) }.
-function RosterListModel.Suggestions(rows)
-    local suggestions = {}
-    local index
-    for index = 1, #(rows or {}) do
-        local bundle = rows[index]
-        if bundle.kind == "bundle" then
-            local itemIndex
-            for itemIndex = 1, #(bundle.items or {}) do
-                local item = bundle.items[itemIndex]
-                table.insert(suggestions, {
-                    character = item.character,
-                    kind = item.kind,
-                    group = bundle.group,
-                    player = bundle.name,
-                    name = item.name,
-                    suggests = item.suggests,
-                    current = item.current,
-                    suggestedBy = bundle.suggestedBy,
-                    reviewable = item.kind == "suggested main",
-                })
-            end
-        end
-    end
-    return suggestions
-end

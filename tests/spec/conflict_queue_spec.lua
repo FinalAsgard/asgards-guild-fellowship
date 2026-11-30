@@ -9,8 +9,7 @@ local function load()
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
         "Core/ConflictViewModel.lua",
-        "Core/SyncFacts.lua",
-        "Core/SuggestionService.lua"
+        "Core/CardStore.lua"
     )
 end
 
@@ -84,7 +83,7 @@ local function seeded()
     return state
 end
 
--- A member's suggestion entry, as SuggestionService stores it.
+-- A member's suggestion entry, as an earlier version stored it.
 local function suggestedEntry(character, main, from)
     return { character = character, kind = "suggested main", suggestion = { main = main }, from = from,
         at = 1790000000 }
@@ -411,59 +410,11 @@ test.test("review rows show the character, live note, suggestion, current state,
     test.assertEqual(nil, rows[1].note)
 end)
 
-test.test("a member's own pending suggestions are listed last, waiting, and not counted for review", function()
-    local state = seeded()
-    local _, members = state.scan({
-        { "Toolbox-Area52", "@TheTool" },
-        { "Hammer-Area52", "healer >Visitor" },
-        { "Visitor-Area52", "" },
-    })
-
-    local rows = state.addon.ConflictViewModel.Build({
-        partition = state.partition,
-        members = members,
-        normalizer = state.normalizer,
-        pending = {
-            { kind = "main", character = "visitor-area52", main = "toolbox-area52", at = 5, by = "visitor-area52" },
-            { kind = "alias", character = "toolbox-area52", alias = "Tools", at = 5, by = "visitor-area52" },
-            { kind = "main", character = "gone-area52", main = "toolbox-area52", at = 5, by = "visitor-area52" },
-        },
-    })
-
-    test.assertEqual(3, #rows)
-    test.assertEqual("main", rows[1].kind)
-    test.assertFalse(rows[1].pending == true)
-    test.assertEqual("suggested main", rows[2].kind)
-    test.assertTrue(rows[2].pending)
-    test.assertEqual("Visitor", rows[2].name)
-    test.assertEqual("Alt of Toolbox", rows[2].suggests)
-    test.assertEqual("Own player", rows[2].current)
-    test.assertEqual("Your suggestion", rows[2].source)
-    test.assertFalse(rows[2].canAccept)
-    test.assertEqual("suggested alias", rows[3].kind)
-    test.assertEqual("Alias \"Tools\"", rows[3].suggests)
-    test.assertEqual("Alias \"TheTool\"", rows[3].current)
-    test.assertEqual(1, state.addon.ConflictViewModel.CountToReview(rows))
-end)
-
 -- Officer data beats guild notes ---------------------------------------------
 
 local OFFICER = "boss-area52"
 
 -- Applies facts received from an officer, as guild sync does.
-local function officerSays(state, facts)
-    local index
-    for index = 1, #facts do
-        facts[index].at = facts[index].at or 1790000000
-        facts[index].by = OFFICER
-    end
-    return state.addon.SyncFacts.Create(state.partition, {
-        isOfficer = function(key)
-            return key == OFFICER
-        end,
-    }):ApplyAll(facts)
-end
-
 local function conflictOf(state, key, kind)
     local conflicts = state.conflicts()
     local index
@@ -474,88 +425,6 @@ local function conflictOf(state, key, kind)
     end
     return nil
 end
-
-test.test("a note that disagrees with an officer's main link is queued by the next scan, keeping the link", function()
-    local state = seeded()
-    test.assertEqual(1, officerSays(state, {
-        { kind = "main", character = "hammer-area52", main = "visitor-area52" },
-    }))
-
-    -- Hammer's note still says Toolbox; even a quick check reads it again.
-    state.scan(SEEDED, "incremental")
-
-    test.assertEqual("visitor-area52", state.playerOf("hammer-area52").main)
-    local conflict = conflictOf(state, "hammer-area52", "main")
-    test.assertTrue(conflict ~= nil, "the disagreeing note is queued")
-    test.assertEqual("toolbox-area52", conflict.suggestion.main)
-
-    -- Routine and forced rescans never overwrite the officer's link either.
-    state.scan(SEEDED)
-    state.scan(SEEDED, "full", true)
-    test.assertEqual("visitor-area52", state.playerOf("hammer-area52").main)
-    test.assertEqual(1, #state.conflicts())
-end)
-
-test.test("a note that disagrees with an officer's alias is queued by the next scan, keeping the alias", function()
-    local state = seeded()
-    test.assertEqual(1, officerSays(state, {
-        { kind = "alias", character = "toolbox-area52", alias = "Tools" },
-    }))
-
-    state.scan(SEEDED, "incremental")
-
-    test.assertEqual("Tools", state.playerOf("toolbox-area52").alias)
-    local conflict = conflictOf(state, "toolbox-area52", "alias")
-    test.assertTrue(conflict ~= nil, "the disagreeing note is queued")
-    test.assertEqual("TheTool", conflict.suggestion.alias)
-end)
-
-test.test("a note that disagrees with an officer clearing an alias is queued, keeping it cleared", function()
-    local state = seeded()
-    officerSays(state, { { kind = "alias", character = "toolbox-area52", alias = "" } })
-
-    state.scan(SEEDED, "full", true)
-
-    test.assertEqual(nil, state.playerOf("toolbox-area52").alias)
-    test.assertTrue(conflictOf(state, "toolbox-area52", "alias") ~= nil)
-end)
-
-test.test("a note that agrees with officer data raises no conflict, and the conflict it settled is dropped", function()
-    local state = seeded()
-    local moved = {
-        { "Toolbox-Area52", "@TheTool" },
-        { "Hammer-Area52", ">Visitor" },
-        { "Visitor-Area52", "" },
-    }
-    state.scan(moved)
-    test.assertTrue(conflictOf(state, "hammer-area52", "main") ~= nil, "the note's move is pending")
-
-    -- An officer makes the same move the note suggests.
-    officerSays(state, { { kind = "main", character = "hammer-area52", main = "visitor-area52" } })
-    state.scan(moved, "incremental")
-
-    test.assertEqual("visitor-area52", state.playerOf("hammer-area52").main)
-    test.assertEqual(0, #state.conflicts())
-    state.scan(moved, "full", true)
-    test.assertEqual(0, #state.conflicts())
-end)
-
-test.test("a note rejected before officer data arrived stays rejected", function()
-    local state = seeded()
-    local changed = {
-        { "Toolbox-Area52", "@TheTool" },
-        { "Hammer-Area52", ">Visitor" },
-        { "Visitor-Area52", "" },
-    }
-    state.scan(changed)
-    state.service():RejectConflict("hammer-area52", "main")
-
-    officerSays(state, { { kind = "main", character = "hammer-area52", main = "hammer-area52" } })
-    state.scan(changed, "incremental")
-
-    test.assertEqual("hammer-area52", state.playerOf("hammer-area52").main)
-    test.assertEqual(0, #state.conflicts())
-end)
 
 test.test("conflicts an earlier build queued load as members' suggestions only, and their notes are read again", function()
     local addon = load()
@@ -649,62 +518,13 @@ end)
 
 -- Each section's own fields ------------------------------------------------
 
--- A member's suggestion, as SuggestionService queues it for an officer.
-local function suggested(character, main, from)
-    return { character = character, kind = "suggested main", suggestion = { main = main }, from = from,
-        at = 1790000000 }
-end
-
-local function rowsOf(state, members, pending)
+local function rowsOf(state, members)
     return state.addon.ConflictViewModel.Build({
         partition = state.partition,
         members = members,
         normalizer = state.normalizer,
-        pending = pending,
     })
 end
-
-test.test("a Changes to Player row gives the player, the change count, and Suggested by, with no note columns", function()
-    local state = seeded()
-    state.partition:SetConflicts({
-        suggested("visitor-area52", "toolbox-area52", "toolbox-area52"),
-        suggested("wrench-area52", "toolbox-area52", "toolbox-area52"),
-    })
-
-    local row = rowsOf(state)[1]
-
-    test.assertEqual("changes", row.section)
-    test.assertEqual("bundle", row.kind)
-    test.assertEqual("TheTool", row.name)
-    test.assertEqual(2, row.count)
-    test.assertEqual("2 changes", row.changes)
-    -- Toolbox is its player's main, but the player goes by an alias.
-    test.assertEqual("Toolbox (TheTool)", row.suggestedBy)
-    test.assertEqual(nil, row.note)
-    test.assertEqual(nil, row.suggests)
-    test.assertEqual(nil, row.current)
-    test.assertEqual(nil, row.source)
-end)
-
-test.test("Suggested by names a main alone and an alt with its player's main", function()
-    local state = setup()
-    state.scan({
-        { "Hammer-Area52", "" },
-        { "Bolt-Area52", ">Hammer" },
-        { "Visitor-Area52", "" },
-    }, "initial")
-
-    state.partition:SetConflicts({ suggested("visitor-area52", "hammer-area52", "hammer-area52") })
-    local fromMain = rowsOf(state)[1]
-    test.assertEqual("Hammer", fromMain.suggestedBy)
-    test.assertEqual("1 change", fromMain.changes)
-    test.assertEqual(1, fromMain.count)
-
-    state.partition:SetConflicts({ suggested("visitor-area52", "hammer-area52", "bolt-area52") })
-    local fromAlt = rowsOf(state)[1]
-    test.assertEqual("Hammer", fromAlt.name)
-    test.assertEqual("Bolt (Hammer)", fromAlt.suggestedBy)
-end)
 
 test.test("a note conflict row wraps its live note, suggestion, and current state into one column", function()
     local state = seeded()
@@ -723,20 +543,4 @@ test.test("a note conflict row wraps its live note, suggestion, and current stat
 
     row = rowsOf(state)[1]
     test.assertEqual("Note: (not in the roster)\nSuggests: Alt of Visitor\nCurrently: Alt of Toolbox", row.details)
-end)
-
-test.test("your own suggestions keep their content in their own section", function()
-    local state = seeded()
-
-    local row = rowsOf(state, nil, {
-        { kind = "main", character = "visitor-area52", main = "toolbox-area52", at = 5, by = "visitor-area52" },
-    })[1]
-
-    test.assertEqual("yours", row.section)
-    test.assertEqual("Visitor", row.name)
-    test.assertEqual("Alt of Toolbox", row.suggests)
-    test.assertEqual("Own player", row.current)
-    test.assertEqual("Your suggestion", row.source)
-    test.assertEqual("Note: (not in the roster)\nSuggests: Alt of Toolbox\nCurrently: Own player", row.details)
-    test.assertTrue(row.pending)
 end)

@@ -13,9 +13,7 @@ local function load()
         "Core/FellowshipStore.lua",
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
-        "Core/SyncFacts.lua",
-        "Core/SyncDigest.lua",
-        "Core/SuggestionService.lua",
+        "Core/CardStore.lua",
         "Core/RosterViewModel.lua"
     )
 end
@@ -42,15 +40,7 @@ local function scanned(entries, later)
     if later ~= nil then
         result = scan(later, "full")
     end
-    local facts = addon.SyncFacts.Create(partition, {
-        isOfficer = function(key)
-            return key == OFFICER
-        end,
-        now = function()
-            return NOW
-        end,
-    })
-    return { addon = addon, partition = partition, normalizer = normalizer, result = result, facts = facts,
+    return { addon = addon, partition = partition, normalizer = normalizer, result = result,
         scan = scan }
 end
 
@@ -92,9 +82,8 @@ test.test("a later note fills in a main's declaration, but never overrides one s
     test.assertTrue(world.partition:IsDeclared("toolbox-area52"))
 
     -- An officer took it back: the note doesn't bring it back.
-    world.facts:ApplyAll({
-        { kind = "declared", character = "toolbox-area52", declared = false, at = NOW + 1, by = OFFICER },
-    })
+    world.partition:SetDeclared("toolbox-area52", false, "sync")
+    world.partition:SetDeclaredStamp("toolbox-area52", NOW + 1, OFFICER)
     world.partition:ForgetNoteFingerprint("toolbox-area52")
     world.scan({
         { "Toolbox-Area52", ">Toolbox" },
@@ -128,60 +117,6 @@ test.test("a main's note naming itself next to an alias reads as declared, with 
 end)
 
 -- Facts ------------------------------------------------------------------------
-
-test.test("declared-main facts are officer data, newest wins, and are part of catch-up", function()
-    local world = scanned({ { "Toolbox-Area52", "" }, { "Hammer-Area52", "" } })
-    local facts = world.facts
-    local function declared(at, by, value)
-        return { kind = "declared", character = "hammer-area52", declared = value, at = at, by = by }
-    end
-
-    test.assertEqual("not an officer", facts:Refusal(declared(NOW, "hammer-area52", true)))
-    test.assertEqual("malformed", facts:Refusal({ kind = "declared", character = "hammer-area52", declared = "yes",
-        at = NOW, by = OFFICER }))
-    test.assertEqual(1, facts:ApplyAll({ declared(NOW, OFFICER, true) }))
-    test.assertTrue(world.partition:IsDeclared("hammer-area52"))
-    test.assertEqual(0, facts:ApplyAll({ declared(NOW - 1, OFFICER, false) }))
-    test.assertTrue(world.partition:IsDeclared("hammer-area52"))
-
-    local shared = facts:OfficerFacts()
-    test.assertEqual(1, #shared)
-    test.assertEqual("declared", shared[1].kind)
-    test.assertTrue(shared[1].declared)
-    local digest = world.addon.SyncDigest.Of(shared)
-    world.partition:SetDeclared("hammer-area52", false)
-    test.assertTrue(#world.addon.SyncDigest.Differing(digest, world.addon.SyncDigest.Of(facts:OfficerFacts())) >= 1)
-end)
-
-test.test("a member's declaration is a suggestion that can be queued, approved and undone", function()
-    local world = scanned({ { "Toolbox-Area52", "" }, { "Hammer-Area52", "" } })
-    local service = world.addon.SuggestionService.Create(world.partition, {
-        isOfficer = function(key)
-            return key == OFFICER
-        end,
-        now = function()
-            return NOW
-        end,
-    })
-    local fact = { kind = "declared", character = "hammer-area52", declared = true, at = NOW, by = "hammer-area52" }
-
-    test.assertEqual(1, service:Queue({ fact }, "hammer-area52"))
-    local entry = service:Entry("hammer-area52", "suggested declared")
-    test.assertTrue(entry.suggestion.declared)
-    local approved = service:FactFor(entry, OFFICER, NOW + 5)
-    test.assertEqual("declared", approved.kind)
-    test.assertTrue(approved.declared)
-    test.assertEqual(OFFICER, approved.by)
-
-    -- On the member's side: undo puts back "not declared".
-    world.partition:SetDeclared("hammer-area52", true)
-    world.partition:SetDeclaredStamp("hammer-area52", NOW, "hammer-area52")
-    service:Record({ fact }, function()
-        return { declared = false }
-    end)
-    test.assertTrue(service:Undo("hammer-area52", "declared"))
-    test.assertFalse(world.partition:IsDeclared("hammer-area52"))
-end)
 
 -- Roster -------------------------------------------------------------------------
 

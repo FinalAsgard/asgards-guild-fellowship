@@ -2,7 +2,7 @@
 
 A World of Warcraft add-on for the guild's member database and Fellowship roster: who each player is, which characters are their mains and alts, and the alias they choose to be called. It supports WoW Forever and WoW Retail from one source tree.
 
-The add-on groups the guild's characters into **players**. Each player has one main, any number of alts, and an optional alias. The grouping is seeded from public guild notes, and from then on it's kept in a local database. You change it by hand, and officers' edits reach it through [guild sync](#guild-sync).
+The add-on groups the guild's characters into **players**. Each player has one main, any number of alts, and an optional alias. Every add-on user in the guild shares one official roster through [guild sync](#guild-sync). Officers edit it directly, and players keep their own data up to date by asking for changes, in the add-on or in their guild note, which officers' add-ons apply automatically.
 
 ## Installing
 
@@ -25,12 +25,11 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 | `/agf advertise` | Posts your guild ad to General where you are, now. `/agf advertise trade` posts it to Trade. Works in a macro. Won't post again before your timer allows (see [Guild Recruit](#channels-and-timing)). |
 | `/agf channels` | Shows the chat channels Guild Recruit sees where you are: each channel the game lists, whether it's disabled here, and which ones it would post to for General and Trade. |
 | `/agf mail` | Opens [Guild Mail](#guild-mail), to mail the guild ranks you pick (officers only). |
-| `/agf sync` | Shows guild sync status: whether it's running or paused, when you last synced, and how many of your suggestions are waiting for an officer. |
-| `/agf resync <name>` | Replaces your roster data (main and alt links, aliases, declared mains, and Discord, location and bio) with an online officer's copy, whatever the edit times. For when your roster went wrong and sync won't correct it. See [Resync](#resync). |
+| `/agf sync` | Shows guild sync status: whether it's running or paused, when you last synced, how many of your requests are waiting for an officer's add-on, and whether your guild has an official roster. |
 | `/agf setdate join\|rank <character> <YYYY-MM-DD>` | Sets a character's join date, or the date it reached its current rank, when you know better than the add-on (officers only; see [Dates behind the checks](#dates-behind-the-checks)). |
 | `/agf perf` | Shows the add-on's memory use, its CPU use (when the game's script profiling is on, or how to turn it on), and counts since login of its costly work: roster reads, roster-update refreshes, scans, map redraws, chat tags and greet checks (anyone). |
 | `/agf probe` | Shows when the roster last had a full scan, and how many guild notes the latest scan picked up as changed (anyone). |
-| `/agf probe forgeries` | Lists the last 10 guild sync edits your add-on caught as forged in your name: when, who passed each on, what it changed, its stamp, and what your own record of your edits held for it (anyone). |
+| `/agf probe sync` | Shows guild sync's cards as your add-on holds them: how many in each tier and their digest, the official roster's origin, and waiting requests and their receipts. Changes nothing (anyone). |
 | `/agf probe player <name or alias>` | Shows how your add-on holds a player: its alias, who set it and when, and through which character; each character's link and Discord name with who set them and when; and the player's last 10 logged changes (anyone). |
 | `/agf probe log`, `/agf probe officer`, `/agf probe ready` | Reports what the game gives the add-on: the guild event log, the officer channel, or whether the **Ready** and **Promote to match** flags reach the game's guild roster (officers only). |
 | `/agf probe greet` | Shows your greet weight, how many guildmates with the add-on count as online, and how much longer your greet prompts wait because of it. |
@@ -41,7 +40,7 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 
 The add-on has two windows while its pages move over.
 
-**The window**, which `/agf`, the minimap button, the add-on compartment, the guild window's **Guild Fellowship** button and the AddOns options' **Open window** open on the **Guild Roster**. Its sidebar has:
+**The window**, which `/agf`, the add-on compartment, the guild window's **Guild Fellowship** button and the AddOns options' **Open window** open on the **Guild Roster**. Its sidebar has:
 
 - **Roster**: the guild's players, mains and alts (see [Using the roster](#using-the-roster)).
 - **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)) and **Greetings** (see [Editing greetings](#editing-greetings)).
@@ -56,7 +55,7 @@ The add-on has two windows while its pages move over.
 - **Recruitment**: your [Guild Recruit](#guild-recruit) settings, and for officers the guild's settings and the **Recruiters** leaderboard (see [Ad counts](#ad-counts)).
 - **Recent Guild Advertisements**: where the guild advertised lately, who posted, and how long ago (see [Ad counts](#ad-counts)).
 - **Guild Log** (officers only): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
-- **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), the version you're running, and for officers the guild note **Conflicts** button (see [Guild notes are the master copy](#guild-notes-are-the-master-copy)).
+- **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), the version you're running, and for officers the guild note **Conflicts** button, used only until your guild has an [official roster](#the-official-roster).
 
 Every page scrolls when it's taller than the window. Escape or the close button closes it. It remembers its size and position, and you can resize it down to a minimum.
 
@@ -80,14 +79,15 @@ A change made in the window, the AddOns options or a slash command shows up in t
 The roster is the **Guild Roster**, the **Roster** page of [the add-on's window](#the-add-ons-window).
 
 - `/agf` (or `/agf roster`) opens the window on the Guild Roster. If it's already showing it, it closes the window; on another page, it switches to the Roster. The development build uses `/agfdev`.
-- The minimap button does the same. For officers, its tooltip shows how many conflicts are waiting. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
+- The minimap button opens the old window instead, or closes it, until everything has moved to the new one. For officers, its tooltip shows how many conflicts are waiting. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
 - On Retail, the add-on compartment has an entry for it as well.
+- **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name (in chat, for example), opens the Guild Roster on that player.
 - The guild window gets a **Guild Fellowship** button left of **Invite Member**. If the add-on can't find that button, it skips this one quietly.
 - `/agf help` lists the commands with the version, client, and library status.
 
 Opening the window never scans the guild, so it's always quick.
 
-The page has a column of player cards on the left and the selected player's [player panel](#the-player-panel) on the right. Across the top it says how many players there are and how many are online, and when you last synced, with **Rescan** on the right. Officers also get three tabs: **Members** (the cards), **Departed** (see [Mains, alts, and departures](#mains-alts-and-departures)) and **Review** (members' suggestions, see [Suggestions](#suggestions)).
+The page has a column of player cards on the left and the selected player's [player panel](#the-player-panel) on the right. Across the top it says how many players there are and how many are online, and when you last synced, with **Rescan** on the right. Officers also get two tabs: **Members** (the cards) and **Departed** (see [Mains, alts, and departures](#mains-alts-and-departures)).
 
 ### Guild size
 
@@ -96,27 +96,26 @@ Hover the player and online counts at the top of the Guild Roster for the guild'
 - A **known** player has two or more linked characters, an alias, or a declared main.
 - An **unlinked** character stands alone, with no link, alias or declared main. It counts as a player of its own until it's linked, though it may be someone's alt. Linking it moves it from players to alts.
 
-### The guild note convention
+### Guild notes as requests
 
-Two markers in a character's **public** note seed the database:
+Guild notes are how players without the add-on ask for changes. They're requests, never a second copy of the roster: once your guild has an [official roster](#the-official-roster), an officer's add-on reads each note that changed and applies what it asks, with the same checks as a request made in the add-on (see [Requests](#requests)).
 
-- `Main: Toolbox` or the shorter `>Toolbox` means "this character is an alt of Toolbox".
-- `Main: TheTool` or `>TheTool`, naming an alias instead, means "this character is an alt of the player who goes by TheTool", whoever their main is. The alt stays linked when that player changes main, so its note never has to be rewritten.
-- `Alias: TheTool` or the shorter `@TheTool` means "this player goes by TheTool".
-- `^` at the very start of the note (for example `^ @TheTool raid lead`) means "this is my main, on purpose": a **declared main**, even with no alts. A main marker naming the character itself (`>Toolbox` on Toolbox's own note) says the same at more length. On a character the roster has as someone's alt, either one splits it off as a main of its own, unless that link was set in the add-on (then it goes to the officers' conflict queue). A `^` anywhere else in the note is just text.
+- `Alias: TheTool` (or `@TheTool`) asks for that alias. `Alias:` alone clears it.
+- `Discord: name` asks for that Discord username.
+- `Alt: Toolbox` (or `Main: Toolbox`, or `>Toolbox`) on an alt asks to link it to Toolbox's player. It applies only once Toolbox's own note says `Confirm: <the alt>`, so nobody can attach themselves to someone else's player. Until then it waits, and officers see "waiting for Confirm: on Toolbox" with nothing to do.
+- `^` at the very start of the note (for example `^ raid lead`) declares the character as the player's main.
+- Keywords can be any case, the space after the colon is optional, and a keyword only counts as a word of its own (`Domain:` isn't `Main:`). A note can hold several requests when they fit.
+- On **WoW Forever**, names have a first and last name: `Alt: Tool Box` works, and so does `Alt: Tool` when only one guild character has the first name Tool. On **Retail**, names are single words, and a realm suffix is optional.
 
-A marker can sit anywhere in the note (for example `Tank, Main: Toolbox, Alias: TheTool`, `Tank >Toolbox` or `@TheTool raid lead`), and both kinds can appear in one note. Only the first main marker and the first alias marker count. The `Main:` and `Alias:` labels can be any case (`main:` works too), the space after the colon is optional, and a label only counts as a word of its own (`Domain:` isn't a main marker). Matching ignores case.
+Each request is handled once: a receipt records that it was, so an officer who logs in a week later doesn't apply an old note again. A different request in the same note is handled as new. Every note as it read when your guild's official roster was published counts as already handled, so old markers can't change anything.
 
-- On **WoW Forever**, names have a first and last name: `Main: Tool Box` and `>Tool Box` work. So do `Main: Tool` and `>Tool`, as long as only one guild character has the first name Tool.
-- On **Retail**, `Main: Toolbox` and `>Toolbox` use the single character name. A realm suffix is optional.
+Officers see which notes to clear:
 
-An alias from a note is one word: letters (accented ones too), digits, `_`, `'`, and `-`. Longer aliases can be set in the window, up to 48 characters.
+- The Guild Roster marks a player whose note holds a request that was saved, rejected or couldn't be read. The player panel's **Guild note** section says what happened to each request and **Note should now read: …**, the note with the handled requests taken out and the rest of its text left alone.
+- **Note requests** in the add-on's window (officers only) lists every note still needing a clear, with why a request was rejected.
+- Retype the note in the game's note editor: add-ons can't write notes.
 
-A main marker's word is checked against aliases first, then against character names. So when a word is both someone's alias and a character's name, the note links to the player with that alias. Only one-word aliases can be named, upper and lower case don't matter, and on Forever `>Tool` matches the alias Tool before it tries a first name. A main's `@TheTool` and its alts' `>TheTool` link up in the same scan. A main marker naming the player's own alias (`>TheTool` on one of TheTool's characters) changes nothing.
-
-If two players share the alias a note names, or nobody has that alias yet, the add-on doesn't guess: the note changes nothing for now. When an alias is set, changed or cleared (from a note, by hand, or through [guild sync](#guild-sync)), those notes are read again on the next scan, so the alt links itself as soon as the alias exists.
-
-The add-on never writes to guild notes.
+Until your guild has an official roster, scans still read the old `>Main`, `@Alias` and `^` markers into your own roster.
 
 ### Scanning
 
@@ -126,60 +125,31 @@ The add-on never writes to guild notes.
 
 Scans run a little at a time, so even a large guild doesn't cause a hitch. A scan that found something says so in chat, and `/agf probe` shows when the last one ran.
 
-### Guild notes are the master copy
-
-- On the first scan, note markers are applied directly to any character the database doesn't know about.
-- After that, a note that changes wins over what the notes or the roster set before: a character moves to the main its note now names, a player takes the alias its notes now give it, and an alt whose note now names itself as main becomes a main of its own. Nothing goes to the conflict queue for these. The player the character left records it in their history ("moved by a guild note").
-- The only conflicts are changes submitted through the add-on that disagree with the guild notes: a member's suggestion (see [Suggestions](#suggestions)), and a note that disagrees with a link or alias set by hand or through [guild sync](#guild-sync). Those keep what was submitted until an officer decides.
-- A note naming a character that doesn't exist, matching more than one, or looping back on itself changes nothing and is not a conflict. Neither do notes read in the same scan that give one player different aliases (a note changed later can still rename the player), or two mains whose notes name each other's players. A note naming someone not in the guild yet is read again when someone new joins, or when the guild's aliases change.
-- **Conflicts (N)** at the bottom of the old window's **Settings** tab opens the queue. Only officers have it: members see no Conflicts button or window, no count in the minimap tooltip, and no conflicts in the scan report in chat. It appears or disappears without a reload when someone is promoted to or demoted from an officer rank. Members' changes are listed under **Changes to Player**, one line per player. Notes that disagree with a submitted link or alias are listed below them under **Note conflicts**: each shows the character, then one wrapped column with the note, what it suggests and what the database says. Accept or reject each one, or all at once.
-- A rejected note conflict stays away until that note changes again.
-- Conflicts an earlier version queued that don't fit these rules (unknown or ambiguous mains, loops, competing aliases, new acting mains to confirm) are cleared once, and the notes behind them are read again by the next scan.
-- Officer data from [guild sync](#guild-sync) beats an unchanged guild note. On a new install, notes fill in the roster first, and officer edits replace them where the two disagree. After an officer edit arrives, the next scan checks the notes it affects again. A note that disagrees goes to the conflict queue, and a pending conflict the edit already settled disappears.
-
-### Out-of-date guild notes
-
-Guild notes are how members without the add-on see who's whose alt, and they drift whenever mains, alts or aliases change. Officers see which notes are out of date right in the game's own guild roster (the Communities guild roster, on both clients). Members who aren't officers see nothing new.
-
-- Each member whose public note is out of date gets a small yellow marker at the right of their row.
-- Select that member, and a small panel right under the game's member details, as wide as them, shows **Should be: …** with the suggested note, then what's wrong with it: **No main marker**, **Main marker names the wrong player**, **Main marker shouldn't be there**, **Alias missing**, **Wrong alias**, or **Main marker can't be read**.
-- Retype the suggestion in the game's note editor. The add-on never writes guild notes.
-
-What a note should say:
-
-- An alt points at its own player: `>Alias` and `>Main` both count as correct. A suggestion uses `>Alias` when the player has a one-word alias nobody else in the guild has, and otherwise the shortest form of the main's name that reads back as the right character (a unique first name on Forever).
-- A main carries `@Alias` when its player has a one-word alias. A [declared main](#organizing-by-hand)'s note also starts with `^` (a main marker naming itself counts as correct too). On an alt, `^` or a marker naming itself is flagged as naming the wrong player.
-- A character on its own, and not declared, has no main marker. An old marker left from before it was split off is flagged.
-
-`Main:` and `Alias:` labels that read correctly count as correct: style alone is never a problem. The suggestion puts the correct markers first and keeps the rest of the note's text after them. Public notes hold 31 characters. When the suggestion would be longer, it shows just the markers, with **Too long for a public note: the other text has to be trimmed.**
-
-**Ignore** hides a mismatch you've chosen to leave alone. It comes back when the note or the add-on's record for that character changes. The list is worked out again after every scan, sync and change in the roster. Departed characters are skipped.
-
 ### Following the game's guild roster
 
 While the Guild Roster is open, selecting a member in the game's guild roster selects their player there too, when the add-on knows them. With the window closed, nothing opens.
 
 ### Mains, alts, and departures
 
-- A player always leads with a character who is in the guild. If their main leaves, or a note names a main outside the guild, an in-guild alt becomes the acting main: the highest level, then the most recently online. The player's history records it, and you can pick another main with **Make this the main**.
+- A player always leads with a character who is in the guild. If their main leaves, an in-guild alt stands in as main: the highest level, then the most recently online. That's for display only and never shared, so it never changes the official roster. Pick another main with **Make this the main**.
 - Characters who leave are kept and marked departed. They're left off the player cards, and officers list them on the Guild Roster's **Departed** tab: each character, its player, and when it left. A returning character goes back to their old player automatically.
 - **Purge** on the Departed tab removes one departed character. **Purge all departed** removes them all, after asking.
 
 ### Organizing by hand
 
-A player card marks a **declared main** (a player who said "this is my main" on purpose), so confirmed players stand apart from characters nobody has organized yet. Players declare their main on [My Profile](#my-profile), or by starting the character's note with `^` (see [The guild note convention](#the-guild-note-convention)). Like the other organizing changes, an officer's declaration is official at once and a member's goes to officers as a [suggestion](#suggestions).
+A player card marks a **declared main** (a player who said "this is my main" on purpose), so confirmed players stand apart from characters nobody has organized yet. Players declare their main on [My Profile](#my-profile), or by starting the character's note with `^` (see [Guild notes as requests](#guild-notes-as-requests)). Like the other organizing changes, an officer's declaration is official at once and a member's is a [request](#requests).
 
-Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. **Link as alt of…** and **Merge into player…** swap the panel for a player picker with a search box; **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name: an officer's edit is saved at once, and a member's becomes a suggestion for an officer to approve.
+Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. **Link as alt of…** and **Merge into player…** swap the panel for a player picker with a search box; **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name, saved at once for your own player or by an officer for anyone.
 
-Members can change only their own player: on anyone else's player, the menus offer only what they may do (**View player…**, **Whisper**, **Invite**). A member can link a character only if the add-on knows it's theirs (it's on their player, or they've logged in on it with this install), and only to a player the add-on knows is theirs: **Link as alt of…** and My Profile's **Add alt** list nobody else. Officers can change anyone's. **Merge into player…** links the player's main as an alt of another player, the same as **Link as alt of…** on the main. A main that still has alts can't be moved: move its alts or split them off first.
+Members can change only their own player: on anyone else's player, the menus offer only what they may do (**View player…**, **Whisper**, **Invite**). A member can link a character only if the add-on knows it's theirs (it's on their player, or they've logged in on it with this install), and only to a player the add-on knows is theirs: **Link as alt of…** and My Profile's **Add alt** list nobody else. The link is applied once both characters have logged in with the add-on on the same WoW account (see [Account mates](#account-mates)). Officers can change anyone's. **Merge into player…** links the player's main as an alt of another player, the same as **Link as alt of…** on the main. A main that still has alts can't be moved: move its alts or split them off first.
 
-Changes show up right away and are recorded as manual. An officer's changes then reach the rest of the guild through [guild sync](#guild-sync), and a member's are sent to officers as [suggestions](#suggestions). Data is saved per guild and shared by every character on this game install.
+Changes show up right away. An officer's changes reach the rest of the guild through [guild sync](#guild-sync), and a member's are [requests](#requests), shown to the member at once and to everyone else once an officer's add-on applies them. Data is saved per guild and shared by every character on this game install.
 
 ### The player panel
 
-The player panel, on the Guild Roster and the [Friends](#friends) page, shows the player's alias (else their main's name) with their main's level, class and rank and where they are, the **Friend** star, and four tiles: **Discord**, **Grouped** (how often you grouped with them, 0 times included), **Last grouped** and **Joined guild** (officers only). Its tabs:
+The player panel, on the Guild Roster and the [Friends](#friends) page, shows the player's alias (else their main's name) with their main's level, class and rank and where they are, the **Friend** star, and four tiles: **Discord**, **Grouped** (how often you grouped with them, 0 times included), **Last grouped** and **Joined guild** (officers only). The two dates read as how long ago ("3 days ago", "2 months ago", with ≈ before an approximate join); hover one for the date itself. Its tabs:
 
-- **Characters**: their characters in the guild, main first, each with its role preferences.
+- **Characters**: their characters in the guild, main first, each with its role preferences. The one they're on glows soft green.
 - **Bio**: their **Location** and **Bio** (see [About me](#about-me)), each "Not set" until it is. On your own player, or anyone's if you're an officer, each has an **Edit** button. Empty either and save to clear it. Your own player's Location and Bio go to the guild at once with no officer approval, and an officer's edit of anyone's does too; the Bio's count is in bytes, since an accented letter takes two.
 - **Grouped**: your parties together, newest first, with **Show more**.
 - **Log**: the player's ad count (see [Ad counts](#ad-counts)), when you last grouped, and each character's join and rank dates (officers only), then **Changes** (each change to the player's alias, main, characters, Discord, location or bio, newest first, with when, who made it, and whether it was made here or arrived through guild sync), then **History**: characters that left the player (left the guild, split off, or moved to another player).
@@ -195,61 +165,63 @@ The player panel, on the Guild Roster and the [Friends](#friends) page, shows th
 
 ## Guild sync
 
-When an officer changes which characters belong together, or what a player goes by, the change reaches everyone in the guild who runs the add-on and is online. This covers **Link as alt of…**, **Merge into player…**, **Make this the main**, **Split off as own player**, and **Set alias…**, including clearing an alias. Officers' edits update your roster and chat tags without a rescan.
+Everyone in the guild who runs the add-on shares one official roster: which characters belong together, each player's main, alias and declared main, each character's [role preferences](#role-preferences), and each player's [Discord, location and bio](#about-me). Officers' settings travel the same way: rank requirements and promotion settings, the guild ad settings, the Welcome mail and who was welcomed, Slow mode, and membership dates. Changes update your roster and chat tags without a rescan.
 
-- An officer is anyone whose guild rank can view officer notes. The guild master always counts. Nothing needs to be set up: promoting or demoting someone changes what their edits do.
-- When two officers change the same character or the same alias, the most recent edit wins everywhere.
-- A member's own edits apply in their roster right away and are sent to officers as suggestions (see [Suggestions](#suggestions)). Only officers' edits change everyone's roster directly.
-- Edits made before sync existed: they become official and are sent to the guild once you log in on an officer character with this version. Until then, and for members, they stay in your own roster only.
-- Only main and alt links, aliases, each character's [role preferences](#role-preferences), and each player's [Discord, location and bio](#about-me) are shared. Role preferences and About me are set by the player's own characters and reach the guild at once with no approval. The exception is officers: an officer can also set or clear anyone's Discord name with **Set Discord…**, and their location and bio from the player panel's **Bio** tab. A member's **Set Discord…** on another of their own characters becomes a suggestion for an officer to approve. Officers' add-ons ignore a member's alias or Discord suggestion about a player who isn't theirs. Guildmates who were offline get them through the same catch-up as everything else. Departures, purges, history (including your [group history](#group-history)), conflicts, and settings stay on your computer.
-- Sync messages go out at the game's lowest add-on priority, so they never hold up chat or other add-ons.
-- The top of the Guild Roster shows when you last synced, meaning the last time your add-on compared or exchanged officers' data with another add-on user. `/agf sync` shows the same, plus whether sync is paused and how many of your suggestions are waiting.
-- Sync never gets in the way of play. It sends and processes nothing while you're in combat, or on Retail during a boss encounter or a keystone run, and picks up where it left off once that's over. Like scans, it works on data a little at a time, so even a large guild's full sync doesn't cause a hitch, and your roster redraws once per batch rather than once per change.
+- Shared data is a set of **cards**. Each card says one thing (this character belongs to that player, this player's alias is X) and carries when its value was set and who signed it. Add-ons compare cards and swap only what differs, and the newer card wins. Two add-ons holding the same cards show the same roster, however the cards reached them, so an edit made stays made.
+- An officer is anyone whose guild rank can view officer notes. The guild master always counts. Officers edit anyone's data directly, and their edits are official at once.
+- Who signed a card is checked once, when it arrives, and never judged again, so a later promotion or demotion doesn't make add-ons disagree about data they already hold. A card dated more than a few minutes in the future is refused.
+- Players set their own role preferences and About me, which reach the guild at once. Their other changes are [requests](#requests).
+- Something your add-on works out only for display, such as who stands in as main while a player's main is out of the guild, is never shared.
+- Every change to a player shows in their **Log → Changes**, with who made it and whether it arrived through guild sync.
+- Departures, purges, history (including your [group history](#group-history)) and your own settings stay on your computer.
+- The top of the Guild Roster shows when you last synced, how many of your requests are waiting, and whether your guild has an official roster. `/agf sync` shows the same, plus whether sync is paused.
+- Sync never gets in the way of play. It sends and processes nothing while you're in combat, or on Retail during a boss encounter or a keystone run, and picks up where it left off once that's over. It works on data a little at a time, so even a large guild's full sync doesn't cause a hitch. Live edits go out at once, ahead of catch-up traffic.
 
-### Resync
+### The official roster
 
-Sync keeps the most recently edited version of everything, so if your copy of a player went wrong with a newer edit time than the officers' copy, sync keeps your wrong copy. `/agf resync <name>` replaces your copy with an officer's instead:
+The first officer's add-on to run this version publishes its roster as the guild's official one, automatically, once it has checked with the guild. Nobody needs to run a command.
 
-- Name an officer who's online: the name of the character they're playing, or their alias. Their add-on sends you its whole roster copy. The game only sends a little add-on data per second, so a big guild's roster takes a minute or two; your chat shows how far along it is and roughly how long is left, then how many players changed once it's applied.
-- The officer sees a line asking them to stay online until it's done, and another when it's finished. If they log off (or stop sending) partway, you're told after 90 seconds without progress, and nothing changes; run it again later. If their add-on doesn't answer within 30 seconds (it may be an older version), you're told that too.
-- It replaces main and alt links, aliases, declared mains, and Discord, location and bio, keeping the officer's edit times. Your own characters' Discord, location and bio, role preferences, membership dates, history and settings are left alone. Characters your add-on hasn't seen yet are skipped.
-- Only an officer's copy is accepted, and only the one you asked for. Each player's **Log → Changes** shows what changed "(resync)".
-- The officer's add-on answers each guildmate at most once a minute. You can only resync from one officer at a time.
+- Every other add-on then converges to it. Data converted this way counts as older than any real edit, so any edit made after launch wins over it.
+- If two officers publish at the same moment, the earlier one wins (then by name), and the guild settles on that one roster, never a mix of both.
+- Every add-on converts its own characters' role preferences, Discord, location and bio, so nobody's profile is lost.
+- Data from the earlier version of guild sync (pending suggestions, note conflicts, forgery records) is archived on your computer and never used. Members resubmit as requests.
+- Add-ons on this version ignore the earlier version's sync messages, and the earlier version ignores this one's.
 
-### Suggestions
+### Requests
 
-Members know their own alts best, so a member's edits become suggestions for the officers:
+Players maintain their own data. A member's **Set alias…**, declared main, **Link as alt of…** and **Split off as own player** on their own player are requests, and so are the requests in [guild notes](#guild-notes-as-requests). (Your Discord, location, bio and role preferences are your own to set, and reach the guild at once; see [About me](#about-me).)
 
-- When you're not an officer, **Link as alt of…**, **Merge into player…**, **Make this the main**, **Split off as own player**, and **Set alias…** still change your roster at once. Each change is also kept as a suggestion. They work only on your own player (the character you're logged in on and the characters linked to it), and you can link only characters the add-on knows are yours (on your player, or logged in on with this install). Officers' add-ons ignore a member's suggestion about a player who isn't theirs, one that would bring over a character the officer's roster has on another organized player (with an alias, other characters, or declared as a main), and one that would take the member's own characters to another player. A character nobody organized that the member is playing may still ask to join a main, for the officer to review. An approval is checked again, so a suggestion that's no longer the member's to make is refused.
-- Suggestions go to the guild as soon as an officer is online. If none is, they wait, and are sent when an officer logs in.
-- Officers find them on the Guild Roster's **Review** tab, with **Approve**, **Deny**, **Approve all** and **Deny all**, and **Review** for a change to a main or its alts, which shows the player before and after in place of the list, with **Approve changes** and **Deny changes** for that player and **Back**. They're also in the old window's **Conflicts** window under **Changes to Player**, above **Note conflicts**: one line per player with changes waiting, with how many there are, **Suggested by** (the character that suggested them, with its player's alias or main when that differs, for example "Bolt (Hammer)") and a **Review** button. Suggestions from members on older versions of the add-on are grouped the same way. The Conflicts button and the minimap tooltip count each player's changes once, plus each note conflict.
-- **Review** opens a panel beside the window. Its header says who suggested the changes. For every player the changes touch (a member linking their character under someone else's main touches both players), it shows the player as they are now (**Before**) and as they'd be with every change (**Suggested**): main (and whether it's declared), alias, Discord, and each alt on a line of its own. Lines that change are colored: the old value red, the new one green. The live guild note of each character involved is shown below for context. Then each change has its own line in plain words, for example "Bolt: Alt of Toolbox → Alt of Hammer", with **Approve** and **Deny**. **Approve all** and **Deny all** decide the whole player at once, and Accept all and Reject all at the bottom of the Conflicts window still decide everything.
-- The first officer to decide settles the suggestion for every officer, and it disappears from the other officers' queues. Accepting makes it an official edit under that officer's name, which reaches everyone.
-- Denying puts your roster back the way the officers have it, so you stay on the same data as everyone else. If no officer ever set that character or alias, it goes back to what the guild notes and the roster say.
-- Until then, your edit stays in your roster unless a newer officer edit about the same character or alias arrives.
-- Your suggestions that are still waiting are listed on [My Profile](#my-profile) under **Waiting for an officer** (members have no Conflicts window), and they leave the list once an officer decides them. Suggestions are only sent while you're online, so if you log off before an officer decides, yours are sent again the next time an officer is online.
-- All your waiting changes, made from any of your characters, from the roster or from My Profile, form one request for your player. [My Profile](#my-profile) lists them under **Waiting for an officer** in plain words, for example "Wrench as an alt of Hammer" or "Alias: Hammers".
-- Changing the same thing again replaces your earlier change in the request. Changing it back to how the officers have it drops it from the request, and from officers' queues.
-- **Undo** beside a waiting change puts your roster back the way the officers have it and takes the change back from officers' queues (officers who are offline are told when they next log in). An officer still on an older version of the add-on may keep seeing it until they decide it.
-- When an officer decides one of your changes, chat tells you: "An officer approved your change: …" or "An officer denied your change: …". A denial rolls back only that change; the rest of your request keeps waiting.
+- Your own waiting change shows in your roster at once, marked ⏳ (not saved to the guild yet). Nobody else sees it until it's official.
+- Any officer's add-on that has caught up with the guild checks the request and makes it official, with no click from anyone. A receipt records that it was handled, so it's applied once, whichever officers are online.
+- You don't need to be online at the same time as an officer: guildmates' add-ons carry your request.
+- Chat tells you the outcome, even if you were offline when it happened: "Saved to the guild: …", or "Not saved to the guild: … (why)". A rejected change simply drops from your roster, which shows the official value again.
+- A request is rejected when it's about a player you aren't on, or asks for an alias another player already goes by (ignoring case). A guild note's `Discord:` is also rejected when the username isn't valid or another player already has it.
+- [My Profile](#my-profile) lists your waiting requests under **Waiting for an officer** in plain words, for example "Wrench as an alt of Hammer" or "Alias: Hammers". **Undo** withdraws one. Changing the same thing again replaces your earlier request, and changing it back to the official value drops it.
+
+### Account mates
+
+Every character you log in on with the add-on vouches for the other characters in this guild on the same WoW account. Characters in other guilds are never listed.
+
+- **Link as alt of…** applies when both characters' cards list each other, so linking your own alts just works, and nobody can attach a character to someone else's player.
+- **Split off as own player** applies when you ask from a character on the same account.
+- A character listed by two different accounts (sold or handed over) isn't applied: the officer whose add-on handled it is told, to decide.
+- Characters you already vouched for stay valid after a reinstall or on a second computer. New links from there need one login per character.
+- For characters on two separate accounts, use the note handshake instead: `Alt:` on the alt, `Confirm:` on the main (see [Guild notes as requests](#guild-notes-as-requests)).
 
 ### Catching up when you log in
 
-You don't need to be online at the same time as an officer. Officers' edits also reach you through other add-on users:
+You don't need to be online at the same time as anyone in particular:
 
-- About 30 to 60 seconds after you log in, your add-on asks the guild whether your copy of officers' data matches theirs. It sends a short summary, never the data itself.
-- If someone's copy is the same, nothing else is sent. If it differs, one add-on user who has the officers' edits sends back only the part that differs. That can be any member, but an online officer answers first. If you hold officer edits they're missing, yours go back the other way.
+- A while after you log in, your add-on sends the guild a short summary of the cards it holds, never the data itself. If someone's cards match, nothing else is sent. If they differ, one add-on user sends only the cards that differ. That can be any member, but an online officer answers first.
+- Who's who (players, mains, alts and aliases) comes first, then Discord and roles, then bio and location, then officers' settings, so chat tags and the roster work almost at once on a new install.
+- Every part is kept as it arrives. If the sender logs off partway, another add-on user carries on.
+- Officers' bookkeeping (the Guild Log, promotion ticks and their notes) travels only on the officer channel, and only officers' add-ons carry it, so members never receive it.
 
-### How sync protects your data
+### When officers leave
 
-Any add-on user can pass officers' edits on, so the add-on checks what it receives:
+Cards an officer signed stay valid after they're demoted or leave the guild. An officer's add-on re-signs them under its own officer automatically, keeping their values and times, so guildmates who install the add-on later still accept them. Re-signing never beats a newer real edit.
 
-- An edit is only accepted when the officer it names holds an officer rank on the current roster. A member can't make their own edits official by passing them on.
-- An edit dated more than a few minutes in the future is refused, so a faked date can't make an edit win over every real one.
-- When an officer is online, your data is checked against theirs directly. Officers answer catch-up requests before members do, and the game guarantees who sent each message, so differences come from the officer's own copy.
-- Each officer's add-on keeps a ledger of the edits that officer made. If someone passes on an edit in an officer's name that overrides one the officer did make, that officer's add-on catches it as soon as it sees it. That happens either right away, or when the officer next logs in and checks the guild's data. The add-on refuses the edit, sends the officer's own data to the whole guild to replace it, and logs which character passed it on. It also warns the officer in chat.
-- A forged edit can only last until the officer it names is online again. Edits dated before an officer's add-on started its ledger, including ones from before this version, are trusted. So is an edit in an officer's name about something that officer's add-on has no edit of theirs for (guildmates' rosters can name a player by another main, or hold a guild log date the officer's add-on never kept): it overrides nothing of theirs, and is applied like any other officer's edit.
-- The ledger is kept in that computer's saved data. If you're an officer who plays on two computers, an edit you made on one can look forged to the other, which then puts back its own data. Make officer edits on one computer.
+If your guild's officers who made the roster official are all gone and you're a new officer, the add-on asks once whether to adopt the cards guildmates still hold. **Adopt** brings the roster back to life for everyone. In a guild with no officer running the add-on, members keep the roster as it was last made official.
 
 ## Chat tags
 
@@ -275,7 +247,7 @@ The **Friends** page of the add-on's new window is the people you play with. Pin
 - **Most grouped with**, under your Friends, lists the guildmates you've grouped with most who aren't Friends, with their party count. Right-click one for **Add as friend** (greyed out while all 5 slots are taken).
 - Click a player to see them on the right: their name with a gold **Friend** or **Most grouped** badge, their main's level, class and rank, where they are and when they were last online, the star (click it to pin or unpin them), **Whisper** and **Invite**, and tiles for their Discord, how often and when you last grouped, and when they joined the guild. Under them, the **Characters**, **Bio**, **Grouped** (your parties together, with **Show more**) and **Log** tabs, and the **Rank** tab for officers (and on your own player), as on the Guild Roster (see [The player panel](#the-player-panel)).
 
-The page is built when you open it, and doesn't change while it's open. **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name, opens the window on that player.
+The page is built when you open it, and doesn't change while it's open.
 
 ## Guild Greet
 
@@ -493,7 +465,7 @@ The list is a column on the left. The selected player shows on the right in the 
 - An automated cell is green when it's met and red when it isn't, with the add-on's detail ("44 d", "≈12 d" for an approximate date, "level 66", "not seen", "seen 3 d ago", "not set").
 - An officer check is a check box, ticked or unticked at once with no confirm. A check that needs a note asks for it first (**Save** ticks it, **Cancel** leaves it unticked). A ticked check shows its note, or who ticked it.
 - Right-click a red cell for **Override as met…**, with an optional reason: the cell turns gold and reads "met by override". Right-click a gold cell for **Remove override**.
-- Click a column's header to put the players who meet that requirement first: its label turns green. Ready players stay at the top, since they meet everything. Click it again for the usual order (Ready, then Due). Picking another rank goes back to the usual order.
+- Click a column's header to put the players who meet that requirement first: its label turns green. Ready players stay at the top, since they meet everything. Click it again for the usual order (Ready, then Due). A requirement with a number (days in the guild or at the rank, or the level) sorts by that number instead: highest first, click again for lowest first, and once more for the usual order; players whose number isn't known go last. Picking another rank goes back to the usual order.
 
 **Missing** picks one requirement of the picked rank (or of every rank, for All ranks) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Has a Discord name set".
 
@@ -521,7 +493,7 @@ Requirements reach every add-on in the guild through [guild sync](#guild-sync). 
 
 ### Ready for promotion
 
-A Ready player is on Rank management's Due tab, and their characters to promote show an up arrow just after their rank in **the game's guild roster**. Promote them in that window. `/agf probe ready` says how many are ready, whether the roster's rows are being followed, and how many flags sit next to the rank (open the guild roster first). A row whose rank isn't shown gets the arrow at its right edge instead, beside the yellow out-of-date note marker.
+A Ready player is on Rank management's Due tab, and their characters to promote show an up arrow just after their rank in **the game's guild roster**. Promote them in that window. `/agf probe ready` says how many are ready, whether the roster's rows are being followed, and how many flags sit next to the rank (open the guild roster first). A row whose rank isn't shown gets the arrow at its right edge instead, beside the guild note marker.
 
 Any rank change, up or down, clears that character's ticks, notes and overrides. A character promoted and later demoted back to a rank starts that rank's checklist afresh. That holds even on an officer's add-on that was offline the whole time, once the guild log (or an officer's date) shows when it came back to the rank.
 
@@ -532,7 +504,7 @@ When a player has characters at different ranks, officers see each alt that's be
 The flag shows in three places:
 
 - **Rank management**: the player's **Match** row lists the alts to bring up.
-- **The panel under the game guild roster's member details**, when that alt is selected, saying which rank and why, for example **Promote to Officer to match Toolbox (Guild Master), this player's highest.** It shares the panel with the [out-of-date note](#out-of-date-guild-notes) suggestion when both apply.
+- **The panel under the game guild roster's member details**, when that alt is selected, saying which rank and why, for example **Promote to Officer to match Toolbox (Guild Master), this player's highest.** It shares the panel with the [guild note](#guild-notes-as-requests) section when both apply.
 - **The game's guild roster list**, as the same up arrow as Ready for promotion, tinted blue. Hover it for the rank, for example **Promote to match: Officer**. An alt that's both behind and ready shows the blue arrow. `/agf probe ready` counts the alts to promote to match, lists each with its target rank, and says how many rows show the blue arrow.
 
 Members never see match flags.
@@ -593,7 +565,7 @@ A small rounded button with a tree sits wherever you drag it (saved per characte
 - A **gold count** in its corner shows how many listed groups the character you're on could join.
 - A **gold glow** means a group you could join appeared since you last opened the drawer, with one pulse per new group. There's no glow while you're in a party, in combat, in an instance or in [Do Not Disturb](#do-not-disturb). For a chat line too, turn on the new-groups chat line in the LFG settings.
 - An **orange glow** means someone left your full party (see [Someone leaves](#someone-leaves)).
-- **Right-click** it for **Open Guild LFG Board**, **Show Nearby** and **Hide LFG button**. **Show Nearby** opens the drawer on the guildmates in your zone, one per line with their level, each name a menu to whisper them. Hiding it means "not taking part right now": it stays hidden on that character until you type `/agf lfg` or turn **Show LFG button** back on. Your party is still listed with a best guess, but nothing asks you anything, and guildmates whisper you instead of asking to join.
+- **Right-click** it for **Open Guild LFG Board**, **Open Roster**, **Open Friends**, **Show Nearby** and **Hide LFG button**. **Open Roster** and **Open Friends** open the add-on's window on the Guild Roster or Friends, or switch it there if it's open on another page. **Show Nearby** opens the drawer on the guildmates in your zone, one per line with their level, each name a menu to whisper them. Hiding it means "not taking part right now": it stays hidden on that character until you type `/agf lfg` or turn **Show LFG button** back on. Your party is still listed with a best guess, but nothing asks you anything, and guildmates whisper you instead of asking to join.
 
 ### The drawer
 
@@ -668,7 +640,7 @@ The button never glows while you're in a party, in combat or inside an instance 
 
 Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), log into that character and untick it on the [My Profile](#my-profile) tab. Only the roles that character's class can fill are listed. The player panel's **Characters** tab shows each character's role preferences.
 
-Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself can set them, not officers or anyone else. If your add-on sees a change in your character's name that you never made, it sends your real preferences back out to correct it, and warns you who passed it on.
+Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself can set them, not officers or anyone else.
 
 ### Group history
 
@@ -721,15 +693,15 @@ Below the heading are the same edits as the roster's right-click menu, for your 
 - **Declare as my main** says your main is your main on purpose, even if you have no alts. Your main then shows as **declared main**, here and in the roster.
 - **Add alt…** opens a search of the guild's other characters. Pick one and press **Add** to link it as your alt. Once your player has alts (or an alias), it lists only characters on their own: another player's characters can't be taken from them. If the character you're on is still on its own, it also lists other players' characters. Pick one and press **Join** to make the character you're on an alt of that player.
 
-These follow the same rules as the roster. An officer's edits are official at once and reach the whole guild. A member's apply in their own roster at once and are sent to officers as [suggestions](#suggestions). The page shows each change straight away.
+These follow the same rules as the roster. An officer's edits are official at once and reach the whole guild. A member's are [requests](#requests). The page shows each change straight away.
 
-Below your characters, **Your other characters on this computer** lists the characters you've logged in on with this game install, in this guild, that aren't linked to your player yet. Each has **Add as alt**, which links it to your player, and **Dismiss**, which stops offering it on this computer for good. Nothing is ever linked by itself, so on a shared or family computer someone else's characters never end up as yours. The list of characters you've logged in on stays on your computer and is never sent to anyone.
+Below your characters, **Your other characters on this computer** lists the characters you've logged in on with this game install, in this guild, that aren't linked to your player yet. Each has **Add as alt**, which links it to your player, and **Dismiss**, which stops offering it on this computer for good. Nothing is ever linked by itself, so on a shared or family computer someone else's characters never end up as yours. Which of them are in this guild is shared as your [account mates](#account-mates), so your own links can be proven; characters in other guilds are never sent.
 
 ### About me
 
 Below the alias are your **Discord** username (up to 32 characters), **Location** (up to 40, for example "Ohio, evenings") and a **Bio** (up to 500, in a taller box that wraps onto several lines). Each box shows how many characters you've used. Type in one and press Enter (or click elsewhere) to save it; Escape puts back what was saved. Empty a box and save to stop sharing it.
 
-These belong to your player, not to one character: whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them, and only your own characters and officers can change your location and bio (officers from your player panel's **Bio** tab). Your Discord name can also be set or cleared by an officer with **Set Discord…** (in the player panel's **⋯** menu). Other members can't change any of them. If someone's add-on passes on a change in your name that you never made, yours sends your real values back out, and you're warned who passed it on, as for role preferences. Guildmates see your Discord on your player panel's **Discord** tile, and your location and bio on its **Bio** tab, where you can also edit them.
+These belong to your player, not to one character: whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them, and only your own characters and officers can change your location and bio (officers from your player panel's **Bio** tab). Your Discord name can also be set or cleared by an officer with **Set Discord…** (in the player panel's **⋯** menu). Other members can't change any of them. Guildmates see your Discord on your player panel's **Discord** tile, and your location and bio on its **Bio** tab, where you can also edit them.
 
 ### Characters and roles
 

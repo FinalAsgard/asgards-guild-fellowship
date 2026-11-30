@@ -354,7 +354,7 @@ test.test("a stored alias stamp of the wrong type quarantines its player intact"
     test.assertEqual(2, players)
 end)
 
-test.test("don't sync is kept on the player record, and an unusable flag quarantines the player", function()
+test.test("an earlier version's don't sync flag loads as it was, and an unusable one quarantines the player", function()
     local database = foundationRoot()
     database.guilds["Knights of Camelot-Area52"] = {
         characters = {
@@ -363,21 +363,14 @@ test.test("don't sync is kept on the player record, and an unusable flag quarant
         },
         players = {
             [1] = { main = "hammer-area52", noSync = "yes" },
-            [2] = { main = "toolbox-area52" },
+            [2] = { main = "toolbox-area52", noSync = true },
         },
     }
 
     local partition = newStore(database):Partition(GUILD)
 
     test.assertEqual(nil, partition:GetPlayer(1))
-    test.assertFalse(partition:IsNoSync(2))
-    test.assertTrue(partition:SetNoSync(2, true))
-    test.assertTrue(partition:IsNoSync(2))
-    test.assertEqual(true, database.guilds["Knights of Camelot-Area52"].players[2].noSync)
-    test.assertTrue(partition:SetNoSync(2, false))
-    test.assertFalse(partition:IsNoSync(2))
-    test.assertEqual(nil, database.guilds["Knights of Camelot-Area52"].players[2].noSync)
-    test.assertFalse(partition:SetNoSync(99, true))
+    test.assertEqual(true, partition:GetPlayer(2).noSync, "kept, unused")
 end)
 
 test.test("guild recruit: the ad is account-wide and the opt-in is kept per character", function()

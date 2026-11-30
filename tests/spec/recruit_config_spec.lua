@@ -4,7 +4,7 @@ local START = 1790000000
 
 -- A config over a plain saved table; "boss" and "lieutenant" are officers.
 local function setup()
-    local addon = test.newAddon("Core/SyncFacts.lua", "Core/RecruitConfig.lua")
+    local addon = test.newAddon("Core/CardStore.lua", "Core/RecruitConfig.lua")
     local saved = {}
     local officers = { boss = true, lieutenant = true }
     local config = addon.RecruitConfig.Create(saved, {
@@ -78,17 +78,6 @@ test.test("recruit config: changes by non-officers and malformed changes are ref
     test.assertFalse(config:Apply("guildAd", "Join us!"))
     test.assertFalse(config:Apply("nothing", { value = true, at = START, by = "boss" }))
     test.assertEqual("", config:Get("guildAd"))
-end)
-
-test.test("recruit config: heard changes cover this config only when none here is newer", function()
-    local _, config = setup()
-    config:Set("guildAd", "Join us!", START, "boss")
-
-    test.assertFalse(config:CoveredBy({}))
-    test.assertFalse(config:CoveredBy({ guildAd = { value = "Old", at = START - 1, by = "boss" } }))
-    test.assertTrue(config:CoveredBy({ guildAd = { value = "Join us!", at = START, by = "boss" } }))
-    test.assertTrue(config:CoveredBy({ guildAd = { value = "Newer", at = START + 1, by = "lieutenant" } }))
-    test.assertFalse(config:CoveredBy("everything"))
 end)
 
 test.test("recruit config: PickAd picks between the usable ads, or none", function()
@@ -167,7 +156,7 @@ test.test("recruit config: every setting follows newest wins on its own", functi
 end)
 
 test.test("recruit config: the ledger's fresh and stale decisions follow the configured gaps", function()
-    local addon = test.newAddon("Core/SyncFacts.lua", "Core/RecruitConfig.lua", "Core/RecruitLedger.lua",
+    local addon = test.newAddon("Core/CardStore.lua", "Core/RecruitConfig.lua", "Core/RecruitLedger.lua",
         "Core/RecruitPolicy.lua", "Core/GuildRecruit.lua")
     local config = addon.RecruitConfig.Create({}, { isOfficer = function() return true end })
     local ledger = addon.RecruitLedger.Create({}, function(key)

@@ -3,7 +3,8 @@ local _, addon = ...
 -- The LFG button: a small rounded-square tile with a thin green frame and
 -- the tree icon, free on the screen and separate from the minimap icon.
 -- It's dragged anywhere, with its place saved per character, and stays put
--- in instances. Right-click gives Open Guild LFG Board and Hide LFG button.
+-- in instances. Right-click gives Open Guild LFG Board, Open Roster, Open
+-- Friends, Show Nearby and Hide LFG button.
 -- Whether it shows is the caller's (a per-character setting); hidden means
 -- "not participating right now", and it never comes back by itself.
 --
@@ -80,6 +81,8 @@ end
 --   shown           function() -> whether it shows on this character
 --   onOpenBoard     function(): the menu's Open Guild LFG Board, and a
 --                   click in the drawer
+--   onOpenRoster    function(): the menu's Open Roster (the Guild Roster)
+--   onOpenFriends   function(): the menu's Open Friends
 --   onHide          function(): the menu's Hide LFG button
 --   onDrawerOpened  function(): the drawer opened, so what's new is seen
 --   onStartGroup    function(): the drawer's Start a group
@@ -922,6 +925,16 @@ function Button:OpenMenu()
     self.menu:Open(self.button, {
         { label = "Open Guild LFG Board", onClick = function()
             options.onOpenBoard()
+        end },
+        { label = "Open Roster", onClick = function()
+            if options.onOpenRoster ~= nil then
+                options.onOpenRoster()
+            end
+        end },
+        { label = "Open Friends", onClick = function()
+            if options.onOpenFriends ~= nil then
+                options.onOpenFriends()
+            end
         end },
         { label = "Show Nearby", onClick = function()
             owner:ShowNearby()

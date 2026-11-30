@@ -15,7 +15,7 @@ local function load()
         "Core/NameNormalizer.lua",
         "Core/NoteParser.lua",
         "Core/FellowshipStore.lua",
-        "Core/SyncFacts.lua",
+        "Core/CardStore.lua",
         "Core/MembershipDates.lua",
         "Core/RankRequirements.lua",
         "Core/PromotionChecks.lua",

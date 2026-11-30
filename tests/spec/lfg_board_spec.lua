@@ -1467,7 +1467,7 @@ test.test("greetings: the module sits after LFG, with the Greet prompts switch a
     for index = 1, #window.moduleButtons do
         order[index] = window.moduleButtons[index].id
     end
-    test.assertEqual("roster,friends,lfg,greetings,rank,settings", table.concat(order, ","))
+    test.assertEqual("roster,friends,lfg,greetings,notes,rank,settings", table.concat(order, ","))
     test.assertEqual("Greetings", window.pages.greetings.title.text)
     test.assertTrue(window.gear.shown)
 
@@ -1863,14 +1863,18 @@ test.test("roster: a member is offered only what they may do to their own player
         menuLabels(page))
     page.menu:Close()
 
-    -- Set Discord... on their own player sends a suggestion to the officers.
+    -- Set Discord... on their own player is their own, saved at once.
     test.assertTrue(page.detail.actions.shown)
     page.detail.actions.scripts.OnClick(page.detail.actions)
     test.assertEqual("Whisper, Invite, Set alias..., Set Discord...", menuLabels(page))
     page.menu.rows[4].scripts.OnClick(page.menu.rows[4])
     page.prompt.single:SetValue("hammer#1")
     page.prompt.save.scripts.OnClick(page.prompt.save)
-    test.assertEqual(1, addon.syncSession:Status().pending)
+    do
+        local _, partition, normalizer = addon.rosterController:QuietContext()
+        local own = partition:GetCharacter(normalizer:Key("Hammer Smith")).player
+        test.assertEqual("hammer#1", (partition:PlayerProfileText(own, "discord")))
+    end
 
     -- And they edit their own location and bio from the Bio tab.
     page.detail:ShowTab("bio")
@@ -1922,62 +1926,6 @@ test.test("roster: an officer purges departed characters from the Departed tab; 
     fakeFrames.install(memberWorld.environment)
     test.assertTrue(memberAddon.agfWindow:Open())
     test.assertFalse(memberAddon.rosterPage.tabs.shown)
-end)
-
-test.test("roster: an officer reviews members' suggestions, not note conflicts, with the count on the Roster button", function()
-    local profile = fixtures.PROFILES[1]
-    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
-    fakeFrames.install(world.environment)
-    local _, partition, normalizer = addon.rosterController:QuietContext()
-    local zap, hammer = normalizer:Key("Zap Arcane"), normalizer:Key("Hammer Smith")
-    partition:SetConflicts({
-        { character = zap, kind = "suggested main", suggestion = { main = hammer }, from = zap, at = 1 },
-        { character = zap, kind = "main", suggestion = { main = hammer } },
-    })
-    test.assertTrue(addon.agfWindow:Open())
-    local page = addon.rosterPage
-
-    test.assertEqual("1", addon.agfWindow:Badge("roster").text.text)
-    test.assertEqual("Review · 1", page.tabs.tabs[3].label.text)
-    page.tabs.tabs[3].scripts.OnClick(page.tabs.tabs[3])
-    -- The guild note conflict stays out of Review.
-    test.assertEqual(1, #page.reviewRows)
-    local row
-    local _, frame
-    for _, frame in ipairs(page.reviewList:Shown()) do
-        if frame.shown then
-            row = frame
-        end
-    end
-    test.assertContains(row.name.text, "Zap Arcane")
-    test.assertContains(row.sub.text, "Alt of Hammer Smith")
-    test.assertTrue(row.review.shown)
-    row.review.scripts.OnClick(row.review)
-    test.assertTrue(page.reviewView.shown)
-    test.assertContains(page.reviewView.title.text, "Zap Arcane")
-
-    -- Approve all decides the suggestion and leaves the note conflict.
-    page.approveAll.scripts.OnClick(page.approveAll)
-    local left = partition:GetConflicts()
-    test.assertEqual(1, #left)
-    test.assertEqual("main", left[1].kind)
-    test.assertEqual(partition:GetCharacter(hammer).player, partition:GetCharacter(zap).player)
-    test.assertFalse(addon.agfWindow:Badge("roster").shown)
-    test.assertFalse(page.reviewView.shown)
-end)
-
-test.test("roster: a member's window has no suggestion count", function()
-    local profile = fixtures.PROFILES[1]
-    local world, addon = login(profile, fixtures.newChannel(), "Hammer Smith")
-    fakeFrames.install(world.environment)
-    local _, partition, normalizer = addon.rosterController:QuietContext()
-    local zap = normalizer:Key("Zap Arcane")
-    partition:SetConflicts({
-        { character = zap, kind = "suggested main", suggestion = { main = zap }, from = zap, at = 1 },
-    })
-    test.assertTrue(addon.agfWindow:Open())
-
-    test.assertFalse(addon.agfWindow:Badge("roster").shown)
 end)
 
 -- Rank management ---------------------------------------------------------------
@@ -2404,7 +2352,7 @@ test.test("friends: the page is built on show, and a pinned Friend is starred", 
     test.assertEqual("Hammer Smith", page.cards[1].name.text)
 end)
 
-test.test("friends: Open in Guild Fellowship on a guildmate's menu opens the window on their player", function()
+test.test("roster: Open in Guild Fellowship on a guildmate's menu opens the Guild Roster on their player", function()
     local profile = fixtures.PROFILES[1]
     local world = fixtures.newEnvironment(profile, { guild = guild(profile), playerName = "Tool Box" })
     world.playerLevel = TOP_LEVEL[profile]
@@ -2436,14 +2384,9 @@ test.test("friends: Open in Guild Fellowship on a guildmate's menu opens the win
     root.buttons[1].onClick()
 
     test.assertTrue(addon.agfWindow:IsOpen())
-    test.assertEqual("friends", addon.agfWindow:Page())
-    local page = addon.friendsPage
+    test.assertEqual("roster", addon.agfWindow:Page())
     local _, partition, normalizer = addon.rosterController:QuietContext()
-    test.assertEqual(partition:GetCharacter(normalizer:Key("Bolt Smith")).player, page:Selected())
-    test.assertEqual("Hammer Smith", page.detail.name.text)
-    test.assertTrue(page.cards[1].empty)
-    test.assertTrue(page.detail.view.header.canToggle)
-    test.assertFalse(page.detail.view.header.isFriend)
+    test.assertEqual(partition:GetCharacter(normalizer:Key("Bolt Smith")).player, addon.rosterPage:Selected())
 end)
 
 test.test("greetings: 🗑 asks Delete? first, and an empty category says it won't prompt", function()

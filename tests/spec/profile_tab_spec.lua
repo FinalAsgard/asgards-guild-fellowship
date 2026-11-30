@@ -15,8 +15,7 @@ local function load()
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
         "Core/RoleCatalog.lua",
-        "Core/SyncFacts.lua",
-        "Core/SuggestionBundles.lua",
+        "Core/CardStore.lua",
         "Core/ProfileViewModel.lua"
     )
 end
@@ -712,10 +711,14 @@ local function registerProfileTests(profile)
         local _, partition = addon.rosterController:QuietContext()
         test.assertEqual("Raids on Fridays", partition:GetProfileText(selfKey, "bio"))
         test.assertEqual("Raids on Fridays", page.aboutRows[4].box.text)
-        local sent = world.sentMessages[#world.sentMessages]
-        local _, message = world.environment.LibStub.libs["AceSerializer-3.0"]:Deserialize(sent.text)
-        test.assertEqual("bio", message.facts[1].kind)
-        test.assertEqual(selfKey, message.facts[1].by)
+        -- As a guild sync card, in the character's own name.
+        local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+        local _, card = serializer:Deserialize(world.sentMessages[#world.sentMessages].text)
+        test.assertEqual(2, card.v)
+        test.assertEqual("bio", card.c[1].k)
+        test.assertEqual(selfKey, card.c[1].s)
+        test.assertEqual(selfKey, card.c[1].a)
+        test.assertEqual("Raids on Fridays", card.c[1].v)
     end)
 
     test.test(profile .. " an officer's identity edits on My Profile are official at once", function()
@@ -759,7 +762,8 @@ local function registerProfileTests(profile)
         row.remove.scripts.OnClick()
         test.assertTrue(playerOf(removed) ~= playerOf(selfKey))
         -- None of it waits for anyone.
-        test.assertEqual(0, #addon.syncSession:Suggestions(partition):Pending())
+        local roster = addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+        test.assertEqual(0, #addon.Requests.Create(roster):Waiting(selfKey))
     end)
 
     test.test(profile .. " a member's Add alt offers only characters this install has logged in on", function()
@@ -780,7 +784,7 @@ local function registerProfileTests(profile)
         test.assertEqual(third, page.picker.results[1].candidate.key)
     end)
 
-    test.test(profile .. " a member's identity edits on My Profile apply here and wait as suggestions", function()
+    test.test(profile .. " a member's Make main on My Profile applies on their own side only", function()
         local member = profile == "Forever" and "Hammer Smith" or "Hammer-Area52"
         local world, addon = loggedIn(profile, member)
         local page = openProfile(world)
@@ -799,7 +803,9 @@ local function registerProfileTests(profile)
         self.makeMain.scripts.OnClick()
 
         test.assertEqual(selfKey, partition:GetPlayer(partition:GetCharacter(selfKey).player).main)
-        test.assertTrue(#addon.syncSession:Suggestions(partition):Pending() > 0)
+        -- A member writes no official card.
+        local store = addon.CardStore.Create(partition:GetCards())
+        test.assertEqual(nil, next(store.data.main or {}))
     end)
 
     test.test(profile .. " My Profile suggests another character this install logged in on, linked only when asked", function()
@@ -886,3 +892,28 @@ local index
 for index = 1, #fixtures.PROFILES do
     registerProfileTests(fixtures.PROFILES[index])
 end
+
+test.test("My Profile lists a member's guild sync v2 requests as waiting, and Undo withdraws one", function()
+    local world, addon = loggedIn("Retail", "Hammer-Area52")
+    local selfKey = addon.rosterController:SelfKey()
+    local page = openProfile(world)
+
+    test.assertTrue(addon.rosterController:SetAlias(selfKey, "Sparky"))
+    local model = page.model()
+    local found
+    local index
+    for index = 1, #model.waiting do
+        if model.waiting[index].kind == "request:alias" then
+            found = model.waiting[index]
+        end
+    end
+    test.assertTrue(found ~= nil, "the request is listed")
+    test.assertEqual("Alias: Sparky", found.text)
+    test.assertTrue(found.canUndo)
+
+    page.undo(found.character, found.kind)
+    local _, partition = addon.rosterController:QuietContext()
+    local roster = addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+    test.assertEqual(0, #addon.Requests.Create(roster):Waiting(selfKey))
+    test.assertEqual("", roster.store:Value("request", selfKey .. "|alias"), "withdrawn")
+end)

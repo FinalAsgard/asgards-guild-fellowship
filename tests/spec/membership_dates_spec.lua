@@ -16,7 +16,7 @@ local function load()
         "Core/NoteParser.lua",
         "Core/FellowshipStore.lua",
         "Core/ReconcileEngine.lua",
-        "Core/SyncFacts.lua",
+        "Core/CardStore.lua",
         "Core/GuildLog.lua",
         "Core/MembershipDates.lua"
     )
@@ -204,58 +204,6 @@ test.test("dates typed by hand are read as midnight UTC", function()
     test.assertEqual(nil, MembershipDates.ParseDate("yesterday"))
 end)
 
--- Guild sync -------------------------------------------------------------------------
-
-local function newSync(characters)
-    local addon = load()
-    local partition = addon.FellowshipStore.Create({ schemaVersion = 2, guilds = {} })
-        :Partition({ name = "Knights of Camelot", realm = "Area 52" })
-    local index
-    for index = 1, #characters do
-        partition:RecordCharacter(characters[index], { name = characters[index], level = 60, rank = 3 })
-    end
-    local facts = addon.SyncFacts.Create(partition, {
-        isOfficer = isOfficer,
-        now = function()
-            return NOW
-        end,
-    })
-    return facts, partition, addon
-end
-
-local function dateFact(kind, character, time, source, by, at, rank)
-    return { kind = kind, character = character, time = time, source = source, rank = rank, at = at or NOW,
-        by = by or OFFICER }
-end
-
-test.test("dates travel as officer facts: only officers' are accepted, and the better date wins", function()
-    local facts, partition = newSync({ OFFICER, MEMBER, "bolt-area52" })
-
-    test.assertEqual("not an officer", facts:Refusal(dateFact("joined", "bolt-area52", NOW - DAY, "log", MEMBER)))
-    test.assertEqual(1, facts:ApplyAll({ dateFact("joined", "bolt-area52", NOW - DAY, "live") }))
-    test.assertEqual("live", facts:Dates():Joined("bolt-area52").source)
-    -- A worse record of the same join is refused, a better one applied.
-    test.assertEqual("not newer", facts:Refusal(dateFact("joined", "bolt-area52", NOW - DAY + HOUR, "first-seen",
-        OTHER_OFFICER, NOW + 1)))
-    test.assertEqual(1, facts:ApplyAll({ dateFact("joined", "bolt-area52", NOW - DAY - 600, "log", OTHER_OFFICER) }))
-    test.assertEqual("log", facts:Dates():Joined("bolt-area52").source)
-    test.assertEqual("unknown character", facts:Refusal(dateFact("joined", "gone-area52", NOW, "log")))
-    test.assertEqual("from the future", facts:Refusal(dateFact("joined", "bolt-area52", NOW + DAY, "officer")))
-    test.assertEqual("malformed", facts:Refusal(dateFact("rankSince", "bolt-area52", NOW, "log")))
-    test.assertEqual(1, facts:ApplyAll({ dateFact("rankSince", "bolt-area52", NOW - DAY, "log", OFFICER, NOW, 3) }))
-
-    -- What this add-on passes on: the officers' stamped dates.
-    local shared = facts:OfficerFacts()
-    local kinds = {}
-    local index
-    for index = 1, #shared do
-        kinds[shared[index].kind] = (kinds[shared[index].kind] or 0) + 1
-    end
-    test.assertEqual(1, kinds.joined)
-    test.assertEqual(1, kinds.rankSince)
-    test.assertTrue(partition.data.membershipDates ~= nil)
-end)
-
 -- Add-on seen --------------------------------------------------------------------
 
 test.test("every add-on keeps when it last heard each character; an officer's shares it about once a day", function()
@@ -317,41 +265,6 @@ test.test("the log records each promotion: when, to which rank, and by whom", fu
         logged("demote", "rivet", NOW, { actor = OFFICER, toRank = 4 }) }, OFFICER, NOW)
     test.assertEqual(nil, dates:LastPromotion("nail"))
     test.assertEqual(nil, dates:LastPromotion("rivet"))
-end)
-
-test.test("a relayed promotion record is accepted only from an officer and keeps its promoter", function()
-    local facts, _, addon = newSync({ OFFICER, MEMBER, "bolt-area52" })
-    local function promoted(by, promoter, at)
-        return { kind = "lastPromotion", character = "bolt-area52", time = at or NOW, rank = 2,
-            promoter = promoter, source = "addon", at = at or NOW, by = by }
-    end
-
-    test.assertEqual("not an officer", facts:Refusal(promoted(MEMBER, MEMBER)))
-    test.assertEqual("malformed", facts:Refusal(promoted(OFFICER, nil)))
-    test.assertEqual(1, facts:ApplyAll({ promoted(OFFICER, OFFICER, NOW - DAY) }))
-    test.assertEqual(OFFICER, facts:Dates():LastPromotion("bolt-area52").promoter)
-    local shared = facts:OfficerFacts()
-    test.assertEqual("lastPromotion", shared[#shared].kind)
-    test.assertEqual(OFFICER, shared[#shared].promoter)
-    test.assertContains(addon.SyncFacts.DateValue(shared[#shared]), OFFICER,
-        "the digest and ledger see who promoted, so a forged promoter shows as different")
-end)
-
-test.test("a relayed last-heard time is accepted only from an officer, and only when newer", function()
-    local facts = newSync({ OFFICER, MEMBER, "bolt-area52" })
-    local function heard(time, by)
-        return { kind = "addonSeen", character = "bolt-area52", time = time, source = "heard", at = time, by = by }
-    end
-
-    test.assertEqual("not an officer", facts:Refusal(heard(NOW - DAY, MEMBER)))
-    test.assertEqual(1, facts:ApplyAll({ heard(NOW - DAY, OFFICER) }))
-    test.assertEqual(NOW - DAY, facts:Dates():LastHeard({ "bolt-area52" }))
-    test.assertEqual("not newer", facts:Refusal(heard(NOW - 2 * DAY, OTHER_OFFICER)))
-    test.assertEqual(1, facts:ApplyAll({ heard(NOW - HOUR, OTHER_OFFICER) }))
-    test.assertEqual(NOW - HOUR, facts:Dates():LastHeard({ "bolt-area52" }))
-    test.assertEqual("from the future", facts:Refusal(heard(NOW + DAY, OFFICER)))
-    test.assertEqual("malformed", facts:Refusal({ kind = "addonSeen", character = "bolt-area52", time = NOW,
-        source = "log", at = NOW, by = OFFICER }))
 end)
 
 -- In the composed add-on -------------------------------------------------------------
@@ -480,7 +393,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         -- The Joined guild tile's earliest join, and each character's dates
         -- in the Log.
         local joined, log = panelOf(tool, names[2])
-        test.assertEqual("before tracking", joined.value)
+        test.assertEqual("Before tracking", joined.value)
         test.assertContains(log, "joined before tracking, at this rank since before tracking")
         -- A member gets neither.
         joined, log = panelOf(hammer, names[2])

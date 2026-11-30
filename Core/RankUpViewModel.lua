@@ -59,6 +59,15 @@ local RankUpViewModel = {
 }
 addon.RankUpViewModel = RankUpViewModel
 
+-- The requirement kinds that measure a number (days, or the level), which
+-- the grid sorts by.
+RankUpViewModel.NUMERIC_KINDS = {
+    ["char-guild-days"] = true,
+    ["player-guild-days"] = true,
+    ["rank-days"] = true,
+    level = true,
+}
+
 local DOT = " · "
 
 local function lower(text)
@@ -173,7 +182,8 @@ end
 -- before an approximate date), "met by override" when overridden; and for
 -- a ticked checkbox its note in quotes, else who ticked it.
 local function cellOf(inputs, item)
-    local cell = { id = item.id, kind = item.kind, met = item.met == true, check = not item.automated, text = "" }
+    local cell = { id = item.id, kind = item.kind, met = item.met == true, check = not item.automated, text = "",
+        value = item.value }
     local record = item.record
     if record ~= nil and record.ticked then
         cell.by = record.by and nameOf(inputs, record.by) or nil
@@ -213,7 +223,10 @@ end
 --   missing     a MissingChoices choice, or nil: just the Due players up
 --               for its rank who are missing it
 --   sortBy      with a rank picked, a column's id, or nil: the players who
---               meet that requirement first, each part in the usual order
+--               meet that requirement first, each part in the usual order;
+--               a column with a number (days, level) sorts by it instead,
+--               highest first
+--   sortAscending  with a numeric `sortBy`, lowest first instead
 -- Returns {
 --   rows    { playerId, key (the profile character), name (the alias, else
 --           the main's name), status (READY, MATCH or DUE), rank, rankName
@@ -228,7 +241,8 @@ end
 --           the guild roster, ..." (Match and snoozed only when there are
 --           any)
 --   columns with a rank picked, the rank's requirements in order: { id,
---           label, kind, check }; each row then has `cells`, one per
+--           label, kind, check, numeric (it measures a number: sortable by
+--           it) }; each row then has `cells`, one per
 --           column (see cellOf)
 --   missing with the Missing filter, { count (the Due players missing it),
 --           of (everyone Ready or Due up for its rank) }, whatever the
@@ -263,7 +277,8 @@ function RankUpViewModel.Due(inputs)
         local index
         for index = 1, #items do
             table.insert(view.columns, { id = items[index].id, label = items[index].label, kind = items[index].kind,
-                check = not addon.RankRequirements.IsAutomated(items[index].kind) })
+                check = not addon.RankRequirements.IsAutomated(items[index].kind),
+                numeric = RankUpViewModel.NUMERIC_KINDS[items[index].kind] == true })
         end
     end
     partition:EachPlayer(function(playerId, player)
@@ -403,8 +418,26 @@ function RankUpViewModel.Due(inputs)
         local cell = row.cells and row.cells[sorted] or nil
         return cell ~= nil and cell.met
     end
+    -- A column with a number (days, level) sorts by it, highest first or,
+    -- with `sortAscending`, lowest first; unknown numbers go last.
+    local numeric = sorted ~= nil and view.columns[sorted].numeric
+    local function valueOf(row)
+        local cell = row.cells and row.cells[sorted] or nil
+        return cell and cell.value
+    end
     table.sort(view.rows, function(a, b)
-        if sorted ~= nil and meets(a) ~= meets(b) then
+        if numeric then
+            local valueA, valueB = valueOf(a), valueOf(b)
+            if (valueA == nil) ~= (valueB == nil) then
+                return valueA ~= nil
+            end
+            if valueA ~= nil and valueA ~= valueB then
+                if inputs.sortAscending then
+                    return valueA < valueB
+                end
+                return valueA > valueB
+            end
+        elseif sorted ~= nil and meets(a) ~= meets(b) then
             return meets(a)
         end
         if a.status ~= b.status then

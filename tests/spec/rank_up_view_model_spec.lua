@@ -15,7 +15,7 @@ end
 -- Veterans. `characters` maps key -> { rank, days in the guild }.
 local function newGuild(characters)
     local addon = test.newAddon("Core/NameNormalizer.lua", "Core/NoteParser.lua", "Core/FellowshipStore.lua",
-        "Core/SyncFacts.lua", "Core/MembershipDates.lua", "Core/RankRequirements.lua", "Core/PromotionChecks.lua",
+        "Core/CardStore.lua", "Core/MembershipDates.lua", "Core/RankRequirements.lua", "Core/PromotionChecks.lua",
         "Core/PromotionPolicy.lua", "Core/RankUpViewModel.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 2, guilds = {} })
         :Partition({ name = "Knights of Camelot", realm = "Area 52" })
@@ -646,6 +646,21 @@ test.test("rank up view model: a checklist for Match lists the alts, and no requ
     test.assertEqual(0, #list.items)
     test.assertEqual("No requirements", checklist(world, "vet").status)
     test.assertEqual(nil, world.addon.RankUpViewModel.Checklist(world.inputs, "nobody"))
+end)
+
+test.test("rank up view model: a column with a number sorts by it, highest first, or lowest first", function()
+    local world = newGuild({ alpha = { 4, 30 }, beta = { 4, 10 }, gamma = { 4, 50 } })
+    world.inputs.rank = 3
+    local days = world.inputs.requirements:ItemOfKind(4, "char-guild-days")
+    local view = world.due()
+    test.assertTrue(view.columns[1].numeric, "days in the guild is a number")
+    test.assertFalse(view.columns[2].numeric, "a check isn't")
+
+    world.inputs.sortBy = days.id
+    test.assertEqual("gamma Due, alpha Due, beta Due", names(world.due()))
+    test.assertEqual(50, rowOf(world.due(), "gamma").cells[1].value)
+    world.inputs.sortAscending = true
+    test.assertEqual("beta Due, alpha Due, gamma Due", names(world.due()))
 end)
 
 test.test("rank up view model: sorting the grid by a column puts the players who meet it first", function()

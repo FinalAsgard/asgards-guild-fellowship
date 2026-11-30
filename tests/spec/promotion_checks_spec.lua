@@ -18,7 +18,7 @@ local function load()
         "Core/NameNormalizer.lua",
         "Core/NoteParser.lua",
         "Core/FellowshipStore.lua",
-        "Core/SyncFacts.lua",
+        "Core/CardStore.lua",
         "Core/MembershipDates.lua",
         "Core/RankRequirements.lua",
         "Core/PromotionChecks.lua",
@@ -157,18 +157,6 @@ test.test("demoted back to a rank, a character starts its checklist afresh, even
     test.assertTrue(checks:IsTicked("nail", item.id))
 end)
 
-test.test("a snapshot covers what's held only with every current tick, as new or newer", function()
-    local inputs = newGuild({ bolt = 4 })
-    local other = newGuild({ bolt = 4 })
-    local item = addItem(inputs, 4, "Read the rules")
-    inputs.checks:Set("bolt", item, true, nil, OFFICER, NOW)
-
-    test.assertTrue(inputs.checks:CoveredBy(inputs.checks:Snapshot()))
-    test.assertFalse(inputs.checks:CoveredBy(other.checks:Snapshot()))
-    test.assertTrue(other.checks:CoveredBy(inputs.checks:Snapshot()))
-    test.assertFalse(inputs.checks:CoveredBy("junk"))
-end)
-
 -- Snoozes -----------------------------------------------------------------------
 
 -- A snooze record for `character`.
@@ -268,7 +256,7 @@ test.test("an ended snooze stops snoozing but is kept and sent, so an older one 
     test.assertFalse(other:IsSnoozed("bolt", NOW + 2 * DAY))
 end)
 
-test.test("snoozes travel with ticks in the snapshot and the cover check", function()
+test.test("snoozes travel with ticks in the snapshot", function()
     local checks = snoozeChecks({ bolt = 4 })
     local other = snoozeChecks({ bolt = 4 })
     checks:Set("bolt", { id = "rules", rank = 4, kind = "check" }, true, nil, OFFICER, NOW)
@@ -277,13 +265,11 @@ test.test("snoozes travel with ticks in the snapshot and the cover check", funct
 
     local snapshot = checks:Snapshot()
     test.assertEqual(2, #snapshot)
-    test.assertFalse(checks:CoveredBy(other:Snapshot()), "the other add-on hasn't the snooze")
     local index
     for index = 1, #snapshot do
         other:Apply(snapshot[index], true)
     end
     test.assertTrue(other:IsSnoozed("bolt", NOW))
-    test.assertTrue(checks:CoveredBy(other:Snapshot()))
 end)
 
 test.test("an add-on that doesn't know snoozes refuses just those records", function()
@@ -617,7 +603,7 @@ for profileIndex = 1, #fixtures.PROFILES do
     local profile = fixtures.PROFILES[profileIndex]
     local names = NAMES[profile]
 
-    test.test(profile .. " an officer ticks a checklist item with a note, and it reaches a member's add-on", function()
+    test.test(profile .. " an officer ticks a checklist item with a note, and a member's add-on never gets it", function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, names[1])
         local hammer = login(profile, channel, names[2])
@@ -641,9 +627,10 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(promotions.readyKeys()[boltKey])
         settle(channel, 5)
 
+        -- Ticks are officers' eyes only.
         local _, memberPartition = hammer.addon.rosterController:QuietContext()
-        local _, tick = next(memberPartition:GetPromotionChecks().records)
-        test.assertEqual(boltKey, tick.character, "the tick reaches a member's add-on")
+        test.assertEqual(nil, next(memberPartition:GetPromotionChecks().records), "no tick on a member's add-on")
+        test.assertEqual(nil, next(hammer.addon.CardStore.Create(memberPartition:GetCards()).data.tick or {}))
         local refused, why = hammer.addon.promotions.tick(boltKey, item.item, false)
         test.assertFalse(refused)
         test.assertEqual("only officers can tick promotion requirements", why)
@@ -718,8 +705,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         settle(channel, 5)
         test.assertContains(select(2, panelOf(tool, names[3])).text, "1 of 1")
         local _, memberPartition = hammer.addon.rosterController:QuietContext()
-        local _, override = next(memberPartition:GetPromotionChecks().records)
-        test.assertEqual("Raid leader on another server", override.note, "the override reaches members")
+        test.assertEqual(nil, next(memberPartition:GetPromotionChecks().records), "overrides are officers' only")
 
         test.assertTrue(promotions.tick(boltKey, itemId, false))
         test.assertContains(select(2, panelOf(tool, names[3])).text, "0 of 1")
@@ -751,7 +737,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertContains(table.concat(hammer.messages, "\n"), "Only officers")
     end)
 
-    test.test(profile .. " Snooze puts a Due player off for the rank's length, shared, and Ready still shows",
+    test.test(profile .. " Snooze puts a Due player off for the rank's length, and Ready still shows",
         function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, names[1])
@@ -781,15 +767,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(promotions.snoozeDays(rank, "30"))
         settle(channel, 5)
         local _, memberPartition = hammer.addon.rosterController:QuietContext()
-        local found
-        local _, record
-        for _, record in pairs(memberPartition:GetPromotionChecks().records) do
-            if record.t == "snooze" then
-                found = record
-            end
-        end
-        test.assertEqual(boltKey, found.character, "the snooze reaches a member's add-on")
-        test.assertEqual(clicked + 3 * DAY, found.untilTime)
+        test.assertEqual(nil, next(memberPartition:GetPromotionChecks().records), "snoozes are officers' only")
         local refused = hammer.addon.promotions.snooze(boltKey)
         test.assertFalse(refused, "members can't snooze")
 
