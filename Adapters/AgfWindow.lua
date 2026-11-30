@@ -36,6 +36,8 @@ local AgfWindow = {
     MODULE_ROW_HEIGHT = 32,
     GROUP_LABEL_HEIGHT = 24,
     SETTINGS_ROW_HEIGHT = 44,
+    -- Room for a settings tab's heading above its rows.
+    SETTINGS_HEADING_HEIGHT = 18,
     -- A color setting's swatches, and its Custom... button.
     SWATCH_SIZE = 20,
     CUSTOM_WIDTH = 84,
@@ -74,8 +76,9 @@ Window.__index = Window
 --                 label in the sidebar ("Officer"), after the modules
 --                 before it
 --   settings      the SettingsModel the Settings page's switches use
---   settingsTabs  a list of { id, label, rows = { { id, label, info } } },
---                 each row a toggle in `settings`
+--   settingsTabs  a list of { id, label, heading, rows = { { id, label, info } } },
+--                 each row a toggle in `settings`; `heading` (optional) is a
+--                 small label above the tab's rows
 --   character     function() -> { name, level, className, classColor }
 --   version       the add-on's version text
 --   loadPosition  function() -> saved { point, relativePoint, x, y } or nil
@@ -304,6 +307,11 @@ function Window:buildSettingsPage(frame)
         content:SetPoint("BOTTOMRIGHT", page.body, "BOTTOMRIGHT", 0, 0)
         local rows = tabs[index].rows or {}
         local top = 0
+        if tabs[index].heading ~= nil then
+            content.heading = ui:Text(content, string.upper(tabs[index].heading), "semibold", "small", "label")
+            content.heading:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+            top = AgfWindow.SETTINGS_HEADING_HEIGHT + Theme.SPACING.s
+        end
         local position
         for position = 1, #rows do
             local entry = self.options.settings and self.options.settings:Entry(rows[position].id) or nil

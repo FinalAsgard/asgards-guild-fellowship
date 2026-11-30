@@ -579,7 +579,7 @@ Long names wrap onto more lines at the spaces between words, and the drawer grow
 
 ### The window
 
-`/agf lfg` and **Open Guild LFG Board** open the add-on's new window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Rank management** for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, and the chat line for new groups); the **X** closes the window. The Settings page has a **Chat** tab with the chat tags switch, the same setting as `/agf tags`, and the **Alias tag color** and **Main's name tag color**: click a swatch, or **Custom...** for any color from the game's color picker, and the sample shows the tag in that color. They're the same colors as in the old window's options.
+`/agf lfg` and **Open Guild LFG Board** open the add-on's new window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Rank management** for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, and the chat line for new groups); the **X** closes the window. The Settings page has a **Chat** tab with the chat tags switch, the same setting as `/agf tags`, and the **Alias tag color** and **Main's name tag color**: click a swatch, or **Custom...** for any color from the game's color picker, and the sample shows the tag in that color. They're the same colors as in the old window's options. Its **Map** tab has the two [Guild Map](#guild-map) switches, **Share my location with the guild** and **Show guildmates on the map and minimap**, the same account-wide settings as in the old window.
 
 ### The board
 
@@ -672,7 +672,7 @@ A dot disappears when the guildmate:
 
 Nothing is sent during combat, a boss encounter or a keystone run. Location messages from outside the guild, or from add-on versions yours doesn't understand, are ignored.
 
-Two settings, in the window's **Settings** tab and the **Guild Map** page of the AddOns options, apply to every character on this game install:
+Two settings, on the new window's **Settings › Map** tab, the old window's **Settings** tab and the **Guild Map** page of the AddOns options, apply to every character on this game install:
 
 - **Share my location with the guild** (on by default). Turning it off removes your dot from everyone's maps at once, and nothing more is sent until you turn it back on.
 - **Show guildmates on the map and minimap** (on by default). Turning it off clears every guildmate dot and marker from your maps.

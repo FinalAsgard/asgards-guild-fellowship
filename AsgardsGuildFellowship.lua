@@ -1554,6 +1554,18 @@ if clientProfile.supported then
                         info = "The color of a speaker's main's name tag." },
                 },
             },
+            {
+                id = "map",
+                label = "Map",
+                heading = "Guild Map · on every character",
+                rows = {
+                    { id = "shareLocation", label = "Share my location with the guild",
+                        info = "Guildmates with the add-on see your dot on their map and minimap. " ..
+                            "Turned off, your dot disappears for everyone at once." },
+                    { id = "showGuildMap", label = "Show guildmates on the map and minimap",
+                        info = "Shows a dot for each guildmate who shares their location." },
+                },
+            },
         },
         character = function()
             local fullName = client:GetPlayerFullName()
