@@ -858,14 +858,17 @@ for profileIndex = 1, #fixtures.PROFILES do
         local row = page.list:Rows()[2]
         test.assertTrue(row.fromLog)
         test.assertTrue(frame.tag.shown)
-        -- A 300-wide row, a 100-wide tag label, and every piece 80 wide.
+        -- A 300-wide row, a 100-wide tag label, and every piece 80 wide,
+        -- or as wide as it's been cut to (the client measures it so).
         local function wide(widget, width)
-            rawset(widget, "GetStringWidth", function()
-                return width
+            rawset(widget, "GetStringWidth", function(self)
+                local cut = rawget(self, "width")
+                return (cut ~= nil and cut > 0) and math.min(cut, width) or width
             end)
         end
+        local rowWidth = 300
         rawset(frame, "GetWidth", function()
-            return 300
+            return rowWidth
         end)
         wide(frame.tag.label, 100)
         local index
@@ -876,8 +879,8 @@ for profileIndex = 1, #fixtures.PROFILES do
 
         addon.GuildLogPage.FillEntry(frame, row)
 
-        -- "Oldboss" fits; " promoted " is cut short with "..."; the rest
-        -- is hidden.
+        -- "Oldboss" fits; the space after it is cut short with "..."; the
+        -- rest is hidden.
         local Theme = addon.Theme
         local x = frame.timeWidth + addon.GuildLogPage.DOT_SIZE + Theme.SPACING.m
         local limit = 300 - (100 + 2 * Theme.SPACING.s) - Theme.SPACING.s
@@ -888,6 +891,18 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertFalse(frame.words[2].wordWrap)
         test.assertFalse(frame.names[1].shown)
         test.assertFalse(frame.words[3].shown)
+
+        -- Filled again in a wider row, the space is measured whole, not at
+        -- its old cut width: it fits, and "promoted" is cut instead.
+        local tagWidth = 100 + 2 * Theme.SPACING.s
+        rowWidth = x + 200 + tagWidth + Theme.SPACING.s
+        addon.GuildLogPage.FillEntry(frame, row)
+
+        test.assertEqual(0, frame.words[2].width)
+        test.assertTrue(frame.words[3].shown)
+        test.assertEqual(40, frame.words[3].width)
+        test.assertFalse(frame.words[3].wordWrap)
+        test.assertFalse(frame.names[1].shown)
     end)
 
     test.test(profile .. " an officer's panel Log tab lists the player's Guild Log entries, and opens the page",

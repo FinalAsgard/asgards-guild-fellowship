@@ -270,7 +270,6 @@ function GuildLogPage.FillEntry(frame, row, compact)
     -- run under the tag; anything after that is hidden.
     local function place(piece, width, label)
         label = label or piece
-        label:SetWidth(0)
         if clipped then
             piece:Hide()
             return
@@ -289,11 +288,16 @@ function GuildLogPage.FillEntry(frame, row, compact)
         piece:Show()
         x = x + width
     end
+    -- `label`'s width with `text`, not cut short by an earlier fill.
+    local function measure(label, text)
+        label:SetWidth(0)
+        label:SetText(text)
+        return widthOf(label)
+    end
     local function word(text)
         words = words + 1
         local label = wordText(frame, words)
-        label:SetText(text)
-        place(label, widthOf(label))
+        place(label, measure(label, text))
         return label
     end
     local _, segment
@@ -303,8 +307,8 @@ function GuildLogPage.FillEntry(frame, row, compact)
             local button = nameButton(frame, names)
             button.playerId = segment.playerId
             button.key = segment.key
-            button.label:SetText(segment.color and ("|c" .. segment.color .. segment.text .. "|r") or segment.text)
-            place(button, widthOf(button.label), button.label)
+            local text = segment.color and ("|c" .. segment.color .. segment.text .. "|r") or segment.text
+            place(button, measure(button.label, text), button.label)
             if segment.alias ~= nil then
                 word(colored(" (" .. segment.alias .. ")", GuildLogPage.QUIET))
             end
