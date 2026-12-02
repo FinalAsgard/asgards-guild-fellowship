@@ -222,6 +222,9 @@ end
 --   rankChecklist function(playerId) -> the Rank tab's checklist
 --               (RankUpViewModel.Checklist, plus `editable`), or nil when
 --               the user may not see it
+--   guildLog    optional function(playerId) -> the player's Guild Log
+--               entries for the Log tab ({ entries, count, search }, see
+--               RosterController:PlayerGuildLog), or nil for a member
 -- Returns nil when the player no longer exists, or:
 --   { playerId, panel (PlayerPanelViewModel's view), header, tiles,
 --     characters, bioRows, grouped, logRows, rank (the Rank tab's
@@ -260,6 +263,8 @@ end
 --   ("sent 2 hours ago", counted from `inputs.now`) } for Undo; nil
 --   elsewhere.
 -- bioRows and logRows: the old player panel's Bio and Log rows, as-is.
+-- guildLog: `inputs.guildLog`'s answer, shown under the Log tab's rows; nil
+--   for a member.
 -- grouped: the Grouped tab, LfgHistoryView's page of the parties holding
 --   any of this player's characters: { parties = { { at, place?, members =
 --   { { key, name, whisper, classToken?, tier?, friend, theirs } } } },
@@ -457,6 +462,7 @@ function PlayerDetailViewModel.Build(inputs)
         waiting = panel.isSelf and waitingRequests(inputs, partition) or nil,
         bioRows = panel.bioRows,
         logRows = panel.logRows,
+        guildLog = ask(inputs.guildLog, playerId),
         grouped = grouped,
         rank = ask(inputs.rankChecklist, playerId),
         header = {

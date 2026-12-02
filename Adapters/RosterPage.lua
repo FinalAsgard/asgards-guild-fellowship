@@ -121,6 +121,8 @@ Page.__index = Page
 --   onError   function(text): tells the user why something didn't happen
 --   onRankTick, onSnooze  the panel's Rank tab (see
 --             PlayerDetailPanel.RankCallbacks)
+--   onOpenGuildLog function(search): opens the Guild Log page searched
+--             for `search` (the panel's Log tab, for officers)
 -- and, for organizing players (RosterController's calls, by character key):
 --   menuFor   function(target) -> { { text, action, key } }: the right-click
 --             entries for { kind = "player", id } or { kind = "character",
@@ -260,6 +262,14 @@ function Page:build()
         onUndoRequest = function(item)
             owner:call("onUndoRequest", item)
             owner:Refresh()
+        end,
+        -- The Log tab's Guild Log: a name opens its player here, and Open
+        -- in Guild Log opens the page searched for this player.
+        onOpenPlayer = function(playerId)
+            owner:Focus(playerId)
+        end,
+        onOpenGuildLog = function(search)
+            owner:call("onOpenGuildLog", search)
         end,
     })
     self:buildPicker(content)

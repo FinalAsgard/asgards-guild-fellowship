@@ -174,14 +174,31 @@ end
 -- An entry: its time, its type's dot, the sentence (names as Buttons) and,
 -- for one from the game's log, the tag.
 function Page:buildEntry(parent)
-    local ui, Theme = self.ui, addon.Theme
+    local owner = self
+    return GuildLogPage.Entry(self.ui, parent, function(playerId)
+        owner:call("onOpenPlayer", playerId)
+    end)
+end
+
+function Page:fillEntry(frame, row)
+    GuildLogPage.FillEntry(frame, row)
+end
+
+-- A Guild Log entry row, on the page or the player panel's Log tab, to
+-- fill with FillEntry: the time `timeWidth` wide (TIME_WIDTH by default),
+-- its type's dot, the sentence, and the "from the game's log" tag. A
+-- known name is a Button calling `onOpenPlayer(playerId)`.
+function GuildLogPage.Entry(ui, parent, onOpenPlayer, timeWidth)
+    local Theme = addon.Theme
     local frame = ui:frame("Frame", parent)
+    frame.ui, frame.onOpenPlayer = ui, onOpenPlayer
+    frame.timeWidth = timeWidth or GuildLogPage.TIME_WIDTH
     frame.time = ui:Text(frame, "", "regular", "small", "label")
     frame.time:SetPoint("LEFT", frame, "LEFT", 0, 0)
     frame.dot = frame:CreateTexture(nil, "ARTWORK")
     frame.dot:SetTexture(Theme.TEXTURES.rounded)
     frame.dot:SetSize(GuildLogPage.DOT_SIZE, GuildLogPage.DOT_SIZE)
-    frame.dot:SetPoint("LEFT", frame, "LEFT", GuildLogPage.TIME_WIDTH, 0)
+    frame.dot:SetPoint("LEFT", frame, "LEFT", frame.timeWidth, 0)
     frame.tag = ui:frame("Frame", frame)
     ui:Round(frame.tag, Theme.RADIUS.small, "surface", "border")
     frame.tag.label = ui:Text(frame.tag, addon.GuildLogView.FROM_LOG, "regular", "small", "label")
@@ -193,19 +210,18 @@ function Page:buildEntry(parent)
 end
 
 -- The `index`th name Button on entry `frame`, made on first use.
-function Page:nameButton(frame, index)
+local function nameButton(frame, index)
     local button = frame.names[index]
     if button ~= nil then
         return button
     end
-    local owner = self
-    button = self.ui:frame("Button", frame)
+    button = frame.ui:frame("Button", frame)
     button:SetHeight(GuildLogPage.ROW_HEIGHT - 8)
-    button.label = self.ui:Text(button, "", "semibold", "body", "text")
+    button.label = frame.ui:Text(button, "", "semibold", "body", "text")
     button.label:SetPoint("LEFT", button, "LEFT", 0, 0)
     button:SetScript("OnClick", function(self)
-        if self.playerId ~= nil then
-            owner:call("onOpenPlayer", self.playerId)
+        if self.playerId ~= nil and frame.onOpenPlayer ~= nil then
+            frame.onOpenPlayer(self.playerId)
         end
     end)
     frame.names[index] = button
@@ -213,10 +229,10 @@ function Page:nameButton(frame, index)
 end
 
 -- The `index`th plain text on entry `frame`, made on first use.
-function Page:wordText(frame, index)
+local function wordText(frame, index)
     local text = frame.words[index]
     if text == nil then
-        text = self.ui:Text(frame, "", "regular", "body", "text")
+        text = frame.ui:Text(frame, "", "regular", "body", "text")
         frame.words[index] = text
     end
     return text
@@ -227,17 +243,20 @@ local function widthOf(text)
     return ok and type(width) == "number" and width or 0
 end
 
-function Page:fillEntry(frame, row)
+-- Fills entry `frame` (see Entry) with GuildLogView entry `row`. `compact`
+-- shows the row's `date` (its day as well as its time) and no tag, for a
+-- list without day headings.
+function GuildLogPage.FillEntry(frame, row, compact)
     local Theme = addon.Theme
-    frame.time:SetText(row.time or "")
+    frame.time:SetText((compact and row.date or row.time) or "")
     frame.dot:SetVertexColor(Theme.Hex(GuildLogPage.TYPE_COLORS[row.eventType]))
-    if row.fromLog then
+    if row.fromLog and not compact then
         frame.tag:SetWidth(widthOf(frame.tag.label) + 2 * Theme.SPACING.s)
         frame.tag:Show()
     else
         frame.tag:Hide()
     end
-    local x = GuildLogPage.TIME_WIDTH + GuildLogPage.DOT_SIZE + Theme.SPACING.m
+    local x = frame.timeWidth + GuildLogPage.DOT_SIZE + Theme.SPACING.m
     local names, words = 0, 0
     local function place(piece, width)
         piece:ClearAllPoints()
@@ -247,7 +266,7 @@ function Page:fillEntry(frame, row)
     end
     local function word(text)
         words = words + 1
-        local label = self:wordText(frame, words)
+        local label = wordText(frame, words)
         label:SetText(text)
         place(label, widthOf(label))
         return label
@@ -256,7 +275,7 @@ function Page:fillEntry(frame, row)
     for _, segment in ipairs(row.segments or {}) do
         if segment.kind == "name" then
             names = names + 1
-            local button = self:nameButton(frame, names)
+            local button = nameButton(frame, names)
             button.playerId = segment.playerId
             button.key = segment.key
             button.label:SetText(segment.color and ("|c" .. segment.color .. segment.text .. "|r") or segment.text)

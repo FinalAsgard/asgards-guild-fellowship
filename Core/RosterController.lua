@@ -1033,14 +1033,59 @@ function Controller:GuildLogFeed()
     end
     local filters = self:GuildLogFilters()
     local now = self.client:Timestamp()
+    local feed = self:buildGuildLog(log, {
+        show = filters.show,
+        from = (filters.range ~= nil and now ~= nil) and (now - filters.range * addon.GuildLog.DAY) or nil,
+        characters = self:GuildLogSearchSet(filters.search, log, partition, normalizer),
+    }, partition, normalizer, now)
+    feed.filters = filters
+    return feed
+end
+
+-- Player `playerId`'s Guild Log, for the panel's Log tab: every entry for
+-- any of their characters (as the character or the officer who acted),
+-- newest first, over the whole log. `entries` are GuildLogView's entry
+-- rows, `count` how many, and `search` what the Guild Log page searches to
+-- show the same player (their alias, or their main's name). Nil for anyone
+-- who isn't an officer (see GuildLog), or a player the roster doesn't know.
+function Controller:PlayerGuildLog(playerId)
+    local ok, log = pcall(self.guildLog or function() return nil end)
+    if not ok or log == nil then
+        return nil
+    end
+    local guild, partition, normalizer = self:QuietContext()
+    local player = guild ~= nil and partition:GetPlayer(playerId) or nil
+    if player == nil then
+        return nil
+    end
+    local keys = partition:CharactersOf(playerId)
+    local set = {}
+    local index
+    for index = 1, #keys do
+        set[keys[index]] = true
+    end
+    local feed = self:buildGuildLog(log, { characters = set }, partition, normalizer, self.client:Timestamp())
+    local entries = {}
+    for index = 1, #feed.rows do
+        if feed.rows[index].kind == "entry" then
+            table.insert(entries, feed.rows[index])
+        end
+    end
+    local search = player.alias
+    if search == nil or search == "" then
+        local main = partition:GetCharacter(player.main)
+        search = normalizer:Display(main and main.name or player.main) or player.main
+    end
+    return { entries = entries, count = #entries, search = search }
+end
+
+-- GuildLogView.Build over `log` with `filters`, naming characters from
+-- `partition` (nil when not in a guild).
+function Controller:buildGuildLog(log, filters, partition, normalizer, now)
     local client, controller = self.client, self
-    local feed = addon.GuildLogView.Build({
+    return addon.GuildLogView.Build({
         entries = log:Entries(),
-        filters = {
-            show = filters.show,
-            from = (filters.range ~= nil and now ~= nil) and (now - filters.range * addon.GuildLog.DAY) or nil,
-            characters = self:GuildLogSearchSet(filters.search, log, partition, normalizer),
-        },
+        filters = filters,
         characterOf = function(key)
             return controller:GuildLogCharacter(key, partition, normalizer)
         end,
@@ -1050,8 +1095,6 @@ function Controller:GuildLogFeed()
         end or nil,
         now = now,
     })
-    feed.filters = filters
-    return feed
 end
 
 -- The Guild Log page's controls: each changes the filters and redraws.

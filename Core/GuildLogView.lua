@@ -163,7 +163,9 @@ end
 --     ago · Nov 26" for a day known only from the game's log, "Nov 20"),
 --     count ("4 entries") }
 --   { kind = "entry", entry, eventType, time ("9:14 PM", or "~ Nov 26"),
---     fromLog (its time is the game log's rough age), segments }
+--     date (the time with its day, for a list without day headings:
+--     "Today 9:14 PM", "Nov 2", or "~ Nov 26"), fromLog (its time is the
+--     game log's rough age), segments }
 function GuildLogView.Build(inputs)
     local entries = inputs.entries or {}
     local dateOf = inputs.dateOf or function()
@@ -211,15 +213,21 @@ function GuildLogView.Build(inputs)
             group.count = group.count + 1
             local fromLog = approximate(entry)
             group.allApproximate = group.allApproximate and fromLog
-            local time = ""
+            local time, date = "", ""
             if parts ~= nil then
                 time = fromLog and ("~ " .. dateText(parts, currentYear)) or timeText(parts)
+                if fromLog or todayNumber ~= number then
+                    date = fromLog and time or dateText(parts, currentYear)
+                else
+                    date = "Today " .. time
+                end
             end
             table.insert(rows, {
                 kind = "entry",
                 entry = entry,
                 eventType = entry.type,
                 time = time,
+                date = date,
                 fromLog = fromLog,
                 segments = GuildLogView.Sentence(entry, inputs.characterOf, inputs.rankName),
             })

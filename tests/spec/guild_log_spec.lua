@@ -324,6 +324,12 @@ test.test("the feed groups entries by day, newest first, with each day's count",
     test.assertFalse(feed.rows[2].fromLog)
     test.assertEqual("~ Sep 18", feed.rows[7].time)
     test.assertTrue(feed.rows[7].fromLog)
+    -- Each entry's date, for a list without day headings (the panel's
+    -- Log tab): today's with its time, older ones by day.
+    test.assertEqual("Today 1:13 PM", feed.rows[2].date)
+    test.assertEqual("Sep 20", feed.rows[5].date)
+    test.assertEqual("~ Sep 18", feed.rows[7].date)
+    test.assertEqual("Aug 12", feed.rows[9].date)
 end)
 
 test.test("every event type reads as a sentence, with aliases, ranks and unknown characters", function()
@@ -789,6 +795,69 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertEqual(partition:GetCharacter(selfKey).player, addon.rosterPage:Selected())
     end)
 
+    test.test(profile .. " an officer's panel Log tab lists the player's Guild Log entries, and opens the page",
+        function()
+        local world, addon = loggedIn(profile)
+        local controller = addon.rosterController
+        local _, partition = controller:QuietContext()
+        local selfKey = controller:SelfKey()
+        local playerId = partition:GetCharacter(selfKey).player
+        local player = partition:GetPlayer(playerId)
+        local keys = partition:CharactersOf(playerId)
+        test.assertTrue(keys[2] ~= nil, "the officer's player has an alt")
+        local other
+        partition:EachCharacter(function(key, character)
+            if character.player ~= playerId and partition:IsInGuild(key) then
+                other = other or key
+            end
+        end)
+        local log = select(1, controller.guildLog())
+        log:RecordBatch({
+            { type = "join", character = keys[2], at = world.time - 2 * DAY },
+            -- As the officer who acted, the player's character counts too.
+            { type = "promote", character = other, actor = keys[1], toRank = 1, at = world.time - 20 * DAY },
+            { type = "kick", character = "someone-else", name = "Someoneelse", at = world.time - 30 * DAY },
+        })
+
+        local own = controller:PlayerGuildLog(playerId)
+        test.assertEqual(2, own.count)
+        test.assertEqual("join", own.entries[1].entry.type, "newest first")
+        test.assertEqual("promote", own.entries[2].entry.type)
+        test.assertTrue(own.search ~= nil and own.search ~= "", "a search for the player")
+        if player.alias ~= nil and player.alias ~= "" then
+            test.assertEqual(player.alias, own.search)
+        end
+
+        fakeFrames.install(world.environment)
+        test.assertTrue(addon.agfWindow:Open("roster", { player = playerId, tab = "log" }))
+        local panel = addon.rosterPage.detail
+        test.assertEqual("log", panel.tab)
+        test.assertTrue(panel.logLabel.shown)
+        test.assertEqual("GUILD LOG · 2 ENTRIES, ALL CHARACTERS", panel.logLabel.text)
+        test.assertTrue(panel.logEntries[1].shown)
+        test.assertTrue(panel.logEntries[2].shown)
+        test.assertFalse(panel.logEntries[1].tag.shown, "no tag in the panel")
+        local words = {}
+        local index
+        for index = 1, panel.logEntries[1].shownWords do
+            table.insert(words, panel.logEntries[1].words[index].text)
+        end
+        test.assertContains(table.concat(words), "|cff6fcf8ejoined", "the page's verb colors")
+        test.assertTrue(panel.logEntries[2].names[1].scripts.OnClick ~= nil, "names are Buttons")
+
+        -- A name opens its player on the Roster.
+        click(panel.logEntries[2].names[2])
+        test.assertEqual(partition:GetCharacter(other).player, addon.rosterPage:Selected())
+
+        -- Open in Guild Log: the page, searched for the player.
+        addon.rosterPage:Focus(playerId, "log")
+        test.assertTrue(panel.openLog.shown)
+        click(panel.openLog)
+        test.assertEqual("guildlog", addon.agfWindow:Page())
+        test.assertEqual(own.search, controller:GuildLogFilters().search)
+        test.assertContains(addon.guildLogPage.counts.text, "Showing ")
+    end)
+
     test.test(profile .. " new entries show on the open Guild Log page", function()
         local world, addon = loggedIn(profile)
         local page = openLog(world, addon)
@@ -822,6 +891,18 @@ for profileIndex = 1, #fixtures.PROFILES do
         fakeFrames.install(world.environment)
         test.assertTrue(addon.agfWindow:Open("roster"))
         test.assertFalse(addon.agfWindow:ModuleShown("guildlog"))
+
+        -- The panel's Log tab has no Guild Log section for a member.
+        local _, partition = addon.rosterController:QuietContext()
+        local playerId = partition:GetCharacter(addon.rosterController:SelfKey()).player
+        test.assertEqual(nil, addon.rosterController:PlayerGuildLog(playerId))
+        addon.rosterPage:Focus(playerId, "log")
+        local panel = addon.rosterPage.detail
+        test.assertEqual("log", panel.tab)
+        test.assertEqual(nil, panel.view.guildLog)
+        test.assertFalse(panel.logLabel.shown)
+        test.assertFalse(panel.openLog.shown)
+        test.assertEqual(nil, panel.logEntries[1])
     end)
 
     test.test(profile .. " the Guild Log goes from the sidebar on demotion, without a reload", function()

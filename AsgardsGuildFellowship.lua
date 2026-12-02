@@ -5402,6 +5402,10 @@ if clientProfile.supported then
             rankChecklist = function(id)
                 return promotions.checklist(id)
             end,
+            -- Officers see the player's Guild Log entries on the Log tab.
+            guildLog = function(id)
+                return rosterController:PlayerGuildLog(id)
+            end,
         })
         -- Officers see what happened to each of the player's notes'
         -- requests, and what each note should now read.
@@ -5587,6 +5591,11 @@ if clientProfile.supported then
                 if not withdrawRequest(item.character, item.what, item.target) then
                     rosterController:Print("That request couldn't be taken back.")
                 end
+            end,
+            -- The Log tab's Open in Guild Log: the Guild Log page, searched
+            -- for the player.
+            onOpenGuildLog = function(search)
+                agfWindow:Open("guildlog", search)
             end,
             -- Your other characters on this computer: Dismiss stops one
             -- being suggested, for good (local only).

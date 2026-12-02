@@ -36,6 +36,13 @@ local PlayerDetailPanel = {
     -- The Characters tab's button that opens the Add alt picker.
     ADD_ALT = "Add alt...",
     ADD_ALT_WIDTH = 100,
+    -- The Log tab's Guild Log section, for officers.
+    GUILD_LOG = "Guild Log",
+    OPEN_GUILD_LOG = "Open in Guild Log",
+    OPEN_GUILD_LOG_WIDTH = 110,
+    GUILD_LOG_LABEL_HEIGHT = 30,
+    GUILD_LOG_ROW_HEIGHT = 28,
+    GUILD_LOG_DATE_WIDTH = 84,
     -- The "You" badge on the user's own player.
     YOU = "You",
     YOU_WIDTH = 30,
@@ -179,6 +186,10 @@ end
 --                   officer" (view.waiting), on the user's own player
 --   onAddAlt        function(view): Add alt... under the Characters tab's
 --                   cards, shown while view.canEdit is true
+--   onOpenPlayer    function(playerId): a name in the Log tab's Guild Log
+--                   (view.guildLog, for officers)
+--   onOpenGuildLog  function(search, view): that section's Open in Guild
+--                   Log (optional; without it, there's no link)
 -- ShowPlayer(view) fills and shows it; ShowEmpty(text) shows only `text`.
 function PlayerDetailPanel.Create(ui, parent, callbacks)
     callbacks = callbacks or {}
@@ -363,6 +374,19 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     panel.waitLabel = ui:SectionLabel(list, "")
     panel.waitLabel:Hide()
     panel.waitRows = {}
+    -- The Log tab's Guild Log, for officers: its heading, Open in Guild
+    -- Log, and the player's entries.
+    panel.logLabel = ui:SectionLabel(list, "")
+    panel.logLabel:Hide()
+    panel.openLog = ui:TextButton(list, PlayerDetailPanel.OPEN_GUILD_LOG, PlayerDetailPanel.OPEN_GUILD_LOG_WIDTH,
+        function()
+            local log = state.view and state.view.guildLog
+            if log ~= nil and callbacks.onOpenGuildLog ~= nil then
+                callbacks.onOpenGuildLog(log.search, state.view)
+            end
+        end)
+    panel.openLog:Hide()
+    panel.logEntries = {}
     panel.rankRows = {}
     panel.snooze = ui:Button(list, PlayerDetailPanel.SNOOZE, "secondary", function()
         if state.view ~= nil and callbacks.onRankSnooze ~= nil then
@@ -445,6 +469,20 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         row.text:SetJustifyH("LEFT")
         row.text:SetWordWrap(false)
         panel.waitRows[index] = row
+        return row
+    end
+    -- Entry `index` of the Log tab's Guild Log, made on first use, drawn as
+    -- the Guild Log page draws its entries.
+    local function logEntry(index)
+        local row = panel.logEntries[index]
+        if row == nil then
+            row = addon.GuildLogPage.Entry(ui, list, function(playerId)
+                if callbacks.onOpenPlayer ~= nil then
+                    callbacks.onOpenPlayer(playerId)
+                end
+            end, PlayerDetailPanel.GUILD_LOG_DATE_WIDTH)
+            panel.logEntries[index] = row
+        end
         return row
     end
     local function characterCard(index)
@@ -691,6 +729,9 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         hideAll(panel.ownRows)
         panel.waitLabel:Hide()
         hideAll(panel.waitRows)
+        panel.logLabel:Hide()
+        panel.openLog:Hide()
+        hideAll(panel.logEntries)
         panel.snooze:Hide()
         local view = state.view
         if view == nil then
@@ -792,6 +833,31 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             top = rankBody(view.rank, top)
         else
             top = textRows(view.logRows, top)
+            local log = view.guildLog
+            if log ~= nil then
+                -- "GUILD LOG · 6 ENTRIES, ALL CHARACTERS", Open in Guild
+                -- Log, then each entry, newest first.
+                top = top + Theme.SPACING.s
+                local count = log.count == 1 and "1 entry" or (tostring(log.count or 0) .. " entries")
+                panel.logLabel:SetText(Theme.Label(PlayerDetailPanel.GUILD_LOG .. DOT .. count .. ", all characters"))
+                panel.logLabel:ClearAllPoints()
+                panel.logLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top - Theme.SPACING.s)
+                panel.logLabel:Show()
+                if callbacks.onOpenGuildLog ~= nil then
+                    panel.openLog:ClearAllPoints()
+                    panel.openLog:SetPoint("RIGHT", list, "RIGHT", 0, 0)
+                    panel.openLog:SetPoint("TOP", panel.logLabel, "TOP", 0, 4)
+                    panel.openLog:Show()
+                end
+                top = top + PlayerDetailPanel.GUILD_LOG_LABEL_HEIGHT
+                local entryIndex
+                for entryIndex = 1, #(log.entries or {}) do
+                    local row = logEntry(entryIndex)
+                    addon.GuildLogPage.FillEntry(row, log.entries[entryIndex], true)
+                    place(row, top, PlayerDetailPanel.GUILD_LOG_ROW_HEIGHT)
+                    top = top + PlayerDetailPanel.GUILD_LOG_ROW_HEIGHT
+                end
+            end
         end
         list:SetHeight(math.max(top, 1))
     end
