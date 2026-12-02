@@ -88,7 +88,7 @@ local function registerProfileTests(profile)
         test.assertTrue(contains(pages[3].frame.texts, "Tag guild and party chat speakers with their alias or main"))
         test.assertTrue(contains(pages[4].frame.texts, "Show greet prompts"))
         test.assertTrue(contains(pages[5].frame.texts, "Do Not Disturb: no group requests, on every character"))
-        -- Role preferences are changed on My Profile, not here.
+        -- Role preferences are changed on the Roster, not here.
         test.assertFalse(widgetFor(addon.settingsPanel, "role_tank").frame.shown)
         test.assertTrue(contains(pages[6].frame.texts, "Share my location with the guild"))
         test.assertTrue(contains(pages[6].frame.texts, "Show guildmates on the map and minimap"))

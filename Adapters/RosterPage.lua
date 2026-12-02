@@ -55,6 +55,8 @@ local RosterPage = {
     EMPTY = "No guildmates to show yet. The roster fills in once it's scanned.",
     PICKER_ROW_HEIGHT = 44,
     PICKER_WIDTH = 300,
+    -- The ⋯ menu's item for a main nobody has declared yet.
+    DECLARE = "Declare as main",
     -- The player panel behind an open picker.
     DIMMED_ALPHA = 0.45,
     PICKER_SEARCH = "Search by alias or character name",
@@ -134,7 +136,7 @@ Page.__index = Page
 --   searchPlayers function(key, query) -> { { id, label, matched } }: the
 --             players `key` may be linked to
 --   onSetAlias, onSetDiscord, onSetMain(key, playerId), onMakeMain(key),
---   onDetach(key), onSetProfileText(key, field, text)
+--   onDetach(key), onSetProfileText(key, field, text), onDeclare(key)
 function RosterPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options, query = "",
         sort = addon.RosterListModel.SORTS[1].id, onlineOnly = false }, Page)
@@ -1041,6 +1043,13 @@ function Page:actionsMenu(anchor, view)
     if view.canEdit and panel.canMerge then
         table.insert(items, { label = "Merge into player...", onClick = function()
             owner:run({ action = "merge", key = main }, name)
+        end })
+    end
+    -- Says the main is the player's main on purpose, even with no alts.
+    if view.canEdit and panel.declared == false and main ~= nil then
+        table.insert(items, { label = RosterPage.DECLARE, onClick = function()
+            owner:call("onDeclare", main)
+            owner:changed()
         end })
     end
     self.menu:Open(anchor, items, name)

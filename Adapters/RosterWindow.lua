@@ -1,7 +1,6 @@
 local _, addon = ...
 
--- The old master frame (My Profile, Recruitment, Recent ads and
--- Settings; the roster lives in the AGF window now), built with the
+-- The old master frame (Recruitment, Recent ads and Settings; the roster lives in the AGF window now), built with the
 -- Details! Framework. It lives in Adapters/ because it uses game globals
 -- (CreateFrame, UIParent) and the framework directly; Core never sees
 -- either. It is not unit tested; the in-game checklist covers it.

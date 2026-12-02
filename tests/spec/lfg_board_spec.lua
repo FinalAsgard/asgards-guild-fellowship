@@ -1970,10 +1970,21 @@ test.test("roster: an officer's menus offer every organizing action", function()
     -- The ⋯ menu: Merge is offered only to a player that's just its main.
     test.assertTrue(page.detail.actions.shown)
     page.detail.actions.scripts.OnClick(page.detail.actions)
-    test.assertEqual("Whisper, Invite, Set alias..., Set Discord...", menuLabels(page))
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Declare as main", menuLabels(page))
     page.menu:Close()
     local zap = rosterCard(page, "Zap Arcane")
     zap.scripts.OnClick(zap, "LeftButton")
+    page.detail.actions.scripts.OnClick(page.detail.actions)
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player..., Declare as main",
+        menuLabels(page))
+
+    -- Declare as main: an officer's is official at once, and the menu
+    -- stops offering it.
+    page.menu.rows[6].scripts.OnClick(page.menu.rows[6])
+    do
+        local _, partition, normalizer = addon.rosterController:QuietContext()
+        test.assertTrue(partition:IsDeclared(normalizer:Key("Zap Arcane")))
+    end
     page.detail.actions.scripts.OnClick(page.detail.actions)
     test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player...", menuLabels(page))
 
@@ -2040,7 +2051,7 @@ test.test("roster: a member is offered only what they may do to their own player
     -- Set Discord... on their own player is their own, saved at once.
     test.assertTrue(page.detail.actions.shown)
     page.detail.actions.scripts.OnClick(page.detail.actions)
-    test.assertEqual("Whisper, Invite, Set alias..., Set Discord...", menuLabels(page))
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Declare as main", menuLabels(page))
     page.menu.rows[4].scripts.OnClick(page.menu.rows[4])
     page.prompt.single:SetValue("hammer#1")
     page.prompt.save.scripts.OnClick(page.prompt.save)

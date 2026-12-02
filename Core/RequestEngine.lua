@@ -360,7 +360,7 @@ function RequestEngine.Plan(store, projection, request, options)
     return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_DISCORD, s = target, v = name } }
 end
 
--- A request in plain words, for My Profile and chat: "Alias: Michael
+-- A request in plain words, for Waiting for an officer and chat: "Alias: Michael
 -- Knight". `name(key)` -> how a character is shown.
 function RequestEngine.Describe(request, name)
     local _, what = RequestEngine.ParseSubject(request.s)

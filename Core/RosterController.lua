@@ -2,7 +2,7 @@ local _, addon = ...
 
 -- Connects the guild roster, the store and the scan scheduler, for the AGF
 -- window's Guild Roster and `/agf rescan`, and draws the old window's
--- pages (My Profile, Recruitment, Recent ads, Guild Log, Settings).
+-- pages (Recruitment, Recent ads, Settings).
 --
 -- Opening the window never scans: it only reads live roster facts for
 -- display. Scans are the ScanScheduler's job (daily at login, new members
@@ -1155,8 +1155,9 @@ function Controller:ToggleWindow(entry)
     return self:Toggle(entry)
 end
 
--- `/agf profile` and the like: opens the old window on the page `entry`
--- opens (My Profile unless it names another), whatever page showed last. When the window is already showing that page, it closes instead.
+-- The minimap button and the like: opens the old window on the page
+-- `entry` opens (its first page unless it names another), whatever page
+-- showed last. When the window is already showing that page, it closes instead.
 -- Never scans.
 function Controller:Toggle(entry)
     if self.window ~= nil and self.window:IsShown() then

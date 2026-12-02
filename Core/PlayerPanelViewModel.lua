@@ -189,11 +189,12 @@ end
 -- a long line's lines as they fit the panel; by default, lines of at most
 -- BIO_LINE bytes), selfKey (optional: the user's logged-in character's key).
 -- Returns nil when the player no longer exists, or:
---   { id, label, alias, main, mainName, canMerge, discord, location, bio,
---     joined, grouped, rows, bioRows, logRows, isSelf }
+--   { id, label, alias, main, mainName, canMerge, declared, discord,
+--     location, bio, joined, grouped, rows, bioRows, logRows, isSelf }
 -- where `isSelf` says the player is the user's own (it holds `selfKey`),
 -- `main` is the main's character key, `canMerge` whether the player
--- can be merged into another (only with no alts), `discord` the player's
+-- can be merged into another (only with no alts), `declared` whether its
+-- main was declared on purpose, `discord` the player's
 -- Discord username or nil, `location` and `bio` the player's location and
 -- bio or nil, `bioRows` the Bio tab's rows:
 --   { kind = "section", text, field } ("Location" or "Bio", with the field
@@ -360,7 +361,8 @@ function PlayerPanelViewModel.Build(inputs)
         main = player.main,
         mainName = mainName,
         canMerge = altCount == 0,
-        discord = (partition:PlayerProfileText(inputs.playerId, "discord")),
+        declared = partition:IsDeclared(player.main) == true,
+        discord =(partition:PlayerProfileText(inputs.playerId, "discord")),
         joined = joined,
         grouped = grouped,
         location = location,

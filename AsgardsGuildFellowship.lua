@@ -228,8 +228,6 @@ local function layoutKey()
 end
 local locationBoard, locationScheduler, mapPins, onLocationMessage, startLocations, shareLocationNow
 local dropOfflineLocations, dropLocationOf
--- Draws My Profile on its tab (set up with My Profile below).
-local drawProfile
 -- Records the party in the local group history (set up with the Guild LFG
 -- Board below).
 local recordParty = function() end
@@ -249,12 +247,11 @@ if clientProfile.supported then
     -- The master frame's tabs, in order. The first is where the general
     -- entry points open it.
     pages = addon.PageNavigator.Create()
-    pages:Add("profile", "My Profile", addon.MasterFrame.ICONS.profile)
     pages:Add("recruitment", "Recruitment", addon.MasterFrame.ICONS.recruitment)
     pages:Add("ads", "Recent Guild Advertisements", addon.MasterFrame.ICONS.ads)
     pages:Add("settings", "Settings", addon.MasterFrame.ICONS.settings)
-    -- This install has logged in on this character: My Profile can offer it
-    -- to the player's other characters as an alt. Recorded once per session
+    -- This install has logged in on this character: your own player on the
+    -- Roster can offer it as an alt. Recorded once per session
     -- as soon as the roster knows the character (on a roster update or after
     -- a scan), not only after a scan that found something. Local only,
     -- never synced, never linked by itself.
@@ -392,11 +389,6 @@ if clientProfile.supported then
             return addon.RosterWindow.Create(client, {
                 navigator = pages,
                 drawPages = {
-                    profile = function(content)
-                        if drawProfile ~= nil then
-                            drawProfile(content)
-                        end
-                    end,
                     -- Below the frame's title bar.
                     settings = function(content)
                         frameSettings:Draw(content, settings:SectionsOn("settings"), 28)
@@ -954,8 +946,9 @@ if clientProfile.supported then
         end,
     })
     -- Role preferences: which roles the logged-in character is willing to
-    -- play, synced to the guild. My Profile changes them through these
-    -- settings, offering only the roles the character's class can fill.
+    -- play, synced to the guild. The role toggles on your logged-in
+    -- character's Roster card change them through these settings, offering
+    -- only the roles the character's class can fill.
     local function rolesAvailable()
         if rosterController:SelfKey() == nil or rolesOf(rosterController:SelfKey()) == nil then
             return false, "this character isn't in the guild roster yet"
@@ -975,7 +968,8 @@ if clientProfile.supported then
             kind = "toggle",
             label = ROLE_SETTING_LABELS[role],
             enabled = rolesAvailable,
-            -- Changed on the My Profile tab only, never on a settings panel.
+            -- Changed on the Roster card's role toggles only, never on a
+            -- settings panel.
             shown = function()
                 return false
             end,
@@ -3102,138 +3096,12 @@ if clientProfile.supported then
             rosterController:Print("Do Not Disturb off.")
         end
     end)
-    -- My Profile's tab, drawn when the master frame is first built. Its
-    -- roles and Do Not Disturb are the settings above, so a change on any of
-    -- them shows everywhere.
-    local profilePage
-    drawProfile = function(content)
-        local reason
-        profilePage, reason = addon.ProfilePage.Create(client, content, {
-            model = function()
-                local guild, partition, normalizer = rosterController:QuietContext()
-                return addon.ProfileViewModel.Build({
-                    inGuild = client:IsInGuild(),
-                    partition = guild and partition or nil,
-                    selfKey = rosterController:SelfKey(),
-                    members = guild and rosterController:LiveMembers(normalizer) or {},
-                    normalizer = normalizer,
-                    roles = roleCatalog,
-                    classColor = function(classToken)
-                        return client:GetClassColor(classToken)
-                    end,
-                    dnd = settings:Get("dnd") == true,
-                    requests = guild and rosterCardsOf() and addon.Requests.Create(rosterCardsOf())
-                        :Waiting(rosterController:SelfKey()) or {},
-                })
-            end,
-            setRole = function(role, enabled)
-                local changed, why = settings:Set("role_" .. role, enabled)
-                if changed == nil then
-                    rosterController:Print("Role preferences can't be changed: " .. tostring(why) .. ".")
-                end
-            end,
-            setDnd = function(enabled)
-                local changed, why = settings:Set("dnd", enabled)
-                if changed == nil then
-                    rosterController:Print("Do Not Disturb can't be changed: " .. tostring(why) .. ".")
-                end
-            end,
-            -- The player's own Discord, location and bio: saved and sent to
-            -- the guild at once, with no officer involved.
-            -- The alias goes through the roster, like Set alias…: official
-            -- at once for an officer, a request for a member.
-            setText = function(kind, text)
-                if kind == "alias" then
-                    local selfKey = rosterController:SelfKey()
-                    if selfKey ~= nil then
-                        rosterController:SetAlias(selfKey, text)
-                    end
-                    return
-                end
-                if writeProfileCard(kind, nil, text) == nil then
-                    rosterController:Print("That wasn't saved: this character isn't in the guild roster yet," ..
-                        " or the server time isn't known yet.")
-                    return
-                end
-                rosterController:Invalidate()
-            end,
-            -- Main and alts go through the roster's own actions (Make this
-            -- the main, Split off as own player, Link as alt of…), so the
-            -- officer and member rules are the same as there.
-            makeMain = function(key)
-                rosterController:MakeMain(key)
-            end,
-            removeAlt = function(key)
-                rosterController:Detach(key)
-            end,
-            candidates = function(query)
-                local guild, partition, normalizer = rosterController:QuietContext()
-                if guild == nil then
-                    return {}
-                end
-                return addon.ProfileViewModel.AltCandidates({
-                    partition = partition,
-                    selfKey = rosterController:SelfKey(),
-                    -- A member picks only characters the add-on knows are theirs.
-                    known = not rosterController:IsOfficerUser() and function(key)
-                        return rosterController:IsKnownOwn(key)
-                    end or nil,
-                    members = rosterController:LiveMembers(normalizer),
-                    normalizer = normalizer,
-                    classColor = function(classToken)
-                        return client:GetClassColor(classToken)
-                    end,
-                }, query, addon.ProfilePage.PICKER_ROWS)
-            end,
-            addAlt = function(key)
-                local guild, partition = rosterController:QuietContext()
-                local own = guild and partition:GetCharacter(rosterController:SelfKey() or "")
-                if own then
-                    rosterController:SetMainPlayer(key, own.player)
-                end
-            end,
-            -- A character on its own joins the player of `key`.
-            join = function(key)
-                local guild, partition = rosterController:QuietContext()
-                local selfKey = rosterController:SelfKey()
-                local target = guild and partition:GetCharacter(key)
-                if target and selfKey ~= nil then
-                    rosterController:SetMainPlayer(selfKey, target.player)
-                end
-            end,
-            -- A member takes back a change still waiting for an officer.
-            undo = function(character, kind)
-                -- A guild sync v2 request is withdrawn.
-                local what, target = string.match(kind or "", "^request:(%a+):?(.*)$")
-                if what ~= nil then
-                    withdrawRequest(character, what, target ~= "" and target or nil)
-                end
-            end,
-            -- Officer data, like the other identity edits: official at
-            -- once for an officer, a request for a member.
-            declare = function(key)
-                rosterController:SetDeclared(key, true)
-            end,
-            dismiss = function(key)
-                local guild, partition = rosterController:QuietContext()
-                if guild ~= nil then
-                    partition:DismissOwnCharacter(key)
-                end
-            end,
-        })
-        if profilePage == nil then
-            rosterController:Print("My Profile can't be shown: " .. tostring(reason) .. ".")
+    -- Opens your own player on the Roster, in the new window: what My
+    -- Profile used to show.
+    router:Register("profile", "open your own player on the Roster", function()
+        if agfWindow == nil or not agfWindow:OpenProfile() then
+            rosterController:Print("Your profile can't open yet: the roster doesn't know this character.")
         end
-    end
-    settings:OnChange(function(id)
-        if profilePage ~= nil and (id == "dnd" or string.find(id, "^role_") ~= nil) then
-            profilePage:Refresh()
-        end
-    end)
-    -- Opens the master frame on My Profile, or closes it when that tab is
-    -- already showing.
-    router:Register("profile", "open or close My Profile", function()
-        rosterController:Toggle("profile")
     end)
     router:SetDefault("roster")
     -- Guild sync: officers are ranks that can view officer notes, judged
@@ -5605,8 +5473,8 @@ if clientProfile.supported then
                     partition:DismissOwnCharacter(key)
                 end
             end,
-            -- A role toggle on the logged-in character's card: the same
-            -- setting My Profile changed, saved and synced at once.
+            -- A role toggle on the logged-in character's card: the role
+            -- setting, saved and synced at once.
             onRoleToggle = function(role, on)
                 local changed, reason = settings:Set("role_" .. role, on == true)
                 if not changed then
@@ -5615,6 +5483,11 @@ if clientProfile.supported then
             end,
             onSetAlias = function(key, text)
                 organize("SetAlias", key, text)
+            end,
+            -- Declare as main: official at once for an officer, a request
+            -- for a member, like the other identity edits.
+            onDeclare = function(key)
+                organize("SetDeclared", key, true)
             end,
             onSetDiscord = function(key, text)
                 organize("SetDiscord", key, text)
@@ -6523,7 +6396,7 @@ if clientProfile.supported then
         end,
         -- The old window, the only way to it now the roster has moved.
         minimapToggle = function()
-            rosterController:ToggleWindow("profile")
+            rosterController:ToggleWindow("recruitment")
         end,
         minimapState = function()
             local store = rosterController:Store()

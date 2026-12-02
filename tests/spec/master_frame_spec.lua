@@ -188,21 +188,48 @@ local function registerProfileTests(profile)
         test.assertTrue(addon.settings:InHost("editGreetings", "options"))
     end)
 
-    test.test(profile .. " the old window has no Greetings or Roster tab; it opens on My Profile", function()
+    test.test(profile .. " the old window has only Recruitment, Recent ads and Settings; the minimap opens it", function()
         local world, addon, frame = loggedIn(profile)
 
-        fixtures.slash(world, "profile")
+        addon.entryPoints.minimapToggle()
         test.assertTrue(frame.shown)
-        test.assertEqual("profile", frame:LastPage())
+        test.assertEqual("recruitment", frame:LastPage())
         local ids = {}
         local _, page
         for _, page in ipairs(addon.pages:Pages()) do
             table.insert(ids, page.id)
         end
-        test.assertFalse(string.find(table.concat(ids, ","), "greetings", 1, true) ~= nil)
-        test.assertFalse(string.find(table.concat(ids, ","), "roster", 1, true) ~= nil)
-        test.assertContains(table.concat(ids, ","), "profile,recruitment,ads")
+        test.assertEqual("recruitment,ads,settings", table.concat(ids, ","))
         test.assertEqual(nil, addon.GreetingsPage)
+        test.assertEqual(nil, addon.ProfilePage)
+        test.assertEqual(nil, addon.ProfileViewModel)
+        test.assertEqual(nil, addon.MasterFrame.ICONS.profile)
+        -- Again: it closes.
+        addon.entryPoints.minimapToggle()
+        test.assertFalse(frame.shown)
+    end)
+
+    test.test(profile .. " /agf profile opens your own player on the Roster in the new window", function()
+        local world, addon, frame = loggedIn(profile)
+        fakeFrames.install(world.environment)
+
+        -- Before the roster knows the character, it says why.
+        fixtures.slash(world, "profile")
+        test.assertFalse(addon.agfWindow:IsOpen())
+        test.assertContains(world.messages[#world.messages], "the roster doesn't know this character")
+
+        fixtures.fire(world, "PLAYER_ENTERING_WORLD")
+        fixtures.fire(world, "GUILD_ROSTER_UPDATE")
+        fixtures.runTimers(world)
+        fixtures.slash(world, "profile")
+
+        test.assertFalse(frame.shown, "not the old window")
+        test.assertTrue(addon.agfWindow:IsOpen())
+        test.assertEqual("roster", addon.agfWindow:Page())
+        local _, partition = addon.rosterController:QuietContext()
+        test.assertEqual(partition:GetCharacter(addon.rosterController:SelfKey()).player,
+            addon.rosterPage:Selected())
+        test.assertEqual("characters", addon.rosterPage.detail.tab)
     end)
 
     test.test(profile .. " unlocked greet prompts stay unlocked on any tab and lock when the frame closes", function()

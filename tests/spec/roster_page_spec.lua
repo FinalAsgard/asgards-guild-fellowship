@@ -88,7 +88,9 @@ local function setup(count, online)
                 suggested = playerId == 1 and world.suggested or nil,
                 -- `world.waiting`: player 1's requests waiting for an officer.
                 waiting = playerId == 1 and world.waiting or nil,
-                panel = { main = "key" .. playerId, canMerge = true },
+                -- `world.declared`: whether the main was declared (nil:
+                -- not said).
+                panel = { main = "key" .. playerId, canMerge = true, declared = world.declared },
                 tiles = {},
                 -- `world.checklist(playerId)` is the Rank tab's, when set.
                 rank = world.checklist and world.checklist(playerId) or nil,
@@ -190,6 +192,10 @@ local function setup(count, online)
         end,
         onDetach = function(key)
             table.insert(world.calls, "detach " .. key)
+        end,
+        onDeclare = function(key)
+            table.insert(world.calls, "declare " .. key)
+            world.declared = true
         end,
         onUndoRequest = function(item)
             table.insert(world.calls, "undo " .. item.what)
@@ -711,6 +717,29 @@ test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set D
     click(world.page.picker.rows[1])
     test.assertEqual("link key1 2", world.calls[#world.calls])
     test.assertFalse(world.page:PickerOpen())
+end)
+
+test.test("roster page: the ⋯ menu offers Declare as main until the main is declared", function()
+    local world = setup(3, 1)
+    world.declared = false
+    world.page:Refresh(1)
+
+    click(world.page.detail.actions)
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player..., Declare as main",
+        menuLabels(world))
+    click(world.page.menu.rows[6])
+    test.assertEqual("declare key1", world.calls[#world.calls])
+
+    click(world.page.detail.actions)
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player...", menuLabels(world))
+    world.page.menu:Close()
+
+    -- Not on a player the user can't change.
+    world.declared = false
+    world.member = true
+    world.page:Refresh(2)
+    click(world.page.detail.actions)
+    test.assertEqual("Whisper, Invite", menuLabels(world))
 end)
 
 test.test("roster page: on someone else's player, a member's ⋯ has only Whisper and Invite, and there's no Edit", function()
