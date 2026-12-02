@@ -27,8 +27,9 @@ end
 
 local persistence, rosterController, entryPoints, chatAnnotator, comm, settings, settingsPanel, pages
 -- Guild sync v2: the roster's cards, sent and heard live (set up with guild
--- sync below), and the current guild's roster on cards.
-local cardSync, rosterCardsOf
+-- sync below), and the current guild's roster on cards; withdrawRequest
+-- takes back one of the user's waiting requests (see Requests:Withdraw).
+local cardSync, rosterCardsOf, withdrawRequest
 -- Takes in and sends an officer card just written here (set up with guild
 -- sync below).
 local shareOfficerCard = function() end
@@ -3205,16 +3206,7 @@ if clientProfile.supported then
                 -- A guild sync v2 request is withdrawn.
                 local what, target = string.match(kind or "", "^request:(%a+):?(.*)$")
                 if what ~= nil then
-                    local roster, now = rosterCardsOf(), client:Timestamp()
-                    local card = roster and now and addon.Requests.Create(roster):Withdraw(character, what, now,
-                        target ~= "" and target or nil)
-                    if card ~= nil then
-                        cardSync:Send({ card })
-                        if roster:Active() then
-                            roster:Restore()
-                        end
-                        rosterController:Invalidate()
-                    end
+                    withdrawRequest(character, what, target ~= "" and target or nil)
                 end
             end,
             -- Officer data, like the other identity edits: official at
@@ -4482,6 +4474,21 @@ if clientProfile.supported then
         return addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()),
             rosterController:SelfKey())
     end
+    -- A member takes back `character`'s request of kind `what` (naming
+    -- `target`, for a link or split) before any officer's add-on applies it.
+    withdrawRequest = function(character, what, target)
+        local roster, now = rosterCardsOf(), client:Timestamp()
+        local card = roster and now and addon.Requests.Create(roster):Withdraw(character, what, now, target)
+        if card == nil then
+            return false
+        end
+        cardSync:Send({ card })
+        if roster:Active() then
+            roster:Restore()
+        end
+        rosterController:Invalidate()
+        return true
+    end
     -- A member's Set alias… or Declare as my main, made on their own side:
     -- sent as a request any officer's add-on makes official.
     local REQUESTS = {
@@ -5350,6 +5357,9 @@ if clientProfile.supported then
             groupedShown = groupedShown,
             selfKey = rosterController:SelfKey(),
             roleCatalog = roleCatalog,
+            -- The user's requests still waiting for an officer's add-on.
+            waiting = rosterCardsOf() and addon.Requests.Create(rosterCardsOf()):Waiting(rosterController:SelfKey())
+                or {},
             rolesOf = function(key)
                 local roles = rolesOf(key)
                 return roles and addon.RoleCatalog.Describe(roles) or nil
@@ -5571,6 +5581,12 @@ if clientProfile.supported then
             end,
             altCandidates = function(playerId, query)
                 return organize("AltCandidates", playerId, query) or {}
+            end,
+            -- Waiting for an officer: Undo takes the request back.
+            onUndoRequest = function(item)
+                if not withdrawRequest(item.character, item.what, item.target) then
+                    rosterController:Print("That request couldn't be taken back.")
+                end
             end,
             -- Your other characters on this computer: Dismiss stops one
             -- being suggested, for good (local only).

@@ -916,3 +916,32 @@ test.test("My Profile lists a member's guild sync v2 requests as waiting, and Un
     test.assertEqual(0, #addon.Requests.Create(roster):Waiting(selfKey))
     test.assertEqual("", roster.store:Value("request", selfKey .. "|alias"), "withdrawn")
 end)
+
+test.test("the new window's Waiting for an officer lists a member's request, and Undo withdraws it", function()
+    local world, addon = loggedIn("Retail", "Hammer-Area52")
+    local selfKey = addon.rosterController:SelfKey()
+    test.assertTrue(addon.rosterController:UseCurrentGuild())
+    test.assertTrue(addon.rosterController:SetAlias(selfKey, "Sparky"))
+    fakeFrames.install(world.environment)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local detail = addon.rosterPage.detail
+
+    test.assertTrue(detail.waitLabel.shown)
+    local row
+    local _, candidate
+    for _, candidate in ipairs(detail.waitRows) do
+        if candidate.shown and candidate.item.what == "alias" then
+            row = candidate
+        end
+    end
+    test.assertTrue(row ~= nil, "the request is listed")
+    test.assertContains(row.text.text, "Alias: Sparky")
+    test.assertContains(row.text.text, "sent just now")
+
+    row.undo.scripts.OnClick(row.undo, "LeftButton")
+    local _, partition = addon.rosterController:QuietContext()
+    local roster = addon.RosterCards.Create(partition, addon.CardStore.Create(partition:GetCards()))
+    test.assertEqual(0, #addon.Requests.Create(roster):Waiting(selfKey))
+    test.assertEqual("", roster.store:Value("request", selfKey .. "|alias"), "withdrawn")
+    test.assertFalse(detail.waitLabel.shown, "and it leaves the list")
+end)

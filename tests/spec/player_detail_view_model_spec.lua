@@ -6,7 +6,7 @@ local RULES = { twoPartNames = false, homeRealm = "Area52" }
 -- Anvil, and Bolt. `live` sets roster facts by character name.
 local function setup(live)
     local addon = test.newAddon("Core/NameNormalizer.lua", "Core/FellowshipStore.lua", "Core/RosterViewModel.lua",
-        "Core/PlayerPanelViewModel.lua", "Core/LfgHistoryView.lua", "Core/RoleCatalog.lua",
+        "Core/PlayerPanelViewModel.lua", "Core/LfgHistoryView.lua", "Core/RoleCatalog.lua", "Core/RequestEngine.lua",
         "Core/PlayerDetailViewModel.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
         :Partition({ name = "Knights", realm = "Area52" })
@@ -427,4 +427,35 @@ test.test("player detail view model: your own player suggests your other charact
 
     -- Never on someone else's player.
     test.assertEqual(nil, suggested("Bolt"))
+end)
+
+test.test("player detail view model: your own player lists your requests still waiting for an officer", function()
+    local world = setup()
+    local engine = world.addon.RequestEngine
+    local hammer, anvil = world.keys.Hammer, world.keys.Anvil
+    local requests = {
+        { s = engine.SubjectOf(hammer, engine.WHAT_ALIAS), v = engine.ValueOf(hammer, "Tooly"), t = 1000 },
+        { s = engine.SubjectOf(hammer, engine.WHAT_LINK, anvil), v = engine.ValueOf(anvil, world.keys.Toolbox),
+            t = 1000 + 3 * 3600 },
+    }
+    local function waiting(name, selfKey)
+        return world.build(name, { selfKey = selfKey, waiting = requests, now = 1000 + 5 * 3600 }).waiting
+    end
+
+    local list = waiting("Toolbox", hammer)
+    test.assertEqual(2, #list)
+    test.assertEqual("Alias: Tooly", list[1].text)
+    test.assertEqual("sent 5 hours ago", list[1].ago)
+    test.assertEqual(hammer, list[1].character)
+    test.assertEqual("alias", list[1].what)
+    test.assertEqual(nil, list[1].target)
+    test.assertEqual("Anvil as an alt of Toolbox", list[2].text)
+    test.assertEqual("sent 2 hours ago", list[2].ago)
+    test.assertEqual("link", list[2].what)
+    test.assertEqual(anvil, list[2].target, "Undo names the character a link moves")
+
+    -- Nothing waiting: an empty list. Someone else's player: none at all.
+    requests = {}
+    test.assertEqual(0, #waiting("Toolbox", hammer))
+    test.assertEqual(nil, waiting("Bolt", hammer))
 end)

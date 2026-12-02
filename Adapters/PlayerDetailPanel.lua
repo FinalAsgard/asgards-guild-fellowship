@@ -30,6 +30,8 @@ local PlayerDetailPanel = {
     ADOPT = "Add as alt",
     ADOPT_WIDTH = 86,
     DISMISS = "Dismiss",
+    WAIT_HEADING = "Waiting for an officer",
+    UNDO = "Undo",
     DISMISS_WIDTH = 70,
     -- The Characters tab's button that opens the Add alt picker.
     ADD_ALT = "Add alt...",
@@ -173,6 +175,8 @@ end
 --   onAdoptOwn      function(key, view) and onDismissOwn(key, view): Add as
 --                   alt and Dismiss on a row of "Your other characters on
 --                   this computer" (view.suggested), on the user's own player
+--   onUndoRequest   function(item, view): Undo on a row of "Waiting for an
+--                   officer" (view.waiting), on the user's own player
 --   onAddAlt        function(view): Add alt... under the Characters tab's
 --                   cards, shown while view.canEdit is true
 -- ShowPlayer(view) fills and shows it; ShowEmpty(text) shows only `text`.
@@ -354,6 +358,11 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     panel.ownLabel = ui:SectionLabel(list, PlayerDetailPanel.OWN_HEADING)
     panel.ownLabel:Hide()
     panel.ownRows = {}
+    -- "Waiting for an officer": the user's requests no officer's add-on has
+    -- applied yet, each with Undo.
+    panel.waitLabel = ui:SectionLabel(list, "")
+    panel.waitLabel:Hide()
+    panel.waitRows = {}
     panel.rankRows = {}
     panel.snooze = ui:Button(list, PlayerDetailPanel.SNOOZE, "secondary", function()
         if state.view ~= nil and callbacks.onRankSnooze ~= nil then
@@ -413,6 +422,29 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         row.adopt:SetWidth(PlayerDetailPanel.ADOPT_WIDTH)
         row.adopt:SetPoint("RIGHT", row.dismiss, "LEFT", -Theme.SPACING.xs, 0)
         panel.ownRows[index] = row
+        return row
+    end
+    -- Row `index` of "Waiting for an officer", made on first use: what the
+    -- request does and when it was sent, and Undo.
+    local function waitRow(index)
+        local row = panel.waitRows[index]
+        if row ~= nil then
+            return row
+        end
+        row = ui:Panel(list, { radius = Theme.RADIUS.button, fill = "surface", border = "gold" })
+        row.text = ui:Text(row, "", "regular", "body", "text")
+        row.text:SetPoint("LEFT", row, "LEFT", Theme.SPACING.m, 0)
+        row.undo = ui:Button(row, PlayerDetailPanel.UNDO, "secondary", function()
+            if state.view ~= nil and callbacks.onUndoRequest ~= nil then
+                callbacks.onUndoRequest(row.item, state.view)
+            end
+        end)
+        row.undo:SetWidth(PlayerDetailPanel.DISMISS_WIDTH)
+        row.undo:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.xs, 0)
+        row.text:SetPoint("RIGHT", row.undo, "LEFT", -Theme.SPACING.s, 0)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        panel.waitRows[index] = row
         return row
     end
     local function characterCard(index)
@@ -657,6 +689,8 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         panel.addAlt:Hide()
         panel.ownLabel:Hide()
         hideAll(panel.ownRows)
+        panel.waitLabel:Hide()
+        hideAll(panel.waitRows)
         panel.snooze:Hide()
         local view = state.view
         if view == nil then
@@ -693,6 +727,24 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
                     row.key = item.key
                     row.name:SetText(colored(item.name, item.color))
                     row.facts:SetText(item.facts or "")
+                    place(row, top, PlayerDetailPanel.OWN_ROW_HEIGHT)
+                    top = top + PlayerDetailPanel.OWN_ROW_HEIGHT + Theme.SPACING.xs
+                end
+            end
+            local waiting = view.waiting or {}
+            if waiting[1] ~= nil and callbacks.onUndoRequest ~= nil then
+                panel.waitLabel:SetText(Theme.Label(PlayerDetailPanel.WAIT_HEADING) .. DOT .. #waiting)
+                panel.waitLabel:ClearAllPoints()
+                panel.waitLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top - Theme.SPACING.xs)
+                panel.waitLabel:Show()
+                top = top + PlayerDetailPanel.OWN_LABEL_HEIGHT
+                local waitIndex
+                for waitIndex = 1, #waiting do
+                    local row = waitRow(waitIndex)
+                    local item = waiting[waitIndex]
+                    row.item = item
+                    local ago = (item.ago ~= nil and item.ago ~= "") and colored(DOT .. item.ago, "ff858c8a") or ""
+                    row.text:SetText((item.text or "") .. ago)
                     place(row, top, PlayerDetailPanel.OWN_ROW_HEIGHT)
                     top = top + PlayerDetailPanel.OWN_ROW_HEIGHT + Theme.SPACING.xs
                 end

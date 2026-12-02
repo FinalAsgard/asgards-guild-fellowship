@@ -86,6 +86,8 @@ local function setup(count, online)
                 -- `world.suggested`: player 1's other characters on this
                 -- computer.
                 suggested = playerId == 1 and world.suggested or nil,
+                -- `world.waiting`: player 1's requests waiting for an officer.
+                waiting = playerId == 1 and world.waiting or nil,
                 panel = { main = "key" .. playerId, canMerge = true },
                 tiles = {},
                 -- `world.checklist(playerId)` is the Rank tab's, when set.
@@ -187,6 +189,15 @@ local function setup(count, online)
         end,
         onDetach = function(key)
             table.insert(world.calls, "detach " .. key)
+        end,
+        onUndoRequest = function(item)
+            table.insert(world.calls, "undo " .. item.what)
+            local index
+            for index = #(world.waiting or {}), 1, -1 do
+                if world.waiting[index] == item then
+                    table.remove(world.waiting, index)
+                end
+            end
         end,
         onDismissOwn = function(key)
             table.insert(world.calls, "dismiss " .. key)
@@ -632,6 +643,32 @@ test.test("roster page: your other characters on this computer, with Add as alt 
     click(cardNamed(world, "Player002"))
     test.assertFalse(detail.ownLabel.shown)
     test.assertFalse(detail.ownRows[1].shown)
+end)
+
+test.test("roster page: Waiting for an officer lists your requests with Undo", function()
+    local world = setup(3, 1)
+    local detail = world.page.detail
+    test.assertFalse(detail.waitLabel.shown, "hidden with nothing waiting")
+
+    world.waiting = { { character = "key1", what = "link", target = "quill", text = "Quillwick as an alt of Player001",
+        ago = "sent 2 hours ago" }, { character = "key1", what = "alias", text = "Alias: Tooly", ago = "sent just now" } }
+    world.page:Refresh()
+    test.assertTrue(detail.waitLabel.shown)
+    test.assertEqual("WAITING FOR AN OFFICER · 2", detail.waitLabel.text)
+    test.assertContains(detail.waitRows[1].text.text, "Quillwick as an alt of Player001")
+    test.assertContains(detail.waitRows[1].text.text, "sent 2 hours ago")
+    test.assertEqual("Undo", detail.waitRows[1].undo.label.text)
+
+    click(detail.waitRows[1].undo)
+    test.assertEqual("undo link", world.calls[1])
+    test.assertEqual("WAITING FOR AN OFFICER · 1", detail.waitLabel.text, "it leaves the list")
+    click(detail.waitRows[1].undo)
+    test.assertFalse(detail.waitLabel.shown)
+
+    -- Never on someone else's player.
+    world.waiting = { { character = "key1", what = "alias", text = "Alias: Tooly", ago = "" } }
+    click(cardNamed(world, "Player002"))
+    test.assertFalse(detail.waitLabel.shown)
 end)
 
 test.test("roster page: the picker stays beside the panel when the roster changes", function()

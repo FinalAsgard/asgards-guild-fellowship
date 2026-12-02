@@ -127,6 +127,36 @@ local function roleToggles(catalog, partition, key, classToken)
     return toggles
 end
 
+-- The user's waiting requests (see Build's `waiting`).
+local function waitingRequests(inputs, partition)
+    local waiting = {}
+    local engine = addon.RequestEngine
+    local requests = inputs.waiting or {}
+    local index
+    for index = 1, #requests do
+        local request = requests[index]
+        local by, what = engine.ParseSubject(request.s)
+        -- A link or split names the character it moves.
+        local target = string.match(request.s, "^[^|]+|%a+|(.+)$")
+        local ago = ""
+        if type(inputs.now) == "number" and type(request.t) == "number" then
+            ago = "sent " .. addon.RosterViewModel.Ago(math.max(0, inputs.now - request.t))
+        end
+        table.insert(waiting, {
+            character = by,
+            what = what,
+            target = target,
+            text = engine.Describe(request, function(key)
+                local character = partition:GetCharacter(key)
+                local raw = character and character.name or key
+                return inputs.normalizer and inputs.normalizer:Display(raw) or raw
+            end),
+            ago = ago,
+        })
+    end
+    return waiting
+end
+
 -- The user's other characters to suggest adding to player `playerId` (see
 -- Build's `suggested`).
 local function suggestedOwn(inputs, partition, members, playerId)
@@ -224,6 +254,11 @@ end
 --   guild, outside this player and not dismissed, by name, each { key, name,
 --   color, facts ("70 Mage · Initiate · on its own", or "on Ragna's
 --   player") }; nil elsewhere.
+-- waiting: only on the user's own player, their requests no officer's
+--   add-on has applied yet (`inputs.waiting`, request cards oldest
+--   first), each { character, what, target, text ("Alias: TheTool"), ago
+--   ("sent 2 hours ago", counted from `inputs.now`) } for Undo; nil
+--   elsewhere.
 -- bioRows and logRows: the old player panel's Bio and Log rows, as-is.
 -- grouped: the Grouped tab, LfgHistoryView's page of the parties holding
 --   any of this player's characters: { parties = { { at, place?, members =
@@ -419,6 +454,7 @@ function PlayerDetailViewModel.Build(inputs)
         isSelf = panel.isSelf,
         characters = characters,
         suggested = panel.isSelf and suggestedOwn(inputs, partition, members, playerId) or nil,
+        waiting = panel.isSelf and waitingRequests(inputs, partition) or nil,
         bioRows = panel.bioRows,
         logRows = panel.logRows,
         grouped = grouped,

@@ -255,6 +255,11 @@ function Page:build()
             owner:call("onDismissOwn", key)
             owner:showDetail()
         end,
+        -- Waiting for an officer: Undo takes the request back.
+        onUndoRequest = function(item)
+            owner:call("onUndoRequest", item)
+            owner:Refresh()
+        end,
     })
     self:buildPicker(content)
 end
