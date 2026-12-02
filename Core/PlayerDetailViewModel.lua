@@ -105,6 +105,28 @@ local function tile(id, label, value, missing)
     return { id = id, label = label, value = value, notSet = false }
 end
 
+-- The role toggles for character `key` (class `classToken`): one for each
+-- role its class can fill, on when it's willing to play it. Nil without a
+-- catalog.
+local function roleToggles(catalog, partition, key, classToken)
+    if catalog == nil then
+        return nil
+    end
+    local willing = {}
+    local preferences = catalog:PreferencesOf(partition, key) or {}
+    local index
+    for index = 1, #preferences do
+        willing[preferences[index]] = true
+    end
+    local toggles = {}
+    local roles = catalog:RolesFor(classToken)
+    for index = 1, #roles do
+        table.insert(toggles, { role = roles[index], label = addon.RoleCatalog.LABELS[roles[index]],
+            on = willing[roles[index]] == true })
+    end
+    return toggles
+end
+
 -- inputs: everything PlayerPanelViewModel.Build takes (partition, playerId,
 -- members, normalizer, formatDate, classColor, grouped, joined, ...), plus
 --   className   function(classToken) -> the class as the game names it
@@ -118,6 +140,8 @@ end
 --   tierOf      function(key) -> their GroupFriends tier, or nil
 --   groupedShown how many of the Grouped tab's parties to show (default
 --               LfgHistoryView.PAGE_SIZE; Show more adds a page)
+--   roleCatalog optional: the client's RoleCatalog, for the role toggles
+--               on the user's logged-in character (`selfKey`)
 --   rankChecklist function(playerId) -> the Rank tab's checklist
 --               (RankUpViewModel.Checklist, plus `editable`), or nil when
 --               the user may not see it
@@ -143,7 +167,11 @@ end
 --   (MembershipDates), or nil.
 -- characters: the in-guild characters, main first, each { key, name,
 --   color, level, race, classToken, className, isMain, status, roles,
---   online } (the Characters tab; departed characters are left out).
+--   online, roleToggles } (the Characters tab; departed characters are
+--   left out). `roleToggles`, only on the user's own player for the
+--   character they're logged in on (a character writes only its own
+--   roles), is { role, label, on } for each role its class can fill;
+--   every other character's roles are read-only text.
 -- bioRows and logRows: the old player panel's Bio and Log rows, as-is.
 -- grouped: the Grouped tab, LfgHistoryView's page of the parties holding
 --   any of this player's characters: { parties = { { at, place?, members =
@@ -291,6 +319,8 @@ function PlayerDetailViewModel.Build(inputs)
                 status = row.status,
                 roles = row.roles,
                 online = (members[row.key] or {}).online == true,
+                roleToggles = panel.isSelf and row.key == inputs.selfKey
+                    and roleToggles(inputs.roleCatalog, partition, row.key, token) or nil,
             })
         end
     end

@@ -638,7 +638,7 @@ The button never glows while you're in a party, in combat or inside an instance 
 
 ### Role preferences
 
-Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), log into that character and untick it on the [My Profile](#my-profile) tab. Only the roles that character's class can fill are listed. The player panel's **Characters** tab shows each character's role preferences.
+Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), log into that character, click your name at the bottom of the window's sidebar, and click the role on that character's card on the **Characters** tab (or untick it on the [My Profile](#my-profile) tab). Only the roles that character's class can fill are offered, and a change is saved and shared at once. Your other characters, and everyone else's, show their role preferences read-only.
 
 Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself can set them, not officers or anyone else.
 

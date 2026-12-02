@@ -6,7 +6,8 @@ local RULES = { twoPartNames = false, homeRealm = "Area52" }
 -- Anvil, and Bolt. `live` sets roster facts by character name.
 local function setup(live)
     local addon = test.newAddon("Core/NameNormalizer.lua", "Core/FellowshipStore.lua", "Core/RosterViewModel.lua",
-        "Core/PlayerPanelViewModel.lua", "Core/LfgHistoryView.lua", "Core/PlayerDetailViewModel.lua")
+        "Core/PlayerPanelViewModel.lua", "Core/LfgHistoryView.lua", "Core/RoleCatalog.lua",
+        "Core/PlayerDetailViewModel.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
         :Partition({ name = "Knights", realm = "Area52" })
     local normalizer = addon.NameNormalizer.Create(RULES)
@@ -346,4 +347,44 @@ test.test("player detail view model: Bio and Log are the old player panel's rows
     test.assertEqual("Posted 3 ads", view.logRows[1].text)
     test.assertEqual(#old.bioRows, #view.bioRows)
     test.assertEqual("Likes boats", view.bioRows[4].text)
+end)
+
+test.test("player detail view model: only the logged-in character's card gets toggles, for its class's roles", function()
+    local world = setup()
+    world.partition:SetRoles(world.keys.Hammer, { "tank" }, 100, world.keys.Hammer)
+    local catalog = world.addon.RoleCatalog.For("retail")
+    local function charactersOf(name, selfKey)
+        local byName = {}
+        local _, character
+        for _, character in ipairs(world.build(name, { selfKey = selfKey, roleCatalog = catalog }).characters) do
+            byName[character.name] = character
+        end
+        return byName
+    end
+
+    local own = charactersOf("Toolbox", world.keys.Hammer)
+    local toggles = own.Hammer.roleToggles
+    test.assertEqual(3, #toggles, "a paladin can fill every role")
+    test.assertEqual("tank", toggles[1].role)
+    test.assertEqual("Tank", toggles[1].label)
+    test.assertTrue(toggles[1].on)
+    test.assertFalse(toggles[2].on)
+    test.assertEqual(nil, own.Toolbox.roleToggles, "an alt's roles are read-only")
+    test.assertEqual(nil, own.Nail.roleToggles)
+
+    -- Logged in on the priest: only Healer and DPS; her class's roles are
+    -- all she's willing to play until she says otherwise.
+    toggles = charactersOf("Toolbox", world.keys.Nail).Nail.roleToggles
+    test.assertEqual(2, #toggles)
+    test.assertEqual("healer", toggles[1].role)
+    test.assertEqual("dps", toggles[2].role)
+    test.assertTrue(toggles[1].on and toggles[2].on)
+
+    -- Someone else's player: no toggles anywhere.
+    test.assertEqual(nil, charactersOf("Bolt", world.keys.Hammer).Bolt.roleToggles)
+    -- Without a catalog, none either.
+    local _, character
+    for _, character in ipairs(world.build("Toolbox", { selfKey = world.keys.Hammer }).characters) do
+        test.assertEqual(nil, character.roleToggles)
+    end
 end)

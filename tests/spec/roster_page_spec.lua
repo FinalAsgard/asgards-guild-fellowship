@@ -80,7 +80,9 @@ local function setup(count, online)
                     target = player.online and player.name or nil, isFriend = isFriend, canToggle = true,
                     badge = isFriend and { kind = "friend" } or nil },
                 characters = { { key = "key" .. playerId, name = player.name, isMain = true,
-                    classToken = player.classToken } },
+                    classToken = player.classToken, roles = "Tank, DPS",
+                    -- `world.toggles` are player 1's logged-in character's.
+                    roleToggles = playerId == 1 and world.toggles or nil } },
                 panel = { main = "key" .. playerId, canMerge = true },
                 tiles = {},
                 -- `world.checklist(playerId)` is the Rank tab's, when set.
@@ -182,6 +184,15 @@ local function setup(count, online)
         end,
         onDetach = function(key)
             table.insert(world.calls, "detach " .. key)
+        end,
+        onRoleToggle = function(role, on)
+            table.insert(world.calls, "role " .. role .. " " .. tostring(on))
+            local _, toggle
+            for _, toggle in ipairs(world.toggles or {}) do
+                if toggle.role == role then
+                    toggle.on = on
+                end
+            end
         end,
     })
     world.page:Refresh()
@@ -554,6 +565,32 @@ test.test("roster page: the side picker's X and Cancel close it without picking"
     test.assertEqual(2, #world.calls)
     test.assertEqual("candidates 1 ", world.calls[1])
     test.assertEqual("candidates 1 ", world.calls[2])
+end)
+
+test.test("roster page: the logged-in character's role toggles are Buttons that save the role", function()
+    local world = setup(3, 1)
+    world.toggles = { { role = "tank", label = "Tank", on = true }, { role = "dps", label = "DPS", on = false } }
+    world.page:Refresh()
+    local card = world.page.detail.characterCards[1]
+
+    test.assertEqual("", card.roles.text, "toggles in place of the roles text")
+    test.assertTrue(card.toggles[1].shown)
+    test.assertEqual("Tank", card.toggles[1].label.text)
+    test.assertEqual("green", card.toggles[1].borderColor, "on")
+    test.assertEqual("border", card.toggles[2].borderColor, "off")
+    test.assertTrue(card.toggles[1].scripts.OnClick ~= nil)
+
+    click(card.toggles[2])
+    test.assertEqual("role dps true", world.calls[1])
+    test.assertEqual("green", world.page.detail.characterCards[1].toggles[2].borderColor, "redrawn")
+    click(world.page.detail.characterCards[1].toggles[1])
+    test.assertEqual("role tank false", world.calls[2])
+
+    -- Another player's card: roles as text, no toggles.
+    click(cardNamed(world, "Player002"))
+    card = world.page.detail.characterCards[1]
+    test.assertEqual("Tank, DPS", card.roles.text)
+    test.assertFalse(card.toggles[1].shown)
 end)
 
 test.test("roster page: the picker stays beside the panel when the roster changes", function()

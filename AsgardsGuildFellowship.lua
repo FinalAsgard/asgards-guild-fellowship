@@ -5349,6 +5349,7 @@ if clientProfile.supported then
             playerId = playerId,
             groupedShown = groupedShown,
             selfKey = rosterController:SelfKey(),
+            roleCatalog = roleCatalog,
             rolesOf = function(key)
                 local roles = rolesOf(key)
                 return roles and addon.RoleCatalog.Describe(roles) or nil
@@ -5570,6 +5571,14 @@ if clientProfile.supported then
             end,
             altCandidates = function(playerId, query)
                 return organize("AltCandidates", playerId, query) or {}
+            end,
+            -- A role toggle on the logged-in character's card: the same
+            -- setting My Profile changed, saved and synced at once.
+            onRoleToggle = function(role, on)
+                local changed, reason = settings:Set("role_" .. role, on == true)
+                if not changed then
+                    rosterController:Print("That role wasn't changed: " .. tostring(reason) .. ".")
+                end
             end,
             onSetAlias = function(key, text)
                 organize("SetAlias", key, text)

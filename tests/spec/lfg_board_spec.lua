@@ -1782,6 +1782,41 @@ test.test("roster: Add alt... on your own player adds a character on its own to 
     test.assertEqual(before + 1, #page.detail.view.characters)
 end)
 
+test.test("roster: your logged-in character's card has role toggles for its class, saved at once", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    fakeFrames.install(world.environment)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local page = addon.rosterPage
+    local selfKey = addon.rosterController:SelfKey()
+    local card
+    local _, candidate
+    for _, candidate in ipairs(page.detail.characterCards) do
+        if candidate.shown and candidate.fields and candidate.fields.key == selfKey then
+            card = candidate
+        end
+    end
+    test.assertTrue(card ~= nil)
+    -- A warrior: Tank and DPS, both on until said otherwise.
+    test.assertEqual("Tank", card.toggles[1].label.text)
+    test.assertEqual("DPS", card.toggles[2].label.text)
+    test.assertFalse(card.toggles[3] ~= nil and card.toggles[3].shown)
+    test.assertTrue(card.toggles[1].on)
+
+    click(card.toggles[1])
+    test.assertFalse(addon.settings:Get("role_tank"))
+    local _, partition = addon.rosterController:QuietContext()
+    test.assertEqual("dps", table.concat(partition:GetRoles(selfKey), ","), "saved, and what the LFG Board reads")
+    test.assertFalse(card.toggles[1].on, "the card shows it")
+
+    -- The alt's card has none.
+    for _, candidate in ipairs(page.detail.characterCards) do
+        if candidate.shown and candidate.fields and candidate.fields.key ~= selfKey then
+            test.assertFalse(candidate.toggles[1] ~= nil and candidate.toggles[1].shown)
+        end
+    end
+end)
+
 test.test("roster: the window opens on the Roster, a card per player with the player panel beside it", function()
     local profile = fixtures.PROFILES[1]
     local world, addon = login(profile, fixtures.newChannel(), "Tool Box")

@@ -9,6 +9,9 @@ local Theme = addon.Theme
 local PlayerCards = {
     SMALL_HEIGHT = 44,
     CHARACTER_HEIGHT = 48,
+    -- A role toggle on the logged-in character's card.
+    TOGGLE_WIDTH = 52,
+    TOGGLE_HEIGHT = 20,
     -- How far an online character card's glow spreads past its edge.
     CHARACTER_GLOW = 6,
     INITIAL_SIZE = 30,
@@ -271,9 +274,12 @@ end
 -- the right. ShowCharacter(fields) fills and shows it: name, color
 -- ("ffrrggbb"), isMain, level, race, classToken, className, status, roles
 -- (text), online (a soft green glow around the card), greyed (never
--- glows). Given `onRightClick` (function(card)), a right
--- click on the card calls it; `card.fields` holds what it shows.
-function PlayerCards.Character(ui, parent, onRightClick)
+-- glows), roleToggles ({ role, label, on } each: a toggle Button for each,
+-- in place of the roles text). Given `onRightClick` (function(card)), a
+-- right click on the card calls it; given `onRoleToggle` (function(card,
+-- role, on)), a toggle's click asks for that role on or off. `card.fields`
+-- holds what it shows.
+function PlayerCards.Character(ui, parent, onRightClick, onRoleToggle)
     local card = ui:frame(onRightClick ~= nil and "Button" or "Frame", parent)
     if onRightClick ~= nil then
         card:RegisterForClicks("RightButtonUp")
@@ -312,7 +318,28 @@ function PlayerCards.Character(ui, parent, onRightClick)
     card.roles = ui:Text(card, "", "regular", "small", "muted")
     card.roles:SetPoint("RIGHT", card, "RIGHT", -pad - 2, 0)
     card.roles:SetJustifyH("RIGHT")
+    card.toggles = {}
     card.glow = ui:Glow(card, PlayerCards.CHARACTER_GLOW)
+
+    -- The `index`th role toggle, made on first use: a pill, green while on.
+    local function toggle(index)
+        local button = card.toggles[index]
+        if button ~= nil then
+            return button
+        end
+        button = ui:frame("Button", card)
+        button:SetSize(PlayerCards.TOGGLE_WIDTH, PlayerCards.TOGGLE_HEIGHT)
+        ui:Round(button, PlayerCards.TOGGLE_HEIGHT / 2, "surface", "border")
+        button.label = ui:Text(button, "", "semibold", "small", "muted")
+        button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
+        button:SetScript("OnClick", function(self)
+            if onRoleToggle ~= nil and self.role ~= nil then
+                onRoleToggle(card, self.role, not self.on)
+            end
+        end)
+        card.toggles[index] = button
+        return button
+    end
 
     function card.ShowCharacter(_, fields)
         card.fields = fields
@@ -346,7 +373,28 @@ function PlayerCards.Character(ui, parent, onRightClick)
             table.insert(parts, fields.status)
         end
         card.sub:SetText(table.concat(parts, " · "))
-        card.roles:SetText(fields.roles or "")
+        -- The logged-in character's own roles are toggles; anyone else's
+        -- are text.
+        local toggles = onRoleToggle ~= nil and fields.roleToggles or nil
+        card.roles:SetText(toggles == nil and (fields.roles or "") or "")
+        local count = toggles and #toggles or 0
+        local index
+        for index = 1, math.max(count, #card.toggles) do
+            if index <= count then
+                local button, item = toggle(index), toggles[index]
+                button.role, button.on = item.role, item.on == true
+                button.label:SetText(item.label)
+                button.label:SetTextColor(Theme.Color(button.on and "text" or "muted"))
+                button:SetFill(button.on and "greenSoft" or "surface")
+                button:SetBorder(button.on and "green" or "border")
+                button:ClearAllPoints()
+                button:SetPoint("RIGHT", card, "RIGHT",
+                    -pad - 2 - (count - index) * (PlayerCards.TOGGLE_WIDTH + Theme.SPACING.xs), 0)
+                button:Show()
+            else
+                card.toggles[index]:Hide()
+            end
+        end
         card:Show()
     end
 

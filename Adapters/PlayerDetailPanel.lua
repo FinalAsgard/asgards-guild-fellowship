@@ -160,6 +160,8 @@ end
 --                   automated one), with `note`; the owner saves it and
 --                   shows the view again
 --   onRankSnooze    function(view): the Rank tab's Snooze, likewise
+--   onRoleToggle    function(role, on, view): a role toggle on the user's
+--                   logged-in character's card (its view has roleToggles)
 --   onAddAlt        function(view): Add alt... under the Characters tab's
 --                   cards, shown while view.canEdit is true
 -- ShowPlayer(view) fills and shows it; ShowEmpty(text) shows only `text`.
@@ -379,7 +381,15 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
                     end
                 end
             end
-            card = addon.PlayerCards.Character(ui, list, onRightClick)
+            local onRoleToggle
+            if callbacks.onRoleToggle ~= nil then
+                onRoleToggle = function(_, role, on)
+                    if state.view ~= nil then
+                        callbacks.onRoleToggle(role, on, state.view)
+                    end
+                end
+            end
+            card = addon.PlayerCards.Character(ui, list, onRightClick, onRoleToggle)
             panel.characterCards[index] = card
         end
         return card

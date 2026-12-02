@@ -241,6 +241,10 @@ function Page:build()
         onAddAlt = function(view)
             owner:OpenAddAlt(view)
         end,
+        onRoleToggle = function(role, on)
+            owner:call("onRoleToggle", role, on)
+            owner:showDetail()
+        end,
     })
     self:buildPicker(content)
 end
