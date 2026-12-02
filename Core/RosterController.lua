@@ -655,7 +655,12 @@ function Controller:SearchPlayers(key, query)
             break
         end
         if found[index].id ~= ownPlayer and self:CanLink(key, found[index].id) then
-            table.insert(results, found[index])
+            local entry = found[index]
+            -- The main's name in its class color.
+            local main = self.current.partition:GetCharacter(entry.main)
+            entry.color = type(self.client.GetClassColor) == "function" and main ~= nil
+                and self.client:GetClassColor(main.class) or nil
+            table.insert(results, entry)
         end
     end
     return results

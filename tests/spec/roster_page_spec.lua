@@ -163,7 +163,8 @@ local function setup(count, online)
         end,
         searchPlayers = function(key, query)
             table.insert(world.calls, "search " .. key .. " " .. query)
-            return { { id = 2, label = "Player002", matched = "Alty" } }
+            return { { id = 2, label = "Twos (Player002)", alias = "Twos", mainName = "Player002", color = "ffc69b6d",
+                count = 3, matched = "Alty" } }
         end,
         -- Characters on their own, for Add alt...
         altCandidates = function(playerId, query)
@@ -507,11 +508,18 @@ test.test("roster page: a character card's Link as alt of... picks the player fr
     test.assertTrue(world.page.picker.shown)
     test.assertTrue(world.page.detail.shown, "the panel stays, dimmed beside the picker")
     test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
+    test.assertEqual("Link as alt of", world.page.picker.title.text)
     test.assertEqual("Link Player001 as an alt of:", world.page.picker.prompt.text)
+    test.assertEqual("PLAYERS · 1", world.page.picker.label.text)
+    test.assertEqual("Matches aliases and every character's name.", world.page.picker.footnote.text)
     test.assertEqual("search key1 ", world.calls[1])
     local row = world.page.picker.rows[1]
-    test.assertEqual("Player002", row.name.text)
-    test.assertEqual("matches Alty", row.sub.text)
+    -- The alias, the main in class color with the count, and the alt the
+    -- search hit.
+    test.assertEqual("Twos", row.name.text)
+    test.assertEqual("|cffc69b6dPlayer002|r · 3 characters", row.sub.text)
+    test.assertEqual("alt: Alty", row.seen.text)
+    test.assertTrue(row.scripts.OnClick ~= nil)
     click(row)
     test.assertEqual("link key1 2", world.calls[2])
     test.assertFalse(world.page:PickerOpen())
@@ -695,6 +703,14 @@ test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set D
     test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player...", menuLabels(world))
     click(world.page.menu.rows[5])
     test.assertEqual("Merge into player", world.page.picker.title.text)
+    test.assertEqual("Merge Player001 into player:", world.page.picker.prompt.text)
+    test.assertTrue(world.page.picker.shown)
+    test.assertTrue(world.page.detail.shown, "beside the dimmed panel")
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
+    -- Picking merges: the player's main joins the picked player.
+    click(world.page.picker.rows[1])
+    test.assertEqual("link key1 2", world.calls[#world.calls])
+    test.assertFalse(world.page:PickerOpen())
 end)
 
 test.test("roster page: on someone else's player, a member's ⋯ has only Whisper and Invite, and there's no Edit", function()

@@ -63,13 +63,14 @@ local RosterPage = {
     -- for), search placeholder, the list's label, what it says when
     -- nothing matches, and its footnote.
     PICKER_MODES = {
-        link = { title = "Link as alt of", search = "Search by alias or character name",
-            empty = "No players match.",
+        link = { title = "Link as alt of", search = "Search by alias or character name", label = "Players",
+            empty = "No players match.", footnote = "Matches aliases and every character's name.",
             prompt = function(name)
                 return "Link " .. name .. " as an alt of:"
             end },
-        merge = { title = "Merge into player", search = "Search by alias or character name",
+        merge = { title = "Merge into player", search = "Search by alias or character name", label = "Players",
             empty = "No players match.",
+            footnote = "Matches aliases and every character's name. The whole player joins the one you pick.",
             prompt = function(name)
                 return "Merge " .. name .. " into player:"
             end },
@@ -315,9 +316,10 @@ function Page:buildPicker(content)
     self.picker = picker
 end
 
--- A picker row: a Button with the name, a line under it (the character a
--- search found a player by, or a character's level, class and rank), and
--- when it was last seen on the right.
+-- A picker row: a Button with the name, a line under it (a player's main
+-- and character count, or a character's level, class and rank), and on the
+-- right what a search hit (a player's alias, or one of its alts) or when a
+-- character was last seen.
 function Page:pickerRow(index)
     local picker = self.picker
     local row = picker.rows[index]
@@ -677,9 +679,20 @@ function Page:showPickerRows(query)
                 row.sub:SetText(entry.facts or "")
                 row.seen:SetText(entry.seen or "")
             else
-                row.name:SetText(entry.label or "")
-                row.sub:SetText(entry.matched ~= nil and ("matches " .. entry.matched) or "")
-                row.seen:SetText("")
+                -- The player's alias (else its main), the main in class
+                -- color with how many characters, and what the search hit.
+                local count = entry.count or 1
+                local mainName = entry.mainName or entry.label or ""
+                row.name:SetText(entry.alias or mainName)
+                row.sub:SetText((entry.color and ("|c" .. entry.color .. mainName .. "|r") or mainName) .. DOT
+                    .. count .. (count == 1 and " character" or " characters"))
+                local hit = ""
+                if entry.aliasMatched then
+                    hit = "alias"
+                elseif entry.matched ~= nil and entry.matched ~= mainName then
+                    hit = "alt: " .. entry.matched
+                end
+                row.seen:SetText(hit)
             end
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", picker.list, "TOPLEFT", 0, -(index - 1) * RosterPage.PICKER_ROW_HEIGHT)

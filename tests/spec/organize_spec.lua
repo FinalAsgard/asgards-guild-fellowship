@@ -196,9 +196,17 @@ test.test("the set-main picker searches players by alias or character name", fun
     test.assertEqual("TheTool (Toolbox)", byAlias[1].label)
     test.assertEqual(nil, byAlias[1].matched)
 
+    test.assertEqual("TheTool", byAlias[1].alias)
+    test.assertEqual("toolbox-area52", byAlias[1].main)
+    test.assertEqual("Toolbox", byAlias[1].mainName)
+    test.assertEqual(3, byAlias[1].count, "its in-guild characters")
+    test.assertTrue(byAlias[1].aliasMatched)
+
     local byAlt = state.service:SearchPlayers("WRENCH")
     test.assertEqual(1, #byAlt)
     test.assertEqual("Wrench", byAlt[1].matched)
+    test.assertFalse(byAlt[1].aliasMatched, "the hit was an alt, not the alias")
+    test.assertFalse(state.service:SearchPlayers("")[1].aliasMatched, "no search, no hit")
 
     test.assertEqual(2, #state.service:SearchPlayers(""))
     test.assertEqual(0, #state.service:SearchPlayers("zzz"))

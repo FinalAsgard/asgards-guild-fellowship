@@ -274,21 +274,25 @@ end
 
 -- Players matching `query` by alias or any in-guild character's name,
 -- case-insensitively, for the "Link as alt of…" picker. An empty query lists
--- everyone. Each result: { id, label, matched } where `matched` names the
--- character that matched, when it wasn't the alias. Sorted by label.
+-- everyone. Each result: { id, label, matched, alias, main, mainName, count,
+-- aliasMatched } where `matched` names the character that matched, when it
+-- wasn't the alias, `alias` is the player's alias, `main` its main's key
+-- and `mainName` its name, `count` how many of its characters are in the
+-- guild, and `aliasMatched` says a search matched the alias. Sorted by label.
 function Service:SearchPlayers(query, limit)
     local needle = string.lower(type(query) == "string" and query or "")
     needle = string.gsub(needle, "^%s*(.-)%s*$", "%1")
     local results = {}
     self.partition:EachPlayer(function(id, player)
         local keys = self.partition:CharactersOf(id)
-        local inGuild, matched = false, nil
+        local inGuild, matched, count = false, nil, 0
         local aliasMatches = needle == ""
             or (player.alias ~= nil and string.find(string.lower(player.alias), needle, 1, true) ~= nil)
         local index
         for index = 1, #keys do
             if self.partition:IsInGuild(keys[index]) then
                 inGuild = true
+                count = count + 1
                 local name = self:CharacterName(keys[index]) or keys[index]
                 if not aliasMatches and matched == nil and string.find(string.lower(name), needle, 1, true) then
                     matched = name
@@ -296,7 +300,16 @@ function Service:SearchPlayers(query, limit)
             end
         end
         if inGuild and (aliasMatches or matched ~= nil) then
-            table.insert(results, { id = id, label = self:PlayerName(id), matched = matched })
+            table.insert(results, {
+                id = id,
+                label = self:PlayerName(id),
+                matched = matched,
+                alias = player.alias,
+                main = player.main,
+                mainName = self:CharacterName(player.main) or player.main,
+                count = count,
+                aliasMatched = needle ~= "" and matched == nil,
+            })
         end
     end)
     table.sort(results, function(first, second)
