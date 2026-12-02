@@ -47,7 +47,8 @@ end
 
 -- What a card shows for player `playerId` (or for `key` alone, a character
 -- no longer stored): { playerId, key, name, mainName, level, classToken,
--- className, color, online, left, status }.
+-- className, color, online, left, status, target (the character to
+-- whisper or invite: the online main, else an online alt, else nil) }.
 local function describe(inputs, playerId, key)
     local partition = inputs.partition
     local members = inputs.members or {}
@@ -60,13 +61,18 @@ local function describe(inputs, playerId, key)
     local mainKey = player and player.main or key
     local main = partition:GetCharacter(mainKey) or {}
     local live = members[mainKey] or {}
-    local online, left = false, true
+    local online, left, target = false, true, nil
     local index
     for index = 1, #keys do
-        if partition:GetCharacter(keys[index]) ~= nil and partition:IsInGuild(keys[index]) then
+        local character = partition:GetCharacter(keys[index])
+        if character ~= nil and partition:IsInGuild(keys[index]) then
             left = false
-            if (members[keys[index]] or {}).online then
+            local member = members[keys[index]] or {}
+            if member.online then
                 online = true
+                if target == nil or keys[index] == mainKey then
+                    target = member.name or character.name or keys[index]
+                end
             end
         end
     end
@@ -98,6 +104,7 @@ local function describe(inputs, playerId, key)
         online = online and not left,
         left = left,
         status = status,
+        target = target,
     }
 end
 
@@ -139,7 +146,8 @@ end
 --   mostGrouped  GroupFriends:MostGrouped(): { { player, count } } in order
 --   selected     the player id the page has selected, or nil
 -- Returns { friends = { card }, empty (open slots), full, mostGrouped =
--- { card with count and countText ("12×") }, selected (the selected player
+-- { card with count and countText ("Grouped together 12 times", shown on
+-- hover) }, selected (the selected player
 -- id when it has a card, else nil), default (the player to select when the
 -- page opens: the first Friend, else the first Most grouped, else nil) }.
 function FriendsViewModel.Build(inputs)
@@ -154,7 +162,7 @@ function FriendsViewModel.Build(inputs)
         local record = player ~= nil and partition:GetPlayer(player) or nil
         local card = record and describe(inputs, player, record.main) or describe(inputs, nil, player)
         card.count = entries[index].count or 0
-        card.countText = card.count .. "×"
+        card.countText = "Grouped together " .. card.count .. (card.count == 1 and " time" or " times")
         table.insert(mostGrouped, card)
     end
     local slots = addon.FellowshipStore.FRIEND_SLOTS
