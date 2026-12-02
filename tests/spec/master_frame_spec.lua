@@ -309,7 +309,7 @@ end)
 -- The patterns read RosterWindow.lua's layout: build's one-line
 -- "    return host, ..." and Create's "local ok, host, ... = pcall(build,".
 -- A failure on "found build's return" means that layout changed, not a part.
-test.test("the roster window keeps every part build makes, the Guild Log page included", function()
+test.test("the roster window keeps every part build makes", function()
     local handle = assert(io.open("Adapters/RosterWindow.lua", "r"))
     local source = handle:read("*a")
     handle:close()
@@ -335,8 +335,8 @@ test.test("the roster window keeps every part build makes, the Guild Log page in
             kept = kept + 1
         end
     end
-    test.assertTrue(kept >= 4, "found the window's parts")
-    test.assertTrue(returned.guildLog, "build returns the Guild Log page")
+    test.assertTrue(kept >= 3, "found the window's parts")
+    test.assertFalse(returned.guildLog ~= nil, "the Guild Log page moved to the new window")
 end)
 
 -- A frame that remembers its one point, as the game reports it back.

@@ -1,0 +1,354 @@
+local _, addon = ...
+
+-- The officers' Guild Log page in the AGF window: how many entries show of
+-- the whole log, a search box, a Range dropdown and a Show dropdown (All
+-- events, or one event type), then the feed: a pooled scroll list, newest
+-- first, under day headings with their counts. Each entry reads as a
+-- sentence (GuildLogView); a character the roster knows is a Button in its
+-- class color that opens its player on the Roster, and one it no longer
+-- knows is grey text.
+local GuildLogPage = {
+    SEARCH = "Search characters, players, officers",
+    SEARCH_WIDTH = 280,
+    RANGE_WIDTH = 170,
+    SHOW_WIDTH = 170,
+    ROW_HEIGHT = 30,
+    DAY_HEIGHT = 30,
+    TIME_WIDTH = 72,
+    DOT_SIZE = 7,
+    SCROLL_STEP = 60,
+    VIEWPORT = 460,
+    EMPTY = "Nothing in the guild log matches.",
+    FOOTER = "Click a name to open that player on the Roster. Names in grey have left, and the roster no "
+        .. "longer knows them.",
+    -- The Range dropdown: days back, or nil for all time.
+    RANGES = {
+        { label = "All time" },
+        { days = 7, label = "Last 7 days" },
+        { days = 30, label = "Last 30 days" },
+        { days = 90, label = "Last 90 days" },
+    },
+    -- Each event type's color: arrivals green, departures orange and red,
+    -- rank changes blue and purple.
+    TYPE_COLORS = {
+        join = "6fcf8e",
+        invite = "a6e0b8",
+        leave = "f0a35a",
+        kick = "f07878",
+        promote = "6fb2ff",
+        demote = "b89aff",
+    },
+    -- Grey for the sentence's own words, an alias, and a name the roster no
+    -- longer knows.
+    WORDS = "c3c8c6",
+    QUIET = "858c8a",
+}
+addon.GuildLogPage = GuildLogPage
+
+local Page = {}
+Page.__index = Page
+
+local DOT = " · "
+
+-- A number with thousands commas: 1,284.
+local function withCommas(number)
+    local text = tostring(number)
+    local formatted
+    repeat
+        text, formatted = string.gsub(text, "^(%d+)(%d%d%d)", "%1,%2")
+    until formatted == 0
+    return text
+end
+
+local function colored(text, hex)
+    return "|cff" .. hex .. text .. "|r"
+end
+
+-- A small round dot in `hex`'s color, inline in a line of text.
+function GuildLogPage.DotText(hex)
+    local r, g, b = addon.Theme.Hex(hex)
+    return string.format("|T%s:8:8:0:0:8:8:0:8:0:8:%d:%d:%d|t", addon.Theme.TEXTURES.rounded,
+        math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+end
+
+-- options:
+--   feed          function() -> GuildLogView.Build's result plus `filters`
+--                 ({ search, range, show }), or nil for anyone who isn't an
+--                 officer
+--   onSearch      function(text)
+--   onRange       function(days): days back, or nil for all time
+--   onShow        function(eventType): one event type, or nil for all
+--   onOpenPlayer  function(playerId): a name in an entry was clicked
+function GuildLogPage.Create(content, ui, options)
+    local page = setmetatable({ content = content, ui = ui, options = options or {} }, Page)
+    page:build()
+    return page
+end
+
+function Page:call(name, ...)
+    local callback = self.options[name]
+    if callback == nil then
+        return nil
+    end
+    return callback(...)
+end
+
+function Page:build()
+    local ui, content, owner = self.ui, self.content, self
+    local Theme = addon.Theme
+    local gap = Theme.SPACING.s
+    self.counts = ui:Text(content, "", "regular", "body", "muted")
+    self.counts:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -6)
+    self.search = ui:SearchBox(content, GuildLogPage.SEARCH_WIDTH, GuildLogPage.SEARCH, function(text)
+        owner:call("onSearch", text)
+    end)
+    self.search:SetPoint("TOPLEFT", self.counts, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    self.rangeButton = ui:Button(content, "", "secondary", function(button)
+        owner:rangeMenu(button)
+    end)
+    self.rangeButton:SetWidth(GuildLogPage.RANGE_WIDTH)
+    self.rangeButton:SetPoint("LEFT", self.search, "RIGHT", gap, 0)
+    self.showButton = ui:Button(content, "", "secondary", function(button)
+        owner:showMenu(button)
+    end)
+    self.showButton:SetWidth(GuildLogPage.SHOW_WIDTH)
+    self.showButton:SetPoint("LEFT", self.rangeButton, "RIGHT", gap, 0)
+    self.menu = ui:ContextMenu(content)
+
+    self.footer = ui:Text(content, GuildLogPage.FOOTER, "regular", "small", "label")
+    self.footer:SetPoint("BOTTOMLEFT", content, "BOTTOMLEFT", 0, 0)
+    local panel = ui:Panel(content)
+    panel:SetPoint("TOPLEFT", self.search, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    panel:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    panel:SetPoint("BOTTOM", self.footer, "TOP", 0, Theme.SPACING.s)
+    self.panel = panel
+    self.list = ui:PooledList(panel, {
+        height = function(row)
+            return row.kind == "day" and GuildLogPage.DAY_HEIGHT or GuildLogPage.ROW_HEIGHT
+        end,
+        step = GuildLogPage.SCROLL_STEP,
+        viewport = GuildLogPage.VIEWPORT,
+        build = function(kind, parent)
+            if kind == "day" then
+                return owner:buildDay(parent)
+            end
+            return owner:buildEntry(parent)
+        end,
+        fill = function(frame, row)
+            if row.kind == "day" then
+                owner:fillDay(frame, row)
+            else
+                owner:fillEntry(frame, row)
+            end
+        end,
+    })
+    self.list:SetPoint("TOPLEFT", panel, "TOPLEFT", Theme.SPACING.l, -Theme.SPACING.s)
+    self.list:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -Theme.SPACING.l, Theme.SPACING.s)
+    self.empty = ui:Text(panel, GuildLogPage.EMPTY, "regular", "body", "muted")
+    self.empty:SetPoint("TOPLEFT", panel, "TOPLEFT", Theme.SPACING.l, -Theme.SPACING.l)
+    self.empty:Hide()
+end
+
+-- A day heading: its label, a line, and its count.
+function Page:buildDay(parent)
+    local ui, Theme = self.ui, addon.Theme
+    local frame = ui:frame("Frame", parent)
+    frame.label = ui:Text(frame, "", "semibold", "small", "label")
+    frame.label:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 6)
+    frame.count = ui:Text(frame, "", "regular", "small", "label")
+    frame.count:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 6)
+    frame.line = frame:CreateTexture(nil, "ARTWORK")
+    frame.line:SetTexture(Theme.TEXTURES.white)
+    frame.line:SetVertexColor(Theme.Color("border"))
+    frame.line:SetHeight(1)
+    frame.line:SetPoint("LEFT", frame.label, "RIGHT", Theme.SPACING.m, 0)
+    frame.line:SetPoint("RIGHT", frame.count, "LEFT", -Theme.SPACING.m, 0)
+    return frame
+end
+
+function Page:fillDay(frame, row)
+    frame.label:SetText(addon.Theme.Label(row.label))
+    frame.count:SetText(row.count or "")
+end
+
+-- An entry: its time, its type's dot, the sentence (names as Buttons) and,
+-- for one from the game's log, the tag.
+function Page:buildEntry(parent)
+    local ui, Theme = self.ui, addon.Theme
+    local frame = ui:frame("Frame", parent)
+    frame.time = ui:Text(frame, "", "regular", "small", "label")
+    frame.time:SetPoint("LEFT", frame, "LEFT", 0, 0)
+    frame.dot = frame:CreateTexture(nil, "ARTWORK")
+    frame.dot:SetTexture(Theme.TEXTURES.rounded)
+    frame.dot:SetSize(GuildLogPage.DOT_SIZE, GuildLogPage.DOT_SIZE)
+    frame.dot:SetPoint("LEFT", frame, "LEFT", GuildLogPage.TIME_WIDTH, 0)
+    frame.tag = ui:frame("Frame", frame)
+    ui:Round(frame.tag, Theme.RADIUS.small, "surface", "border")
+    frame.tag.label = ui:Text(frame.tag, addon.GuildLogView.FROM_LOG, "regular", "small", "label")
+    frame.tag.label:SetPoint("CENTER", frame.tag, "CENTER", 0, 0)
+    frame.tag:SetHeight(16)
+    frame.tag:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
+    frame.names, frame.words = {}, {}
+    return frame
+end
+
+-- The `index`th name Button on entry `frame`, made on first use.
+function Page:nameButton(frame, index)
+    local button = frame.names[index]
+    if button ~= nil then
+        return button
+    end
+    local owner = self
+    button = self.ui:frame("Button", frame)
+    button:SetHeight(GuildLogPage.ROW_HEIGHT - 8)
+    button.label = self.ui:Text(button, "", "semibold", "body", "text")
+    button.label:SetPoint("LEFT", button, "LEFT", 0, 0)
+    button:SetScript("OnClick", function(self)
+        if self.playerId ~= nil then
+            owner:call("onOpenPlayer", self.playerId)
+        end
+    end)
+    frame.names[index] = button
+    return button
+end
+
+-- The `index`th plain text on entry `frame`, made on first use.
+function Page:wordText(frame, index)
+    local text = frame.words[index]
+    if text == nil then
+        text = self.ui:Text(frame, "", "regular", "body", "text")
+        frame.words[index] = text
+    end
+    return text
+end
+
+local function widthOf(text)
+    local ok, width = pcall(text.GetStringWidth, text)
+    return ok and type(width) == "number" and width or 0
+end
+
+function Page:fillEntry(frame, row)
+    local Theme = addon.Theme
+    frame.time:SetText(row.time or "")
+    frame.dot:SetVertexColor(Theme.Hex(GuildLogPage.TYPE_COLORS[row.eventType]))
+    if row.fromLog then
+        frame.tag:SetWidth(widthOf(frame.tag.label) + 2 * Theme.SPACING.s)
+        frame.tag:Show()
+    else
+        frame.tag:Hide()
+    end
+    local x = GuildLogPage.TIME_WIDTH + GuildLogPage.DOT_SIZE + Theme.SPACING.m
+    local names, words = 0, 0
+    local function place(piece, width)
+        piece:ClearAllPoints()
+        piece:SetPoint("LEFT", frame, "LEFT", x, 0)
+        piece:Show()
+        x = x + width
+    end
+    local function word(text)
+        words = words + 1
+        local label = self:wordText(frame, words)
+        label:SetText(text)
+        place(label, widthOf(label))
+        return label
+    end
+    local _, segment
+    for _, segment in ipairs(row.segments or {}) do
+        if segment.kind == "name" then
+            names = names + 1
+            local button = self:nameButton(frame, names)
+            button.playerId = segment.playerId
+            button.key = segment.key
+            button.label:SetText(segment.color and ("|c" .. segment.color .. segment.text .. "|r") or segment.text)
+            local width = widthOf(button.label)
+            button:SetWidth(math.max(width, 1))
+            place(button, width)
+            if segment.alias ~= nil then
+                word(colored(" (" .. segment.alias .. ")", GuildLogPage.QUIET))
+            end
+        elseif segment.kind == "unknown" then
+            word(colored(segment.text, GuildLogPage.QUIET))
+        elseif segment.kind == "verb" then
+            word(colored(segment.text, GuildLogPage.TYPE_COLORS[segment.eventType] or GuildLogPage.WORDS))
+        else
+            word(colored(segment.text, GuildLogPage.WORDS))
+        end
+    end
+    frame.shownNames, frame.shownWords = names, words
+    local index
+    for index = names + 1, #frame.names do
+        frame.names[index]:Hide()
+    end
+    for index = words + 1, #frame.words do
+        frame.words[index]:Hide()
+    end
+end
+
+-- The Range button's menu: each range, picking one filters the feed.
+function Page:rangeMenu(anchor)
+    local owner, items = self, {}
+    local _, range
+    for _, range in ipairs(GuildLogPage.RANGES) do
+        local days = range.days
+        table.insert(items, { label = range.label, onClick = function()
+            owner:call("onRange", days)
+        end })
+    end
+    self.menu:Open(anchor, items)
+end
+
+-- The Show button's menu: All events, then each event type with its color
+-- dot.
+function Page:showMenu(anchor)
+    local owner = self
+    local items = { { label = addon.GuildLogView.ALL_EVENTS, onClick = function()
+        owner:call("onShow", nil)
+    end } }
+    local _, eventType
+    for _, eventType in ipairs(addon.GuildLog.TYPES) do
+        local chosen = eventType
+        table.insert(items, {
+            label = GuildLogPage.DotText(GuildLogPage.TYPE_COLORS[eventType]) .. " "
+                .. addon.GuildLogView.LABELS[eventType],
+            onClick = function()
+                owner:call("onShow", chosen)
+            end,
+        })
+    end
+    self.menu:Open(anchor, items)
+end
+
+local function rangeLabel(days)
+    local _, range
+    for _, range in ipairs(GuildLogPage.RANGES) do
+        if range.days == days then
+            return range.label
+        end
+    end
+    return GuildLogPage.RANGES[1].label
+end
+
+-- Draws the page again from the feed: the count, the controls, the rows.
+function Page:Refresh()
+    local feed = self:call("feed")
+    if feed == nil then
+        self.counts:SetText("")
+        self.list:SetRows({})
+        self.empty:Hide()
+        return
+    end
+    local filters = feed.filters or {}
+    self.counts:SetText("Showing " .. withCommas(feed.shown) .. " of " .. withCommas(feed.total) .. " entries")
+    self.rangeButton:SetLabel(colored("Range ", GuildLogPage.QUIET) .. rangeLabel(filters.range))
+    local show = filters.show and addon.GuildLogView.LABELS[filters.show] or addon.GuildLogView.ALL_EVENTS
+    self.showButton:SetLabel(colored("Show ", GuildLogPage.QUIET) .. show)
+    if (self.search:GetValue() or "") ~= (filters.search or "") then
+        self.search:SetValue(filters.search or "")
+    end
+    self.list:SetRows(feed.rows or {})
+    if feed.shown == 0 then
+        self.empty:Show()
+    else
+        self.empty:Hide()
+    end
+end

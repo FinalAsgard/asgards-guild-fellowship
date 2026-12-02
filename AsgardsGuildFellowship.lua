@@ -251,10 +251,6 @@ if clientProfile.supported then
     pages:Add("profile", "My Profile", addon.MasterFrame.ICONS.profile)
     pages:Add("recruitment", "Recruitment", addon.MasterFrame.ICONS.recruitment)
     pages:Add("ads", "Recent Guild Advertisements", addon.MasterFrame.ICONS.ads)
-    -- Officers only: it comes and goes with the character's rank.
-    pages:Add("guildlog", "Guild Log", addon.MasterFrame.ICONS.guildlog, function()
-        return guildLogOf() ~= nil
-    end)
     pages:Add("settings", "Settings", addon.MasterFrame.ICONS.settings)
     -- This install has logged in on this character: My Profile can offer it
     -- to the player's other characters as an alt. Recorded once per session
@@ -420,24 +416,6 @@ if clientProfile.supported then
                 end,
                 onRecentAdsShown = function()
                     rosterController:RefreshRecruiters()
-                end,
-                onGuildLogShown = function()
-                    rosterController:RefreshGuildLog()
-                end,
-                onGuildLogSearch = function(text)
-                    rosterController:SetGuildLogSearch(text)
-                end,
-                onGuildLogSort = function(sort)
-                    rosterController:SetGuildLogSort(sort)
-                end,
-                onGuildLogRange = function(days)
-                    rosterController:SetGuildLogRange(days)
-                end,
-                onGuildLogType = function(eventType, shown)
-                    rosterController:SetGuildLogType(eventType, shown)
-                end,
-                onGuildLogPage = function(page)
-                    rosterController:SetGuildLogPage(page)
                 end,
                 onTurnBackOn = function(zoneKey)
                     rosterController:TurnBackOn(zoneKey)
@@ -1548,6 +1526,48 @@ if clientProfile.supported then
                 onShow = function()
                     if friendsUi.rankPage ~= nil then
                         friendsUi.rankPage:Refresh()
+                    end
+                end },
+            -- The officers' Guild Log: only an officer's add-on keeps one.
+            { id = "guildlog", label = "Guild Log", title = "Guild Log", group = "Officer",
+                visible = function()
+                    return guildLogOf() ~= nil
+                end,
+                draw = function(content, ui)
+                    friendsUi.guildLogPage = addon.GuildLogPage.Create(content, ui, {
+                        feed = function()
+                            return rosterController:GuildLogFeed()
+                        end,
+                        onSearch = function(text)
+                            rosterController:SetGuildLogSearch(text)
+                        end,
+                        onRange = function(days)
+                            rosterController:SetGuildLogRange(days)
+                        end,
+                        onShow = function(eventType)
+                            rosterController:SetGuildLogShow(eventType)
+                        end,
+                        onOpenPlayer = function(playerId)
+                            agfWindow:Open("roster", playerId)
+                        end,
+                    })
+                    -- New entries show while the page is open.
+                    rosterController.onGuildLogChanged = function()
+                        if friendsUi.guildLogPage ~= nil and agfWindow:IsOpen() and agfWindow:Page() == "guildlog" then
+                            friendsUi.guildLogPage:Refresh()
+                        end
+                    end
+                    -- Drawn on the window's first open; specs reach it here.
+                    addon.guildLogPage = friendsUi.guildLogPage
+                end,
+                -- Given search text (the panel's Open in Guild Log), the
+                -- log is searched for it.
+                onShow = function(search)
+                    if type(search) == "string" then
+                        rosterController:SetGuildLogSearch(search)
+                    end
+                    if friendsUi.guildLogPage ~= nil then
+                        friendsUi.guildLogPage:Refresh()
                     end
                 end },
         },

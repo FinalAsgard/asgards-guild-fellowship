@@ -31,6 +31,7 @@ Adapters/FriendsPage.lua
 Adapters/RosterPage.lua
 Adapters/RequirementsEditor.lua
 Adapters/RankManagementPage.lua
+Adapters/GuildLogPage.lua
 Adapters/NoteRequestsPage.lua
 Adapters/AdoptPrompt.lua
 Adapters/GameMenu.lua
@@ -117,6 +118,7 @@ Core/LfgStandIns.lua
 Core/GroupHistory.lua
 Core/GroupFriends.lua
 Core/GuildLog.lua
+Core/GuildLogView.lua
 Core/GuildLogSync.lua
 Core/MembershipDates.lua
 Core/RankRequirements.lua

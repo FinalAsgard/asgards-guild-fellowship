@@ -63,6 +63,9 @@ Controller.__index = Controller
 --   offZones      optional function() -> the zones turned off with Off
 --                 here, as { key, name, at } (see GuildRecruit:OffZones)
 --   turnBackOn    optional function(zoneKey): turns a zone's prompts back on
+--   onGuildLogChanged optional function(): the Guild Log or its filters
+--                 changed (the Guild Log page draws itself again); it may
+--                 also be set on the controller later
 function RosterController.Create(options)
     local controller = setmetatable({
         client = options.client,
@@ -71,6 +74,7 @@ function RosterController.Create(options)
         offZones = options.offZones,
         turnBackOn = options.turnBackOn,
         guildLog = options.guildLog,
+        onGuildLogChanged = options.onGuildLogChanged,
         rankName = options.rankName,
         isOfficer = options.isOfficer or function()
             return false
@@ -942,17 +946,11 @@ function Controller:RefreshRecruiters()
     end
 end
 
--- How the Guild Log page is sorted and filtered now (see GuildLog:Query):
--- sort ("date" or "name"), types (shown entry types, as a set), range
--- (days back, or nil for all), search text, and page.
+-- What the Guild Log page shows now: search text, range (days back, or
+-- nil for all), and show (one event type, or nil for every event).
 function Controller:GuildLogFilters()
     if self.logFilters == nil then
-        local types = {}
-        local index
-        for index = 1, #addon.GuildLog.TYPES do
-            types[addon.GuildLog.TYPES[index]] = true
-        end
-        self.logFilters = { sort = "date", types = types, range = nil, search = "", page = 1 }
+        self.logFilters = { search = "", range = nil, show = nil }
     end
     return self.logFilters
 end
@@ -960,7 +958,8 @@ end
 -- The characters a Guild Log search for `text` matches: every character of
 -- each player whose alias, or any of whose characters' names, contains it,
 -- and characters the roster no longer knows whose logged name contains it.
--- Nil for no search.
+-- An entry matches when its character or the officer who acted is in the
+-- set. Nil for no search.
 function Controller:GuildLogSearchSet(text, log, partition, normalizer)
     local needle = string.lower((string.gsub(text or "", "^%s*(.-)%s*$", "%1")))
     if needle == "" then
@@ -998,15 +997,27 @@ function Controller:GuildLogSearchSet(text, log, partition, normalizer)
     return set
 end
 
--- The Guild Log page, for officers: one page of entries that pass the
--- filters (see GuildLogFilters), with a heading row naming the columns
--- first, or a line saying nothing matches. The second result says where
--- the page is: { page, pages, total, filters }. Nil for anyone else (see
--- GuildLog).
---   { kind = "heading" | "entry", date, event, eventType, character, player,
---     actor }, `eventType` an entry's GuildLog type
---   { kind = "empty", event }
-function Controller:GuildLogView()
+-- How the Guild Log names a character the roster knows: its name, class
+-- color, its player's alias, and the player's id; nil for one it doesn't.
+function Controller:GuildLogCharacter(key, partition, normalizer)
+    local character = partition ~= nil and partition:GetCharacter(key) or nil
+    if character == nil then
+        return nil
+    end
+    local player = partition:GetPlayer(character.player)
+    local client = self.client
+    return {
+        name = normalizer:Display(character.name or key) or key,
+        color = type(client.GetClassColor) == "function" and client:GetClassColor(character.class) or nil,
+        alias = player and player.alias or nil,
+        playerId = character.player,
+    }
+end
+
+-- The Guild Log page's feed, for officers (see GuildLogView.Build): the
+-- whole log, newest first, that passes the filters (see GuildLogFilters),
+-- in day groups. Also `filters`. Nil for anyone else (see GuildLog).
+function Controller:GuildLogFeed()
     local ok, log = pcall(self.guildLog or function() return nil end)
     if not ok or log == nil then
         return nil
@@ -1016,91 +1027,51 @@ function Controller:GuildLogView()
         partition, normalizer = nil, nil
     end
     local filters = self:GuildLogFilters()
-    local function name(key, given)
-        if key == nil then
-            return ""
-        end
-        local character = partition ~= nil and partition:GetCharacter(key) or nil
-        local raw = (character and character.name) or given or key
-        return normalizer and normalizer:Display(raw) or raw
-    end
     local now = self.client:Timestamp()
-    local result = log:Query({
-        types = filters.types,
-        from = (filters.range ~= nil and now ~= nil) and (now - filters.range * addon.GuildLog.DAY) or nil,
-        characters = self:GuildLogSearchSet(filters.search, log, partition, normalizer),
-        sort = filters.sort,
-        nameOf = function(entry)
-            return name(entry.character, entry.name)
+    local client, controller = self.client, self
+    local feed = addon.GuildLogView.Build({
+        entries = log:Entries(),
+        filters = {
+            show = filters.show,
+            from = (filters.range ~= nil and now ~= nil) and (now - filters.range * addon.GuildLog.DAY) or nil,
+            characters = self:GuildLogSearchSet(filters.search, log, partition, normalizer),
+        },
+        characterOf = function(key)
+            return controller:GuildLogCharacter(key, partition, normalizer)
         end,
-        page = filters.page,
+        rankName = self.rankName,
+        dateOf = type(client.DateParts) == "function" and function(at)
+            return client:DateParts(at)
+        end or nil,
+        now = now,
     })
-    filters.page = result.page
-    local rows = { {
-        kind = "heading", date = "Date", event = "Event", character = "Character", player = "Player",
-        actor = "By",
-    } }
-    local index
-    for index = 1, #result.entries do
-        local entry = result.entries[index]
-        table.insert(rows, {
-            kind = "entry",
-            date = self.client:FormatDate(entry.at),
-            event = addon.GuildLog.Describe(entry, self.rankName),
-            eventType = entry.type,
-            character = name(entry.character, entry.name),
-            player = partition ~= nil and self:PosterLabel({ k = entry.character, n = entry.name }, partition,
-                normalizer) or "",
-            actor = name(entry.actor, entry.actorName),
-        })
-    end
-    if result.entries[1] == nil then
-        table.insert(rows, { kind = "empty", event = "Nothing in the guild log matches." })
-    end
-    return rows, { page = result.page, pages = result.pages, total = result.total, filters = filters }
+    feed.filters = filters
+    return feed
 end
 
--- The Guild Log page's controls: each changes the filters, goes back to
--- the first page, and redraws.
-function Controller:SetGuildLogSort(sort)
-    self:GuildLogFilters().sort = sort == "name" and "name" or "date"
-    self:GuildLogFilters().page = 1
-    self:RefreshGuildLog()
-end
-
-function Controller:SetGuildLogType(eventType, shown)
-    self:GuildLogFilters().types[eventType] = shown == true or nil
-    self:GuildLogFilters().page = 1
+-- The Guild Log page's controls: each changes the filters and redraws.
+function Controller:SetGuildLogSearch(text)
+    self:GuildLogFilters().search = type(text) == "string" and text or ""
     self:RefreshGuildLog()
 end
 
 -- `days` back (7, 30, or 90), or nil for all.
 function Controller:SetGuildLogRange(days)
     self:GuildLogFilters().range = type(days) == "number" and days or nil
-    self:GuildLogFilters().page = 1
     self:RefreshGuildLog()
 end
 
-function Controller:SetGuildLogSearch(text)
-    self:GuildLogFilters().search = type(text) == "string" and text or ""
-    self:GuildLogFilters().page = 1
+-- One event type (a GuildLog type), or nil for every event.
+function Controller:SetGuildLogShow(eventType)
+    self:GuildLogFilters().show = addon.GuildLogView.VERBS[eventType] ~= nil and eventType or nil
     self:RefreshGuildLog()
 end
 
--- Shows page `page` of the filtered log (kept within the pages there are).
-function Controller:SetGuildLogPage(page)
-    self:GuildLogFilters().page = page
-    self:RefreshGuildLog()
-end
-
--- Redraws the Guild Log page when the window is open.
+-- The log changed, or its filters did: whoever shows it (the Guild Log
+-- page, see `onGuildLogChanged`) draws it again.
 function Controller:RefreshGuildLog()
-    if self.window == nil or not self.window:IsShown() or type(self.window.SetGuildLog) ~= "function" then
-        return
-    end
-    local rows, state = self:GuildLogView()
-    if rows ~= nil then
-        self.window:SetGuildLog(rows, state)
+    if self.onGuildLogChanged ~= nil then
+        self.onGuildLogChanged()
     end
 end
 
@@ -1169,7 +1140,6 @@ function Controller:Toggle(entry)
     self:ShowPage(entry)
     self.window:Show()
     self:RefreshRecruiters()
-    self:RefreshGuildLog()
     return true
 end
 

@@ -45,6 +45,7 @@ The add-on has two windows while its pages move over.
 - **Roster**: the guild's players, mains and alts (see [Using the roster](#using-the-roster)).
 - **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)) and **Greetings** (see [Editing greetings](#editing-greetings)).
 - **Rank management** (officers only, under **Officer**): who's due a promotion, every player's standing, and each rank's requirements (see [Promotions](#promotions)). Its sidebar button counts the players due.
+- **Guild Log** (officers only, under **Officer**): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
 - **Settings** at the bottom.
 - **Your character's name** under Settings: click it to open your own player on the Roster, at the **Characters** tab, even when a search or filter would hide your card. Your player's panel shows a **You** badge. Until the roster knows your character (after the first scan), the click does nothing and its tooltip says why.
 
@@ -55,7 +56,6 @@ The add-on has two windows while its pages move over.
 - **My Profile**: your own player, its characters and their role preferences, and Do Not Disturb (see [My Profile](#my-profile)).
 - **Recruitment**: your [Guild Recruit](#guild-recruit) settings, and for officers the guild's settings and the **Recruiters** leaderboard (see [Ad counts](#ad-counts)).
 - **Recent Guild Advertisements**: where the guild advertised lately, who posted, and how long ago (see [Ad counts](#ad-counts)).
-- **Guild Log** (officers only): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
 - **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), and the version you're running.
 
 Every page scrolls when it's taller than the window. Escape or the close button closes it. It remembers its size and position, and you can resize it down to a minimum.
@@ -538,10 +538,9 @@ Officers who know better can set a date by hand: `/agf setdate join Toolbox 2025
 Officers' add-ons keep a long-term **Guild Log** of the guild's membership: joins, invites (with who invited), leaves, kicks (with who removed them), and promotions and demotions (with who did it, and to which rank). It's read from the game's guild event log, which turns its "3 days ago" ages into dates, and from events the add-on sees as they happen. The same event read more than once, or by several officers, is kept once. Entries are kept forever.
 
 - Officers' add-ons share the log with each other over the officer channel, and catch up when an officer logs in. Members' add-ons never receive or keep it.
-- The **Guild Log** tab lists entries newest first: the date, what happened, the character, its player, and who did it. What happened is colored by event type: joins green, invites teal, leaves orange, kicks red, promotions blue and demotions purple.
-- **Sort** switches between date and name. **Range** steps through all, the last 7, 30 and 90 days. A check box for each event type (Join, Invite, Leave, Kick, Promote, Demote) shows or hides it; each label is in its type's color.
-- Search by character name, alias or main: all of a player's characters show together.
-- Long logs come in pages (`<` and `>`), so even thousands of entries stay smooth.
+- The **Guild Log** page (under **Officer** in the window's sidebar) says how many entries are showing out of the whole log, then lists them newest first under day headings (**Today**, **Yesterday**, then dates), each with its count. Each entry reads as a sentence, such as "Ragnhild (Ragna) promoted Lumashield (Brightmane) to Member", with its time and a dot in its type's color: joins green, invites light green, leaves orange, kicks red, promotions blue and demotions purple. Characters are in their class color with their player's alias in grey after them; click one, or the officer who acted, to open that player on the Roster. A character the roster no longer knows is grey and can't be clicked. Entries known only from the game's guild log, which gives just a rough age, show an approximate date ("~ Nov 26") and a **from the game's log** tag.
+- The search box finds characters, their players' aliases and the officers who acted: all of a player's characters show together. **Range** is all time, or the last 7, 30 or 90 days. **Show** is **All events** or one event type, each with its color dot.
+- The list scrolls through the whole log, however long, and new entries appear while the page is open.
 
 Where the game's guild event log can't be read, everything still works from live events, roster scans, sync and hand-set dates. `/agf probe log` reports what the game's event log gives the add-on, and `/agf probe officer` checks the officer channel.
 
