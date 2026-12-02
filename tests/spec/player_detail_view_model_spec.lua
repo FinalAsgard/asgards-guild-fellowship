@@ -388,3 +388,43 @@ test.test("player detail view model: only the logged-in character's card gets to
         test.assertEqual(nil, character.roleToggles)
     end
 end)
+
+test.test("player detail view model: your own player suggests your other characters on this computer", function()
+    local world = setup({ Anvil = { rankName = "Initiate" } })
+    local partition = world.partition
+    -- This install has logged in on Hammer (the user), Nail (already on the
+    -- player), Anvil (on its own) and Bolt.
+    partition:RecordOwnCharacter(world.keys.Hammer, 10)
+    partition:RecordOwnCharacter(world.keys.Nail, 10)
+    partition:RecordOwnCharacter(world.keys.Anvil, 10)
+    partition:RecordOwnCharacter(world.keys.Bolt, 10)
+    local function suggested(name, extra)
+        local fields = { selfKey = world.keys.Hammer }
+        local field, value
+        for field, value in pairs(extra or {}) do
+            fields[field] = value
+        end
+        return world.build(name, fields).suggested
+    end
+
+    local list = suggested("Toolbox")
+    test.assertEqual(2, #list)
+    test.assertEqual("Anvil", list[1].name)
+    test.assertEqual(world.keys.Anvil, list[1].key)
+    test.assertEqual("52 Mage · Initiate · on its own", list[1].facts)
+    test.assertEqual("ffmage", list[1].color)
+    test.assertEqual("Bolt", list[2].name)
+
+    -- Dismissed for good: no longer suggested.
+    partition:DismissOwnCharacter(world.keys.Bolt)
+    list = suggested("Toolbox")
+    test.assertEqual(1, #list)
+    test.assertEqual("Anvil", list[1].name)
+
+    -- One that left the guild isn't suggested either.
+    partition:MarkDeparted(world.keys.Anvil, 20)
+    test.assertEqual(0, #suggested("Toolbox"))
+
+    -- Never on someone else's player.
+    test.assertEqual(nil, suggested("Bolt"))
+end)

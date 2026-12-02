@@ -1817,6 +1817,55 @@ test.test("roster: your logged-in character's card has role toggles for its clas
     end
 end)
 
+test.test("roster: your other characters on this computer can be added as alts or dismissed", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    local _, partition = addon.rosterController:QuietContext()
+    local selfKey = addon.rosterController:SelfKey()
+    local own = partition:GetCharacter(selfKey).player
+    -- Two guild characters off your player that this install has logged in
+    -- on (a main with alts can't be moved, so none of those).
+    local lone = {}
+    partition:EachCharacter(function(key, character)
+        local player = partition:GetPlayer(character.player)
+        local mainWithAlts = player.main == key and partition:CharactersOf(character.player)[2] ~= nil
+        if character.player ~= own and partition:IsInGuild(key) and not mainWithAlts then
+            table.insert(lone, key)
+        end
+    end)
+    table.sort(lone)
+    test.assertTrue(#lone >= 2, "the guild has two characters to suggest")
+    partition:RecordOwnCharacter(lone[1], world.time)
+    partition:RecordOwnCharacter(lone[2], world.time)
+    fakeFrames.install(world.environment)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local detail = addon.rosterPage.detail
+    test.assertTrue(detail.ownLabel.shown)
+    test.assertEqual(2, #detail.view.suggested)
+
+    local function rowFor(key)
+        local _, row
+        for _, row in ipairs(detail.ownRows) do
+            if row.shown and row.key == key then
+                return row
+            end
+        end
+        return nil
+    end
+    local before = #detail.view.characters
+    click(rowFor(lone[1]).adopt)
+    test.assertEqual(own, partition:GetCharacter(lone[1]).player)
+    test.assertEqual(before + 1, #detail.view.characters, "it moved into the cards")
+    test.assertEqual(nil, rowFor(lone[1]))
+
+    click(rowFor(lone[2]).dismiss)
+    test.assertTrue(partition:IsOwnCharacterDismissed(lone[2]))
+    test.assertFalse(detail.ownLabel.shown, "nothing left to suggest")
+    addon.agfWindow:Open("lfg")
+    addon.agfWindow:OpenProfile()
+    test.assertFalse(detail.ownLabel.shown, "and it stays dismissed")
+end)
+
 test.test("roster: the window opens on the Roster, a card per player with the player panel beside it", function()
     local profile = fixtures.PROFILES[1]
     local world, addon = login(profile, fixtures.newChannel(), "Tool Box")

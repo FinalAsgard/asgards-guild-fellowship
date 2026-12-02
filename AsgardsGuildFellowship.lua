@@ -5572,6 +5572,14 @@ if clientProfile.supported then
             altCandidates = function(playerId, query)
                 return organize("AltCandidates", playerId, query) or {}
             end,
+            -- Your other characters on this computer: Dismiss stops one
+            -- being suggested, for good (local only).
+            onDismissOwn = function(key)
+                local guild, partition = rosterController:QuietContext()
+                if guild ~= nil then
+                    partition:DismissOwnCharacter(key)
+                end
+            end,
             -- A role toggle on the logged-in character's card: the same
             -- setting My Profile changed, saved and synced at once.
             onRoleToggle = function(role, on)

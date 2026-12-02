@@ -245,6 +245,16 @@ function Page:build()
             owner:call("onRoleToggle", role, on)
             owner:showDetail()
         end,
+        -- Your other characters on this computer: linked to this player, or
+        -- not suggested again.
+        onAdoptOwn = function(key, view)
+            owner:call("onSetMain", key, view.playerId)
+            owner:changed()
+        end,
+        onDismissOwn = function(key)
+            owner:call("onDismissOwn", key)
+            owner:showDetail()
+        end,
     })
     self:buildPicker(content)
 end

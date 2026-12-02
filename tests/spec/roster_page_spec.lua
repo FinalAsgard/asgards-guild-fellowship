@@ -83,6 +83,9 @@ local function setup(count, online)
                     classToken = player.classToken, roles = "Tank, DPS",
                     -- `world.toggles` are player 1's logged-in character's.
                     roleToggles = playerId == 1 and world.toggles or nil } },
+                -- `world.suggested`: player 1's other characters on this
+                -- computer.
+                suggested = playerId == 1 and world.suggested or nil,
                 panel = { main = "key" .. playerId, canMerge = true },
                 tiles = {},
                 -- `world.checklist(playerId)` is the Rank tab's, when set.
@@ -184,6 +187,15 @@ local function setup(count, online)
         end,
         onDetach = function(key)
             table.insert(world.calls, "detach " .. key)
+        end,
+        onDismissOwn = function(key)
+            table.insert(world.calls, "dismiss " .. key)
+            local index
+            for index = #(world.suggested or {}), 1, -1 do
+                if world.suggested[index].key == key then
+                    table.remove(world.suggested, index)
+                end
+            end
         end,
         onRoleToggle = function(role, on)
             table.insert(world.calls, "role " .. role .. " " .. tostring(on))
@@ -591,6 +603,35 @@ test.test("roster page: the logged-in character's role toggles are Buttons that 
     card = world.page.detail.characterCards[1]
     test.assertEqual("Tank, DPS", card.roles.text)
     test.assertFalse(card.toggles[1].shown)
+end)
+
+test.test("roster page: your other characters on this computer, with Add as alt and Dismiss", function()
+    local world = setup(3, 1)
+    local detail = world.page.detail
+    test.assertFalse(detail.ownLabel.shown, "hidden with nothing to suggest")
+
+    world.suggested = { { key = "ember", name = "Embervow", color = "ff3fc7eb", facts = "70 Mage · on its own" },
+        { key = "quill", name = "Quillwick", facts = "60 Warrior · on its own" } }
+    world.page:Refresh()
+    test.assertTrue(detail.ownLabel.shown)
+    test.assertEqual("YOUR OTHER CHARACTERS ON THIS COMPUTER", detail.ownLabel.text)
+    local row = detail.ownRows[1]
+    test.assertEqual("|cff3fc7ebEmbervow|r", row.name.text)
+    test.assertEqual("70 Mage · on its own", row.facts.text)
+    test.assertEqual("Add as alt", row.adopt.label.text)
+    test.assertTrue(detail.ownRows[2].shown)
+
+    click(detail.ownRows[2].dismiss)
+    test.assertEqual("dismiss quill", world.calls[1])
+    test.assertFalse(detail.ownRows[2].shown, "gone from the section")
+
+    click(detail.ownRows[1].adopt)
+    test.assertEqual("link ember 1", world.calls[2])
+
+    -- Never on someone else's player.
+    click(cardNamed(world, "Player002"))
+    test.assertFalse(detail.ownLabel.shown)
+    test.assertFalse(detail.ownRows[1].shown)
 end)
 
 test.test("roster page: the picker stays beside the panel when the roster changes", function()

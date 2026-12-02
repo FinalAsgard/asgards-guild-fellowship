@@ -127,6 +127,53 @@ local function roleToggles(catalog, partition, key, classToken)
     return toggles
 end
 
+-- The user's other characters to suggest adding to player `playerId` (see
+-- Build's `suggested`).
+local function suggestedOwn(inputs, partition, members, playerId)
+    local suggested = {}
+    local keys = partition:OwnCharacters()
+    local index
+    for index = 1, #keys do
+        local key = keys[index]
+        local character = partition:GetCharacter(key)
+        if character ~= nil and character.player ~= playerId and partition:IsInGuild(key)
+            and not partition:IsOwnCharacterDismissed(key)
+        then
+            local live = members[key] or {}
+            local token = live.classToken or character.class
+            local facts = {}
+            local level = live.level or character.level
+            local className = ask(inputs.className, token)
+            if level ~= nil or className ~= nil then
+                table.insert(facts, (level and tostring(level) or "") .. ((level and className) and " " or "")
+                    .. (className or ""))
+            end
+            if live.rankName ~= nil then
+                table.insert(facts, live.rankName)
+            end
+            local player = partition:GetPlayer(character.player)
+            if player ~= nil and (player.alias ~= nil or partition:CharactersOf(character.player)[2] ~= nil) then
+                local main = partition:GetCharacter(player.main)
+                local owner = player.alias or (inputs.normalizer and inputs.normalizer:Display(main and main.name
+                    or player.main)) or player.main
+                table.insert(facts, "on " .. owner .. "'s player")
+            else
+                table.insert(facts, "on its own")
+            end
+            table.insert(suggested, {
+                key = key,
+                name = inputs.normalizer and inputs.normalizer:Display(live.name or character.name) or key,
+                color = ask(inputs.classColor, token),
+                facts = table.concat(facts, " · "),
+            })
+        end
+    end
+    table.sort(suggested, function(first, second)
+        return string.lower(first.name) < string.lower(second.name)
+    end)
+    return suggested
+end
+
 -- inputs: everything PlayerPanelViewModel.Build takes (partition, playerId,
 -- members, normalizer, formatDate, classColor, grouped, joined, ...), plus
 --   className   function(classToken) -> the class as the game names it
@@ -172,6 +219,11 @@ end
 --   character they're logged in on (a character writes only its own
 --   roles), is { role, label, on } for each role its class can fill;
 --   every other character's roles are read-only text.
+-- suggested: only on the user's own player, the other characters this
+--   install has logged in on (partition:OwnCharacters) that are in the
+--   guild, outside this player and not dismissed, by name, each { key, name,
+--   color, facts ("70 Mage · Initiate · on its own", or "on Ragna's
+--   player") }; nil elsewhere.
 -- bioRows and logRows: the old player panel's Bio and Log rows, as-is.
 -- grouped: the Grouped tab, LfgHistoryView's page of the parties holding
 --   any of this player's characters: { parties = { { at, place?, members =
@@ -366,6 +418,7 @@ function PlayerDetailViewModel.Build(inputs)
         panel = panel,
         isSelf = panel.isSelf,
         characters = characters,
+        suggested = panel.isSelf and suggestedOwn(inputs, partition, members, playerId) or nil,
         bioRows = panel.bioRows,
         logRows = panel.logRows,
         grouped = grouped,

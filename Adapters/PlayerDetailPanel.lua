@@ -23,6 +23,14 @@ local DOT = " · "
 local PlayerDetailPanel = {
     STAR_SIZE = 28,
     BADGE_STAR_SIZE = 12,
+    -- "Your other characters on this computer".
+    OWN_HEADING = "Your other characters on this computer",
+    OWN_LABEL_HEIGHT = 22,
+    OWN_ROW_HEIGHT = 36,
+    ADOPT = "Add as alt",
+    ADOPT_WIDTH = 86,
+    DISMISS = "Dismiss",
+    DISMISS_WIDTH = 70,
     -- The Characters tab's button that opens the Add alt picker.
     ADD_ALT = "Add alt...",
     ADD_ALT_WIDTH = 100,
@@ -162,6 +170,9 @@ end
 --   onRankSnooze    function(view): the Rank tab's Snooze, likewise
 --   onRoleToggle    function(role, on, view): a role toggle on the user's
 --                   logged-in character's card (its view has roleToggles)
+--   onAdoptOwn      function(key, view) and onDismissOwn(key, view): Add as
+--                   alt and Dismiss on a row of "Your other characters on
+--                   this computer" (view.suggested), on the user's own player
 --   onAddAlt        function(view): Add alt... under the Characters tab's
 --                   cards, shown while view.canEdit is true
 -- ShowPlayer(view) fills and shows it; ShowEmpty(text) shows only `text`.
@@ -338,6 +349,11 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     end)
     panel.addAlt:SetWidth(PlayerDetailPanel.ADD_ALT_WIDTH)
     panel.addAlt:Hide()
+    -- "Your other characters on this computer", each with Add as alt and
+    -- Dismiss.
+    panel.ownLabel = ui:SectionLabel(list, PlayerDetailPanel.OWN_HEADING)
+    panel.ownLabel:Hide()
+    panel.ownRows = {}
     panel.rankRows = {}
     panel.snooze = ui:Button(list, PlayerDetailPanel.SNOOZE, "secondary", function()
         if state.view ~= nil and callbacks.onRankSnooze ~= nil then
@@ -369,6 +385,35 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             panel.lines[index] = text
         end
         return text
+    end
+    -- Row `index` of "Your other characters on this computer", made on
+    -- first use: the name, its facts, Add as alt and Dismiss.
+    local function ownRow(index)
+        local row = panel.ownRows[index]
+        if row ~= nil then
+            return row
+        end
+        row = ui:Panel(list, { radius = Theme.RADIUS.button, fill = "surface" })
+        row.name = ui:Text(row, "", "semibold", "body", "text")
+        row.name:SetPoint("LEFT", row, "LEFT", Theme.SPACING.m, 0)
+        row.facts = ui:Text(row, "", "regular", "small", "muted")
+        row.facts:SetPoint("LEFT", row.name, "RIGHT", Theme.SPACING.s, 0)
+        row.dismiss = ui:Button(row, PlayerDetailPanel.DISMISS, "secondary", function()
+            if state.view ~= nil and callbacks.onDismissOwn ~= nil then
+                callbacks.onDismissOwn(row.key, state.view)
+            end
+        end)
+        row.dismiss:SetWidth(PlayerDetailPanel.DISMISS_WIDTH)
+        row.dismiss:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.xs, 0)
+        row.adopt = ui:Button(row, PlayerDetailPanel.ADOPT, "primary", function()
+            if state.view ~= nil and callbacks.onAdoptOwn ~= nil then
+                callbacks.onAdoptOwn(row.key, state.view)
+            end
+        end)
+        row.adopt:SetWidth(PlayerDetailPanel.ADOPT_WIDTH)
+        row.adopt:SetPoint("RIGHT", row.dismiss, "LEFT", -Theme.SPACING.xs, 0)
+        panel.ownRows[index] = row
+        return row
     end
     local function characterCard(index)
         local card = panel.characterCards[index]
@@ -610,6 +655,8 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         hideAll(panel.rankRows)
         panel.more:Hide()
         panel.addAlt:Hide()
+        panel.ownLabel:Hide()
+        hideAll(panel.ownRows)
         panel.snooze:Hide()
         local view = state.view
         if view == nil then
@@ -632,6 +679,23 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
                 panel.addAlt:SetPoint("TOPRIGHT", list, "TOPRIGHT", 0, -top - Theme.SPACING.xs)
                 panel.addAlt:Show()
                 top = top + addon.Widgets.BUTTON_HEIGHT + Theme.SPACING.s
+            end
+            local suggested = view.suggested or {}
+            if suggested[1] ~= nil and callbacks.onAdoptOwn ~= nil then
+                panel.ownLabel:ClearAllPoints()
+                panel.ownLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top - Theme.SPACING.xs)
+                panel.ownLabel:Show()
+                top = top + PlayerDetailPanel.OWN_LABEL_HEIGHT
+                local ownIndex
+                for ownIndex = 1, #suggested do
+                    local row = ownRow(ownIndex)
+                    local item = suggested[ownIndex]
+                    row.key = item.key
+                    row.name:SetText(colored(item.name, item.color))
+                    row.facts:SetText(item.facts or "")
+                    place(row, top, PlayerDetailPanel.OWN_ROW_HEIGHT)
+                    top = top + PlayerDetailPanel.OWN_ROW_HEIGHT + Theme.SPACING.xs
+                end
             end
         elseif panel.tab == "bio" then
             top = textRows(view.bioRows, top, view.canEdit == true and callbacks.onEditProfile ~= nil)
