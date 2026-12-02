@@ -251,8 +251,8 @@ end
 --   (MembershipDates), or nil.
 -- characters: the in-guild characters, main first, each { key, name,
 --   color, level, race, classToken, className, isMain, status, roles,
---   online, roleToggles } (the Characters tab; departed characters are
---   left out). `roleToggles`, only on the user's own player for the
+--   online, note (the live guild note), roleToggles } (the Characters
+--   tab; departed characters are left out). `roleToggles`, only on the user's own player for the
 --   character they're logged in on (a character writes only its own
 --   roles), is { role, label, on } for each role its class can fill;
 --   every other character's roles are read-only text.
@@ -428,6 +428,7 @@ function PlayerDetailViewModel.Build(inputs)
                 status = row.status,
                 roles = row.roles,
                 online = (members[row.key] or {}).online == true,
+                note = (members[row.key] or {}).note,
                 roleToggles = panel.isSelf and row.key == inputs.selfKey
                     and roleToggles(inputs.roleCatalog, partition, row.key, token) or nil,
             })

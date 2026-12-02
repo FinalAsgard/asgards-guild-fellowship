@@ -216,6 +216,18 @@ test.test("player detail view model: Last online is now while any character is, 
     test.assertContains(tile.hint, "Last online: Online now")
 end)
 
+test.test("player detail view model: each character carries its live guild note", function()
+    local world = setup({ Hammer = { note = "Bank alt, ask for mats" } })
+    local characters = world.build("Toolbox").characters
+    local notes = {}
+    local _, character
+    for _, character in ipairs(characters) do
+        notes[character.key] = character.note
+    end
+    test.assertEqual("Bank alt, ask for mats", notes[world.keys.Hammer])
+    test.assertEqual(nil, notes[world.keys.Toolbox])
+end)
+
 test.test("player detail view model: dates read as how long ago, in their largest unit", function()
     local relative = test.newAddon("Core/NameNormalizer.lua", "Core/NoteParser.lua", "Core/FellowshipStore.lua",
         "Core/RosterViewModel.lua", "Core/PlayerPanelViewModel.lua", "Core/PlayerDetailViewModel.lua")

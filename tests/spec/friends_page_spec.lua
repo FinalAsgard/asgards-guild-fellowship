@@ -500,13 +500,13 @@ test.test("friends page: a Friend whose player is gone still shows their name, w
     test.assertEqual("remove " .. world.players.Anvil.playerId, world.calls[1])
 end)
 
-test.test("friends page: the online character's card glows green, and a reused card follows its character", function()
+test.test("friends page: the online character's card glows gold, and a reused card follows its character", function()
     local world = setup({ "Anvil" })
     local detail = world.page.detail
     local main, alt = detail.characterCards[1], detail.characterCards[2]
 
     test.assertTrue(main.glow.texture.shown, "online: glows")
-    test.assertEqual("green", main.glow.color)
+    test.assertEqual("gold", main.glow.color)
     test.assertFalse(alt.glow.texture.shown, "offline: no glow")
 
     -- They go offline: the same card, drawn again, stops glowing.
@@ -518,6 +518,23 @@ test.test("friends page: the online character's card glows green, and a reused c
     -- A greyed card never glows.
     main:ShowCharacter({ name = "Anvil", online = true, greyed = true })
     test.assertFalse(main.glow.texture.shown)
+end)
+
+test.test("friends page: a character with a guild note shows its icon, with the note on hover", function()
+    local world = setup({ "Anvil" })
+    local card = world.page.detail.characterCards[1]
+    test.assertFalse(card.note.shown, "no note: no icon")
+
+    card:ShowCharacter({ name = "Anvil", level = 30, className = "Shaman", status = "3 days ago",
+        note = "Raid lead, ask about Tuesday" })
+    test.assertTrue(card.note.shown)
+    test.assertEqual("Raid lead, ask about Tuesday", card.note.hint)
+    test.assertEqual("Level 30 Shaman · 3 days ago", card.sub.text)
+
+    -- A reused card for a character without one drops it.
+    card:ShowCharacter({ name = "Bolt", note = "" })
+    test.assertFalse(card.note.shown)
+    test.assertEqual(nil, rawget(card.note, "hint"))
 end)
 
 test.test("friends page: the detail tabs draw Characters, Bio, Grouped with Show more, and Log", function()
