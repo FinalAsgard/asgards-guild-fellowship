@@ -174,6 +174,16 @@ function GuildLogView.Build(inputs)
     local today = inputs.now ~= nil and dateOf(inputs.now) or nil
     local todayNumber = today and dayNumber(today.year, today.month, today.day) or nil
     local currentYear = today and today.year or nil
+    -- Each rank is named once per build, not once per rank change.
+    local rankNames, rankName = {}, nil
+    if inputs.rankName ~= nil then
+        rankName = function(index)
+            if rankNames[index] == nil then
+                rankNames[index] = inputs.rankName(index) or false
+            end
+            return rankNames[index] or nil
+        end
+    end
     local rows, shown = {}, 0
     local group
     local function closeGroup()
@@ -213,7 +223,9 @@ function GuildLogView.Build(inputs)
             group.count = group.count + 1
             local fromLog = approximate(entry)
             group.allApproximate = group.allApproximate and fromLog
-            local time, date = "", ""
+            -- Without the calendar, the raw timestamp rather than nothing.
+            local time = tostring(entry.at or "")
+            local date = time
             if parts ~= nil then
                 time = fromLog and ("~ " .. dateText(parts, currentYear)) or timeText(parts)
                 if fromLog or todayNumber ~= number then
@@ -229,7 +241,7 @@ function GuildLogView.Build(inputs)
                 time = time,
                 date = date,
                 fromLog = fromLog,
-                segments = GuildLogView.Sentence(entry, inputs.characterOf, inputs.rankName),
+                segments = GuildLogView.Sentence(entry, inputs.characterOf, rankName),
             })
         end
     end

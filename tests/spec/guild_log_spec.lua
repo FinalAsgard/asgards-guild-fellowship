@@ -394,6 +394,33 @@ test.test("Show keeps one event type, range a time span, and search a set of cha
     test.assertEqual(nil, feed.rows[1])
 end)
 
+test.test("each rank is named once per build, and without the calendar rows keep their timestamp", function()
+    local addon = test.newAddon("Core/GuildLog.lua", "Core/GuildLogView.lua")
+    local asked = 0
+    local feed = addon.GuildLogView.Build({
+        entries = {
+            { type = "promote", character = "c1", toRank = 3, at = NOW - 1 },
+            { type = "promote", character = "c2", toRank = 3, at = NOW - 2 },
+            { type = "demote", character = "c3", toRank = 4, rankName = "Initiate", at = NOW - 3 },
+        },
+        characterOf = function()
+            return nil
+        end,
+        rankName = function(index)
+            asked = asked + 1
+            return index == 3 and "Member" or nil
+        end,
+        now = NOW,
+    })
+
+    test.assertEqual(2, asked, "rank 3 once, rank 4 once")
+    test.assertContains(sentence(feed.rows[3]), "to Member")
+    test.assertContains(sentence(feed.rows[4]), "to Initiate", "the entry's own name when the rank's unknown")
+    test.assertEqual("Earlier", feed.rows[1].label)
+    test.assertEqual(tostring(NOW - 1), feed.rows[2].time)
+    test.assertEqual(tostring(NOW - 1), feed.rows[2].date)
+end)
+
 test.test("the feed holds the whole log, however long, with nothing paged away", function()
     local entries = {}
     local index
@@ -772,6 +799,29 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(page.empty.shown)
     end)
 
+    test.test(profile .. " the Guild Log goes back to the top on new filters, and keeps its place on new entries",
+        function()
+        local world, addon = loggedIn(profile)
+        local key = addon.rosterController:SelfKey()
+        local entries = {}
+        local index
+        for index = 1, 60 do
+            table.insert(entries, { type = "join", character = key, at = world.time - index * HOUR })
+        end
+        local log = select(1, addon.rosterController.guildLog())
+        log:RecordBatch(entries)
+        local page = openLog(world, addon)
+        test.assertEqual(0, page.list:Offset())
+
+        page.list:ScrollTo(300)
+        page:Refresh()
+        test.assertEqual(300, page.list:Offset(), "the same filters keep the place")
+
+        addon.rosterController:SetGuildLogRange(7)
+        page:Refresh()
+        test.assertEqual(0, page.list:Offset())
+    end)
+
     test.test(profile .. " a name in the Guild Log opens that player on the Roster; one it doesn't know is grey text",
         function()
         local world, addon = loggedIn(profile)
@@ -793,6 +843,51 @@ for profileIndex = 1, #fixtures.PROFILES do
         click(button)
         test.assertEqual("roster", addon.agfWindow:Page())
         test.assertEqual(partition:GetCharacter(selfKey).player, addon.rosterPage:Selected())
+    end)
+
+    test.test(profile .. " a sentence too long for its row stops short of the game's log tag", function()
+        local world, addon = loggedIn(profile)
+        local selfKey = addon.rosterController:SelfKey()
+        local log = select(1, addon.rosterController.guildLog())
+        log:RecordBatch({
+            { type = "promote", character = selfKey, actor = "gone-key", actorName = "Oldboss", toRank = 1,
+                at = world.time - 3 * DAY, source = "log", tolerance = DAY },
+        })
+        local page = openLog(world, addon)
+        local frame = entryFrames(page)[1]
+        local row = page.list:Rows()[2]
+        test.assertTrue(row.fromLog)
+        test.assertTrue(frame.tag.shown)
+        -- A 300-wide row, a 100-wide tag label, and every piece 80 wide.
+        local function wide(widget, width)
+            rawset(widget, "GetStringWidth", function()
+                return width
+            end)
+        end
+        rawset(frame, "GetWidth", function()
+            return 300
+        end)
+        wide(frame.tag.label, 100)
+        local index
+        for index = 1, frame.shownWords do
+            wide(frame.words[index], 80)
+        end
+        wide(frame.names[1].label, 80)
+
+        addon.GuildLogPage.FillEntry(frame, row)
+
+        -- "Oldboss" fits; " promoted " is cut short with "..."; the rest
+        -- is hidden.
+        local Theme = addon.Theme
+        local x = frame.timeWidth + addon.GuildLogPage.DOT_SIZE + Theme.SPACING.m
+        local limit = 300 - (100 + 2 * Theme.SPACING.s) - Theme.SPACING.s
+        test.assertTrue(frame.words[1].shown)
+        test.assertEqual(0, frame.words[1].width)
+        test.assertTrue(frame.words[2].shown)
+        test.assertEqual(limit - x - 80, frame.words[2].width)
+        test.assertFalse(frame.words[2].wordWrap)
+        test.assertFalse(frame.names[1].shown)
+        test.assertFalse(frame.words[3].shown)
     end)
 
     test.test(profile .. " an officer's panel Log tab lists the player's Guild Log entries, and opens the page",
@@ -909,14 +1004,19 @@ for profileIndex = 1, #fixtures.PROFILES do
         local world, addon = loggedIn(profile)
         openLog(world, addon)
         test.assertTrue(addon.agfWindow:ModuleShown("guildlog"))
+        test.assertTrue(addon.agfWindow.buttonFor.guildlog.shown)
 
         world.guild.members[1].rank = 3
         world.guild.members[1].rankName = "Member"
         fixtures.fire(world, "GUILD_ROSTER_UPDATE")
         fixtures.runTimers(world, 1)
-        addon.agfWindow:Open("roster")
 
+        -- The open page and its sidebar button go at once.
+        test.assertFalse(addon.agfWindow.buttonFor.guildlog.shown)
+        test.assertTrue(addon.agfWindow:Page() ~= "guildlog")
         test.assertFalse(addon.agfWindow:ModuleShown("guildlog"))
+        addon.agfWindow:Open("roster")
+        test.assertFalse(addon.agfWindow.buttonFor.guildlog.shown)
     end)
 
     test.test(profile .. " without the game's event log, live joins are still recorded and the probe says so", function()

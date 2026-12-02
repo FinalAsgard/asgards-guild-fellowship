@@ -199,17 +199,16 @@ function friendsUi.followGuildRoster(name)
     friendsUi.roster:Refresh(character.player)
     return true
 end
--- Rank management, the Friends page's player panel and the window's badges
--- follow a change while the window is open. Rank management open for a
--- user who's no longer an officer gives way to a page they may see.
+-- Rank management, the Friends page's player panel, the sidebar and the
+-- window's badges follow a change while the window is open. An officer
+-- page open for a user who's no longer an officer gives way to a page they
+-- may see.
 function friendsUi.followRank()
     if agfWindow == nil or not agfWindow:IsOpen() then
         return
     end
     agfWindow:RefreshBadges()
-    if agfWindow:Page() == "rank" and not agfWindow:ModuleShown("rank") then
-        agfWindow:ShowPage("rank")
-    end
+    agfWindow:RefreshModules()
     if friendsUi.rankPage ~= nil and agfWindow:Page() == "rank" then
         friendsUi.rankPage:Update()
     elseif friendsUi.page ~= nil and agfWindow:Page() == "friends" then

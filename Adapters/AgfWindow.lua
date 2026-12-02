@@ -823,6 +823,17 @@ function Window:RefreshBadges()
     end
 end
 
+-- Shows and hides the sidebar's modules again after a promotion or
+-- demotion. A page that's hidden now gives way to the first one that shows.
+function Window:RefreshModules()
+    local current = self.current
+    if current ~= nil and current ~= AgfWindow.SETTINGS and not self:ModuleShown(current) then
+        self:ShowPage(current)
+    else
+        self:layoutSidebar()
+    end
+end
+
 -- Module `id`'s count badge, or nil (none, or the window isn't built).
 function Window:Badge(id)
     local entry = self.badges[id]

@@ -19,8 +19,8 @@ local GuildLogPage = {
     SCROLL_STEP = 60,
     VIEWPORT = 460,
     EMPTY = "Nothing in the guild log matches.",
-    FOOTER = "Click a name to open that player on the Roster. Names in grey have left, and the roster no "
-        .. "longer knows them.",
+    FOOTER = "Click a name to open that player on the Roster. Names in grey aren't on the roster, so they "
+        .. "have no player to open.",
     -- The Range dropdown: days back, or nil for all time.
     RANGES = {
         { label = "All time" },
@@ -250,15 +250,40 @@ function GuildLogPage.FillEntry(frame, row, compact)
     local Theme = addon.Theme
     frame.time:SetText((compact and row.date or row.time) or "")
     frame.dot:SetVertexColor(Theme.Hex(GuildLogPage.TYPE_COLORS[row.eventType]))
+    -- With the tag, the sentence ends where the tag starts.
+    local limit
     if row.fromLog and not compact then
-        frame.tag:SetWidth(widthOf(frame.tag.label) + 2 * Theme.SPACING.s)
+        local tagWidth = widthOf(frame.tag.label) + 2 * Theme.SPACING.s
+        frame.tag:SetWidth(tagWidth)
         frame.tag:Show()
+        local ok, rowWidth = pcall(frame.GetWidth, frame)
+        if ok and type(rowWidth) == "number" and rowWidth > 0 then
+            limit = rowWidth - tagWidth - Theme.SPACING.s
+        end
     else
         frame.tag:Hide()
     end
     local x = frame.timeWidth + GuildLogPage.DOT_SIZE + Theme.SPACING.m
     local names, words = 0, 0
-    local function place(piece, width)
+    local clipped = false
+    -- Places `piece` next, its `label` cut short with "..." where it would
+    -- run under the tag; anything after that is hidden.
+    local function place(piece, width, label)
+        label = label or piece
+        label:SetWidth(0)
+        if clipped then
+            piece:Hide()
+            return
+        end
+        if limit ~= nil and x + width > limit then
+            width = math.max(limit - x, 1)
+            label:SetWordWrap(false)
+            label:SetWidth(width)
+            clipped = true
+        end
+        if label ~= piece then
+            piece:SetWidth(math.max(width, 1))
+        end
         piece:ClearAllPoints()
         piece:SetPoint("LEFT", frame, "LEFT", x, 0)
         piece:Show()
@@ -279,9 +304,7 @@ function GuildLogPage.FillEntry(frame, row, compact)
             button.playerId = segment.playerId
             button.key = segment.key
             button.label:SetText(segment.color and ("|c" .. segment.color .. segment.text .. "|r") or segment.text)
-            local width = widthOf(button.label)
-            button:SetWidth(math.max(width, 1))
-            place(button, width)
+            place(button, widthOf(button.label), button.label)
             if segment.alias ~= nil then
                 word(colored(" (" .. segment.alias .. ")", GuildLogPage.QUIET))
             end
@@ -365,6 +388,13 @@ function Page:Refresh()
         self.search:SetValue(filters.search or "")
     end
     self.list:SetRows(feed.rows or {})
+    -- New filters start at the top; new entries under the same ones keep
+    -- the place.
+    local filterKey = table.concat({ filters.search or "", tostring(filters.range), tostring(filters.show) }, "\n")
+    if filterKey ~= self.filterKey then
+        self.filterKey = filterKey
+        self.list:ScrollTo(0)
+    end
     if feed.shown == 0 then
         self.empty:Show()
     else
