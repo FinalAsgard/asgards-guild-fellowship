@@ -139,7 +139,7 @@ local function setup(pinnedNames)
                             { label = "Discord", value = "Not set", notSet = true },
                             { label = "Grouped", value = "3 times", notSet = false },
                             { label = "Last grouped", value = "2026-11-01", notSet = false },
-                            { label = "Joined guild", value = "Not set", notSet = true },
+                            { label = "Last online", value = "Unknown", notSet = true },
                         },
                     }
                 end

@@ -163,14 +163,16 @@ test.test("player detail view model: the tiles, with Not set and Never when a fa
     test.assertEqual("Never", tiles[2].value)
     test.assertTrue(tiles[2].notSet)
     test.assertEqual("Never", tiles[3].value)
-    test.assertEqual("Joined guild", tiles[4].label)
-    test.assertEqual("Not set", tiles[4].value)
+    test.assertEqual("Last online", tiles[4].label)
+    test.assertEqual("Unknown", tiles[4].value)
     test.assertTrue(tiles[4].notSet)
+    test.assertEqual("Last online: Unknown\nJoined guild: Not set", tiles[4].hint)
 
     local day = 86400
     local now = 1790000000
     world.partition:SetProfileText(world.keys.Bolt, "discord", "bolt1", now, world.keys.Bolt)
     world.grouped.Bolt = { 1, now - 3 * day }
+    world.members[world.keys.Bolt].lastOnline = { days = 2, hours = 5 }
     tiles = world.build("Bolt", {
         now = now,
         joined = function()
@@ -184,22 +186,34 @@ test.test("player detail view model: the tiles, with Not set and Never when a fa
     test.assertEqual("3 days ago", tiles[3].value)
     test.assertEqual("day " .. (now - 3 * day), tiles[3].hint)
     test.assertFalse(tiles[3].notSet)
-    test.assertEqual("2 months ago", tiles[4].value)
-    test.assertEqual("day " .. (now - 70 * day), tiles[4].hint)
+    -- Last online, with its date and the join date on hover.
+    test.assertEqual("2 days ago", tiles[4].value)
+    test.assertFalse(tiles[4].notSet)
+    test.assertEqual("Last online: day " .. (now - (2 * 24 + 5) * 3600) .. "\nJoined guild: day " .. (now - 70 * day),
+        tiles[4].hint)
 
     -- An approximate join says so.
     local approximate = world.build("Bolt", { now = now, joined = function()
         return { time = now - 10 * day, source = "first-seen" }
     end }).tiles[4]
-    test.assertEqual("≈10 days ago", approximate.value)
-    test.assertEqual("day " .. (now - 10 * day) .. " (approx.)", approximate.hint)
+    test.assertContains(approximate.hint, "Joined guild: day " .. (now - 10 * day) .. " (approx.)")
+    test.assertContains(world.build("Bolt", { joined = function()
+        return { time = now, source = "before-tracking" }
+    end }).tiles[4].hint, "Joined guild: Before tracking")
+end)
 
-    -- A join date nobody knows is not set.
-    test.assertTrue(world.build("Bolt", {
-        joined = function()
-            return nil
-        end,
-    }).tiles[4].notSet)
+test.test("player detail view model: Last online is now while any character is, else the latest character's", function()
+    local world = setup({
+        Toolbox = { lastOnline = { days = 9 } },
+        Hammer = { lastOnline = { hours = 3 } },
+        Nail = { lastOnline = { months = 1 } },
+    })
+    test.assertEqual("3 hours ago", world.build("Toolbox").tiles[4].value, "any character, not just the main")
+
+    world.members[world.keys.Nail].online = true
+    local tile = world.build("Toolbox").tiles[4]
+    test.assertEqual("Online now", tile.value)
+    test.assertContains(tile.hint, "Last online: Online now")
 end)
 
 test.test("player detail view model: dates read as how long ago, in their largest unit", function()

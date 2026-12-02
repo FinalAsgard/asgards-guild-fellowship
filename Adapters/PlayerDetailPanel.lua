@@ -6,7 +6,7 @@ local _, addon = ...
 -- their level, class and rank, and where they are (wrapping to a second
 -- line when it's long), with a star button at the top right, then Whisper
 -- and Invite on a row of their own. Four tiles sit under it: Discord,
--- Grouped, Last grouped and Joined guild.
+-- Grouped, Last grouped and Last online (the join date on hover).
 --
 -- It takes the view and callbacks only, with no Friends-specific code, so
 -- the roster can embed it as-is when it moves to the new window.

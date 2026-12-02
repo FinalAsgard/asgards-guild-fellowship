@@ -10,6 +10,8 @@ local _, addon = ...
 local PlayerDetailViewModel = {
     NOT_SET = "Not set",
     NEVER = "Never",
+    UNKNOWN = "Unknown",
+    ONLINE_NOW = "Online now",
     LEFT_GUILD = "Left the guild",
     FRIEND = "friend",
     TOP = "top",
@@ -239,10 +241,12 @@ end
 --   pin: the main when it's in the guild, else the first one that is),
 --   isFriend, full (every Friend slot is taken), canToggle (the star button
 --   can add or remove them) }
--- tiles: Discord, Grouped, Last grouped and Joined guild, each { id, label,
---   value, notSet, hint }: Last grouped and Joined guild read as how long
---   ago ("3 days ago", "≈2 months ago" for an approximate join), with the
---   date itself as `hint`. `inputs.now` is the time to count from, and
+-- tiles: Discord, Grouped, Last grouped and Last online, each { id, label,
+--   value, notSet, hint }: Last grouped reads as how long ago ("3 days
+--   ago"), with the date itself as `hint`. Last online is "Online now"
+--   while any character is, else how long ago the latest of them was (any
+--   character), with "Last online: <date>" and "Joined guild: <date>" as
+--   `hint`. `inputs.now` is the time to count from, and
 --   `inputs.joined(keys)` gives the player's earliest join record
 --   (MembershipDates), or nil.
 -- characters: the in-guild characters, main first, each { key, name,
@@ -372,23 +376,36 @@ function PlayerDetailViewModel.Build(inputs)
     if count > 0 and type(last) == "number" then
         lastGrouped.hint = formatDate(last)
     end
+    -- Last online: now while any character is, else the latest of theirs.
+    -- Its date and the join date show on hover.
+    local seen, seenDate
+    if onlineKey ~= nil then
+        seen, seenDate = PlayerDetailViewModel.ONLINE_NOW, PlayerDetailViewModel.ONLINE_NOW
+    elseif not left then
+        local away = (members[lastKey] or {}).lastOnline
+        seen = addon.RosterViewModel.FormatLastOnline(away)
+        seenDate = seen
+        if seen ~= nil and now ~= nil then
+            seenDate = formatDate(now - hoursAgo(away) * 3600)
+        end
+    end
     local record = ask(inputs.joined, keys)
-    local joined = tile("joined", "Joined guild", nil, PlayerDetailViewModel.NOT_SET)
+    local joinedDate = PlayerDetailViewModel.NOT_SET
     if type(record) == "table" and (record.beforeTracking or record.source == "before-tracking") then
-        joined = tile("joined", "Joined guild", "Before tracking", PlayerDetailViewModel.NOT_SET)
+        joinedDate = "Before tracking"
     elseif type(record) == "table" and type(record.time) == "number" then
         local approximate = record.approximate or record.source == "first-seen" or record.source == "seen"
-        joined = tile("joined", "Joined guild", (approximate and "≈" or "")
-            .. (PlayerDetailViewModel.RelativeDate(record.time, now) or formatDate(record.time)),
-            PlayerDetailViewModel.NOT_SET)
-        joined.hint = formatDate(record.time) .. (approximate and " (approx.)" or "")
+        joinedDate = formatDate(record.time) .. (approximate and " (approx.)" or "")
     end
+    local lastOnline = tile("lastOnline", "Last online", seen, PlayerDetailViewModel.UNKNOWN)
+    lastOnline.hint = "Last online: " .. (seenDate or PlayerDetailViewModel.UNKNOWN)
+        .. "\nJoined guild: " .. joinedDate
     local tiles = {
         tile("discord", "Discord", panel.discord, PlayerDetailViewModel.NOT_SET),
         tile("grouped", "Grouped", count > 0 and (count .. (count == 1 and " time" or " times")) or nil,
             PlayerDetailViewModel.NEVER),
         lastGrouped,
-        joined,
+        lastOnline,
     }
 
     -- The Characters tab: in-guild characters, main first (as the old
