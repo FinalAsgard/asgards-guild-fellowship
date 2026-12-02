@@ -22,6 +22,8 @@ local _, addon = ...
 --   keyOf(name) -> the character key a name in a note names, or nil (an
 --                  exact name, never an alias)
 --   twoPartNames  names in notes may have two words (Forever)
+-- A name in an `Alt:` or `Confirm:` that no character has may be an alias:
+-- it then names the main of the one player holding that alias.
 local NoteInbox = {
     -- What each kind of note request asks for (RequestEngine's whats).
     WHATS = {
@@ -58,6 +60,22 @@ function NoteInbox.Create(roster, options)
     }, Inbox)
 end
 
+-- The character key `text` names: an exact name, or else the alias of one
+-- player (that player's main). Nil for none, or for an alias two players
+-- hold.
+function Inbox:targetOf(text)
+    if text == "" then
+        return nil
+    end
+    local key = self.keyOf(text)
+    if key ~= nil then
+        return key
+    end
+    local ids = self.partition:PlayersWithAlias(text)
+    local player = #ids == 1 and self.partition:GetPlayer(ids[1]) or nil
+    return player and player.main or nil
+end
+
 -- The requests in `key`'s `note`, each { kind, text, first, last, what,
 -- subject, value, target?, reason?, status, handled? } before receipts are
 -- read (Read sets `handled` when a receipt answers it):
@@ -71,7 +89,7 @@ function Inbox:requestsIn(key, note)
         local item = items[index]
         item.status = NoteInbox.NEW
         if item.kind == addon.NoteRequests.KIND_CONFIRM then
-            item.target = item.text ~= "" and self.keyOf(item.text) or nil
+            item.target = self:targetOf(item.text)
         else
             item.what = NoteInbox.WHATS[item.kind]
             item.subject = engine.NoteSubject(key, item.what)
@@ -79,7 +97,7 @@ function Inbox:requestsIn(key, note)
             if item.kind == addon.NoteRequests.KIND_SELF_MAIN then
                 text = key
             elseif item.kind == addon.NoteRequests.KIND_ALT then
-                item.target = item.text ~= "" and self.keyOf(item.text) or nil
+                item.target = self:targetOf(item.text)
                 text = item.target or ("?" .. item.text)
                 if item.target == nil then
                     item.status, item.reason = engine.STATUS_REJECTED, engine.REASON_NO_CHARACTER

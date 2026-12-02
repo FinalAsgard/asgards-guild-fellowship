@@ -614,7 +614,7 @@ test.test("Alt: applies only with Confirm: on the exact named main in the same r
     test.assertEqual(addon.NoteInbox.WAITING, itemOf(read, MICHAEL, "alt").status)
     test.assertEqual(nil, node.store:Get("belongs", MICHAEL))
     test.assertEqual(addon.RequestEngine.REASON_NO_CHARACTER, itemOf(read, KARR, "alt").reason,
-        "an alias isn't a name")
+        "no character or alias has that name")
     local described = addon.NoteInbox.Describe(read[MICHAEL], function(key)
         return key
     end)
@@ -643,6 +643,26 @@ test.test("Alt: applies only with Confirm: on the exact named main in the same r
         return key
     end)
     test.assertEqual("crafter", described.shouldRead, "the rest of the note stays")
+end)
+
+test.test("Alt: and Confirm: may name a player by alias, meaning that player's main", function()
+    local addon = load()
+    local node = newAddOn(addon, "Toolbox")
+    local inbox = inboxOf(addon, node)
+    node.store:Write("alias", KITT, "Knight", OFFICER, NOW)
+    node.store:Write("alias", KARR, "Goliath", OFFICER, NOW)
+    node.store:Write("alias", BONNIE, "goliath", OFFICER, NOW)
+    node.roster:Rebuild(OFFICER, NOW, "local")
+    local notes = { [MICHAEL] = "Alt: knight", [KITT] = "Confirm: Michael", [DEVON] = "Alt: Goliath" }
+
+    inbox:Handle(notes, OFFICER, NOW + 1)
+    node.roster:Rebuild(OFFICER, NOW + 1, "local")
+    test.assertEqual(KITT, node.store:Value("belongs", MICHAEL))
+    local read = inbox:Read(notes)
+    test.assertEqual("applied", itemOf(read, MICHAEL, "alt").status)
+    test.assertEqual(addon.NoteInbox.CONFIRMED, itemOf(read, KITT, "confirm").status)
+    test.assertEqual(addon.RequestEngine.REASON_NO_CHARACTER, itemOf(read, DEVON, "alt").reason,
+        "an alias two players hold names no one")
 end)
 
 test.test("notes as they read when the official roster was published never apply; a changed one does, once", function()
