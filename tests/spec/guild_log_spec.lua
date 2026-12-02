@@ -845,6 +845,31 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertEqual(partition:GetCharacter(selfKey).player, addon.rosterPage:Selected())
     end)
 
+    test.test(profile .. " each Guild Log row is placed before it's filled, so even a new row has its width",
+        function()
+        local world, addon = loggedIn(profile)
+        local log = select(1, addon.rosterController.guildLog())
+        log:RecordBatch({
+            { type = "join", character = addon.rosterController:SelfKey(), at = world.time - 3 * DAY,
+                source = "log", tolerance = DAY },
+        })
+        local fill = addon.GuildLogPage.FillEntry
+        local anchors = {}
+        addon.GuildLogPage.FillEntry = function(frame, row, compact)
+            table.insert(anchors, rawget(frame, "anchors") or 0)
+            return fill(frame, row, compact)
+        end
+
+        openLog(world, addon)
+
+        test.assertTrue(anchors[1] ~= nil, "the page filled a row")
+        local index
+        for index = 1, #anchors do
+            test.assertTrue(anchors[index] > 0, "row " .. index .. " was placed before its fill")
+        end
+        addon.GuildLogPage.FillEntry = fill
+    end)
+
     test.test(profile .. " a sentence too long for its row stops short of the game's log tag", function()
         local world, addon = loggedIn(profile)
         local selfKey = addon.rosterController:SelfKey()

@@ -362,7 +362,7 @@ function PlayerPanelViewModel.Build(inputs)
         mainName = mainName,
         canMerge = altCount == 0,
         declared = partition:IsDeclared(player.main) == true,
-        discord =(partition:PlayerProfileText(inputs.playerId, "discord")),
+        discord = (partition:PlayerProfileText(inputs.playerId, "discord")),
         joined = joined,
         grouped = grouped,
         location = location,

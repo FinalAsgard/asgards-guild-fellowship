@@ -4,8 +4,8 @@
 -- Pages are the plain frames made with no parent; a frame made inside a page
 -- (a scroll area, a row) records into that same page. Check boxes keep
 -- their checked state, frames their width and height (and scroll frames
--- their child), font strings whether they wrap, and scripts and hooked
--- scripts are kept by name.
+-- their child) and how many anchors they have, font strings whether they
+-- wrap, and scripts and hooked scripts are kept by name.
 local FakeFrames = {}
 
 -- Gives `environment` a CreateFrame drawing such frames, and
@@ -68,6 +68,14 @@ function FakeFrames.install(environment)
                 elseif method == "SetWidth" then
                     return function(self, width)
                         rawset(self, "width", width)
+                    end
+                elseif method == "SetPoint" then
+                    return function(self)
+                        rawset(self, "anchors", (rawget(self, "anchors") or 0) + 1)
+                    end
+                elseif method == "ClearAllPoints" then
+                    return function(self)
+                        rawset(self, "anchors", 0)
                     end
                 elseif method == "SetAlpha" then
                     return function(self, alpha)

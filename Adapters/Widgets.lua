@@ -988,10 +988,12 @@ function UI:PooledList(parent, options)
                 if top ~= nil then
                     local row = state.rows[index]
                     local frame = take(row.kind or "row")
-                    options.fill(frame, row, index)
+                    -- Placed before it's filled, so a fill can read the
+                    -- row's width, even on a row made just now.
                     frame:ClearAllPoints()
                     frame:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top)
                     frame:SetPoint("RIGHT", list, "RIGHT", -inset, 0)
+                    options.fill(frame, row, index)
                     frame:SetHeight(rowHeight(row) - (options.gap or 0))
                     frame:Show()
                 end
