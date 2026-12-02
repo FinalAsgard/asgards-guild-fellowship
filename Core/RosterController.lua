@@ -657,6 +657,33 @@ function Controller:SearchPlayers(key, query)
     return results
 end
 
+-- The Add alt picker's characters for player `playerId` (see
+-- PlayerPanelViewModel.AltCandidates); a member gets only characters the
+-- add-on knows are theirs, so every pick is one they may make.
+function Controller:AltCandidates(playerId, query)
+    local guild, partition, normalizer = self:QuietContext()
+    if guild == nil then
+        return {}
+    end
+    local client = self.client
+    local controller = self
+    return addon.PlayerPanelViewModel.AltCandidates({
+        partition = partition,
+        playerId = playerId,
+        members = self:LiveMembers(normalizer),
+        normalizer = normalizer,
+        classColor = type(client.GetClassColor) == "function" and function(classToken)
+            return client:GetClassColor(classToken)
+        end or nil,
+        className = type(client.GetClassName) == "function" and function(classToken)
+            return client:GetClassName(classToken)
+        end or nil,
+        known = not self:IsOfficerUser() and function(key)
+            return controller:IsKnownOwn(key)
+        end or nil,
+    }, query, RosterController.SEARCH_LIMIT)
+end
+
 -- The alias to prefill in "Set alias…".
 function Controller:AliasOf(key)
     if self.current == nil then

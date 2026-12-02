@@ -197,6 +197,65 @@ test.test("the panel says when the player is the user's own, through any of thei
     test.assertFalse(build("toolbox-area52", nil).isSelf)
 end)
 
+test.test("Add alt offers only characters on their own, with level, class, rank and last seen", function()
+    local addon = load()
+    local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
+        :Partition({ name = "Knights", realm = "Area52" })
+    local key
+    for _, key in ipairs({ "toolbox-area52", "hammer-area52", "flame-area52", "wort-area52", "named-area52",
+        "gone-area52", "pair-area52", "pairalt-area52" })
+    do
+        partition:RecordCharacter(key, { name = string.gsub(key, "%-area52", ""), classToken = "MAGE", level = 70 })
+    end
+    partition:JoinPlayerOf("hammer-area52", "toolbox-area52", "manual")
+    partition:JoinPlayerOf("pairalt-area52", "pair-area52", "manual")
+    partition:SetAlias(partition:GetCharacter("named-area52").player, "Named", "manual")
+    partition:MarkDeparted("gone-area52", START)
+    local inputs = {
+        partition = partition,
+        playerId = partition:GetCharacter("toolbox-area52").player,
+        normalizer = addon.NameNormalizer.Create(RULES),
+        members = {
+            ["flame-area52"] = { name = "Flame-Area52", level = 70, classToken = "MAGE", rankName = "Initiate",
+                online = true },
+            ["wort-area52"] = { name = "Wort-Area52", level = 45, classToken = "DRUID", rankName = "Initiate",
+                lastOnline = { days = 4 } },
+        },
+        className = function(token)
+            return token == "MAGE" and "Mage" or "Druid"
+        end,
+        classColor = function(token)
+            return token == "MAGE" and "ff3fc7eb" or nil
+        end,
+    }
+
+    local all = addon.PlayerPanelViewModel.AltCandidates(inputs, "")
+    local names = {}
+    local _, entry
+    for _, entry in ipairs(all) do
+        table.insert(names, entry.name)
+    end
+    -- Not the player's own, not another player's alt or a named player,
+    -- and not a character that left.
+    test.assertEqual("Flame, Wort", table.concat(names, ", "))
+    test.assertEqual("70 Mage · Initiate", all[1].facts)
+    test.assertEqual("ff3fc7eb", all[1].color)
+    test.assertEqual("Online", all[1].seen)
+    test.assertEqual("45 Druid · Initiate", all[2].facts)
+    test.assertEqual("4 days ago", all[2].seen)
+
+    test.assertEqual("Wort", addon.PlayerPanelViewModel.AltCandidates(inputs, "WOR")[1].name)
+    test.assertEqual(nil, addon.PlayerPanelViewModel.AltCandidates(inputs, "zzz")[1])
+
+    -- A member gets only characters the add-on knows are theirs.
+    inputs.known = function(characterKey)
+        return characterKey == "wort-area52"
+    end
+    all = addon.PlayerPanelViewModel.AltCandidates(inputs, "")
+    test.assertEqual(1, #all)
+    test.assertEqual("wort-area52", all[1].key)
+end)
+
 test.test("the panel is gone when its player no longer exists", function()
     local state = setup()
 

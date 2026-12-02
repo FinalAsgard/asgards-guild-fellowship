@@ -69,6 +69,10 @@ function FakeFrames.install(environment)
                     return function(self, width)
                         rawset(self, "width", width)
                     end
+                elseif method == "SetAlpha" then
+                    return function(self, alpha)
+                        rawset(self, "alpha", alpha)
+                    end
                 elseif method == "SetCursorPosition" then
                     return function(self, position)
                         rawset(self, "cursor", position)

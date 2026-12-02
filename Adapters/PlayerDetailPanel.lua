@@ -23,6 +23,9 @@ local DOT = " · "
 local PlayerDetailPanel = {
     STAR_SIZE = 28,
     BADGE_STAR_SIZE = 12,
+    -- The Characters tab's button that opens the Add alt picker.
+    ADD_ALT = "Add alt...",
+    ADD_ALT_WIDTH = 100,
     -- The "You" badge on the user's own player.
     YOU = "You",
     YOU_WIDTH = 30,
@@ -157,6 +160,8 @@ end
 --                   automated one), with `note`; the owner saves it and
 --                   shows the view again
 --   onRankSnooze    function(view): the Rank tab's Snooze, likewise
+--   onAddAlt        function(view): Add alt... under the Characters tab's
+--                   cards, shown while view.canEdit is true
 -- ShowPlayer(view) fills and shows it; ShowEmpty(text) shows only `text`.
 function PlayerDetailPanel.Create(ui, parent, callbacks)
     callbacks = callbacks or {}
@@ -324,6 +329,13 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     end)
     panel.more:SetWidth(120)
     panel.more:Hide()
+    panel.addAlt = ui:Button(list, PlayerDetailPanel.ADD_ALT, "secondary", function()
+        if state.view ~= nil and callbacks.onAddAlt ~= nil then
+            callbacks.onAddAlt(state.view)
+        end
+    end)
+    panel.addAlt:SetWidth(PlayerDetailPanel.ADD_ALT_WIDTH)
+    panel.addAlt:Hide()
     panel.rankRows = {}
     panel.snooze = ui:Button(list, PlayerDetailPanel.SNOOZE, "secondary", function()
         if state.view ~= nil and callbacks.onRankSnooze ~= nil then
@@ -587,6 +599,7 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         hideAll(panel.edits)
         hideAll(panel.rankRows)
         panel.more:Hide()
+        panel.addAlt:Hide()
         panel.snooze:Hide()
         local view = state.view
         if view == nil then
@@ -601,6 +614,14 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
                 place(card, top, addon.PlayerCards.CHARACTER_HEIGHT)
                 card:ShowCharacter(characters[cardIndex])
                 top = top + addon.PlayerCards.CHARACTER_HEIGHT + Theme.SPACING.xs
+            end
+            -- Add alt..., right under the cards, for a player the user may
+            -- change.
+            if view.canEdit == true and callbacks.onAddAlt ~= nil then
+                panel.addAlt:ClearAllPoints()
+                panel.addAlt:SetPoint("TOPRIGHT", list, "TOPRIGHT", 0, -top - Theme.SPACING.xs)
+                panel.addAlt:Show()
+                top = top + addon.Widgets.BUTTON_HEIGHT + Theme.SPACING.s
             end
         elseif panel.tab == "bio" then
             top = textRows(view.bioRows, top, view.canEdit == true and callbacks.onEditProfile ~= nil)

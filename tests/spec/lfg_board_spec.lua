@@ -1761,6 +1761,27 @@ test.test("roster: the sidebar's name does nothing while the roster doesn't know
     test.assertFalse(addon.agfWindow:OpenProfile())
 end)
 
+test.test("roster: Add alt... on your own player adds a character on its own to it", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    fakeFrames.install(world.environment)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local page = addon.rosterPage
+    local before = #page.detail.view.characters
+
+    click(page.detail.addAlt)
+    test.assertTrue(page:PickerOpen())
+    local row = page.picker.rows[1]
+    test.assertTrue(row ~= nil and row.shown, "the guild has a character on its own")
+    local key = row.entry.key
+    click(row)
+
+    local _, partition = addon.rosterController:QuietContext()
+    test.assertEqual(page:Selected(), partition:GetCharacter(key).player)
+    test.assertFalse(page:PickerOpen())
+    test.assertEqual(before + 1, #page.detail.view.characters)
+end)
+
 test.test("roster: the window opens on the Roster, a card per player with the player panel beside it", function()
     local profile = fixtures.PROFILES[1]
     local world, addon = login(profile, fixtures.newChannel(), "Tool Box")

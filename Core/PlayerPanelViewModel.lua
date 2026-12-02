@@ -371,3 +371,77 @@ function PlayerPanelViewModel.Build(inputs)
         isSelf = isSelf(partition, inputs.selfKey, inputs.playerId),
     }
 end
+
+-- The characters the Add alt picker offers player `inputs.playerId`:
+-- characters in the guild that aren't part of a player yet (their player
+-- has no other character and no alias), whose name contains `query` (any
+-- case; empty lists them all), sorted by name, at most `limit` (default
+-- 50). One of another player's is never offered: moving an alt between
+-- players is Link as alt of.... `inputs` as for Build, plus className
+-- (optional function(classToken) -> the class's name) and known (optional
+-- function(key) -> boolean; for a member, only characters the add-on knows
+-- are theirs). Each:
+--   { key, name, color, facts ("70 Mage · Initiate"), seen ("Online",
+--     "4 days ago", or "") }
+function PlayerPanelViewModel.AltCandidates(inputs, query, limit)
+    local partition = inputs.partition
+    local members = inputs.members or {}
+    local wanted = string.lower(query or "")
+    local found = {}
+    partition:EachCharacter(function(key, character)
+        if character.player == inputs.playerId or not partition:IsInGuild(key) then
+            return
+        end
+        local player = partition:GetPlayer(character.player)
+        if player == nil or player.alias ~= nil or partition:CharactersOf(character.player)[2] ~= nil then
+            return
+        end
+        if inputs.known ~= nil and not inputs.known(key) then
+            return
+        end
+        local live = members[key] or {}
+        local name = inputs.normalizer:Display(live.name or character.name) or key
+        if wanted ~= "" and string.find(string.lower(name), wanted, 1, true) == nil then
+            return
+        end
+        local classToken = live.classToken or character.class
+        local facts = {}
+        local level = live.level or character.level
+        local className = inputs.className and classToken and inputs.className(classToken) or nil
+        local levelClass = {}
+        if level ~= nil then
+            table.insert(levelClass, tostring(level))
+        end
+        if className ~= nil then
+            table.insert(levelClass, className)
+        end
+        if levelClass[1] ~= nil then
+            table.insert(facts, table.concat(levelClass, " "))
+        end
+        if live.rankName ~= nil then
+            table.insert(facts, live.rankName)
+        end
+        local seen = ""
+        if live.online then
+            seen = "Online"
+        elseif addon.RosterViewModel ~= nil then
+            seen = addon.RosterViewModel.FormatLastOnline(live.lastOnline) or ""
+        end
+        table.insert(found, {
+            key = key,
+            name = name,
+            color = inputs.classColor and classToken and inputs.classColor(classToken) or nil,
+            facts = table.concat(facts, " · "),
+            seen = seen,
+        })
+    end)
+    table.sort(found, function(first, second)
+        return string.lower(first.name) < string.lower(second.name)
+    end)
+    local results = {}
+    local index
+    for index = 1, math.min(#found, limit or 50) do
+        results[index] = found[index]
+    end
+    return results
+end

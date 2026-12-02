@@ -15,8 +15,9 @@ local _, addon = ...
 -- Characters tab, opens the old roster's organizing actions for it
 -- (RosterController's entries, so a member only gets what they may do to
 -- their own player); the panel's ⋯ button has the player-wide ones. Link as
--- alt of... and Merge into player... swap the panel for a player picker
--- with a search box, as the Friends page's is. Set alias..., Set Discord...
+-- alt of..., Merge into player... and the Characters tab's Add alt... open
+-- a side picker beside the dimmed panel: a title, a prompt, a search box,
+-- the candidates, a footnote and Cancel. Set alias..., Set Discord...
 -- and the Bio tab's Edit ask for the text in a small prompt.
 --
 -- Officers get tabs across the top: Members (all of the above) and
@@ -53,8 +54,33 @@ local RosterPage = {
     VIEWPORT = 560,
     EMPTY = "No guildmates to show yet. The roster fills in once it's scanned.",
     PICKER_ROW_HEIGHT = 44,
+    PICKER_WIDTH = 300,
+    -- The player panel behind an open picker.
+    DIMMED_ALPHA = 0.45,
     PICKER_SEARCH = "Search by alias or character name",
     NO_MATCHES = "No players match.",
+    -- The side picker's modes: its title, prompt (given the name it's
+    -- for), search placeholder, the list's label, what it says when
+    -- nothing matches, and its footnote.
+    PICKER_MODES = {
+        link = { title = "Link as alt of", search = "Search by alias or character name",
+            empty = "No players match.",
+            prompt = function(name)
+                return "Link " .. name .. " as an alt of:"
+            end },
+        merge = { title = "Merge into player", search = "Search by alias or character name",
+            empty = "No players match.",
+            prompt = function(name)
+                return "Merge " .. name .. " into player:"
+            end },
+        addAlt = { title = "Add alt", search = "Search characters", label = "Characters on their own",
+            empty = "No characters on their own match.",
+            footnote = "Only characters that aren't part of a player yet are listed. To move an alt between "
+                .. "players, right-click it and use Link as alt of...",
+            prompt = function(name)
+                return "Add a character to " .. name .. "'s player:"
+            end },
+    },
     ALIAS_LETTERS = 48,
     TABS = {
         { id = "members", label = "Members" },
@@ -175,7 +201,7 @@ function Page:build()
     local side = ui:Panel(content)
     side:SetPoint("TOPLEFT", column, "TOPRIGHT", Theme.SPACING.l, 0)
     side:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
-    self.side = side
+    self.side, self.sideHost = side, content
     local onRankTick, onRankSnooze = addon.PlayerDetailPanel.RankCallbacks(self.options, function()
         owner:showDetail()
     end)
@@ -212,33 +238,57 @@ function Page:build()
         onEditProfile = function(field, view)
             owner:editProfile(field, view)
         end,
+        onAddAlt = function(view)
+            owner:OpenAddAlt(view)
+        end,
     })
-    self:buildPicker(side)
+    self:buildPicker(content)
 end
 
--- The player picker for Link as alt of... and Merge into player...: a
--- title, what's being linked, the search box, a scrolling list and Cancel.
-function Page:buildPicker(side)
+-- The side picker for Link as alt of..., Merge into player... and Add
+-- alt...: beside the player panel, which it dims while it's open. A title
+-- with an X, a prompt, the search box, a label over the candidates, a
+-- scrolling list, a footnote and Cancel.
+function Page:buildPicker(content)
     local ui, pad = self.ui, Theme.SPACING.l
     local owner = self
-    local picker = ui:frame("Frame", side)
-    picker:SetAllPoints(side)
+    local picker = ui:Panel(content, { border = "green" })
+    picker:SetPoint("TOPRIGHT", self.side, "TOPRIGHT", 0, 0)
+    picker:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+    picker:SetWidth(RosterPage.PICKER_WIDTH)
     picker.title = ui:Text(picker, "", "semibold", "title", "text")
     picker.title:SetPoint("TOPLEFT", picker, "TOPLEFT", pad, -pad)
-    picker.prompt = ui:Text(picker, "", "regular", "body", "muted")
-    picker.prompt:SetPoint("TOPLEFT", picker.title, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
-    picker.search = ui:SearchBox(picker, 300, RosterPage.PICKER_SEARCH, function(text)
-        owner:showPickerRows(text)
+    picker.close = ui:IconButton(picker, Theme.TEXTURES.close, 20, function()
+        owner:ClosePicker()
     end)
+    picker.close:SetPoint("TOPRIGHT", picker, "TOPRIGHT", -Theme.SPACING.m, -Theme.SPACING.m)
+    picker.prompt = ui:Text(picker, "", "regular", "body", "muted")
+    picker.prompt:SetPoint("TOPLEFT", picker.title, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    picker.prompt:SetPoint("RIGHT", picker, "RIGHT", -pad, 0)
+    picker.prompt:SetJustifyH("LEFT")
+    picker.prompt:SetWordWrap(true)
+    picker.search = ui:SearchBox(picker, RosterPage.PICKER_WIDTH - 2 * pad, RosterPage.PICKER_SEARCH,
+        function(text)
+            owner:showPickerRows(text)
+        end)
     picker.search:SetPoint("TOPLEFT", picker.prompt, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    picker.label = ui:SectionLabel(picker, "")
+    picker.label:SetPoint("TOPLEFT", picker.search, "BOTTOMLEFT", 0, -Theme.SPACING.m)
     picker.cancel = ui:Button(picker, "Cancel", "secondary", function()
         owner:ClosePicker()
     end)
     picker.cancel:SetWidth(90)
     picker.cancel:SetPoint("BOTTOMRIGHT", picker, "BOTTOMRIGHT", -pad, pad)
+    picker.footnote = ui:Text(picker, "", "regular", "small", "label")
+    picker.footnote:SetPoint("BOTTOMLEFT", picker, "BOTTOMLEFT", pad, pad + addon.Widgets.BUTTON_HEIGHT
+        + Theme.SPACING.m)
+    picker.footnote:SetPoint("RIGHT", picker, "RIGHT", -pad, 0)
+    picker.footnote:SetJustifyH("LEFT")
+    picker.footnote:SetWordWrap(true)
     picker.area, picker.list = ui:ScrollList(picker, RosterPage.PICKER_ROW_HEIGHT)
-    picker.area:SetPoint("TOPLEFT", picker.search, "BOTTOMLEFT", 0, -Theme.SPACING.m)
-    picker.area:SetPoint("BOTTOMRIGHT", picker.cancel, "TOPRIGHT", 0, Theme.SPACING.m)
+    picker.area:SetPoint("TOPLEFT", picker.label, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    picker.area:SetPoint("RIGHT", picker, "RIGHT", -pad, 0)
+    picker.area:SetPoint("BOTTOM", picker.footnote, "TOP", 0, Theme.SPACING.m)
     picker.empty = ui:Text(picker.list, RosterPage.NO_MATCHES, "regular", "body", "muted")
     picker.empty:SetPoint("TOPLEFT", picker.list, "TOPLEFT", 0, 0)
     picker.rows = {}
@@ -246,8 +296,9 @@ function Page:buildPicker(side)
     self.picker = picker
 end
 
--- A picker row: the player's name, and the character a search found them
--- by.
+-- A picker row: a Button with the name, a line under it (the character a
+-- search found a player by, or a character's level, class and rank), and
+-- when it was last seen on the right.
 function Page:pickerRow(index)
     local picker = self.picker
     local row = picker.rows[index]
@@ -261,6 +312,8 @@ function Page:pickerRow(index)
     row.name:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.s, -6)
     row.sub = ui:Text(row, "", "regular", "small", "muted")
     row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -3)
+    row.seen = ui:Text(row, "", "regular", "small", "label")
+    row.seen:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.s, 0)
     row:SetScript("OnEnter", function(self)
         self:SetFill("hover")
     end)
@@ -577,10 +630,22 @@ end
 -- The picker's rows for what's typed, from the top.
 function Page:showPickerRows(query)
     local picker = self.picker
+    local linking = self.linking
     local rows = {}
-    if self.options.searchPlayers ~= nil and self.linking ~= nil then
-        rows = self.options.searchPlayers(self.linking.key, query or "") or {}
+    if linking ~= nil and linking.mode == "addAlt" then
+        rows = self:call("altCandidates", linking.playerId, query or "") or {}
+    elseif linking ~= nil and self.options.searchPlayers ~= nil then
+        rows = self.options.searchPlayers(linking.key, query or "") or {}
     end
+    local mode = RosterPage.PICKER_MODES[linking and linking.mode or "link"]
+    if mode.label ~= nil then
+        picker.label:SetText(Theme.Label(mode.label) .. DOT .. #rows)
+        picker.label:Show()
+    else
+        picker.label:SetText("")
+        picker.label:Hide()
+    end
+    picker.empty:SetText(mode.empty)
     picker.area:SetVerticalScroll(0)
     local index
     for index = 1, math.max(#rows, #picker.rows) do
@@ -588,8 +653,15 @@ function Page:showPickerRows(query)
         if entry ~= nil then
             local row = self:pickerRow(index)
             row.entry = entry
-            row.name:SetText(entry.label or "")
-            row.sub:SetText(entry.matched ~= nil and ("matches " .. entry.matched) or "")
+            if linking.mode == "addAlt" then
+                row.name:SetText(entry.color and ("|c" .. entry.color .. entry.name .. "|r") or entry.name)
+                row.sub:SetText(entry.facts or "")
+                row.seen:SetText(entry.seen or "")
+            else
+                row.name:SetText(entry.label or "")
+                row.sub:SetText(entry.matched ~= nil and ("matches " .. entry.matched) or "")
+                row.seen:SetText("")
+            end
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", picker.list, "TOPLEFT", 0, -(index - 1) * RosterPage.PICKER_ROW_HEIGHT)
             row:SetPoint("RIGHT", picker.list, "RIGHT", 0, 0)
@@ -607,30 +679,43 @@ function Page:showPickerRows(query)
     end
 end
 
+-- Opens the side picker in `mode` (see PICKER_MODES) for `linking` ({ key }
+-- for link and merge, { playerId } for addAlt), its prompt naming `name`.
+-- The player panel narrows beside it and dims.
+function Page:openSidePicker(mode, linking, name)
+    self.menu:Close()
+    linking.mode = mode
+    self.linking = linking
+    local picker, spec = self.picker, RosterPage.PICKER_MODES[mode]
+    picker.title:SetText(spec.title)
+    picker.prompt:SetText(spec.prompt(tostring(name)))
+    picker.search.placeholder:SetText(spec.search)
+    picker.footnote:SetText(spec.footnote or "")
+    picker.search:SetValue("")
+    self:showPickerRows("")
+    self.side:SetPoint("BOTTOMRIGHT", self.sideHost, "BOTTOMRIGHT", -(RosterPage.PICKER_WIDTH + Theme.SPACING.m), 0)
+    self.side:SetAlpha(RosterPage.DIMMED_ALPHA)
+    picker:Show()
+end
+
 -- Opens the picker to link character `key` (named `name`) to another
 -- player: as an alt (Link as alt of...), or, with `merge`, its whole
 -- player (Merge into player..., for the main).
 function Page:OpenPicker(key, name, merge)
-    self.menu:Close()
-    self.linking = { key = key }
-    local picker = self.picker
-    if merge then
-        picker.title:SetText("Merge into player")
-        picker.prompt:SetText("Merge " .. tostring(name) .. " into player:")
-    else
-        picker.title:SetText("Link as alt of")
-        picker.prompt:SetText("Link " .. tostring(name) .. " as an alt of:")
-    end
-    picker.search:SetValue("")
-    self:showPickerRows("")
-    picker:Show()
-    self.detail:Hide()
+    self:openSidePicker(merge and "merge" or "link", { key = key }, name)
+end
+
+-- The Characters tab's Add alt...: picks a character on its own to add to
+-- the player `view` shows.
+function Page:OpenAddAlt(view)
+    self:openSidePicker("addAlt", { playerId = view.playerId }, view.header and view.header.name or "")
 end
 
 function Page:ClosePicker()
     self.linking = nil
     self.picker:Hide()
-    self.detail:Show()
+    self.side:SetPoint("BOTTOMRIGHT", self.sideHost, "BOTTOMRIGHT", 0, 0)
+    self.side:SetAlpha(1)
 end
 
 -- Whether the player picker is showing.
@@ -816,12 +901,9 @@ function Page:applyFilters()
     end
 end
 
--- The panel with no player, kept hidden while the picker is open.
+-- The panel with no player.
 function Page:showEmptyDetail()
     self.detail:ShowEmpty(RosterPage.EMPTY)
-    if self.linking ~= nil then
-        self.detail:Hide()
-    end
 end
 
 function Page:showDetail()
@@ -842,10 +924,6 @@ function Page:showDetail()
     local main = view.panel and view.panel.main or nil
     view.canEdit = main ~= nil and self.options.canEdit ~= nil and self.options.canEdit(main) == true
     self.detail:ShowPlayer(view)
-    -- The roster changing while the picker is open doesn't cover it.
-    if self.linking ~= nil then
-        self.detail:Hide()
-    end
 end
 
 -- Interactions ----------------------------------------------------------------
@@ -1000,7 +1078,11 @@ function Page:pick(entry)
     if entry == nil or self.linking == nil then
         return
     end
-    self:call("onSetMain", self.linking.key, entry.id)
+    if self.linking.mode == "addAlt" then
+        self:call("onSetMain", entry.key, self.linking.playerId)
+    else
+        self:call("onSetMain", self.linking.key, entry.id)
+    end
     self:changed()
 end
 

@@ -5548,6 +5548,9 @@ if clientProfile.supported then
             searchPlayers = function(key, query)
                 return organize("SearchPlayers", key, query) or {}
             end,
+            altCandidates = function(playerId, query)
+                return organize("AltCandidates", playerId, query) or {}
+            end,
             onSetAlias = function(key, text)
                 organize("SetAlias", key, text)
             end,

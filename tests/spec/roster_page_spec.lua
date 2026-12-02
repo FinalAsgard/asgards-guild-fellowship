@@ -158,6 +158,22 @@ local function setup(count, online)
             table.insert(world.calls, "search " .. key .. " " .. query)
             return { { id = 2, label = "Player002", matched = "Alty" } }
         end,
+        -- Characters on their own, for Add alt...
+        altCandidates = function(playerId, query)
+            table.insert(world.calls, "candidates " .. playerId .. " " .. query)
+            local found = {}
+            local _, entry
+            for _, entry in ipairs({
+                { key = "flame", name = "Ragnaflame", color = "ff3fc7eb", facts = "70 Mage · Initiate",
+                    seen = "Online" },
+                { key = "wort", name = "Ragwort", facts = "45 Druid · Initiate", seen = "4 days ago" },
+            }) do
+                if string.find(string.lower(entry.name), string.lower(query), 1, true) then
+                    table.insert(found, entry)
+                end
+            end
+            return found
+        end,
         onSetAlias = function(key, text)
             table.insert(world.calls, "alias " .. key .. " " .. text)
         end,
@@ -454,7 +470,9 @@ test.test("roster page: a character card's Link as alt of... picks the player fr
     test.assertEqual("Link as alt of..., Split off as own player", menuLabels(world))
     click(world.page.menu.rows[1])
     test.assertTrue(world.page:PickerOpen())
-    test.assertFalse(world.page.detail.shown)
+    test.assertTrue(world.page.picker.shown)
+    test.assertTrue(world.page.detail.shown, "the panel stays, dimmed beside the picker")
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
     test.assertEqual("Link Player001 as an alt of:", world.page.picker.prompt.text)
     test.assertEqual("search key1 ", world.calls[1])
     local row = world.page.picker.rows[1]
@@ -464,19 +482,93 @@ test.test("roster page: a character card's Link as alt of... picks the player fr
     test.assertEqual("link key1 2", world.calls[2])
     test.assertFalse(world.page:PickerOpen())
     test.assertTrue(world.page.detail.shown)
+    test.assertEqual(1, world.page.side.alpha)
 end)
 
-test.test("roster page: the picker stays over the panel when the roster changes", function()
+test.test("roster page: Add alt... shows on players the user may change, and only those", function()
+    local world = setup(3, 1)
+    local detail = world.page.detail
+    test.assertTrue(detail.addAlt.shown, "an officer may change anyone")
+    test.assertEqual("Add alt...", detail.addAlt.label.text)
+
+    world.member = true
+    click(cardNamed(world, "Player002"))
+    test.assertFalse(detail.addAlt.shown, "a member, on someone else's player")
+    click(cardNamed(world, "Player001"))
+    test.assertTrue(detail.addAlt.shown, "a member, on their own player")
+
+    -- Only on the Characters tab.
+    detail:ShowTab("bio")
+    test.assertFalse(detail.addAlt.shown)
+end)
+
+test.test("roster page: Add alt... picks a character on its own beside the dimmed panel", function()
+    local world = setup(3, 1)
+    local page, picker = world.page, world.page.picker
+    click(page.detail.addAlt)
+
+    test.assertTrue(page:PickerOpen())
+    test.assertTrue(picker.shown)
+    test.assertTrue(page.detail.shown)
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, page.side.alpha)
+    test.assertEqual("Add alt", picker.title.text)
+    test.assertEqual("Add a character to Player001's player:", picker.prompt.text)
+    test.assertEqual("Search characters", picker.search.placeholder.text)
+    test.assertEqual("CHARACTERS ON THEIR OWN · 2", picker.label.text)
+    test.assertContains(picker.footnote.text, "right-click it and use Link as alt of...")
+    test.assertEqual("candidates 1 ", world.calls[1])
+    local row = picker.rows[1]
+    test.assertEqual("|cff3fc7ebRagnaflame|r", row.name.text)
+    test.assertEqual("70 Mage · Initiate", row.sub.text)
+    test.assertEqual("Online", row.seen.text)
+    test.assertTrue(row.scripts.OnClick ~= nil, "a row is a Button with OnClick")
+
+    -- The search filters them.
+    picker.search.box:SetText("wort")
+    picker.search.box.scripts.OnTextChanged(picker.search.box, true)
+    test.assertEqual("CHARACTERS ON THEIR OWN · 1", picker.label.text)
+    test.assertEqual("Ragwort", picker.rows[1].name.text)
+    test.assertFalse(picker.rows[2].shown)
+
+    -- Picking links it to this player, and the picker closes.
+    click(picker.rows[1])
+    test.assertEqual("link wort 1", world.calls[#world.calls])
+    test.assertFalse(page:PickerOpen())
+    test.assertFalse(picker.shown)
+    test.assertEqual(1, page.side.alpha)
+end)
+
+test.test("roster page: the side picker's X and Cancel close it without picking", function()
+    local world = setup(3, 1)
+    local page = world.page
+    click(page.detail.addAlt)
+    click(page.picker.close)
+    test.assertFalse(page:PickerOpen())
+    test.assertEqual(1, page.side.alpha)
+
+    click(page.detail.addAlt)
+    click(page.picker.cancel)
+    test.assertFalse(page:PickerOpen())
+    test.assertFalse(page.picker.shown)
+    -- Nothing was linked: the candidates were only asked for, once a time.
+    test.assertEqual(2, #world.calls)
+    test.assertEqual("candidates 1 ", world.calls[1])
+    test.assertEqual("candidates 1 ", world.calls[2])
+end)
+
+test.test("roster page: the picker stays beside the panel when the roster changes", function()
     local world = setup(3, 1)
     click(world.page.detail.characterCards[1], "RightButton")
     click(world.page.menu.rows[1])
     world.page:Refresh()
 
     test.assertTrue(world.page:PickerOpen())
-    test.assertFalse(world.page.detail.shown)
+    test.assertTrue(world.page.picker.shown)
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
     click(world.page.picker.cancel)
     test.assertFalse(world.page:PickerOpen())
-    test.assertTrue(world.page.detail.shown)
+    test.assertFalse(world.page.picker.shown)
+    test.assertEqual(1, world.page.side.alpha)
 end)
 
 test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set Discord... and Merge into player...", function()
