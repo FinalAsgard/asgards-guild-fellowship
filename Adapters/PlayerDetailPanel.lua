@@ -23,6 +23,10 @@ local DOT = " · "
 local PlayerDetailPanel = {
     STAR_SIZE = 28,
     BADGE_STAR_SIZE = 12,
+    -- The "You" badge on the user's own player.
+    YOU = "You",
+    YOU_WIDTH = 30,
+    YOU_HEIGHT = 16,
     BUTTON_WIDTH = 84,
     TILE_HEIGHT = 52,
     TILE_COUNT = 4,
@@ -166,6 +170,14 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     panel.name:SetPoint("TOPLEFT", panel, "TOPLEFT", pad, -pad)
     panel.name:SetJustifyH("LEFT")
     panel.name:SetWordWrap(false)
+    -- "You", by the name of the user's own player.
+    panel.you = ui:frame("Frame", panel)
+    ui:Round(panel.you, Theme.RADIUS.small, "surface", "green")
+    panel.you:SetSize(PlayerDetailPanel.YOU_WIDTH, PlayerDetailPanel.YOU_HEIGHT)
+    panel.you:SetPoint("LEFT", panel.name, "RIGHT", Theme.SPACING.s, 0)
+    panel.you.label = ui:Text(panel.you, PlayerDetailPanel.YOU, "semibold", "small", "green")
+    panel.you.label:SetPoint("CENTER", panel.you, "CENTER", 0, 0)
+    panel.you:Hide()
     panel.badgeStar = panel:CreateTexture(nil, "ARTWORK")
     panel.badgeStar:SetTexture(Theme.TEXTURES.star)
     panel.badgeStar:SetVertexColor(Theme.Color("gold"))
@@ -681,6 +693,10 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         showParts(true)
         panel.name:SetText(header.name or "")
         panel.name:SetTextColor(Theme.Color(header.left and "disabled" or "text"))
+        -- "You" comes first, then a Friend or Top badge after it.
+        setShown(panel.you, view.isSelf == true)
+        panel.badgeStar:ClearAllPoints()
+        panel.badgeStar:SetPoint("LEFT", view.isSelf and panel.you or panel.name, "RIGHT", Theme.SPACING.s, 0)
         local badge = PlayerDetailPanel.BadgeText(header.badge)
         panel.badge:SetText(badge or "")
         setShown(panel.badge, badge ~= nil)
@@ -726,6 +742,7 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         showParts(false)
         panel.badge:Hide()
         panel.badgeStar:Hide()
+        panel.you:Hide()
         panel.name:SetText("")
         panel.sub:SetText("")
         panel.hint:SetText(text or "")

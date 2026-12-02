@@ -1315,10 +1315,18 @@ if clientProfile.supported then
                 draw = function(content, ui)
                     friendsUi.drawRoster(content, ui)
                 end,
-                -- Given a player id, shows them.
-                onShow = function(playerId)
-                    if friendsUi.roster ~= nil then
-                        friendsUi.roster:Refresh(playerId)
+                -- Given a player id, shows them; given { player, tab }, on
+                -- that panel tab (the sidebar's own name).
+                onShow = function(focus)
+                    if friendsUi.roster == nil then
+                        return
+                    end
+                    if type(focus) == "table" then
+                        friendsUi.roster:Focus(focus.player, focus.tab)
+                    elseif focus ~= nil then
+                        friendsUi.roster:Focus(focus)
+                    else
+                        friendsUi.roster:Refresh()
                     end
                 end },
             { id = "friends", label = "Friends", title = "Friends",
@@ -1570,6 +1578,16 @@ if clientProfile.supported then
                 },
             },
         },
+        -- The sidebar's own name opens the user's own player.
+        profile = function()
+            local guild, partition = rosterController:QuietContext()
+            local key = guild and rosterController:SelfKey() or nil
+            local character = key and partition:GetCharacter(key) or nil
+            if character == nil then
+                return nil, "The roster doesn't know your character yet. It will after the next roster scan."
+            end
+            return character.player
+        end,
         character = function()
             local fullName = client:GetPlayerFullName()
             return {
@@ -5310,6 +5328,7 @@ if clientProfile.supported then
         local fields = friendsUi.inputs({
             playerId = playerId,
             groupedShown = groupedShown,
+            selfKey = rosterController:SelfKey(),
             rolesOf = function(key)
                 local roles = rolesOf(key)
                 return roles and addon.RoleCatalog.Describe(roles) or nil

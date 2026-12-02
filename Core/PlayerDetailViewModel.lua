@@ -124,7 +124,8 @@ end
 -- Returns nil when the player no longer exists, or:
 --   { playerId, panel (PlayerPanelViewModel's view), header, tiles,
 --     characters, bioRows, grouped, logRows, rank (the Rank tab's
---     checklist, nil when it isn't shown) }
+--     checklist, nil when it isn't shown), isSelf (the player is the
+--     user's own, from `inputs.selfKey`) }
 -- header: { name (the alias, else the main's name), alias, mainName,
 --   color, level, race, className, rank, facts ("Level 60 Dwarf Warrior ·
 --   Officer"), badge (nil, or { kind = FRIEND } or { kind = TOP, rank }),
@@ -333,6 +334,7 @@ function PlayerDetailViewModel.Build(inputs)
     return {
         playerId = playerId,
         panel = panel,
+        isSelf = panel.isSelf,
         characters = characters,
         bioRows = panel.bioRows,
         logRows = panel.logRows,

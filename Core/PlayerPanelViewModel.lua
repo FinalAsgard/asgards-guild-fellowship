@@ -170,6 +170,12 @@ local function datesText(entry, formatDate)
     return table.concat(parts, ", ")
 end
 
+-- Whether player `playerId` holds the user's character `selfKey`.
+local function isSelf(partition, selfKey, playerId)
+    local character = selfKey ~= nil and partition:GetCharacter(selfKey) or nil
+    return character ~= nil and character.player == playerId
+end
+
 -- inputs: partition, playerId, members (live facts by key), normalizer,
 -- formatDate (function(timestamp) -> text), classColor (optional
 -- function(classToken) -> "ffrrggbb" or nil), adStats (optional function(keys)
@@ -181,11 +187,12 @@ end
 -- (optional function(keys) -> lines about each character's join and rank
 -- dates, or nil; only officers get them), wrap (optional function(text) ->
 -- a long line's lines as they fit the panel; by default, lines of at most
--- BIO_LINE bytes).
+-- BIO_LINE bytes), selfKey (optional: the user's logged-in character's key).
 -- Returns nil when the player no longer exists, or:
 --   { id, label, alias, main, mainName, canMerge, discord, location, bio,
---     joined, grouped, rows, bioRows, logRows }
--- where `main` is the main's character key, `canMerge` whether the player
+--     joined, grouped, rows, bioRows, logRows, isSelf }
+-- where `isSelf` says the player is the user's own (it holds `selfKey`),
+-- `main` is the main's character key, `canMerge` whether the player
 -- can be merged into another (only with no alts), `discord` the player's
 -- Discord username or nil, `location` and `bio` the player's location and
 -- bio or nil, `bioRows` the Bio tab's rows:
@@ -361,5 +368,6 @@ function PlayerPanelViewModel.Build(inputs)
         rows = rows,
         bioRows = bioRows(location, bio, wrap),
         logRows = logRows,
+        isSelf = isSelf(partition, inputs.selfKey, inputs.playerId),
     }
 end

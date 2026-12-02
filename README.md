@@ -46,6 +46,7 @@ The add-on has two windows while its pages move over.
 - **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)) and **Greetings** (see [Editing greetings](#editing-greetings)).
 - **Rank management** (officers only, under **Officer**): who's due a promotion, every player's standing, and each rank's requirements (see [Promotions](#promotions)). Its sidebar button counts the players due.
 - **Settings** at the bottom.
+- **Your character's name** under Settings: click it to open your own player on the Roster, at the **Characters** tab, even when a search or filter would hide your card. Your player's panel shows a **You** badge. Until the roster knows your character (after the first scan), the click does nothing and its tooltip says why.
 
 `/agf` closes the window when it's showing the Roster, and switches to the Roster from any other page. It remembers where you left it.
 

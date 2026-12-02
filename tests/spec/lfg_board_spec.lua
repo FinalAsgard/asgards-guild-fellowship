@@ -1692,6 +1692,75 @@ local function rosterCard(page, name)
     return nil
 end
 
+-- A GameTooltip that keeps the lines it was given.
+local function recordTooltip(environment)
+    local tooltip = { lines = {} }
+    function tooltip:SetOwner() self.lines = {} end
+    function tooltip:SetText(text) self.lines = { text } end
+    function tooltip:AddLine(text) table.insert(self.lines, text) end
+    function tooltip:Show() self.shown = true end
+    function tooltip:Hide() self.shown = false end
+    environment.GameTooltip = tooltip
+    return tooltip
+end
+
+test.test("roster: the sidebar's own name opens your own player at Characters, with a You badge", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    fakeFrames.install(world.environment)
+    local tooltip = recordTooltip(world.environment)
+    local _, partition, normalizer = addon.rosterController:QuietContext()
+    local own = partition:GetCharacter(normalizer:Key("Tool Box")).player
+
+    -- Another player is showing on their Grouped tab, under a search that
+    -- hides the user's card.
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+    test.assertTrue(addon.agfWindow:Open("roster"))
+    local page = addon.rosterPage
+    type_(page.search, "Hammer")
+    test.assertEqual(nil, rosterCard(page, "Tool Box"))
+    local hammer = rosterCard(page, "Hammer Smith")
+    click(hammer)
+    page.detail:ShowTab("grouped")
+    test.assertFalse(page.detail.you.shown, "no You badge on someone else")
+    addon.agfWindow:Open("lfg")
+
+    -- The name is a button with a hover and a tooltip.
+    local button = addon.agfWindow.profileButton
+    button.scripts.OnEnter(button)
+    test.assertEqual("Your profile", tooltip.lines[1])
+    test.assertEqual("Your characters, roles and Bio on the Roster.", tooltip.lines[2])
+    test.assertEqual("hover", button.fillColor)
+    button.scripts.OnLeave(button)
+    test.assertEqual("surface", button.fillColor)
+
+    click(button)
+    test.assertEqual("roster", addon.agfWindow:Page())
+    test.assertEqual(own, page:Selected())
+    test.assertEqual("characters", page.detail.tab)
+    test.assertTrue(rosterCard(page, "Tool Box") ~= nil, "the search was cleared")
+    test.assertTrue(page.detail.view.isSelf)
+    test.assertTrue(page.detail.you.shown)
+    test.assertEqual("You", page.detail.you.label.text)
+end)
+
+test.test("roster: the sidebar's name does nothing while the roster doesn't know your character", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Not Yet")
+    fakeFrames.install(world.environment)
+    local tooltip = recordTooltip(world.environment)
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+
+    local button = addon.agfWindow.profileButton
+    button.scripts.OnEnter(button)
+    test.assertEqual("Your profile", tooltip.lines[1])
+    test.assertContains(tooltip.lines[2], "doesn't know your character yet")
+
+    click(button)
+    test.assertEqual("lfg", addon.agfWindow:Page())
+    test.assertFalse(addon.agfWindow:OpenProfile())
+end)
+
 test.test("roster: the window opens on the Roster, a card per player with the player panel beside it", function()
     local profile = fixtures.PROFILES[1]
     local world, addon = login(profile, fixtures.newChannel(), "Tool Box")

@@ -765,6 +765,20 @@ function Page:Refresh(focus)
     self:showDetail()
 end
 
+-- Shows player `playerId` (opened from elsewhere: Open in Guild Fellowship,
+-- or the sidebar's own name) on the Members tab, clearing a search or
+-- filter that hides them, with their panel on tab `panelTab` when given
+-- ("characters", say).
+function Page:Focus(playerId, panelTab)
+    if self.tab ~= "members" then
+        self:ShowTab("members")
+    end
+    self:Refresh(playerId)
+    if panelTab ~= nil and self.selected == playerId and self.detail.view ~= nil then
+        self.detail:ShowTab(panelTab)
+    end
+end
+
 -- The roster changed on its own (someone came online, a sync): the cards
 -- and the panel show what's new, in the order and place they're in.
 function Page:Update()

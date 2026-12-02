@@ -173,6 +173,30 @@ test.test("an out-of-guild main shows in history with its date", function()
     test.assertEqual("since day 2", history[1].dates)
 end)
 
+test.test("the panel says when the player is the user's own, through any of their characters", function()
+    local addon = load()
+    local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
+        :Partition({ name = "Knights", realm = "Area52" })
+    partition:RecordCharacter("toolbox-area52", { name = "Toolbox" })
+    partition:RecordCharacter("hammer-area52", { name = "Hammer" })
+    partition:RecordCharacter("visitor-area52", { name = "Visitor" })
+    partition:JoinPlayerOf("hammer-area52", "toolbox-area52", "manual")
+    local function build(key, selfKey)
+        return addon.PlayerPanelViewModel.Build({
+            partition = partition,
+            playerId = partition:GetCharacter(key).player,
+            normalizer = addon.NameNormalizer.Create(RULES),
+            selfKey = selfKey,
+        })
+    end
+
+    test.assertTrue(build("toolbox-area52", "hammer-area52").isSelf, "logged in on an alt")
+    test.assertTrue(build("toolbox-area52", "toolbox-area52").isSelf)
+    test.assertFalse(build("visitor-area52", "hammer-area52").isSelf, "someone else")
+    test.assertFalse(build("toolbox-area52", "stranger-area52").isSelf, "a character the roster doesn't know")
+    test.assertFalse(build("toolbox-area52", nil).isSelf)
+end)
+
 test.test("the panel is gone when its player no longer exists", function()
     local state = setup()
 

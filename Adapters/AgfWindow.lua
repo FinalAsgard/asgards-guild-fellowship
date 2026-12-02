@@ -38,6 +38,10 @@ local AgfWindow = {
     POPUP_DESCRIBED_HEIGHT = 42,
     POPUP_DIVIDER_HEIGHT = 13,
     MODULE_ROW_HEIGHT = 32,
+    -- The sidebar's own name and level line, and its tooltip.
+    PROFILE_HEIGHT = 40,
+    PROFILE_TITLE = "Your profile",
+    PROFILE_HINT = "Your characters, roles and Bio on the Roster.",
     GROUP_LABEL_HEIGHT = 24,
     SETTINGS_ROW_HEIGHT = 44,
     -- Room for a settings tab's heading above its rows.
@@ -87,6 +91,9 @@ Window.__index = Window
 --                 each row a toggle in `settings`; `heading` (optional) is a
 --                 small label above the tab's rows
 --   character     function() -> { name, level, className, classColor }
+--   profile       optional function() -> the user's own player id, or nil
+--                 and why it isn't known: the sidebar's name opens it on
+--                 the Roster's Characters tab
 --   version       the add-on's version text
 --   loadPosition  function() -> saved { point, relativePoint, x, y } or nil
 --   savePosition  function(position)
@@ -212,14 +219,44 @@ function Window:buildSidebar(frame)
         "label")
     version:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMLEFT", margin, margin)
     self.versionText = version
-    local details = ui:Text(sidebar, "", "regular", "small", "muted")
-    details:SetPoint("BOTTOMLEFT", version, "TOPLEFT", 0, Theme.SPACING.xs)
+    -- The character's name and level line are one button: it opens the
+    -- user's own player.
+    local profile = ui:frame("Button", sidebar)
+    profile:SetHeight(AgfWindow.PROFILE_HEIGHT)
+    profile:SetPoint("BOTTOMLEFT", version, "TOPLEFT", -Theme.SPACING.s, Theme.SPACING.xs)
+    profile:SetPoint("RIGHT", sidebar, "RIGHT", -Theme.SPACING.s, 0)
+    ui:Round(profile, Theme.RADIUS.button, "surface", false)
+    self.profileButton = profile
+    local details = ui:Text(profile, "", "regular", "small", "muted")
+    details:SetPoint("BOTTOMLEFT", profile, "BOTTOMLEFT", Theme.SPACING.s, Theme.SPACING.s)
     self.characterDetails = details
-    local character = ui:Text(sidebar, "", "semibold", "body", "text")
+    local character = ui:Text(profile, "", "semibold", "body", "text")
     character:SetPoint("BOTTOMLEFT", details, "TOPLEFT", 0, 2)
     self.characterName = character
+    local environment = self.environment
+    profile:SetScript("OnEnter", function(button)
+        button:SetFill("hover")
+        local tooltip = environment.GameTooltip
+        if type(tooltip) == "table" then
+            local _, reason = window:ProfileTarget()
+            tooltip:SetOwner(button, "ANCHOR_RIGHT")
+            tooltip:SetText(AgfWindow.PROFILE_TITLE, 1, 1, 1)
+            tooltip:AddLine(reason or AgfWindow.PROFILE_HINT, nil, nil, nil, true)
+            tooltip:Show()
+        end
+    end)
+    profile:SetScript("OnLeave", function(button)
+        button:SetFill("surface")
+        local tooltip = environment.GameTooltip
+        if type(tooltip) == "table" then
+            tooltip:Hide()
+        end
+    end)
+    profile:SetScript("OnClick", function()
+        window:OpenProfile()
+    end)
     local settingsButton = moduleButton(AgfWindow.SETTINGS, "Settings")
-    settingsButton:SetPoint("BOTTOM", character, "TOP", 0, Theme.SPACING.m)
+    settingsButton:SetPoint("BOTTOM", profile, "TOP", 0, Theme.SPACING.s)
     settingsButton:SetPoint("LEFT", sidebar, "LEFT", Theme.SPACING.s, 0)
     settingsButton:SetPoint("RIGHT", sidebar, "RIGHT", -Theme.SPACING.s, 0)
 end
@@ -691,6 +728,30 @@ function Window:refreshCharacter()
         details[#details + 1] = character.className
     end
     self.characterDetails:SetText(table.concat(details, " "))
+end
+
+-- The user's own player id (see Create's `profile`), or nil and why it
+-- isn't known.
+function Window:ProfileTarget()
+    if self.options.profile == nil then
+        return nil, "Your profile isn't available."
+    end
+    local ok, playerId, reason = pcall(self.options.profile)
+    if not ok or playerId == nil then
+        return nil, ok and reason or nil
+    end
+    return playerId
+end
+
+-- The sidebar's own name: the Roster on the user's own player, at the
+-- Characters tab. Does nothing while the roster doesn't know them. True
+-- when it opened.
+function Window:OpenProfile()
+    local playerId = self:ProfileTarget()
+    if playerId == nil then
+        return false
+    end
+    return (self:Open("roster", { player = playerId, tab = "characters" }))
 end
 
 -- Opens the window on page `id` (a module's id or "settings"; nil keeps
