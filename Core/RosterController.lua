@@ -55,9 +55,9 @@ Controller.__index = Controller
 --   onChanged     optional function(): after anything the roster shows
 --                 changed (a scan, sync, manual change, or roster update)
 --   recruitRecord optional function(keys) -> a player's ad record (see
---                 RecruitStats), for the officers' Recruiters leaderboard
+--                 RecruitStats), for the Recruiters leaderboard
 --   isOfficer     optional function() -> true when the logged-in character
---                 is an officer; only officers get the Recruiters leaderboard
+--                 is an officer
 --   recentAds     optional function() -> the channels advertised in lately,
 --                 newest first, as { label, ago } (see GuildRecruit:KnownAds)
 --   offZones      optional function() -> the zones turned off with Off
@@ -824,12 +824,11 @@ function Controller:Redraw()
     self:RefreshRecruiters()
 end
 
--- The officers' Recruiters rows (see RecruitStats.Recruiters) for the
--- current guild, or nil for anyone who isn't an officer.
+-- The Recruiters rows (see RecruitStats.Recruiters) for the current
+-- guild, for every member; nil without a guild or a source of records.
 function Controller:Recruiters()
-    local ok, officer = pcall(self.isOfficer)
     local guild, partition, normalizer = self:QuietContext()
-    if not ok or officer ~= true or guild == nil or self.recruitRecord == nil then
+    if guild == nil or self.recruitRecord == nil then
         return nil
     end
     return addon.RecruitStats.Recruiters({
@@ -840,21 +839,38 @@ function Controller:Recruiters()
     })
 end
 
--- The Recruiters leaderboard's rows for an officer, or nil for anyone else.
--- It starts with a heading row ({ kind = "heading", label, recent, total }:
--- its column titles), and says so when nobody has advertised.
---   { kind = "recruiter", label, recent, total }
+-- The Recruiters leaderboard's rows, for every member, or nil without a
+-- guild. It starts with a heading row ({ kind = "heading", label, recent,
+-- total }: its column titles), and says so when nobody has advertised.
+--   { kind = "recruiter", label, recent, total, place, playerId, player, own }
+--       place: 1 for the top; player: the player's main as the roster knows
+--       them ({ name, color, alias, playerId }, see GuildLogCharacter), or
+--       nil; own: the logged-in character's player
 --   { kind = "empty", label }
 function Controller:RecruitersView()
     local recruiters = self:Recruiters()
     if recruiters == nil then
         return nil
     end
+    local _, partition, normalizer = self:QuietContext()
+    local selfKey = self:SelfKey()
+    local own = selfKey ~= nil and partition:GetCharacter(selfKey) or nil
+    local ownId = own and own.player or nil
     local rows = { { kind = "heading", label = "Player", recent = "Last 30 days", total = "All time" } }
     local index
     for index = 1, #recruiters do
         local row = recruiters[index]
-        table.insert(rows, { kind = "recruiter", label = row.label, recent = row.recent, total = row.total })
+        local player = row.playerId ~= nil and partition:GetPlayer(row.playerId) or nil
+        table.insert(rows, {
+            kind = "recruiter",
+            label = row.label,
+            recent = row.recent,
+            total = row.total,
+            place = index,
+            playerId = row.playerId,
+            player = player ~= nil and self:GuildLogCharacter(player.main, partition, normalizer) or nil,
+            own = ownId ~= nil and row.playerId == ownId,
+        })
     end
     if recruiters[1] == nil then
         table.insert(rows, { kind = "empty", label = "Nobody has advertised yet." })
@@ -945,8 +961,7 @@ function Controller:TurnBackOn(zoneKey)
 end
 
 -- Redraws the Recruiters leaderboard on the Recruitment page, and the
--- Recent ads page, when the window is open: officers get their leaderboard
--- rows, everyone else no leaderboard; everyone gets the recent ads.
+-- Recent ads page, when the window is open.
 function Controller:RefreshRecruiters()
     if self.window == nil or not self.window:IsShown() then
         return

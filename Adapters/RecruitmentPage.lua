@@ -19,16 +19,30 @@ local _, addon = ...
 -- there. Under it, the zones turned off with Off here, each with a Turn
 -- back on button. Its times refresh on a timer while it shows.
 --
+-- The Recruiters tab ranks every player by ads in the last 30 days, then
+-- all time: place, the player's name (a Button in class color that opens
+-- them on the Roster) with their alias in grey, and both counts. The
+-- user's own row is highlighted.
+--
 -- Every switch, the ad and the timers are SettingsModel entries, so they
 -- always agree with the slash commands and the old window.
 local RecruitmentPage = {
     MY_ADS = "myads",
     RECENT = "recent",
+    RECRUITERS = "recruiters",
     -- The Recent ads tab: its rows, its columns' left edges, and how often
     -- its times refresh while it shows.
     RECENT_ROW_HEIGHT = 30,
     RECENT_COLUMNS = { channel = 0, by = 260, recent = 480, next = 620 },
     RECENT_TICK_SECONDS = 30,
+    -- The Recruiters tab: its card's width, its rows, and its columns: the
+    -- place's and the player's left edges, and the counts' right edges.
+    RECRUITERS_WIDTH = 620,
+    RECRUITER_ROW_HEIGHT = 32,
+    RECRUITER_COLUMNS = { place = 8, player = 48, recent = 470, total = 572 },
+    RECRUITERS_NOTE = "Ranked by the last 30 days, then all time. Counts every character of a player. "
+        .. "Click a name to open that player on the Roster.",
+    YOU = " · you",
     SCROLL_STEP = 60,
     LIST_WIDTH = 840,
     NOT_KNOWN = "not known",
@@ -76,12 +90,14 @@ Page.__index = Page
 --   onError    function(text): a setting that couldn't be saved
 --   recentAds  function() -> RosterController:RecentAdsView's rows
 --   onTurnBackOn function(zoneKey): a zone's Turn back on was pressed
---   onOpenPlayer function(playerId): a poster's name was clicked
+--   recruiters function() -> RosterController:RecruitersView's rows
+--   onOpenPlayer function(playerId): a poster's or recruiter's name was
+--              clicked
 --   after      function(seconds, callback): runs callback later
 --   shown      function() -> whether the page is showing in the window
 function RecruitmentPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options or {}, switches = {},
-        sliders = {}, recentRows = {}, ticks = 0 }, Page)
+        sliders = {}, recentRows = {}, recruiterRows = {}, ticks = 0 }, Page)
     page:build()
     local settings = page.options.settings
     if settings ~= nil then
@@ -138,6 +154,7 @@ function Page:build()
     self.tabRow = ui:Tabs(content, {
         { id = RecruitmentPage.MY_ADS, label = "My ads" },
         { id = RecruitmentPage.RECENT, label = "Recent ads" },
+        { id = RecruitmentPage.RECRUITERS, label = "Recruiters" },
     }, function(id)
         page:ShowTab(id)
     end)
@@ -157,6 +174,12 @@ function Page:build()
     self.tabs[RecruitmentPage.RECENT] = recent
     self.recentArea, self.recentList = ui:ScrollList(recent, RecruitmentPage.SCROLL_STEP, RecruitmentPage.LIST_WIDTH)
     self.recentArea:SetAllPoints(recent)
+
+    local board = ui:frame("Frame", content)
+    board:SetPoint("TOPLEFT", self.tabRow, "BOTTOMLEFT", 0, -Theme.SPACING.l)
+    board:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+    self.tabs[RecruitmentPage.RECRUITERS] = board
+    self:buildRecruiters(board)
     self:ShowTab(RecruitmentPage.MY_ADS)
 end
 
@@ -299,6 +322,127 @@ function Page:tickRecent()
         page:call("after", RecruitmentPage.RECENT_TICK_SECONDS, tick)
     end
     self:call("after", RecruitmentPage.RECENT_TICK_SECONDS, tick)
+end
+
+function Page:buildRecruiters(tab)
+    local ui = self.ui
+    local Theme = addon.Theme
+    self.recruitersNote = ui:Text(tab, RecruitmentPage.RECRUITERS_NOTE, "regular", "small", "label")
+    self.recruitersNote:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
+    self.recruitersCard = ui:Panel(tab)
+    self.recruitersCard:SetWidth(RecruitmentPage.RECRUITERS_WIDTH)
+    self.recruitersCard:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, 0)
+    self.recruitersCard:SetPoint("BOTTOM", self.recruitersNote, "TOP", 0, Theme.SPACING.m)
+    self.recruitersArea, self.recruitersList = ui:ScrollList(self.recruitersCard, RecruitmentPage.SCROLL_STEP,
+        RecruitmentPage.RECRUITERS_WIDTH - 2 * Theme.SPACING.s)
+    self.recruitersArea:SetPoint("TOPLEFT", self.recruitersCard, "TOPLEFT", Theme.SPACING.s, -Theme.SPACING.xs)
+    self.recruitersArea:SetPoint("BOTTOMRIGHT", self.recruitersCard, "BOTTOMRIGHT", -Theme.SPACING.s, Theme.SPACING.xs)
+end
+
+-- The `index`th row frame of the Recruiters list, made on first use: a
+-- highlight for the user's own row, the place, the player (a name Button,
+-- a grey alias and a "you" tag), and both counts.
+function Page:recruiterRow(index)
+    local row = self.recruiterRows[index]
+    if row ~= nil then
+        return row
+    end
+    local ui, page = self.ui, self
+    local Theme = addon.Theme
+    local columns = RecruitmentPage.RECRUITER_COLUMNS
+    local height = RecruitmentPage.RECRUITER_ROW_HEIGHT
+    row = ui:frame("Frame", self.recruitersList)
+    row:SetHeight(height)
+    row:SetPoint("TOPLEFT", self.recruitersList, "TOPLEFT", 0, -(index - 1) * height)
+    row:SetPoint("RIGHT", self.recruitersList, "RIGHT", 0, 0)
+    ui:Round(row, Theme.RADIUS.button, "greenSoft")
+    row.place = ui:Text(row, "", "regular", "body", "label")
+    row.place:SetPoint("LEFT", row, "LEFT", columns.place, 0)
+    row.player = ui:frame("Button", row)
+    row.player:SetHeight(height)
+    row.player:SetPoint("LEFT", row, "LEFT", columns.player, 0)
+    row.player.label = ui:Text(row.player, "", "semibold", "body", "text")
+    row.player.label:SetPoint("LEFT", row.player, "LEFT", 0, 0)
+    row.player:SetScript("OnClick", function(self)
+        if self.playerId ~= nil then
+            page:call("onOpenPlayer", self.playerId)
+        end
+    end)
+    row.alias = ui:Text(row, "", "regular", "body", "label")
+    row.recent = ui:Text(row, "", "semibold", "body", "text")
+    row.recent:SetPoint("RIGHT", row, "LEFT", columns.recent, 0)
+    row.total = ui:Text(row, "", "regular", "body", "muted")
+    row.total:SetPoint("RIGHT", row, "LEFT", columns.total, 0)
+    self.recruiterRows[index] = row
+    return row
+end
+
+-- Fills row frame `row` for RecruitersView row `data`.
+function Page:fillRecruiterRow(row, data)
+    local Theme = addon.Theme
+    local columns = RecruitmentPage.RECRUITER_COLUMNS
+    row.kind = data.kind
+    row.own = data.kind == "recruiter" and data.own == true
+    row.fillShape:SetShown(row.own)
+    row.edgeShape:SetShown(row.own)
+    row.player:Hide()
+    row.player.playerId = nil
+    row.alias:ClearAllPoints()
+    row.alias:SetPoint("LEFT", row, "LEFT", columns.player, 0)
+    row.alias:SetText("")
+    row.place:SetText("")
+    row.recent:SetText("")
+    row.total:SetText("")
+    if data.kind == "heading" then
+        row.alias:SetText(colored(string.upper(data.label or ""), RecruitmentPage.QUIET))
+        row.recent:SetText(colored(string.upper(tostring(data.recent or "")), RecruitmentPage.QUIET))
+        row.total:SetText(colored(string.upper(tostring(data.total or "")), RecruitmentPage.QUIET))
+    elseif data.kind == "recruiter" then
+        row.place:SetText(tostring(data.place or ""))
+        local you = row.own and colored(RecruitmentPage.YOU, "6fcf8e") or ""
+        local player = data.player
+        if type(player) == "table" and player.name ~= nil then
+            row.player.playerId = player.playerId or data.playerId
+            row.player.label:SetText(player.color and ("|c" .. player.color .. player.name .. "|r") or player.name)
+            local width = row.player.label:GetStringWidth()
+            row.player:SetWidth(type(width) == "number" and width > 0 and width or 120)
+            row.player:Show()
+            row.alias:ClearAllPoints()
+            row.alias:SetPoint("LEFT", row.player, "RIGHT", Theme.SPACING.xs, 0)
+            row.alias:SetText((player.alias and colored("(" .. player.alias .. ")", RecruitmentPage.QUIET) or "") .. you)
+        else
+            row.alias:SetText((data.label or "") .. you)
+        end
+        row.recent:SetText(tostring(data.recent or 0))
+        row.total:SetText(tostring(data.total or 0))
+    else
+        row.alias:SetText(colored(data.label or "", RecruitmentPage.QUIET))
+    end
+    row:Show()
+end
+
+-- Draws the Recruiters tab again from RecruitersView.
+function Page:RefreshRecruiters()
+    local rows = self:call("recruiters") or {}
+    local index
+    for index = 1, #rows do
+        self:fillRecruiterRow(self:recruiterRow(index), rows[index])
+    end
+    for index = #rows + 1, #self.recruiterRows do
+        self.recruiterRows[index]:Hide()
+    end
+    self.recruitersShown = #rows
+    self.recruitersList:SetHeight(math.max(#rows * RecruitmentPage.RECRUITER_ROW_HEIGHT, 1))
+end
+
+-- The Recruiters row frames showing, top to bottom.
+function Page:RecruiterRows()
+    local shown = {}
+    local index
+    for index = 1, self.recruitersShown or 0 do
+        shown[index] = self.recruiterRows[index]
+    end
+    return shown
 end
 
 function Page:buildMyAds(tab)
@@ -454,6 +598,9 @@ function Page:ShowTab(id)
     end
     self.tab = id
     self.tabRow:Select(id)
+    if id == RecruitmentPage.RECRUITERS then
+        self:RefreshRecruiters()
+    end
     if id == RecruitmentPage.RECENT then
         self:RefreshRecent()
         self:tickRecent()
@@ -505,12 +652,14 @@ end
 
 -- Reads everything again: counts, switches, ads, timers, floors, the
 -- paused banner and whether the character can change these, and the Recent
--- ads tab while it's the one shown.
+-- ads or Recruiters tab while it's the one shown.
 function Page:Refresh()
     local settings = self.options.settings
     if self.tab == RecruitmentPage.RECENT then
         self:RefreshRecent()
         self:tickRecent()
+    elseif self.tab == RecruitmentPage.RECRUITERS then
+        self:RefreshRecruiters()
     end
     local Theme = addon.Theme
     self.summary:SetText(self:call("summary") or "")

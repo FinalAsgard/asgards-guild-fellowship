@@ -1334,8 +1334,8 @@ test.test("recent ads: every member sees the channels advertised in lately, newe
     recruit:OnMessage({ v = 1, t = "advertised", k = "general:zone:Somewhere", n = "Somewhere General",
         a = world.time }, "Wanderer-Stormrage")
 
-    -- A member gets no leaderboard, but does get the recent ads.
-    test.assertEqual(nil, window.rows)
+    -- A member gets the leaderboard and the recent ads.
+    test.assertEqual("Player", window.rows[1].label)
     test.assertEqual("Channel", window.ads[1].label)
     test.assertEqual("Posted by", window.ads[1].by)
     test.assertEqual("When", window.ads[1].recent)
@@ -1452,24 +1452,30 @@ test.test("recruitment tab: an officer gets the leaderboard there, and it redraw
     test.assertEqual(3, recruiters[1].recent)
 end)
 
-test.test("recruitment tab: a regular member gets no leaderboard", function()
+test.test("recruitment tab: a regular member gets the leaderboard too", function()
     local world = login("Retail", { playerName = MEMBER })
     local frame = openRecruitment(world)
 
     test.assertEqual("recruitment", frame.pages[#frame.pages])
-    test.assertEqual(nil, frame.rows)
+    test.assertEqual("Player", frame.rows[1].label)
     world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = "trade", n = "Trade", a = world.time,
         r = { n = 1, t = { world.time } } }, OFFICER)
-    test.assertEqual(nil, frame.rows)
+    test.assertEqual(1, #rowsOfKind(frame.rows, "recruiter"))
 end)
 
-test.test("recruiters: a regular member can't open the view", function()
+test.test("recruiters: a regular member gets rows, and someone else's row isn't flagged as theirs", function()
     local world = login("Retail", { playerName = MEMBER })
     local window = recruitersWindow(world)
 
-    test.assertEqual(nil, world.addon.rosterController:Recruiters())
-    world.addon.rosterController:RefreshRecruiters()
-    test.assertEqual(nil, window.rows)
+    world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = "trade", n = "Trade", a = world.time,
+        r = { n = 2, t = { world.time, world.time } } }, OFFICER)
+
+    local recruiters = rowsOfKind(window.rows, "recruiter")
+    test.assertEqual(1, #recruiters)
+    test.assertEqual(1, recruiters[1].place)
+    test.assertEqual(2, recruiters[1].recent)
+    test.assertFalse(recruiters[1].own)
+    test.assertTrue(recruiters[1].playerId ~= nil)
 end)
 
 for index = 1, #fixtures.PROFILES do

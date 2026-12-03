@@ -365,3 +365,78 @@ test.test("recent ads: the times refresh on a timer while the tab shows, and sto
     fixtures.runTimers(world, 120)
     test.assertEqual(drawn, recentRows(page, "ad")[1].recent.text)
 end)
+
+-- The shown Recruiters row frames of `kind`.
+local function recruiterRows(page, kind)
+    local rows = {}
+    local _, row
+    for _, row in ipairs(page:RecruiterRows()) do
+        if row.kind == kind then
+            table.insert(rows, row)
+        end
+    end
+    return rows
+end
+
+test.test("recruiters: a member gets the tab, ranked by 30 days then all time, with their own row highlighted", function()
+    local world = login(MEMBER)
+    local stats = world.addon.rosterController:Store():RecruitOwnStats()
+    stats.n = 5
+    stats.t = { world.time - 60, world.time - 120 }
+    world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = "trade", n = "Trade", a = world.time,
+        r = { n = 40, t = { world.time } } }, OFFICER)
+    local page = open(world)
+    click(page.tabRow.tabs[3])
+
+    test.assertEqual("recruiters", page:Tab())
+    test.assertTrue(page.tabs.recruiters.shown)
+    test.assertFalse(page.tabs.myads.shown)
+    local heading = recruiterRows(page, "heading")
+    test.assertContains(heading[1].recent.text, "LAST 30 DAYS")
+    test.assertContains(heading[1].total.text, "ALL TIME")
+    local rows = recruiterRows(page, "recruiter")
+    test.assertEqual(2, #rows)
+    -- The member's 2 in the last 30 days beat the officer's 1, despite 40 all time.
+    test.assertEqual("1", rows[1].place.text)
+    test.assertContains(rows[1].player.label.text, "Visitor")
+    test.assertEqual("2", rows[1].recent.text)
+    test.assertEqual("5", rows[1].total.text)
+    test.assertTrue(rows[1].own)
+    test.assertTrue(rows[1].fillShape.bands[1].shown)
+    test.assertContains(rows[1].alias.text, "you")
+    -- The officer: class-colored name, grey alias, not highlighted.
+    test.assertEqual("2", rows[2].place.text)
+    test.assertContains(rows[2].player.label.text, "|c")
+    test.assertContains(rows[2].player.label.text, "Toolbox")
+    test.assertContains(rows[2].alias.text, "TheTool")
+    test.assertEqual("40", rows[2].total.text)
+    test.assertFalse(rows[2].own)
+    test.assertFalse(rows[2].fillShape.bands[1].shown)
+end)
+
+test.test("recruiters: a name is a Button that opens that player on the Roster", function()
+    local world = login(MEMBER)
+    world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = "trade", n = "Trade", a = world.time,
+        r = { n = 1, t = { world.time } } }, OFFICER)
+    local page = open(world)
+    page:ShowTab("recruiters")
+
+    local row = recruiterRows(page, "recruiter")[1]
+    test.assertTrue(row.player.shown)
+    test.assertTrue(type(row.player.scripts.OnClick) == "function")
+    click(row.player)
+    test.assertEqual("roster", world.addon.agfWindow:Page())
+    local _, partition = world.addon.rosterController:QuietContext()
+    test.assertEqual(partition:GetCharacter("toolbox-area52").player, world.addon.rosterPage:Selected())
+end)
+
+test.test("recruiters: when nobody has advertised, the tab says so", function()
+    local world = login(MEMBER)
+    local page = open(world)
+    page:ShowTab("recruiters")
+
+    test.assertEqual(0, #recruiterRows(page, "recruiter"))
+    local empty = recruiterRows(page, "empty")
+    test.assertEqual(1, #empty)
+    test.assertContains(empty[1].alias.text, "Nobody has advertised yet.")
+end)

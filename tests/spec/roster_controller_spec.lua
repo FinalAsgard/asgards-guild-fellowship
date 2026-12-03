@@ -264,7 +264,7 @@ test.test("scan descriptions name what was found", function()
         describe({ newCharacters = 1, linked = 2, aliased = 2 }))
 end)
 
-test.test("the Recruiters leaderboard is for officers only, and recent ads for everyone", function()
+test.test("the Recruiters leaderboard and recent ads are for everyone, with the user's own row flagged", function()
     local officer = true
     local setup = build("Retail", {
         isOfficer = function()
@@ -289,6 +289,12 @@ test.test("the Recruiters leaderboard is for officers only, and recent ads for e
     test.assertEqual("recruiter", rows[2].kind)
     test.assertEqual("TheTool", rows[2].label)
     test.assertEqual(3, rows[2].total)
+    test.assertEqual(1, rows[2].place)
+    -- Toolbox is the logged-in character, so the row is the user's own.
+    test.assertTrue(rows[2].own)
+    test.assertEqual("Toolbox", rows[2].player.name)
+    test.assertEqual("TheTool", rows[2].player.alias)
+    test.assertEqual(rows[2].playerId, rows[2].player.playerId)
     -- Recent ads have a page of their own now.
     test.assertEqual(2, #rows)
     -- Without a source of recent ads, that page says there are none.
@@ -298,11 +304,12 @@ test.test("the Recruiters leaderboard is for officers only, and recent ads for e
     test.assertEqual("empty", ads[2].kind)
     test.assertEqual("No recent ads known.", ads[2].label)
 
+    -- A member who isn't an officer gets the same leaderboard.
     officer = false
-    test.assertEqual(nil, setup.controller:Recruiters())
+    setup.window.recruiters = nil
     setup.window.recentAds = nil
     setup.controller:RefreshRecruiters()
-    test.assertFalse(setup.window.recruiters)
+    test.assertEqual("TheTool", setup.window.recruiters[2].label)
     test.assertEqual("No recent ads known.", setup.window.recentAds[2].label)
 end)
 

@@ -172,7 +172,7 @@ local function buildList(framework, parent, scrollName, title, columns, width, l
     return { holder = holder, scroll = scroll }
 end
 
--- The officers' Recruiters leaderboard on the Recruitment page: players
+-- The Recruiters leaderboard on the Recruitment page: players
 -- ranked by ads in the last 30 days, then all time.
 local RECRUITER_COLUMNS = {
     { field = "label", x = 8, width = 200 },
@@ -317,7 +317,7 @@ function Window:SetTitle(title)
     end
 end
 
--- Shows the officers' Recruiters leaderboard on the Recruitment page (see
+-- Shows the Recruiters leaderboard on the Recruitment page (see
 -- RosterController:RecruitersView), or, for nil, hides it. False when the
 -- page has no leaderboard.
 function Window:SetRecruiters(rows)

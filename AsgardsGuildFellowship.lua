@@ -394,7 +394,7 @@ if clientProfile.supported then
                         frameSettings:Refresh()
                     end,
                     -- The Recruitment settings, with room below them for the
-                    -- officers' leaderboard (drawn by the roster window).
+                    -- Recruiters leaderboard (drawn by the roster window).
                     recruitment = function(content)
                         local _, below = frameSettings:Draw(content, settings:SectionsOn("recruitment"), 28,
                             addon.RosterWindow.LEADERBOARD_HEIGHT)
@@ -1451,6 +1451,9 @@ if clientProfile.supported then
                         end,
                         recentAds = function()
                             return rosterController:RecentAdsView()
+                        end,
+                        recruiters = function()
+                            return rosterController:RecruitersView()
                         end,
                         onTurnBackOn = function(zoneKey)
                             rosterController:TurnBackOn(zoneKey)
