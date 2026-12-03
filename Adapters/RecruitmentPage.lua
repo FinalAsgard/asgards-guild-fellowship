@@ -24,12 +24,20 @@ local _, addon = ...
 -- them on the Roster) with their alias in grey, and both counts. The
 -- user's own row is highlighted.
 --
+-- The Officer Settings tab, shown only to officers: Pause recruitment for
+-- the whole guild, the guild ad with its counter, and the guild's minimum
+-- waits in General and Trade as sliders. They save through the officer
+-- settings, which sync to every add-on, and My ads follows them at once.
+-- The guild ad saves when its box is left, and a slider when it's let go,
+-- so typing or dragging sends one change, not one per step.
+--
 -- Every switch, the ad and the timers are SettingsModel entries, so they
 -- always agree with the slash commands and the old window.
 local RecruitmentPage = {
     MY_ADS = "myads",
     RECENT = "recent",
     RECRUITERS = "recruiters",
+    OFFICER = "officer",
     -- The Recent ads tab: its rows, its columns' left edges, and how often
     -- its times refresh while it shows.
     RECENT_ROW_HEIGHT = 30,
@@ -67,6 +75,15 @@ local RecruitmentPage = {
     USE_OWN = "recruitUseOwnAd",
     USE_GUILD = "recruitUseOfficerAd",
     CANT_INVITE = "recruitCantInvite",
+    PAUSE = "recruitPaused",
+    GUILD_AD = "recruitGuildAd",
+    OFFICER_AD_HEADING = "Guild ad · for every member who posts it",
+    OFFICER_FLOORS_HEADING = "Guild floors · no member's timer goes below these",
+    PAUSE_NOTE = "Stops every member's prompts at once. Their ads and timers are kept.",
+    FLOOR_ROWS = {
+        { id = "recruitGeneralGap", label = "A zone's General" },
+        { id = "recruitTradeGap", label = "Trade" },
+    },
     TIMER_ROWS = {
         { id = "recruitMyGeneralGap", channel = "general",
             label = "Ask me to post in a zone's General after it's gone this long without a guild ad" },
@@ -97,13 +114,18 @@ Page.__index = Page
 --   shown      function() -> whether the page is showing in the window
 function RecruitmentPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options or {}, switches = {},
-        sliders = {}, recentRows = {}, recruiterRows = {}, ticks = 0 }, Page)
+        sliders = {}, officerSwitches = {}, officerSliders = {}, recentRows = {}, recruiterRows = {}, ticks = 0 },
+        Page)
     page:build()
     local settings = page.options.settings
     if settings ~= nil then
         settings:OnChange(function(id)
             if page.switches[id] ~= nil then
                 page.switches[id]:SetOn(settings:Get(id) == true)
+            end
+            -- The guild ad card and the floors on My ads follow at once.
+            if id == RecruitmentPage.PAUSE or id == RecruitmentPage.GUILD_AD or page.officerSliders[id] ~= nil then
+                page:Refresh()
             end
         end)
     end
@@ -155,6 +177,7 @@ function Page:build()
         { id = RecruitmentPage.MY_ADS, label = "My ads" },
         { id = RecruitmentPage.RECENT, label = "Recent ads" },
         { id = RecruitmentPage.RECRUITERS, label = "Recruiters" },
+        { id = RecruitmentPage.OFFICER, label = "Officer Settings" },
     }, function(id)
         page:ShowTab(id)
     end)
@@ -180,6 +203,12 @@ function Page:build()
     board:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
     self.tabs[RecruitmentPage.RECRUITERS] = board
     self:buildRecruiters(board)
+
+    local officer = ui:frame("Frame", content)
+    officer:SetPoint("TOPLEFT", self.tabRow, "BOTTOMLEFT", 0, -Theme.SPACING.l)
+    officer:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+    self.tabs[RecruitmentPage.OFFICER] = officer
+    self:buildOfficer(officer)
     self:ShowTab(RecruitmentPage.MY_ADS)
 end
 
@@ -445,6 +474,93 @@ function Page:RecruiterRows()
     return shown
 end
 
+function Page:buildOfficer(tab)
+    local ui = self.ui
+    local Theme = addon.Theme
+    local page = self
+    local settings = self.options.settings
+    local width = RecruitmentPage.RECRUITERS_WIDTH
+
+    local pause = ui:Panel(tab, { fill = "surface" })
+    pause:SetSize(width, RecruitmentPage.ROW_HEIGHT)
+    pause:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, 0)
+    local entry = settings:Entry(RecruitmentPage.PAUSE) or {}
+    pause.label = ui:Text(pause, entry.label or "", "semibold", "body", "text")
+    pause.label:SetPoint("TOPLEFT", pause, "TOPLEFT", Theme.SPACING.l, -Theme.SPACING.m)
+    pause.note = ui:Text(pause, RecruitmentPage.PAUSE_NOTE, "regular", "small", "muted")
+    pause.note:SetPoint("TOPLEFT", pause.label, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    pause.switch = self:switch(pause, RecruitmentPage.PAUSE)
+    pause.switch:SetPoint("RIGHT", pause, "RIGHT", -Theme.SPACING.l, 0)
+    self.officerSwitches[RecruitmentPage.PAUSE] = pause.switch
+    self.pause = pause
+
+    local adHeading = ui:SectionLabel(tab, RecruitmentPage.OFFICER_AD_HEADING)
+    adHeading:SetPoint("TOPLEFT", pause, "BOTTOMLEFT", 0, -Theme.SPACING.l)
+    local adEntry = settings:Entry(RecruitmentPage.GUILD_AD) or {}
+    local max = adEntry.maxLength or addon.RecruitConfig.AD_MAX
+    local input = ui:TextInput(tab, width, max, nil, {
+        multiline = true,
+        maxLines = 4,
+        maxBytes = max,
+        onEnter = function()
+            page.officerAd.box:ClearFocus()
+        end,
+    })
+    input:SetPoint("TOPLEFT", adHeading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    -- Saved once, when the box is left (Enter leaves it too).
+    input.box:HookScript("OnEditFocusLost", function()
+        page:saveOfficerAd()
+    end)
+    self.officerAd = input
+
+    local floors = ui:SectionLabel(tab, RecruitmentPage.OFFICER_FLOORS_HEADING)
+    floors:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -Theme.SPACING.l)
+    local above = floors
+    local index
+    for index = 1, #RecruitmentPage.FLOOR_ROWS do
+        above = self:buildFloor(tab, RecruitmentPage.FLOOR_ROWS[index], above)
+    end
+end
+
+-- Saves the guild ad as typed on Officer Settings, when it changed.
+function Page:saveOfficerAd()
+    local text = self.officerAd:GetValue()
+    if text ~= (self.options.settings:Get(RecruitmentPage.GUILD_AD) or "") then
+        self:set(RecruitmentPage.GUILD_AD, text)
+    end
+    self:Refresh()
+end
+
+-- One of the guild's minimum waits on Officer Settings: its label and a
+-- slider under `above`, saved when the slider is let go.
+function Page:buildFloor(parent, row, above)
+    local ui = self.ui
+    local Theme = addon.Theme
+    local page = self
+    local entry = self.options.settings:Entry(row.id) or {}
+    local panel = ui:Panel(parent, { fill = "surface" })
+    panel:SetSize(RecruitmentPage.RECRUITERS_WIDTH, RecruitmentPage.ROW_HEIGHT)
+    panel:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    panel.label = ui:Text(panel, row.label, "semibold", "body", "text")
+    panel.label:SetPoint("LEFT", panel, "LEFT", Theme.SPACING.l, 0)
+    panel.slider = ui:Slider(panel, RecruitmentPage.SLIDER_WIDTH, {
+        min = entry.min,
+        max = entry.max,
+        format = entry.format,
+    })
+    panel.slider:SetPoint("RIGHT", panel, "RIGHT", -Theme.SPACING.l, 0)
+    panel.slider.slider:SetScript("OnMouseUp", function()
+        local value = panel.slider:GetValue()
+        if value ~= page.options.settings:Get(row.id) then
+            page:set(row.id, value)
+        end
+        page:Refresh()
+    end)
+    panel.min, panel.max = entry.min, entry.max
+    self.officerSliders[row.id] = panel
+    return panel
+end
+
 function Page:buildMyAds(tab)
     local ui = self.ui
     local Theme = addon.Theme
@@ -593,7 +709,7 @@ function RecruitmentPage.HatchWidth(floor, min, max, width)
 end
 
 function Page:ShowTab(id)
-    if self.tabs[id] == nil then
+    if self.tabs[id] == nil or (id == RecruitmentPage.OFFICER and not self:IsOfficer()) then
         return
     end
     self.tab = id
@@ -636,9 +752,12 @@ end
 function Page:setEnabled(enabled)
     self.enabled = enabled
     self.controls:SetAlpha(enabled and 1 or RecruitmentPage.DISABLED_ALPHA)
-    local _, switch
-    for _, switch in pairs(self.switches) do
-        switch:EnableMouse(enabled)
+    local id, switch
+    for id, switch in pairs(self.switches) do
+        -- Officer Settings don't need a character that can invite.
+        if self.officerSwitches[id] == nil then
+            switch:EnableMouse(enabled)
+        end
     end
     self.myAd.input.box:EnableMouse(enabled)
     if not enabled then
@@ -728,4 +847,40 @@ function Page:Refresh()
         self.cantInvite:Hide()
     end
     self:setEnabled(enabled == true)
+    self:refreshOfficer()
+end
+
+-- Officer Settings: the tab only for officers (moving off it for anyone
+-- else), and its guild ad and sliders as saved.
+function Page:refreshOfficer()
+    local settings = self.options.settings
+    local officer = settings:IsShown(RecruitmentPage.PAUSE) == true
+    self.officer = officer
+    local button = self.tabRow.tabs and self.tabRow.tabs[4]
+    if button ~= nil then
+        if officer then
+            button:Show()
+        else
+            button:Hide()
+        end
+    end
+    if not officer and self.tab == RecruitmentPage.OFFICER then
+        self:ShowTab(RecruitmentPage.MY_ADS)
+    end
+    local box = self.officerAd.box
+    if not box:HasFocus() then
+        self.officerAd:SetValue(settings:Get(RecruitmentPage.GUILD_AD) or "")
+    end
+    local id, panel
+    for id, panel in pairs(self.officerSliders) do
+        local value = settings:Get(id)
+        if type(value) == "number" then
+            panel.slider:SetValue(value)
+        end
+    end
+end
+
+-- Whether the Officer Settings tab is offered (the user is an officer).
+function Page:IsOfficer()
+    return self.officer == true
 end

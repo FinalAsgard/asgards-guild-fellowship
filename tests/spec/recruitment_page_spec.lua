@@ -440,3 +440,82 @@ test.test("recruiters: when nobody has advertised, the tab says so", function()
     test.assertEqual(1, #empty)
     test.assertContains(empty[1].alias.text, "Nobody has advertised yet.")
 end)
+
+-- Officer Settings --------------------------------------------------------------
+
+test.test("officer settings: the tab is hidden from members, who can't open it", function()
+    local world = login(MEMBER)
+    local page = open(world)
+
+    test.assertFalse(page:IsOfficer())
+    test.assertFalse(page.tabRow.tabs[4].shown)
+    page:ShowTab("officer")
+    test.assertEqual("myads", page:Tab())
+    test.assertFalse(page.tabs.officer.shown)
+end)
+
+test.test("officer settings: an officer gets the tab, with Pause first, the guild ad and both floors", function()
+    local world = login(OFFICER)
+    world.addon.settings:Set("recruitGuildAd", "Join us")
+    local page = open(world)
+
+    test.assertTrue(page:IsOfficer())
+    test.assertTrue(page.tabRow.tabs[4].shown)
+    click(page.tabRow.tabs[4])
+    test.assertEqual("officer", page:Tab())
+    test.assertTrue(page.tabs.officer.shown)
+    test.assertFalse(page.tabs.myads.shown)
+    test.assertEqual("Pause recruitment for the whole guild", page.pause.label.text)
+    test.assertEqual("Join us", page.officerAd:GetValue())
+    -- Today's bounds: General from 15 min, Trade from 5, both up to 4 hours.
+    local general, trade = page.officerSliders.recruitGeneralGap, page.officerSliders.recruitTradeGap
+    test.assertEqual(15, general.min)
+    test.assertEqual(240, general.max)
+    test.assertEqual(5, trade.min)
+    test.assertEqual(240, trade.max)
+    test.assertEqual(30, general.slider:GetValue())
+    test.assertEqual(10, trade.slider:GetValue())
+end)
+
+test.test("officer settings: an officer's changes save as officer settings and show at once on My ads", function()
+    local world = login(OFFICER)
+    local page = open(world)
+    page:ShowTab("officer")
+    local config = function()
+        return world.addon.guildRecruit:Config()
+    end
+
+    -- Pause: saved, and My ads shows its banner.
+    click(page.pause.switch)
+    test.assertTrue(config():Get("paused"))
+    test.assertTrue(page.pause.switch:IsOn())
+    test.assertTrue(page:IsPaused())
+
+    -- The guild ad saves when its box is left, with a live counter as it's typed.
+    typeInto(page.officerAd, "Raids and M+")
+    test.assertEqual("12/255", page.officerAd.counter.text)
+    test.assertEqual("", config():Get("guildAd") or "")
+    page.officerAd.box.hooks.OnEditFocusLost(page.officerAd.box)
+    test.assertEqual("Raids and M+", config():Get("guildAd"))
+    test.assertEqual("Raids and M+", page.guildAd.text.text)
+
+    -- A floor saves when the slider is let go, and My ads' track follows.
+    local general = page.officerSliders.recruitGeneralGap
+    general.slider.slider.scripts.OnValueChanged(general.slider.slider, 60, true)
+    test.assertEqual(30, config():Get("generalGapMinutes"))
+    general.slider.slider.scripts.OnMouseUp(general.slider.slider)
+    test.assertEqual(60, config():Get("generalGapMinutes"))
+    test.assertEqual("Guild floor: 1 h", page.sliders.recruitMyGeneralGap.floor.text)
+end)
+
+test.test("officer settings: switches stay usable on an officer that can't invite", function()
+    local world = login(OFFICER, { before = function(world)
+        world.canInvite = false
+    end })
+    local page = open(world)
+
+    test.assertFalse(page:IsEnabled())
+    test.assertTrue(page:IsOfficer())
+    click(page.pause.switch)
+    test.assertTrue(world.addon.guildRecruit:Config():Get("paused"))
+end)
