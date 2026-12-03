@@ -16,7 +16,7 @@ local _, addon = ...
 -- (RosterController's entries, so a member only gets what they may do to
 -- their own player); the panel's ⋯ button has the player-wide ones. Link as
 -- alt of..., Merge into player... and the Characters tab's Add alt... open
--- a side picker beside the dimmed panel: a title, a prompt, a search box,
+-- a picker popup over the dimmed page: a title, a prompt, a search box,
 -- the candidates, a footnote and Cancel. Set alias..., Set Discord...
 -- and the Bio tab's Edit ask for the text in a small prompt.
 --
@@ -54,14 +54,14 @@ local RosterPage = {
     VIEWPORT = 560,
     EMPTY = "No guildmates to show yet. The roster fills in once it's scanned.",
     PICKER_ROW_HEIGHT = 44,
-    PICKER_WIDTH = 300,
+    PICKER_WIDTH = 360,
     -- The ⋯ menu's item for a main nobody has declared yet.
     DECLARE = "Declare as main",
     -- The player panel behind an open picker.
     DIMMED_ALPHA = 0.45,
     PICKER_SEARCH = "Search by alias or character name",
     NO_MATCHES = "No players match.",
-    -- The side picker's modes: its title, prompt (given the name it's
+    -- The picker's modes: its title, prompt (given the name it's
     -- for), search placeholder, the list's label, what it says when
     -- nothing matches, and its footnote.
     PICKER_MODES = {
@@ -206,7 +206,7 @@ function Page:build()
     local side = ui:Panel(content)
     side:SetPoint("TOPLEFT", column, "TOPRIGHT", Theme.SPACING.l, 0)
     side:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
-    self.side, self.sideHost = side, content
+    self.side = side
     local onRankTick, onRankSnooze = addon.PlayerDetailPanel.RankCallbacks(self.options, function()
         owner:showDetail()
     end)
@@ -277,19 +277,31 @@ function Page:build()
     self:buildPicker(content)
 end
 
--- The side picker for Link as alt of..., Merge into player... and Add
--- alt...: beside the player panel, which it dims while it's open. A title
--- with an X, a prompt, the search box, a label over the candidates, a
--- scrolling list, a footnote and Cancel.
+-- The picker for Link as alt of..., Merge into player... and Add alt...: a
+-- popup centred over the page, which it dims while it's open. A title with
+-- an X, a prompt, the search box, a label over the candidates, a scrolling
+-- list, a footnote and Cancel. A click anywhere else on the page closes it.
 function Page:buildPicker(content)
     local ui, pad = self.ui, Theme.SPACING.l
     local owner = self
-    local picker = ui:Panel(content, { border = "green" })
-    -- In the room the panel gives up when it narrows (see openSidePicker),
-    -- and above everything in the window, the panel's cards included.
-    picker:SetPoint("TOPLEFT", self.side, "TOPRIGHT", Theme.SPACING.m, 0)
-    picker:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+    -- Under the popup and over everything else in the window, the panel's
+    -- cards included.
+    local catcher = ui:frame("Button", content)
+    catcher:SetAllPoints(content)
+    catcher:SetFrameStrata("DIALOG")
+    catcher:RegisterForClicks("AnyDown")
+    catcher:SetScript("OnClick", function()
+        owner:ClosePicker()
+    end)
+    catcher:Hide()
+    local picker = ui:Panel(content, { fill = "raised", border = "green" })
+    picker:SetPoint("TOP", content, "TOP", 0, -pad)
+    picker:SetPoint("BOTTOM", content, "BOTTOM", 0, pad)
+    picker:SetWidth(RosterPage.PICKER_WIDTH)
     picker:SetFrameStrata("DIALOG")
+    picker:SetFrameLevel((catcher:GetFrameLevel() or 1) + 10)
+    picker:EnableMouse(true)
+    picker.catcher = catcher
     picker.title = ui:Text(picker, "", "semibold", "title", "text")
     picker.title:SetPoint("TOPLEFT", picker, "TOPLEFT", pad, -pad)
     picker.close = ui:IconButton(picker, Theme.TEXTURES.close, 20, function()
@@ -725,10 +737,10 @@ function Page:showPickerRows(query)
     end
 end
 
--- Opens the side picker in `mode` (see PICKER_MODES) for `linking` ({ key }
--- for link and merge, { playerId } for addAlt), its prompt naming `name`.
--- The player panel narrows beside it and dims.
-function Page:openSidePicker(mode, linking, name)
+-- Opens the picker in `mode` (see PICKER_MODES) for `linking` ({ key } for
+-- link and merge, { playerId } for addAlt), its prompt naming `name`. The
+-- player panel dims behind it.
+function Page:openPicker(mode, linking, name)
     self.menu:Close()
     linking.mode = mode
     self.linking = linking
@@ -739,8 +751,8 @@ function Page:openSidePicker(mode, linking, name)
     picker.footnote:SetText(spec.footnote or "")
     picker.search:SetValue("")
     self:showPickerRows("")
-    self.side:SetPoint("BOTTOMRIGHT", self.sideHost, "BOTTOMRIGHT", -(RosterPage.PICKER_WIDTH + Theme.SPACING.m), 0)
     self.side:SetAlpha(RosterPage.DIMMED_ALPHA)
+    picker.catcher:Show()
     picker:Show()
 end
 
@@ -748,19 +760,19 @@ end
 -- player: as an alt (Link as alt of...), or, with `merge`, its whole
 -- player (Merge into player..., for the main).
 function Page:OpenPicker(key, name, merge)
-    self:openSidePicker(merge and "merge" or "link", { key = key }, name)
+    self:openPicker(merge and "merge" or "link", { key = key }, name)
 end
 
 -- The Characters tab's Add alt...: picks a character on its own to add to
 -- the player `view` shows.
 function Page:OpenAddAlt(view)
-    self:openSidePicker("addAlt", { playerId = view.playerId }, view.header and view.header.name or "")
+    self:openPicker("addAlt", { playerId = view.playerId }, view.header and view.header.name or "")
 end
 
 function Page:ClosePicker()
     self.linking = nil
     self.picker:Hide()
-    self.side:SetPoint("BOTTOMRIGHT", self.sideHost, "BOTTOMRIGHT", 0, 0)
+    self.picker.catcher:Hide()
     self.side:SetAlpha(1)
 end
 

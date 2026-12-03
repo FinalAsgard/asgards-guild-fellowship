@@ -512,7 +512,7 @@ test.test("roster page: a character card's Link as alt of... picks the player fr
     click(world.page.menu.rows[1])
     test.assertTrue(world.page:PickerOpen())
     test.assertTrue(world.page.picker.shown)
-    test.assertTrue(world.page.detail.shown, "the panel stays, dimmed beside the picker")
+    test.assertTrue(world.page.detail.shown, "the panel stays, dimmed behind the picker")
     test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
     test.assertEqual("Link as alt of", world.page.picker.title.text)
     test.assertEqual("Link Player001 as an alt of:", world.page.picker.prompt.text)
@@ -550,7 +550,7 @@ test.test("roster page: Add alt... shows on players the user may change, and onl
     test.assertFalse(detail.addAlt.shown)
 end)
 
-test.test("roster page: Add alt... picks a character on its own beside the dimmed panel", function()
+test.test("roster page: Add alt... picks a character on its own in a popup over the dimmed panel", function()
     local world = setup(3, 1)
     local page, picker = world.page, world.page.picker
     click(page.detail.addAlt)
@@ -586,7 +586,7 @@ test.test("roster page: Add alt... picks a character on its own beside the dimme
     test.assertEqual(1, page.side.alpha)
 end)
 
-test.test("roster page: the side picker's X and Cancel close it without picking", function()
+test.test("roster page: the picker's X, Cancel and a click outside close it without picking", function()
     local world = setup(3, 1)
     local page = world.page
     click(page.detail.addAlt)
@@ -598,10 +598,20 @@ test.test("roster page: the side picker's X and Cancel close it without picking"
     click(page.picker.cancel)
     test.assertFalse(page:PickerOpen())
     test.assertFalse(page.picker.shown)
+    test.assertFalse(page.picker.catcher.shown, "nothing left over the page")
     -- Nothing was linked: the candidates were only asked for, once a time.
     test.assertEqual(2, #world.calls)
     test.assertEqual("candidates 1 ", world.calls[1])
     test.assertEqual("candidates 1 ", world.calls[2])
+
+    -- It's a popup: a click anywhere else on the page closes it.
+    click(page.detail.addAlt)
+    test.assertTrue(page.picker.catcher.shown)
+    click(page.picker.catcher)
+    test.assertFalse(page:PickerOpen())
+    test.assertFalse(page.picker.catcher.shown)
+    test.assertEqual(1, page.side.alpha)
+    test.assertEqual(3, #world.calls, "still nothing linked")
 end)
 
 test.test("roster page: the logged-in character's role toggles are Buttons that save the role", function()
@@ -685,7 +695,7 @@ test.test("roster page: Waiting for an officer lists your requests with Undo", f
     test.assertFalse(detail.waitLabel.shown)
 end)
 
-test.test("roster page: the picker stays beside the panel when the roster changes", function()
+test.test("roster page: the picker stays open over the panel when the roster changes", function()
     local world = setup(3, 1)
     click(world.page.detail.characterCards[1], "RightButton")
     click(world.page.menu.rows[1])
@@ -711,7 +721,7 @@ test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set D
     test.assertEqual("Merge into player", world.page.picker.title.text)
     test.assertEqual("Merge Player001 into player:", world.page.picker.prompt.text)
     test.assertTrue(world.page.picker.shown)
-    test.assertTrue(world.page.detail.shown, "beside the dimmed panel")
+    test.assertTrue(world.page.detail.shown, "behind the picker, dimmed")
     test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
     -- Picking merges: the player's main joins the picked player.
     click(world.page.picker.rows[1])
