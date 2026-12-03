@@ -883,27 +883,35 @@ function Controller:PosterLabel(poster, partition, normalizer)
 end
 
 -- The Recent ads page's rows, for every member: the channels this client
--- knows were advertised in lately, newest first, with who posted and how
--- long ago. It starts with a heading row ({ kind = "heading", label, by,
--- recent }: its column titles), and says so when there are none. Then,
--- when any zone was turned off with Off here, a heading and a row for each,
--- with when it was turned off and a button (`action`) to turn it back on.
---   { kind = "ad", label, by, recent }    -- recent: how long ago
+-- knows were advertised in lately, newest first, with who posted, how long
+-- ago, and when the next guild ad is welcome there. It starts with a
+-- heading row ({ kind = "heading", label, by, recent, next }: its column
+-- titles), and says so when there are none. Then, when any zone was turned
+-- off with Off here, a heading and a row for each, with when it was turned
+-- off and a button (`action`) to turn it back on.
+--   { kind = "ad", label, by, recent, next, poster }
+--       recent: how long ago; next: "Due" or "In N min"; poster: the
+--       character who posted, as the roster knows them ({ name, color,
+--       alias, playerId }, see GuildLogCharacter), or nil
 --   { kind = "empty", label }
 --   { kind = "off", label, by, action, zoneKey }
 function Controller:RecentAdsView()
-    local rows = { { kind = "heading", label = "Channel", by = "Posted by", recent = "When" } }
+    local rows = { { kind = "heading", label = "Channel", by = "Posted by", recent = "When", next = "Next ad" } }
     local guild, partition, normalizer = self:QuietContext()
     local ok, ads = pcall(self.recentAds or function() return {} end)
     ads = ok and type(ads) == "table" and ads or {}
     local index
     for index = 1, #ads do
         local by = guild ~= nil and self:PosterLabel(ads[index].poster, partition, normalizer) or nil
+        local poster = ads[index].poster
         table.insert(rows, {
             kind = "ad",
             label = ads[index].label,
             by = by or "|cff9d9d9dnot known|r",
             recent = ads[index].ago,
+            next = ads[index].next,
+            poster = guild ~= nil and type(poster) == "table" and type(poster.k) == "string"
+                and self:GuildLogCharacter(poster.k, partition, normalizer) or nil,
         })
     end
     if ads[1] == nil then

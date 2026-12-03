@@ -13,10 +13,26 @@ local _, addon = ...
 -- why. While the officers have paused recruitment, a banner says so; the
 -- settings stay editable.
 --
+-- The Recent ads tab lists each channel advertised in lately: who posted
+-- (their name a Button in class color that opens them on the Roster, their
+-- alias in grey), how long ago, and when the next guild ad is welcome
+-- there. Under it, the zones turned off with Off here, each with a Turn
+-- back on button. Its times refresh on a timer while it shows.
+--
 -- Every switch, the ad and the timers are SettingsModel entries, so they
 -- always agree with the slash commands and the old window.
 local RecruitmentPage = {
     MY_ADS = "myads",
+    RECENT = "recent",
+    -- The Recent ads tab: its rows, its columns' left edges, and how often
+    -- its times refresh while it shows.
+    RECENT_ROW_HEIGHT = 30,
+    RECENT_COLUMNS = { channel = 0, by = 260, recent = 480, next = 620 },
+    RECENT_TICK_SECONDS = 30,
+    SCROLL_STEP = 60,
+    LIST_WIDTH = 840,
+    NOT_KNOWN = "not known",
+    QUIET = "858c8a",
     CARD_HEIGHT = 150,
     ROW_HEIGHT = 52,
     BANNER_HEIGHT = 36,
@@ -58,9 +74,14 @@ Page.__index = Page
 --   paused     function() -> whether the officers paused recruitment
 --   format     function(minutes) -> text ("1 hr 30 min")
 --   onError    function(text): a setting that couldn't be saved
+--   recentAds  function() -> RosterController:RecentAdsView's rows
+--   onTurnBackOn function(zoneKey): a zone's Turn back on was pressed
+--   onOpenPlayer function(playerId): a poster's name was clicked
+--   after      function(seconds, callback): runs callback later
+--   shown      function() -> whether the page is showing in the window
 function RecruitmentPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options or {}, switches = {},
-        sliders = {} }, Page)
+        sliders = {}, recentRows = {}, ticks = 0 }, Page)
     page:build()
     local settings = page.options.settings
     if settings ~= nil then
@@ -114,7 +135,10 @@ function Page:build()
     local ui, content = self.ui, self.content
     local Theme = addon.Theme
     local page = self
-    self.tabRow = ui:Tabs(content, { { id = RecruitmentPage.MY_ADS, label = "My ads" } }, function(id)
+    self.tabRow = ui:Tabs(content, {
+        { id = RecruitmentPage.MY_ADS, label = "My ads" },
+        { id = RecruitmentPage.RECENT, label = "Recent ads" },
+    }, function(id)
         page:ShowTab(id)
     end)
     self.tabRow:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
@@ -126,7 +150,155 @@ function Page:build()
     mine:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
     self.tabs[RecruitmentPage.MY_ADS] = mine
     self:buildMyAds(mine)
+
+    local recent = ui:frame("Frame", content)
+    recent:SetPoint("TOPLEFT", self.tabRow, "BOTTOMLEFT", 0, -Theme.SPACING.l)
+    recent:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+    self.tabs[RecruitmentPage.RECENT] = recent
+    self.recentArea, self.recentList = ui:ScrollList(recent, RecruitmentPage.SCROLL_STEP, RecruitmentPage.LIST_WIDTH)
+    self.recentArea:SetAllPoints(recent)
     self:ShowTab(RecruitmentPage.MY_ADS)
+end
+
+local function colored(text, hex)
+    return "|cff" .. hex .. text .. "|r"
+end
+
+-- The `index`th row frame of the Recent ads list, made on first use: the
+-- channel, the poster (a name Button and a grey alias, or grey text), when,
+-- the next ad, and a Turn back on button.
+function Page:recentRow(index)
+    local row = self.recentRows[index]
+    if row ~= nil then
+        return row
+    end
+    local ui, page = self.ui, self
+    local columns = RecruitmentPage.RECENT_COLUMNS
+    row = ui:frame("Frame", self.recentList)
+    row:SetHeight(RecruitmentPage.RECENT_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", self.recentList, "TOPLEFT", 0, -(index - 1) * RecruitmentPage.RECENT_ROW_HEIGHT)
+    row:SetPoint("RIGHT", self.recentList, "RIGHT", 0, 0)
+    row.channel = ui:Text(row, "", "regular", "body", "text")
+    row.channel:SetPoint("LEFT", row, "LEFT", columns.channel, 0)
+    row.poster = ui:frame("Button", row)
+    row.poster:SetHeight(RecruitmentPage.RECENT_ROW_HEIGHT)
+    row.poster:SetPoint("LEFT", row, "LEFT", columns.by, 0)
+    row.poster.label = ui:Text(row.poster, "", "semibold", "body", "text")
+    row.poster.label:SetPoint("LEFT", row.poster, "LEFT", 0, 0)
+    row.poster:SetScript("OnClick", function(self)
+        if self.playerId ~= nil then
+            page:call("onOpenPlayer", self.playerId)
+        end
+    end)
+    row.by = ui:Text(row, "", "regular", "body", "muted")
+    row.recent = ui:Text(row, "", "regular", "body", "muted")
+    row.recent:SetPoint("LEFT", row, "LEFT", columns.recent, 0)
+    row.next = ui:Text(row, "", "semibold", "body", "text")
+    row.next:SetPoint("LEFT", row, "LEFT", columns.next, 0)
+    row.action = ui:Button(row, "Turn back on", "secondary", function(self)
+        if self.zoneKey ~= nil then
+            page:call("onTurnBackOn", self.zoneKey)
+            page:RefreshRecent()
+        end
+    end)
+    row.action:SetWidth(120)
+    row.action:SetPoint("LEFT", row, "LEFT", columns.next, 0)
+    self.recentRows[index] = row
+    return row
+end
+
+-- Fills row frame `row` for RecentAdsView row `data`.
+function Page:fillRecentRow(row, data)
+    local Theme = addon.Theme
+    local columns = RecruitmentPage.RECENT_COLUMNS
+    row.kind = data.kind
+    row.poster:Hide()
+    row.action:Hide()
+    row.poster.playerId = nil
+    row.action.zoneKey = nil
+    row.by:ClearAllPoints()
+    row.by:SetPoint("LEFT", row, "LEFT", columns.by, 0)
+    row.by:SetText("")
+    row.recent:SetText("")
+    row.next:SetText("")
+    if data.kind == "heading" then
+        row.channel:SetText(colored(string.upper(data.label or ""), RecruitmentPage.QUIET))
+        row.by:SetText(colored(string.upper(data.by or ""), RecruitmentPage.QUIET))
+        row.recent:SetText(colored(string.upper(data.recent or ""), RecruitmentPage.QUIET))
+        row.next:SetText(colored(string.upper(data.next or ""), RecruitmentPage.QUIET))
+    elseif data.kind == "ad" then
+        row.channel:SetText(data.label or "")
+        local poster = data.poster
+        if type(poster) == "table" and poster.name ~= nil then
+            row.poster.playerId = poster.playerId
+            row.poster.label:SetText(poster.color and ("|c" .. poster.color .. poster.name .. "|r") or poster.name)
+            local width = row.poster.label:GetStringWidth()
+            row.poster:SetWidth(type(width) == "number" and width > 0 and width or 120)
+            row.poster:Show()
+            if poster.alias ~= nil then
+                row.by:ClearAllPoints()
+                row.by:SetPoint("LEFT", row.poster, "RIGHT", Theme.SPACING.xs, 0)
+                row.by:SetText(colored(poster.alias, RecruitmentPage.QUIET))
+            end
+        else
+            row.by:SetText(colored(RecruitmentPage.NOT_KNOWN, RecruitmentPage.QUIET))
+        end
+        row.recent:SetText(data.recent or "")
+        row.next:SetText(data.next == "Due" and colored("Due", "6fcf8e") or (data.next or ""))
+    elseif data.kind == "off" then
+        row.channel:SetText(data.label or "")
+        row.by:SetText(data.by or "")
+        row.action.zoneKey = data.zoneKey
+        row.action:Show()
+    else
+        row.channel:SetText(colored(data.label or "", RecruitmentPage.QUIET))
+    end
+    row:Show()
+end
+
+-- Draws the Recent ads tab again from RecentAdsView.
+function Page:RefreshRecent()
+    local rows = self:call("recentAds") or {}
+    local index
+    for index = 1, #rows do
+        self:fillRecentRow(self:recentRow(index), rows[index])
+    end
+    for index = #rows + 1, #self.recentRows do
+        self.recentRows[index]:Hide()
+    end
+    self.recentShown = #rows
+    self.recentList:SetHeight(math.max(#rows * RecruitmentPage.RECENT_ROW_HEIGHT, 1))
+end
+
+-- The Recent ads row frames showing, top to bottom.
+function Page:RecentRows()
+    local shown = {}
+    local index
+    for index = 1, self.recentShown or 0 do
+        shown[index] = self.recentRows[index]
+    end
+    return shown
+end
+
+-- Whether the Recent ads tab is what the window shows.
+function Page:recentShowing()
+    return self.tab == RecruitmentPage.RECENT and self:call("shown") == true
+end
+
+-- Refreshes the Recent ads tab every RECENT_TICK_SECONDS while it shows;
+-- the first tick after it's hidden stops. Starting again drops any earlier
+-- timer.
+function Page:tickRecent()
+    self.ticks = self.ticks + 1
+    local token, page = self.ticks, self
+    local function tick()
+        if page.ticks ~= token or not page:recentShowing() then
+            return
+        end
+        page:RefreshRecent()
+        page:call("after", RecruitmentPage.RECENT_TICK_SECONDS, tick)
+    end
+    self:call("after", RecruitmentPage.RECENT_TICK_SECONDS, tick)
 end
 
 function Page:buildMyAds(tab)
@@ -282,6 +454,13 @@ function Page:ShowTab(id)
     end
     self.tab = id
     self.tabRow:Select(id)
+    if id == RecruitmentPage.RECENT then
+        self:RefreshRecent()
+        self:tickRecent()
+    else
+        -- Any running timer stops on its next tick.
+        self.ticks = self.ticks + 1
+    end
     local tabId, frame
     for tabId, frame in pairs(self.tabs) do
         if tabId == id then
@@ -325,9 +504,14 @@ function Page:setEnabled(enabled)
 end
 
 -- Reads everything again: counts, switches, ads, timers, floors, the
--- paused banner and whether the character can change these.
+-- paused banner and whether the character can change these, and the Recent
+-- ads tab while it's the one shown.
 function Page:Refresh()
     local settings = self.options.settings
+    if self.tab == RecruitmentPage.RECENT then
+        self:RefreshRecent()
+        self:tickRecent()
+    end
     local Theme = addon.Theme
     self.summary:SetText(self:call("summary") or "")
 

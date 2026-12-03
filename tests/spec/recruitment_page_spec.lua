@@ -220,3 +220,148 @@ test.test("recruitment page: while the guild is paused, the banner shows and set
     test.assertFalse(page:IsPaused())
     test.assertFalse(page.banner.shown)
 end)
+
+-- Recent ads ------------------------------------------------------------------
+
+local GENERAL = "general:map:2339"
+
+-- The shown Recent ads row frames of `kind`.
+local function recentRows(page, kind)
+    local rows = {}
+    local _, row
+    for _, row in ipairs(page:RecentRows()) do
+        if row.kind == kind then
+            table.insert(rows, row)
+        end
+    end
+    return rows
+end
+
+-- Hears that `sender` advertised in channel `key`, `ago` seconds back.
+local function heard(world, key, sender, ago)
+    world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = key,
+        n = key == "trade" and "Trade" or "General", a = world.time - ago }, sender)
+end
+
+test.test("recent ads: Next ad is Due once the guild's minimum wait has passed, else In N min rounded up", function()
+    local world = login(MEMBER)
+    local GuildRecruit = world.addon.GuildRecruit
+    local config = world.addon.guildRecruit:Config()
+    local now = world.time
+
+    -- General waits 30 minutes, Trade 10, by default.
+    test.assertEqual("In 30 min", GuildRecruit.NextAd(GENERAL, now, now, config))
+    test.assertEqual("In 21 min", GuildRecruit.NextAd(GENERAL, now - 9 * 60 - 1, now, config))
+    test.assertEqual("In 1 min", GuildRecruit.NextAd(GENERAL, now - 29 * 60 - 59, now, config))
+    test.assertEqual("Due", GuildRecruit.NextAd(GENERAL, now - 30 * 60, now, config))
+    test.assertEqual("In 10 min", GuildRecruit.NextAd("trade", now, now, config))
+    test.assertEqual("In 4 min", GuildRecruit.NextAd("trade", now - 6 * 60 - 30, now, config))
+    test.assertEqual("Due", GuildRecruit.NextAd("trade", now - 10 * 60, now, config))
+    test.assertEqual("Due", GuildRecruit.NextAd("trade", now - 3600, now, config))
+end)
+
+test.test("recent ads: Next ad follows the officers' minimum waits for each channel type", function()
+    local world = login(OFFICER)
+    world.addon.settings:Set("recruitGeneralGap", 90)
+    world.addon.settings:Set("recruitTradeGap", 20)
+    heard(world, GENERAL, MEMBER, 60 * 60)
+    heard(world, "trade", MEMBER, 15 * 60)
+
+    local rows = {}
+    local _, row
+    for _, row in ipairs(world.addon.rosterController:RecentAdsView()) do
+        if row.kind == "ad" then
+            rows[row.label] = row.next
+        end
+    end
+    test.assertEqual("In 30 min", rows["Dornogal General"])
+    test.assertEqual("In 5 min", rows["Trade"])
+end)
+
+test.test("recent ads: the tab lists each channel, its poster as a Button to the Roster, when, and Next ad", function()
+    local world = login(MEMBER)
+    heard(world, "trade", OFFICER, 4 * 60)
+    world.addon.guildRecruit:OnMessage({ v = 1, t = "channel-time", k = GENERAL, a = world.time - 40 * 60 },
+        OFFICER)
+    local page = open(world)
+    click(page.tabRow.tabs[2])
+
+    test.assertEqual("recent", page:Tab())
+    test.assertTrue(page.tabs.recent.shown)
+    test.assertFalse(page.tabs.myads.shown)
+    local ads = recentRows(page, "ad")
+    test.assertEqual(2, #ads)
+    test.assertEqual("Trade", ads[1].channel.text)
+    test.assertEqual("4 min ago", ads[1].recent.text)
+    test.assertContains(ads[1].next.text, "In 6 min")
+    -- The poster: their name in class color, their alias in grey.
+    test.assertTrue(ads[1].poster.shown)
+    test.assertContains(ads[1].poster.label.text, "Toolbox")
+    test.assertContains(ads[1].poster.label.text, "|c")
+    test.assertContains(ads[1].by.text, "TheTool")
+    -- A time heard without a poster: "not known", and no Button.
+    test.assertEqual("Dornogal General", ads[2].channel.text)
+    test.assertFalse(ads[2].poster.shown)
+    test.assertContains(ads[2].by.text, "not known")
+    test.assertContains(ads[2].next.text, "Due")
+
+    -- The name is a Button that opens the poster on the Roster.
+    click(ads[1].poster)
+    test.assertEqual("roster", world.addon.agfWindow:Page())
+    local _, partition = world.addon.rosterController:QuietContext()
+    test.assertEqual(partition:GetCharacter("toolbox-area52").player, world.addon.rosterPage:Selected())
+end)
+
+test.test("recent ads: with no recent ads known, the tab says so", function()
+    local world = login(MEMBER)
+    local page = open(world)
+    page:ShowTab("recent")
+
+    test.assertEqual(0, #recentRows(page, "ad"))
+    local empty = recentRows(page, "empty")
+    test.assertEqual(1, #empty)
+    test.assertContains(empty[1].channel.text, "No recent ads known.")
+end)
+
+test.test("recent ads: zones turned off with Off here list with their date and a Turn back on button", function()
+    local world = login(MEMBER)
+    local store = world.addon.rosterController:Store()
+    store:SetRecruitOffZone("map:2339", "Dornogal", world.time - 3600)
+    local page = open(world)
+    page:ShowTab("recent")
+
+    local off = recentRows(page, "off")
+    test.assertEqual(1, #off)
+    test.assertEqual("Dornogal (General and Trade)", off[1].channel.text)
+    test.assertEqual(world.addon.rosterController.client:FormatDate(world.time - 3600), off[1].by.text)
+    test.assertTrue(off[1].action.shown)
+    test.assertTrue(type(off[1].action.scripts.OnClick) == "function")
+
+    click(off[1].action)
+    test.assertEqual(nil, store:RecruitOffZones()["map:2339"])
+    test.assertEqual(0, #recentRows(page, "off"))
+end)
+
+test.test("recent ads: the times refresh on a timer while the tab shows, and stop once it's hidden", function()
+    local world = login(MEMBER)
+    heard(world, "trade", OFFICER, 0)
+    local page = open(world)
+    page:ShowTab("recent")
+    test.assertEqual("just now", recentRows(page, "ad")[1].recent.text)
+
+    fixtures.runTimers(world, 60)
+    test.assertEqual("1 min ago", recentRows(page, "ad")[1].recent.text)
+    fixtures.runTimers(world, 60)
+    test.assertEqual("2 min ago", recentRows(page, "ad")[1].recent.text)
+
+    -- Hidden: the timer stops and nothing redraws.
+    world.addon.agfWindow:Close()
+    fixtures.runTimers(world, 120)
+    test.assertEqual("2 min ago", recentRows(page, "ad")[1].recent.text)
+    -- And another tab stops it too.
+    test.assertTrue(world.addon.agfWindow:Open("recruitment"))
+    page:ShowTab("myads")
+    local drawn = recentRows(page, "ad")[1].recent.text
+    fixtures.runTimers(world, 120)
+    test.assertEqual(drawn, recentRows(page, "ad")[1].recent.text)
+end)

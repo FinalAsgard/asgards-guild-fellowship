@@ -1449,6 +1449,21 @@ if clientProfile.supported then
                         onError = function(text)
                             client:Print(text)
                         end,
+                        recentAds = function()
+                            return rosterController:RecentAdsView()
+                        end,
+                        onTurnBackOn = function(zoneKey)
+                            rosterController:TurnBackOn(zoneKey)
+                        end,
+                        onOpenPlayer = function(playerId)
+                            agfWindow:Open("roster", playerId)
+                        end,
+                        after = function(seconds, callback)
+                            return client:After(seconds, callback)
+                        end,
+                        shown = function()
+                            return agfWindow:IsOpen() and agfWindow:Page() == "recruitment"
+                        end,
                     })
                     -- Drawn on the window's first open; specs reach it here.
                     addon.recruitmentPage = friendsUi.recruitmentPage
@@ -5842,6 +5857,9 @@ if clientProfile.supported then
         -- new counts and ad times at once.
         onStatsChanged = function()
             rosterController:RefreshRecruiters()
+            if friendsUi.recruitmentPage ~= nil and agfWindow:IsOpen() and agfWindow:Page() == "recruitment" then
+                friendsUi.recruitmentPage:Refresh()
+            end
             frameSettings:Refresh()
             settingsPanel:Refresh()
         end,
