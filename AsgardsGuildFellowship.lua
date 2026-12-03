@@ -1272,7 +1272,10 @@ if clientProfile.supported then
     end)
     router:Register("greet", "edit your Guild Greet greetings", openGreetings)
     router:Register("recruit", "open your Guild Recruit settings", function()
-        rosterController:Open("recruitment")
+        local opened, failure = agfWindow:Open("recruitment")
+        if not opened then
+            rosterController:Print("Recruitment can't open on this client: " .. tostring(failure))
+        end
     end)
     router:Register("minimap", "show or hide the minimap button", function()
         local shown, reason = settings:Toggle("minimap")
@@ -1421,6 +1424,38 @@ if clientProfile.supported then
                 onShow = function()
                     if greetingsUi.page ~= nil then
                         greetingsUi.page:Refresh()
+                    end
+                end },
+            -- Guild Recruit's settings, for every member.
+            { id = "recruitment", label = "Recruitment", title = "Recruitment",
+                draw = function(content, ui)
+                    friendsUi.recruitmentPage = addon.RecruitmentPage.Create(content, ui, {
+                        settings = settings,
+                        summary = function()
+                            local store = rosterController:Store()
+                            return addon.RecruitStats.OwnSummary(store and store:RecruitOwnStats(), client:Timestamp())
+                        end,
+                        guildAd = function()
+                            return guildRecruit:Config():Get("guildAd")
+                        end,
+                        floors = function()
+                            local config = guildRecruit:Config()
+                            return { general = config:Get("generalGapMinutes"), trade = config:Get("tradeGapMinutes") }
+                        end,
+                        paused = function()
+                            return guildRecruit:Config():Get("paused") == true
+                        end,
+                        format = addon.GuildRecruit.FormatMinutes,
+                        onError = function(text)
+                            client:Print(text)
+                        end,
+                    })
+                    -- Drawn on the window's first open; specs reach it here.
+                    addon.recruitmentPage = friendsUi.recruitmentPage
+                end,
+                onShow = function()
+                    if friendsUi.recruitmentPage ~= nil then
+                        friendsUi.recruitmentPage:Refresh()
                     end
                 end },
             -- Officers only, once the guild is on cards: guild notes whose

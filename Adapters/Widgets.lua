@@ -570,13 +570,16 @@ end
 -- A horizontal slider `width` wide from options.min to options.max in
 -- whole steps, its value shown beside it through options.format(value)
 -- (the number itself without one). onChange(value) runs when the player
--- drags it. SetValue(value) moves it without onChange.
+-- drags it. SetValue(value) moves it without onChange. `track` is its
+-- track, 6 high and `width` - 70 wide.
 function UI:Slider(parent, width, options)
     local holder = self:frame("Frame", parent)
     holder:SetSize(width, Widgets.SLIDER_HEIGHT)
     local track = self:Panel(holder, { radius = Theme.RADIUS.small, fill = "surface" })
     track:SetPoint("LEFT", holder, "LEFT", 0, 0)
     track:SetSize(width - 70, 6)
+    -- Kept, so a page can mark a region of it (a hatched minimum).
+    holder.track = track
     local slider = self:frame("Slider", holder)
     slider:SetOrientation("HORIZONTAL")
     slider:SetPoint("LEFT", holder, "LEFT", 0, 0)

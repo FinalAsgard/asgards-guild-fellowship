@@ -1405,7 +1405,7 @@ test.test("recent ads: a newer time heard without a poster never shows the older
 end)
 
 -- Gives the add-on a master frame that records the pages it shows and the
--- leaderboard rows it's given, then opens it with `/agf recruit`.
+-- leaderboard rows it's given, then opens it on its Recruitment page.
 local function openRecruitment(world)
     local frame = { shown = false, pages = {}, given = 0 }
     function frame:IsShown() return self.shown end
@@ -1422,15 +1422,12 @@ local function openRecruitment(world)
         frame.options = options
         return frame
     end
-    fixtures.slash(world, "recruit")
+    world.addon.rosterController:Open("recruitment")
     return frame
 end
 
-test.test("recruitment tab: /agf recruit opens the frame on the Recruitment tab and is listed in help", function()
+test.test("recruitment tab: the old frame still draws its Recruitment tab", function()
     local world = login("Forever")
-    fixtures.slash(world, "help")
-    test.assertContains(table.concat(world.messages, "\n"), "/agf recruit - open your Guild Recruit settings")
-
     local frame = openRecruitment(world)
 
     test.assertTrue(frame.shown)

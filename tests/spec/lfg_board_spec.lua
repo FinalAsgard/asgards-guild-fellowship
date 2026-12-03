@@ -1467,7 +1467,7 @@ test.test("greetings: the module sits after LFG, with the Greet prompts switch a
     for index = 1, #window.moduleButtons do
         order[index] = window.moduleButtons[index].id
     end
-    test.assertEqual("roster,friends,lfg,greetings,notes,rank,guildlog,settings", table.concat(order, ","))
+    test.assertEqual("roster,friends,lfg,greetings,recruitment,notes,rank,guildlog,settings", table.concat(order, ","))
     test.assertEqual("Greetings", window.pages.greetings.title.text)
     test.assertTrue(window.gear.shown)
 

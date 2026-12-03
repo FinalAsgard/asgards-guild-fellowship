@@ -94,6 +94,8 @@ local Theme = {
         dungeon = MEDIA .. "Textures\\Dungeon",
         -- Delete, e.g. on a greeting's row.
         trash = MEDIA .. "Textures\\Trash",
+        -- Diagonal stripes that tile, for a hatched region of a track.
+        hatch = MEDIA .. "Textures\\Hatch",
         -- A plain white square for flat, tinted fills; on every client.
         white = "Interface\\Buttons\\WHITE8X8",
     },

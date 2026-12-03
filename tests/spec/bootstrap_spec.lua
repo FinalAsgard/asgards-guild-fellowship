@@ -21,6 +21,7 @@ local MANIFEST_FILES = {
     "Adapters/AdoptPrompt.lua",
     "Adapters/GameMenu.lua",
     "Adapters/AgfGreetingsPage.lua",
+    "Adapters/RecruitmentPage.lua",
     "Adapters/LfgButton.lua",
     "Adapters/LfgBoardPage.lua",
     "Adapters/RosterWindow.lua",
