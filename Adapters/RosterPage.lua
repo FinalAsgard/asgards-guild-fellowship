@@ -285,9 +285,11 @@ function Page:buildPicker(content)
     local ui, pad = self.ui, Theme.SPACING.l
     local owner = self
     local picker = ui:Panel(content, { border = "green" })
-    picker:SetPoint("TOPRIGHT", self.side, "TOPRIGHT", 0, 0)
+    -- In the room the panel gives up when it narrows (see openSidePicker),
+    -- and above everything in the window, the panel's cards included.
+    picker:SetPoint("TOPLEFT", self.side, "TOPRIGHT", Theme.SPACING.m, 0)
     picker:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
-    picker:SetWidth(RosterPage.PICKER_WIDTH)
+    picker:SetFrameStrata("DIALOG")
     picker.title = ui:Text(picker, "", "semibold", "title", "text")
     picker.title:SetPoint("TOPLEFT", picker, "TOPLEFT", pad, -pad)
     picker.close = ui:IconButton(picker, Theme.TEXTURES.close, 20, function()
