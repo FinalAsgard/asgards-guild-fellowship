@@ -534,6 +534,44 @@ local function registerProfileTests(profile)
         test.assertEqual(before, addon.settings:Get("chatTags"))
         test.assertEqual(before, switch:IsOn())
     end)
+
+    test.test(profile .. " Settings › Map holds both Guild Map switches, on the saved account-wide settings", function()
+        local world = fixtures.newEnvironment(profile)
+        local addon = fixtures.loadAddon(world)
+        fixtures.fire(world, "ADDON_LOADED", world.addonName)
+        world.loggedIn = true
+        fixtures.fire(world, "PLAYER_LOGIN")
+        fakeFrames.install(world.environment)
+        world.database.guildMap = { show = false }
+        addon.agfWindow:Open("settings")
+        local texts = world.environment.pages[1].texts
+
+        test.assertTrue(contains(texts, "Chat"))
+        test.assertTrue(contains(texts, "Map"))
+        test.assertTrue(contains(texts, "GUILD MAP · ON EVERY CHARACTER"))
+        test.assertTrue(contains(texts, "Share my location with the guild"))
+        test.assertTrue(contains(texts, "Guildmates with the add-on see your dot on their map and minimap. " ..
+            "Turned off, your dot disappears for everyone at once."))
+        test.assertTrue(contains(texts, "Show guildmates on the map and minimap"))
+        test.assertTrue(contains(texts, "Shows a dot for each guildmate who shares their location."))
+
+        addon.agfWindow:showSettingsTab("map")
+        local share = addon.agfWindow:Switches("shareLocation")[1]
+        local show = addon.agfWindow:Switches("showGuildMap")[1]
+        test.assertTrue(share:IsOn(), "sharing is on unless turned off")
+        test.assertFalse(show:IsOn(), "the saved setting shows")
+
+        share.scripts.OnClick(share)
+        test.assertFalse(share:IsOn())
+        test.assertFalse(world.database.guildMap.share)
+        show.scripts.OnClick(show)
+        test.assertTrue(show:IsOn())
+        test.assertEqual(nil, world.database.guildMap.show, "on is the default, so nothing is stored")
+
+        -- Changed elsewhere (the old window's Settings): the switch follows.
+        addon.settings:Set("shareLocation", true)
+        test.assertTrue(share:IsOn())
+    end)
 end
 
 local index

@@ -70,7 +70,6 @@ local function newFrame()
     function frame:Show() self.shown = true end
     function frame:Hide() self.shown = false end
     function frame:SetTitle() end
-    function frame:SetConflicts() return true end
     function frame:SetRecruiters() return true end
     function frame:ShowPage(id)
         table.insert(self.pages, id)
@@ -189,21 +188,48 @@ local function registerProfileTests(profile)
         test.assertTrue(addon.settings:InHost("editGreetings", "options"))
     end)
 
-    test.test(profile .. " the old window has no Greetings or Roster tab; it opens on My Profile", function()
+    test.test(profile .. " the old window has only Recruitment, Recent ads and Settings; the minimap opens it", function()
         local world, addon, frame = loggedIn(profile)
 
-        fixtures.slash(world, "profile")
+        addon.entryPoints.minimapToggle()
         test.assertTrue(frame.shown)
-        test.assertEqual("profile", frame:LastPage())
+        test.assertEqual("recruitment", frame:LastPage())
         local ids = {}
         local _, page
         for _, page in ipairs(addon.pages:Pages()) do
             table.insert(ids, page.id)
         end
-        test.assertFalse(string.find(table.concat(ids, ","), "greetings", 1, true) ~= nil)
-        test.assertFalse(string.find(table.concat(ids, ","), "roster", 1, true) ~= nil)
-        test.assertContains(table.concat(ids, ","), "profile,recruitment,ads")
+        test.assertEqual("recruitment,ads,settings", table.concat(ids, ","))
         test.assertEqual(nil, addon.GreetingsPage)
+        test.assertEqual(nil, addon.ProfilePage)
+        test.assertEqual(nil, addon.ProfileViewModel)
+        test.assertEqual(nil, addon.MasterFrame.ICONS.profile)
+        -- Again: it closes.
+        addon.entryPoints.minimapToggle()
+        test.assertFalse(frame.shown)
+    end)
+
+    test.test(profile .. " /agf profile opens your own player on the Roster in the new window", function()
+        local world, addon, frame = loggedIn(profile)
+        fakeFrames.install(world.environment)
+
+        -- Before the roster knows the character, it says why.
+        fixtures.slash(world, "profile")
+        test.assertFalse(addon.agfWindow:IsOpen())
+        test.assertContains(world.messages[#world.messages], "the roster doesn't know this character")
+
+        fixtures.fire(world, "PLAYER_ENTERING_WORLD")
+        fixtures.fire(world, "GUILD_ROSTER_UPDATE")
+        fixtures.runTimers(world)
+        fixtures.slash(world, "profile")
+
+        test.assertFalse(frame.shown, "not the old window")
+        test.assertTrue(addon.agfWindow:IsOpen())
+        test.assertEqual("roster", addon.agfWindow:Page())
+        local _, partition = addon.rosterController:QuietContext()
+        test.assertEqual(partition:GetCharacter(addon.rosterController:SelfKey()).player,
+            addon.rosterPage:Selected())
+        test.assertEqual("characters", addon.rosterPage.detail.tab)
     end)
 
     test.test(profile .. " unlocked greet prompts stay unlocked on any tab and lock when the frame closes", function()
@@ -302,15 +328,15 @@ test.test("no window closes on a right-click: every framework panel turns that o
         end
     end
     listing:close()
-    test.assertTrue(checked >= 2, "found the panels")
+    test.assertTrue(checked >= 1, "found the panels")
 end)
 
 -- The specs stand in for RosterWindow.Create, so the real window's parts are
 -- checked in its source: every part Create keeps must come back from build.
 -- The patterns read RosterWindow.lua's layout: build's one-line
--- "    return host, conflicts, ..." and Create's "local ok, host, ... = pcall(build,".
+-- "    return host, ..." and Create's "local ok, host, ... = pcall(build,".
 -- A failure on "found build's return" means that layout changed, not a part.
-test.test("the roster window keeps every part build makes, the Guild Log page included", function()
+test.test("the roster window keeps every part build makes", function()
     local handle = assert(io.open("Adapters/RosterWindow.lua", "r"))
     local source = handle:read("*a")
     handle:close()
@@ -322,7 +348,7 @@ test.test("the roster window keeps every part build makes, the Guild Log page in
         end
         return set
     end
-    local returned = string.match(source, "\n    return (host, conflicts, [^\n]+)\nend\n")
+    local returned = string.match(source, "\n    return (host, [^\n]+)\nend\n")
     local captured = string.match(source, "local ok, (host, [^=]+)=%s*pcall%(build,")
     test.assertTrue(returned ~= nil and captured ~= nil, "found build's return and Create's call")
     returned, captured = names(returned), names(captured)
@@ -336,8 +362,8 @@ test.test("the roster window keeps every part build makes, the Guild Log page in
             kept = kept + 1
         end
     end
-    test.assertTrue(kept >= 5, "found the window's parts")
-    test.assertTrue(returned.guildLog, "build returns the Guild Log page")
+    test.assertTrue(kept >= 3, "found the window's parts")
+    test.assertFalse(returned.guildLog ~= nil, "the Guild Log page moved to the new window")
 end)
 
 -- A frame that remembers its one point, as the game reports it back.
@@ -397,14 +423,12 @@ test.test("a pop-out panel opens where it was left, else beside the master frame
     test.assertEqual(master, fallback.point[2])
 end)
 
--- The old window draws no roster; its Settings page holds the guild note
--- Conflicts button (see RosterWindow's build), until conflicts are retired.
-test.test("the old window has no roster, and its Settings page holds the Conflicts button", function()
+-- The old window draws no roster, and note conflicts are retired: its
+-- Settings page has no Conflicts button and there's no conflict panel.
+test.test("the old window has no roster, and no Conflicts button or panel", function()
     local handle = assert(io.open("Adapters/RosterWindow.lua", "r"))
     local source = handle:read("*a")
     handle:close()
     test.assertFalse(string.find(source, "host:Content(\"roster\")", 1, true) ~= nil, "no Roster page")
-    test.assertTrue(string.find(source, "local settingsPage = host:Content(\"settings\")", 1, true) ~= nil)
-    test.assertTrue(string.find(source, "CreateFrame(\"Button\", nil, settingsPage, \"UIPanelButtonTemplate\")", 1,
-        true) ~= nil, "the Conflicts button is made on the Settings page")
+    test.assertFalse(string.find(source, "Conflicts", 1, true) ~= nil, "no Conflicts button or panel")
 end)

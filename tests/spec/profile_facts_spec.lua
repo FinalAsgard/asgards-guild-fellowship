@@ -18,7 +18,6 @@ local function load()
         "Core/CardStore.lua",
         "Core/RoleCatalog.lua",
         "Core/PlayerService.lua",
-        "Core/ConflictViewModel.lua",
         "Core/ScanScheduler.lua",
         "Core/RosterController.lua"
     )
@@ -184,7 +183,8 @@ local function registerProfileTests(profile)
         local world, addon = loggedIn(profile)
         local settings = addon.settings
         -- The first member is a warrior: tank and DPS, never healer.
-        -- Changed on My Profile only: no settings panel shows them.
+        -- Changed on the Roster card's role toggles only: no settings
+        -- panel shows them.
         test.assertFalse(settings:IsShown("role_tank"))
         test.assertFalse(settings:IsShown("role_healer"))
         test.assertFalse(settings:IsShown("role_dps"))

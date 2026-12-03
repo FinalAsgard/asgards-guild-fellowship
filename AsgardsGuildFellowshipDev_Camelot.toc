@@ -31,6 +31,7 @@ Adapters/FriendsPage.lua
 Adapters/RosterPage.lua
 Adapters/RequirementsEditor.lua
 Adapters/RankManagementPage.lua
+Adapters/GuildLogPage.lua
 Adapters/NoteRequestsPage.lua
 Adapters/AdoptPrompt.lua
 Adapters/GameMenu.lua
@@ -44,7 +45,6 @@ Adapters/Comm.lua
 Adapters/SettingsPanel.lua
 Adapters/GreetPrompts.lua
 Adapters/RecruitPrompts.lua
-Adapters/ProfilePage.lua
 Adapters/MapPins.lua
 Adapters/GuildMailWindow.lua
 Adapters/MailboxTab.lua
@@ -59,11 +59,9 @@ Core/PlayerService.lua
 Core/ListWindow.lua
 Core/RosterViewModel.lua
 Core/RosterListModel.lua
-Core/ConflictViewModel.lua
 Core/PlayerPanelViewModel.lua
 Core/FriendsViewModel.lua
 Core/PlayerDetailViewModel.lua
-Core/ProfileViewModel.lua
 Core/ChatAnnotator.lua
 Core/OfficerAuthority.lua
 Core/PlayerAudit.lua
@@ -118,6 +116,7 @@ Core/LfgStandIns.lua
 Core/GroupHistory.lua
 Core/GroupFriends.lua
 Core/GuildLog.lua
+Core/GuildLogView.lua
 Core/GuildLogSync.lua
 Core/MembershipDates.lua
 Core/RankRequirements.lua

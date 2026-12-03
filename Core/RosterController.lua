@@ -2,8 +2,7 @@ local _, addon = ...
 
 -- Connects the guild roster, the store and the scan scheduler, for the AGF
 -- window's Guild Roster and `/agf rescan`, and draws the old window's
--- pages (My Profile, Recruitment, Recent ads, Guild Log, Settings) and its
--- guild note Conflicts.
+-- pages (Recruitment, Recent ads, Settings).
 --
 -- Opening the window never scans: it only reads live roster facts for
 -- display. Scans are the ScanScheduler's job (daily at login, new members
@@ -64,6 +63,9 @@ Controller.__index = Controller
 --   offZones      optional function() -> the zones turned off with Off
 --                 here, as { key, name, at } (see GuildRecruit:OffZones)
 --   turnBackOn    optional function(zoneKey): turns a zone's prompts back on
+--   onGuildLogChanged optional function(): the Guild Log or its filters
+--                 changed (the Guild Log page draws itself again); it may
+--                 also be set on the controller later
 function RosterController.Create(options)
     local controller = setmetatable({
         client = options.client,
@@ -72,6 +74,7 @@ function RosterController.Create(options)
         offZones = options.offZones,
         turnBackOn = options.turnBackOn,
         guildLog = options.guildLog,
+        onGuildLogChanged = options.onGuildLogChanged,
         rankName = options.rankName,
         isOfficer = options.isOfficer or function()
             return false
@@ -231,19 +234,6 @@ function Controller:Context()
     return guild, partition, normalizer
 end
 
--- Pending note conflicts for the current guild, for the minimap tooltip.
--- Nil for a member, who never sees conflicts.
-function Controller:PendingConflictCount()
-    if not self:IsOfficerUser() then
-        return nil
-    end
-    local guild, partition = self:QuietContext()
-    if guild == nil then
-        return 0
-    end
-    return addon.ConflictViewModel.CountQueue(partition)
-end
-
 -- Saved data is ready (after login): let the scheduler run its daily check.
 function Controller:OnSavedDataReady()
     self.scheduler:OnSavedDataReady()
@@ -307,30 +297,16 @@ function RosterController.DescribeScan(summary)
     if (summary.promoted or 0) > 0 then
         table.insert(parts, plural(summary.promoted, "new acting main"))
     end
-    if (summary.conflicts or 0) > 0 then
-        table.insert(parts, plural(summary.conflicts, "new conflict") .. " to review")
-    end
     return table.concat(parts, ", ")
 end
 
 function Controller:OnScanFinished(result, summary)
     -- A Rescan, the first scan, and any scan that found something are
-    -- reported; a login scan or a quiet check that found nothing is not. A
-    -- member never hears about conflicts.
-    local described = summary
-    if not self:IsOfficerUser() and (summary.conflicts or 0) > 0 then
-        described = {}
-        local key, value
-        for key, value in pairs(summary) do
-            described[key] = value
-        end
-        described.conflicts = nil
-    end
-    local found = (described.newCharacters or 0) + (described.linked or 0) + (described.aliased or 0)
-        + (described.departed or 0) + (described.rejoined or 0) + (described.promoted or 0)
-        + (described.conflicts or 0)
-    if described.forced or described.mode == "initial" or found > 0 then
-        self:Print("Roster scanned: " .. RosterController.DescribeScan(described) .. ".")
+    -- reported; a login scan or a quiet check that found nothing is not.
+    local found = (summary.newCharacters or 0) + (summary.linked or 0) + (summary.aliased or 0)
+        + (summary.departed or 0) + (summary.rejoined or 0) + (summary.promoted or 0)
+    if summary.forced or summary.mode == "initial" or found > 0 then
+        self:Print("Roster scanned: " .. RosterController.DescribeScan(summary) .. ".")
     end
     self:Invalidate()
     if self.onScanFinished ~= nil then
@@ -365,52 +341,6 @@ function Controller:ScanProbeLines()
         table.insert(lines, "A scan is running now.")
     end
     return lines
-end
-
--- Conflict review: note conflicts resolve through PlayerService; then the
--- roster and the conflict list are redrawn.
-function Controller:ResolveConflicts(action, character, kind)
-    -- Only officers decide conflicts, even from a window left open across
-    -- a demotion.
-    if self.current == nil or not self:IsOfficerUser() then
-        return false
-    end
-    local service = self:Service()
-    local ok, reason
-    if action == "accept" then
-        ok, reason = service:AcceptConflict(character, kind)
-    elseif action == "reject" then
-        ok, reason = service:RejectConflict(character, kind)
-    elseif action == "acceptAll" then
-        local accepted, dismissed = service:AcceptAll()
-        self:Print("Accepted " .. plural(accepted, "conflict") .. " and dismissed " .. dismissed .. ".")
-        ok = true
-    elseif action == "rejectAll" then
-        local rejected = service:RejectAll()
-        self:Print("Rejected " .. plural(rejected, "conflict") .. ".")
-        ok = true
-    end
-    if not ok and reason ~= nil then
-        self:Print("That conflict can't be accepted: " .. reason .. ".")
-    end
-    self:Refresh()
-    return ok == true
-end
-
-function Controller:AcceptConflict(character, kind)
-    return self:ResolveConflicts("accept", character, kind)
-end
-
-function Controller:RejectConflict(character, kind)
-    return self:ResolveConflicts("reject", character, kind)
-end
-
-function Controller:AcceptAllConflicts()
-    return self:ResolveConflicts("acceptAll")
-end
-
-function Controller:RejectAllConflicts()
-    return self:ResolveConflicts("rejectAll")
 end
 
 function Controller:Service()
@@ -725,10 +655,42 @@ function Controller:SearchPlayers(key, query)
             break
         end
         if found[index].id ~= ownPlayer and self:CanLink(key, found[index].id) then
-            table.insert(results, found[index])
+            local entry = found[index]
+            -- The main's name in its class color.
+            local main = self.current.partition:GetCharacter(entry.main)
+            entry.color = type(self.client.GetClassColor) == "function" and main ~= nil
+                and self.client:GetClassColor(main.class) or nil
+            table.insert(results, entry)
         end
     end
     return results
+end
+
+-- The Add alt picker's characters for player `playerId` (see
+-- PlayerPanelViewModel.AltCandidates); a member gets only characters the
+-- add-on knows are theirs, so every pick is one they may make.
+function Controller:AltCandidates(playerId, query)
+    local guild, partition, normalizer = self:QuietContext()
+    if guild == nil then
+        return {}
+    end
+    local client = self.client
+    local controller = self
+    return addon.PlayerPanelViewModel.AltCandidates({
+        partition = partition,
+        playerId = playerId,
+        members = self:LiveMembers(normalizer),
+        normalizer = normalizer,
+        classColor = type(client.GetClassColor) == "function" and function(classToken)
+            return client:GetClassColor(classToken)
+        end or nil,
+        className = type(client.GetClassName) == "function" and function(classToken)
+            return client:GetClassName(classToken)
+        end or nil,
+        known = not self:IsOfficerUser() and function(key)
+            return controller:IsKnownOwn(key)
+        end or nil,
+    }, query, RosterController.SEARCH_LIMIT)
 end
 
 -- The alias to prefill in "Set alias…".
@@ -848,9 +810,8 @@ function Controller:Invalidate(fromRoster)
     self:NotifyChanged()
 end
 
--- Draws the old window's guild note Conflicts from the store plus live
--- roster facts, only when the revision or guild changed since the last
--- draw.
+-- Titles the old window for the current guild, only when the revision or
+-- guild changed since the last draw.
 function Controller:Redraw()
     if self.window == nil or self.current == nil then
         return
@@ -858,20 +819,7 @@ function Controller:Redraw()
     local stamp = self.current.partition.key .. "#" .. tostring(self.revision or 0)
     if self.drawnStamp ~= stamp then
         self.drawnStamp = stamp
-        local normalizer = self:Normalizer(self.current.guild)
-        local members = self:LiveMembers(normalizer)
         self.window:SetTitle(addon.Identity.displayName .. " - " .. self.current.guild.name)
-        local conflictRows = addon.ConflictViewModel.Build({
-            partition = self.current.partition,
-            members = members,
-            normalizer = normalizer,
-        })
-        self.window:SetConflicts(conflictRows)
-        -- Only officers see Conflicts; this follows a promotion or
-        -- demotion at the next redraw.
-        if type(self.window.SetConflictsShown) == "function" then
-            self.window:SetConflictsShown(self:IsOfficerUser())
-        end
     end
     self:RefreshRecruiters()
 end
@@ -1003,17 +951,11 @@ function Controller:RefreshRecruiters()
     end
 end
 
--- How the Guild Log page is sorted and filtered now (see GuildLog:Query):
--- sort ("date" or "name"), types (shown entry types, as a set), range
--- (days back, or nil for all), search text, and page.
+-- What the Guild Log page shows now: search text, range (days back, or
+-- nil for all), and show (one event type, or nil for every event).
 function Controller:GuildLogFilters()
     if self.logFilters == nil then
-        local types = {}
-        local index
-        for index = 1, #addon.GuildLog.TYPES do
-            types[addon.GuildLog.TYPES[index]] = true
-        end
-        self.logFilters = { sort = "date", types = types, range = nil, search = "", page = 1 }
+        self.logFilters = { search = "", range = nil, show = nil }
     end
     return self.logFilters
 end
@@ -1021,7 +963,8 @@ end
 -- The characters a Guild Log search for `text` matches: every character of
 -- each player whose alias, or any of whose characters' names, contains it,
 -- and characters the roster no longer knows whose logged name contains it.
--- Nil for no search.
+-- An entry matches when its character or the officer who acted is in the
+-- set. Nil for no search.
 function Controller:GuildLogSearchSet(text, log, partition, normalizer)
     local needle = string.lower((string.gsub(text or "", "^%s*(.-)%s*$", "%1")))
     if needle == "" then
@@ -1059,15 +1002,27 @@ function Controller:GuildLogSearchSet(text, log, partition, normalizer)
     return set
 end
 
--- The Guild Log page, for officers: one page of entries that pass the
--- filters (see GuildLogFilters), with a heading row naming the columns
--- first, or a line saying nothing matches. The second result says where
--- the page is: { page, pages, total, filters }. Nil for anyone else (see
--- GuildLog).
---   { kind = "heading" | "entry", date, event, eventType, character, player,
---     actor }, `eventType` an entry's GuildLog type
---   { kind = "empty", event }
-function Controller:GuildLogView()
+-- How the Guild Log names a character the roster knows: its name, class
+-- color, its player's alias, and the player's id; nil for one it doesn't.
+function Controller:GuildLogCharacter(key, partition, normalizer)
+    local character = partition ~= nil and partition:GetCharacter(key) or nil
+    if character == nil then
+        return nil
+    end
+    local player = partition:GetPlayer(character.player)
+    local client = self.client
+    return {
+        name = normalizer:Display(character.name or key) or key,
+        color = type(client.GetClassColor) == "function" and client:GetClassColor(character.class) or nil,
+        alias = player and player.alias or nil,
+        playerId = character.player,
+    }
+end
+
+-- The Guild Log page's feed, for officers (see GuildLogView.Build): the
+-- whole log, newest first, that passes the filters (see GuildLogFilters),
+-- in day groups. Also `filters`. Nil for anyone else (see GuildLog).
+function Controller:GuildLogFeed()
     local ok, log = pcall(self.guildLog or function() return nil end)
     if not ok or log == nil then
         return nil
@@ -1077,91 +1032,94 @@ function Controller:GuildLogView()
         partition, normalizer = nil, nil
     end
     local filters = self:GuildLogFilters()
-    local function name(key, given)
-        if key == nil then
-            return ""
-        end
-        local character = partition ~= nil and partition:GetCharacter(key) or nil
-        local raw = (character and character.name) or given or key
-        return normalizer and normalizer:Display(raw) or raw
-    end
     local now = self.client:Timestamp()
-    local result = log:Query({
-        types = filters.types,
+    local feed = self:buildGuildLog(log, {
+        show = filters.show,
         from = (filters.range ~= nil and now ~= nil) and (now - filters.range * addon.GuildLog.DAY) or nil,
         characters = self:GuildLogSearchSet(filters.search, log, partition, normalizer),
-        sort = filters.sort,
-        nameOf = function(entry)
-            return name(entry.character, entry.name)
-        end,
-        page = filters.page,
-    })
-    filters.page = result.page
-    local rows = { {
-        kind = "heading", date = "Date", event = "Event", character = "Character", player = "Player",
-        actor = "By",
-    } }
+    }, partition, normalizer, now)
+    feed.filters = filters
+    return feed
+end
+
+-- Player `playerId`'s Guild Log, for the panel's Log tab: every entry for
+-- any of their characters (as the character or the officer who acted),
+-- newest first, over the whole log. `entries` are GuildLogView's entry
+-- rows, `count` how many, and `search` what the Guild Log page searches to
+-- show the same player (their alias, or their main's name). Nil for anyone
+-- who isn't an officer (see GuildLog), or a player the roster doesn't know.
+function Controller:PlayerGuildLog(playerId)
+    local ok, log = pcall(self.guildLog or function() return nil end)
+    if not ok or log == nil then
+        return nil
+    end
+    local guild, partition, normalizer = self:QuietContext()
+    local player = guild ~= nil and partition:GetPlayer(playerId) or nil
+    if player == nil then
+        return nil
+    end
+    local keys = partition:CharactersOf(playerId)
+    local set = {}
     local index
-    for index = 1, #result.entries do
-        local entry = result.entries[index]
-        table.insert(rows, {
-            kind = "entry",
-            date = self.client:FormatDate(entry.at),
-            event = addon.GuildLog.Describe(entry, self.rankName),
-            eventType = entry.type,
-            character = name(entry.character, entry.name),
-            player = partition ~= nil and self:PosterLabel({ k = entry.character, n = entry.name }, partition,
-                normalizer) or "",
-            actor = name(entry.actor, entry.actorName),
-        })
+    for index = 1, #keys do
+        set[keys[index]] = true
     end
-    if result.entries[1] == nil then
-        table.insert(rows, { kind = "empty", event = "Nothing in the guild log matches." })
+    local feed = self:buildGuildLog(log, { characters = set }, partition, normalizer, self.client:Timestamp())
+    local entries = {}
+    for index = 1, #feed.rows do
+        if feed.rows[index].kind == "entry" then
+            table.insert(entries, feed.rows[index])
+        end
     end
-    return rows, { page = result.page, pages = result.pages, total = result.total, filters = filters }
+    local search = player.alias
+    if search == nil or search == "" then
+        local main = partition:GetCharacter(player.main)
+        search = normalizer:Display(main and main.name or player.main) or player.main
+    end
+    return { entries = entries, count = #entries, search = search }
 end
 
--- The Guild Log page's controls: each changes the filters, goes back to
--- the first page, and redraws.
-function Controller:SetGuildLogSort(sort)
-    self:GuildLogFilters().sort = sort == "name" and "name" or "date"
-    self:GuildLogFilters().page = 1
-    self:RefreshGuildLog()
+-- GuildLogView.Build over `log` with `filters`, naming characters from
+-- `partition` (nil when not in a guild).
+function Controller:buildGuildLog(log, filters, partition, normalizer, now)
+    local client, controller = self.client, self
+    return addon.GuildLogView.Build({
+        entries = log:Entries(),
+        filters = filters,
+        characterOf = function(key)
+            return controller:GuildLogCharacter(key, partition, normalizer)
+        end,
+        rankName = self.rankName,
+        dateOf = type(client.DateParts) == "function" and function(at)
+            return client:DateParts(at)
+        end or nil,
+        now = now,
+    })
 end
 
-function Controller:SetGuildLogType(eventType, shown)
-    self:GuildLogFilters().types[eventType] = shown == true or nil
-    self:GuildLogFilters().page = 1
+-- The Guild Log page's controls: each changes the filters and redraws.
+function Controller:SetGuildLogSearch(text)
+    self:GuildLogFilters().search = type(text) == "string" and text or ""
     self:RefreshGuildLog()
 end
 
 -- `days` back (7, 30, or 90), or nil for all.
 function Controller:SetGuildLogRange(days)
     self:GuildLogFilters().range = type(days) == "number" and days or nil
-    self:GuildLogFilters().page = 1
     self:RefreshGuildLog()
 end
 
-function Controller:SetGuildLogSearch(text)
-    self:GuildLogFilters().search = type(text) == "string" and text or ""
-    self:GuildLogFilters().page = 1
+-- One event type (a GuildLog type), or nil for every event.
+function Controller:SetGuildLogShow(eventType)
+    self:GuildLogFilters().show = addon.GuildLogView.VERBS[eventType] ~= nil and eventType or nil
     self:RefreshGuildLog()
 end
 
--- Shows page `page` of the filtered log (kept within the pages there are).
-function Controller:SetGuildLogPage(page)
-    self:GuildLogFilters().page = page
-    self:RefreshGuildLog()
-end
-
--- Redraws the Guild Log page when the window is open.
+-- The log changed, or its filters did: whoever shows it (the Guild Log
+-- page, see `onGuildLogChanged`) draws it again.
 function Controller:RefreshGuildLog()
-    if self.window == nil or not self.window:IsShown() or type(self.window.SetGuildLog) ~= "function" then
-        return
-    end
-    local rows, state = self:GuildLogView()
-    if rows ~= nil then
-        self.window:SetGuildLog(rows, state)
+    if self.onGuildLogChanged ~= nil then
+        self.onGuildLogChanged()
     end
 end
 
@@ -1197,8 +1155,9 @@ function Controller:ToggleWindow(entry)
     return self:Toggle(entry)
 end
 
--- `/agf profile` and the like: opens the old window on the page `entry`
--- opens (My Profile unless it names another), whatever page showed last. When the window is already showing that page, it closes instead.
+-- The minimap button and the like: opens the old window on the page
+-- `entry` opens (its first page unless it names another), whatever page
+-- showed last. When the window is already showing that page, it closes instead.
 -- Never scans.
 function Controller:Toggle(entry)
     if self.window ~= nil and self.window:IsShown() then
@@ -1230,7 +1189,6 @@ function Controller:Toggle(entry)
     self:ShowPage(entry)
     self.window:Show()
     self:RefreshRecruiters()
-    self:RefreshGuildLog()
     return true
 end
 

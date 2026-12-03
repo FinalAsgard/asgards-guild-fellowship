@@ -326,7 +326,8 @@ local function keyOf(world, name)
 end
 
 -- The Guild Roster's player panel for `name`'s player, as `world` sees it:
--- its Joined guild tile's value, and its Log tab's lines.
+-- its Last online tile's hover text (with the join date), and its Log
+-- tab's lines.
 local function panelOf(world, name)
     fakeFrames.install(world.environment)
     local _, partition = world.addon.rosterController:QuietContext()
@@ -335,8 +336,8 @@ local function panelOf(world, name)
     local joined
     local _, tile
     for _, tile in ipairs(view.tiles) do
-        if tile.id == "joined" then
-            joined = tile
+        if tile.id == "lastOnline" then
+            joined = tile.hint
         end
     end
     local lines = {}
@@ -390,14 +391,14 @@ for profileIndex = 1, #fixtures.PROFILES do
         local hammer = login(profile, channel, names[2])
         settle(channel)
 
-        -- The Joined guild tile's earliest join, and each character's dates
-        -- in the Log.
+        -- The earliest join on the Last online tile's hover, and each
+        -- character's dates in the Log.
         local joined, log = panelOf(tool, names[2])
-        test.assertEqual("Before tracking", joined.value)
+        test.assertContains(joined, "Joined guild: Before tracking")
         test.assertContains(log, "joined before tracking, at this rank since before tracking")
         -- A member gets neither.
         joined, log = panelOf(hammer, names[2])
-        test.assertTrue(joined.notSet)
+        test.assertContains(joined, "Joined guild: Not set")
         test.assertFalse(string.find(log, "joined before tracking", 1, true) ~= nil)
     end)
 end

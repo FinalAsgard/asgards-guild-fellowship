@@ -33,9 +33,19 @@ local AgfWindow = {
     POPUP_ROW_HEIGHT = 30,
     POPUP_ACTION_HEIGHT = 34,
     POPUP_CHOICE_HEIGHT = 58,
+    -- A switch row with a description line under its label, and the room
+    -- a divider above a row takes.
+    POPUP_DESCRIBED_HEIGHT = 42,
+    POPUP_DIVIDER_HEIGHT = 13,
     MODULE_ROW_HEIGHT = 32,
+    -- The sidebar's own name and level line, and its tooltip.
+    PROFILE_HEIGHT = 40,
+    PROFILE_TITLE = "Your profile",
+    PROFILE_HINT = "Your characters, roles and Bio on the Roster.",
     GROUP_LABEL_HEIGHT = 24,
     SETTINGS_ROW_HEIGHT = 44,
+    -- Room for a settings tab's heading above its rows.
+    SETTINGS_HEADING_HEIGHT = 18,
     -- A color setting's swatches, and its Custom... button.
     SWATCH_SIZE = 20,
     CUSTOM_WIDTH = 84,
@@ -60,6 +70,9 @@ Window.__index = Window
 --                 and a choice as a segmented control under its label.
 --                 label defaults to the entry's; info (text, or true for
 --                 the entry's own info) puts an info icon by the label,
+--                 divider (true) draws a line above the row, and a
+--                 switch's description (text) is a muted line under its
+--                 semibold label,
 --                 headerSwitch (optional, { id, label, on, off }: a toggle
 --                 in `settings`, and its text while on and off) is a
 --                 switch beside the gear while the module shows, and
@@ -74,9 +87,13 @@ Window.__index = Window
 --                 label in the sidebar ("Officer"), after the modules
 --                 before it
 --   settings      the SettingsModel the Settings page's switches use
---   settingsTabs  a list of { id, label, rows = { { id, label, info } } },
---                 each row a toggle in `settings`
+--   settingsTabs  a list of { id, label, heading, rows = { { id, label, info } } },
+--                 each row a toggle in `settings`; `heading` (optional) is a
+--                 small label above the tab's rows
 --   character     function() -> { name, level, className, classColor }
+--   profile       optional function() -> the user's own player id, or nil
+--                 and why it isn't known: the sidebar's name opens it on
+--                 the Roster's Characters tab
 --   version       the add-on's version text
 --   loadPosition  function() -> saved { point, relativePoint, x, y } or nil
 --   savePosition  function(position)
@@ -202,14 +219,44 @@ function Window:buildSidebar(frame)
         "label")
     version:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMLEFT", margin, margin)
     self.versionText = version
-    local details = ui:Text(sidebar, "", "regular", "small", "muted")
-    details:SetPoint("BOTTOMLEFT", version, "TOPLEFT", 0, Theme.SPACING.xs)
+    -- The character's name and level line are one button: it opens the
+    -- user's own player.
+    local profile = ui:frame("Button", sidebar)
+    profile:SetHeight(AgfWindow.PROFILE_HEIGHT)
+    profile:SetPoint("BOTTOMLEFT", version, "TOPLEFT", -Theme.SPACING.s, Theme.SPACING.xs)
+    profile:SetPoint("RIGHT", sidebar, "RIGHT", -Theme.SPACING.s, 0)
+    ui:Round(profile, Theme.RADIUS.button, "surface", false)
+    self.profileButton = profile
+    local details = ui:Text(profile, "", "regular", "small", "muted")
+    details:SetPoint("BOTTOMLEFT", profile, "BOTTOMLEFT", Theme.SPACING.s, Theme.SPACING.s)
     self.characterDetails = details
-    local character = ui:Text(sidebar, "", "semibold", "body", "text")
+    local character = ui:Text(profile, "", "semibold", "body", "text")
     character:SetPoint("BOTTOMLEFT", details, "TOPLEFT", 0, 2)
     self.characterName = character
+    local environment = self.environment
+    profile:SetScript("OnEnter", function(button)
+        button:SetFill("hover")
+        local tooltip = environment.GameTooltip
+        if type(tooltip) == "table" then
+            local _, reason = window:ProfileTarget()
+            tooltip:SetOwner(button, "ANCHOR_RIGHT")
+            tooltip:SetText(AgfWindow.PROFILE_TITLE, 1, 1, 1)
+            tooltip:AddLine(reason or AgfWindow.PROFILE_HINT, nil, nil, nil, true)
+            tooltip:Show()
+        end
+    end)
+    profile:SetScript("OnLeave", function(button)
+        button:SetFill("surface")
+        local tooltip = environment.GameTooltip
+        if type(tooltip) == "table" then
+            tooltip:Hide()
+        end
+    end)
+    profile:SetScript("OnClick", function()
+        window:OpenProfile()
+    end)
     local settingsButton = moduleButton(AgfWindow.SETTINGS, "Settings")
-    settingsButton:SetPoint("BOTTOM", character, "TOP", 0, Theme.SPACING.m)
+    settingsButton:SetPoint("BOTTOM", profile, "TOP", 0, Theme.SPACING.s)
     settingsButton:SetPoint("LEFT", sidebar, "LEFT", Theme.SPACING.s, 0)
     settingsButton:SetPoint("RIGHT", sidebar, "RIGHT", -Theme.SPACING.s, 0)
 end
@@ -304,6 +351,11 @@ function Window:buildSettingsPage(frame)
         content:SetPoint("BOTTOMRIGHT", page.body, "BOTTOMRIGHT", 0, 0)
         local rows = tabs[index].rows or {}
         local top = 0
+        if tabs[index].heading ~= nil then
+            content.heading = ui:Text(content, string.upper(tabs[index].heading), "semibold", "small", "label")
+            content.heading:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+            top = AgfWindow.SETTINGS_HEADING_HEIGHT + Theme.SPACING.s
+        end
         local position
         for position = 1, #rows do
             local entry = self.options.settings and self.options.settings:Entry(rows[position].id) or nil
@@ -678,6 +730,30 @@ function Window:refreshCharacter()
     self.characterDetails:SetText(table.concat(details, " "))
 end
 
+-- The user's own player id (see Create's `profile`), or nil and why it
+-- isn't known.
+function Window:ProfileTarget()
+    if self.options.profile == nil then
+        return nil, "Your profile isn't available."
+    end
+    local ok, playerId, reason = pcall(self.options.profile)
+    if not ok or playerId == nil then
+        return nil, ok and reason or nil
+    end
+    return playerId
+end
+
+-- The sidebar's own name: the Roster on the user's own player, at the
+-- Characters tab. Does nothing while the roster doesn't know them. True
+-- when it opened.
+function Window:OpenProfile()
+    local playerId = self:ProfileTarget()
+    if playerId == nil then
+        return false
+    end
+    return (self:Open("roster", { player = playerId, tab = "characters" }))
+end
+
 -- Opens the window on page `id` (a module's id or "settings"; nil keeps
 -- the page it showed last), handing `argument` to the module's onShow.
 -- True, or false and why it couldn't open.
@@ -744,6 +820,17 @@ function Window:RefreshBadges()
     for _, entry in pairs(self.badges) do
         local ok, count = pcall(entry.count)
         entry.badge:SetCount(ok and type(count) == "number" and count or 0)
+    end
+end
+
+-- Shows and hides the sidebar's modules again after a promotion or
+-- demotion. A page that's hidden now gives way to the first one that shows.
+function Window:RefreshModules()
+    local current = self.current
+    if current ~= nil and current ~= AgfWindow.SETTINGS and not self:ModuleShown(current) then
+        self:ShowPage(current)
+    else
+        self:layoutSidebar()
     end
 end
 
@@ -827,6 +914,17 @@ function Window:buildPopupRow(body, row, top)
     local settings = self.options.settings
     local entry = settings:Entry(row.id) or {}
     local text = row.label or entry.label or row.id
+    local above = 0
+    if row.divider then
+        local divider = body:CreateTexture(nil, "ARTWORK")
+        divider:SetTexture(Theme.TEXTURES.white)
+        divider:SetVertexColor(Theme.Color("border"))
+        divider:SetHeight(1)
+        divider:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top - 6)
+        divider:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+        above = AgfWindow.POPUP_DIVIDER_HEIGHT
+        top = top + above
+    end
     local function info(anchor)
         if row.info == nil then
             return
@@ -854,9 +952,9 @@ function Window:buildPopupRow(body, row, top)
         button.setting = row
         self.actionRows[row.id] = self.actionRows[row.id] or {}
         table.insert(self.actionRows[row.id], button)
-        return AgfWindow.POPUP_ACTION_HEIGHT
+        return above + AgfWindow.POPUP_ACTION_HEIGHT
     end
-    local label = ui:Text(body, text, "regular", "body", "text")
+    local label = ui:Text(body, text, row.description ~= nil and "semibold" or "regular", "body", "text")
     label:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top - 4)
     info(label)
     if entry.kind == "choice" then
@@ -877,11 +975,16 @@ function Window:buildPopupRow(body, row, top)
         self.choiceRows[row.id] = self.choiceRows[row.id] or {}
         table.insert(self.choiceRows[row.id], strip)
         self:refreshSwitch(row.id)
-        return AgfWindow.POPUP_CHOICE_HEIGHT
+        return above + AgfWindow.POPUP_CHOICE_HEIGHT
     end
     local switch = self:newSwitch(body, { id = row.id, label = text })
     switch:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, -top)
-    return AgfWindow.POPUP_ROW_HEIGHT
+    if row.description ~= nil then
+        local description = ui:Text(body, row.description, "regular", "small", "muted")
+        description:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+        return above + AgfWindow.POPUP_DESCRIBED_HEIGHT
+    end
+    return above + AgfWindow.POPUP_ROW_HEIGHT
 end
 
 -- Ends every mode a popup action row turned on that lasts only while the

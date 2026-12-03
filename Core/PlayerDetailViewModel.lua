@@ -10,6 +10,8 @@ local _, addon = ...
 local PlayerDetailViewModel = {
     NOT_SET = "Not set",
     NEVER = "Never",
+    UNKNOWN = "Unknown",
+    ONLINE_NOW = "Online now",
     LEFT_GUILD = "Left the guild",
     FRIEND = "friend",
     TOP = "top",
@@ -105,6 +107,105 @@ local function tile(id, label, value, missing)
     return { id = id, label = label, value = value, notSet = false }
 end
 
+-- The role toggles for character `key` (class `classToken`): one for each
+-- role its class can fill, on when it's willing to play it. Nil without a
+-- catalog.
+local function roleToggles(catalog, partition, key, classToken)
+    if catalog == nil then
+        return nil
+    end
+    local willing = {}
+    local preferences = catalog:PreferencesOf(partition, key) or {}
+    local index
+    for index = 1, #preferences do
+        willing[preferences[index]] = true
+    end
+    local toggles = {}
+    local roles = catalog:RolesFor(classToken)
+    for index = 1, #roles do
+        table.insert(toggles, { role = roles[index], label = addon.RoleCatalog.LABELS[roles[index]],
+            on = willing[roles[index]] == true })
+    end
+    return toggles
+end
+
+-- The user's waiting requests (see Build's `waiting`).
+local function waitingRequests(inputs, partition)
+    local waiting = {}
+    local engine = addon.RequestEngine
+    local requests = inputs.waiting or {}
+    local index
+    for index = 1, #requests do
+        local request = requests[index]
+        local by, what = engine.ParseSubject(request.s)
+        -- A link or split names the character it moves.
+        local target = string.match(request.s, "^[^|]+|%a+|(.+)$")
+        local ago = ""
+        if type(inputs.now) == "number" and type(request.t) == "number" then
+            ago = "sent " .. addon.RosterViewModel.Ago(math.max(0, inputs.now - request.t))
+        end
+        table.insert(waiting, {
+            character = by,
+            what = what,
+            target = target,
+            text = engine.Describe(request, function(key)
+                local character = partition:GetCharacter(key)
+                local raw = character and character.name or key
+                return inputs.normalizer and inputs.normalizer:Display(raw) or raw
+            end),
+            ago = ago,
+        })
+    end
+    return waiting
+end
+
+-- The user's other characters to suggest adding to player `playerId` (see
+-- Build's `suggested`).
+local function suggestedOwn(inputs, partition, members, playerId)
+    local suggested = {}
+    local keys = partition:OwnCharacters()
+    local index
+    for index = 1, #keys do
+        local key = keys[index]
+        local character = partition:GetCharacter(key)
+        if character ~= nil and character.player ~= playerId and partition:IsInGuild(key)
+            and not partition:IsOwnCharacterDismissed(key)
+        then
+            local live = members[key] or {}
+            local token = live.classToken or character.class
+            local facts = {}
+            local level = live.level or character.level
+            local className = ask(inputs.className, token)
+            if level ~= nil or className ~= nil then
+                table.insert(facts, (level and tostring(level) or "") .. ((level and className) and " " or "")
+                    .. (className or ""))
+            end
+            if live.rankName ~= nil then
+                table.insert(facts, live.rankName)
+            end
+            local player = partition:GetPlayer(character.player)
+            if player ~= nil and (player.alias ~= nil or partition:CharactersOf(character.player)[2] ~= nil) then
+                local main = partition:GetCharacter(player.main)
+                local owner = player.alias or (inputs.normalizer and inputs.normalizer:Display(main and main.name
+                    or player.main)) or player.main
+                table.insert(facts, "on " .. owner .. "'s player")
+            else
+                table.insert(facts, "on its own")
+            end
+            table.insert(suggested, {
+                key = key,
+                name = inputs.normalizer and inputs.normalizer:Display(live.name or character.name) or key,
+                color = ask(inputs.classColor, token),
+                facts = table.concat(facts, " · "),
+            })
+        end
+    end
+    table.sort(suggested, function(first, second)
+        return string.lower(first.name) < string.lower(second.name)
+    end)
+    return suggested
+end
+
 -- inputs: everything PlayerPanelViewModel.Build takes (partition, playerId,
 -- members, normalizer, formatDate, classColor, grouped, joined, ...), plus
 --   className   function(classToken) -> the class as the game names it
@@ -118,13 +219,19 @@ end
 --   tierOf      function(key) -> their GroupFriends tier, or nil
 --   groupedShown how many of the Grouped tab's parties to show (default
 --               LfgHistoryView.PAGE_SIZE; Show more adds a page)
+--   roleCatalog optional: the client's RoleCatalog, for the role toggles
+--               on the user's logged-in character (`selfKey`)
 --   rankChecklist function(playerId) -> the Rank tab's checklist
 --               (RankUpViewModel.Checklist, plus `editable`), or nil when
 --               the user may not see it
+--   guildLog    optional function(playerId) -> the player's Guild Log
+--               entries for the Log tab ({ entries, count, search }, see
+--               RosterController:PlayerGuildLog), or nil for a member
 -- Returns nil when the player no longer exists, or:
 --   { playerId, panel (PlayerPanelViewModel's view), header, tiles,
 --     characters, bioRows, grouped, logRows, rank (the Rank tab's
---     checklist, nil when it isn't shown) }
+--     checklist, nil when it isn't shown), isSelf (the player is the
+--     user's own, from `inputs.selfKey`) }
 -- header: { name (the alias, else the main's name), alias, mainName,
 --   color, level, race, className, rank, facts ("Level 60 Dwarf Warrior ·
 --   Officer"), badge (nil, or { kind = FRIEND } or { kind = TOP, rank }),
@@ -134,16 +241,34 @@ end
 --   pin: the main when it's in the guild, else the first one that is),
 --   isFriend, full (every Friend slot is taken), canToggle (the star button
 --   can add or remove them) }
--- tiles: Discord, Grouped, Last grouped and Joined guild, each { id, label,
---   value, notSet, hint }: Last grouped and Joined guild read as how long
---   ago ("3 days ago", "≈2 months ago" for an approximate join), with the
---   date itself as `hint`. `inputs.now` is the time to count from, and
+-- tiles: Discord, Grouped, Last grouped and Last online, each { id, label,
+--   value, notSet, hint }: Last grouped reads as how long ago ("3 days
+--   ago"), with the date itself as `hint`. Last online is "Online now"
+--   while any character is, else how long ago the latest of them was (any
+--   character), with "Last online: <date>" and "Joined guild: <date>" as
+--   `hint`. `inputs.now` is the time to count from, and
 --   `inputs.joined(keys)` gives the player's earliest join record
 --   (MembershipDates), or nil.
 -- characters: the in-guild characters, main first, each { key, name,
 --   color, level, race, classToken, className, isMain, status, roles,
---   online } (the Characters tab; departed characters are left out).
+--   online, note (the live guild note), roleToggles } (the Characters
+--   tab; departed characters are left out). `roleToggles`, only on the user's own player for the
+--   character they're logged in on (a character writes only its own
+--   roles), is { role, label, on } for each role its class can fill;
+--   every other character's roles are read-only text.
+-- suggested: only on the user's own player, the other characters this
+--   install has logged in on (partition:OwnCharacters) that are in the
+--   guild, outside this player and not dismissed, by name, each { key, name,
+--   color, facts ("70 Mage · Initiate · on its own", or "on Ragna's
+--   player") }; nil elsewhere.
+-- waiting: only on the user's own player, their requests no officer's
+--   add-on has applied yet (`inputs.waiting`, request cards oldest
+--   first), each { character, what, target, text ("Alias: TheTool"), ago
+--   ("sent 2 hours ago", counted from `inputs.now`) } for Undo; nil
+--   elsewhere.
 -- bioRows and logRows: the old player panel's Bio and Log rows, as-is.
+-- guildLog: `inputs.guildLog`'s answer, shown under the Log tab's rows; nil
+--   for a member.
 -- grouped: the Grouped tab, LfgHistoryView's page of the parties holding
 --   any of this player's characters: { parties = { { at, place?, members =
 --   { { key, name, whisper, classToken?, tier?, friend, theirs } } } },
@@ -251,23 +376,36 @@ function PlayerDetailViewModel.Build(inputs)
     if count > 0 and type(last) == "number" then
         lastGrouped.hint = formatDate(last)
     end
+    -- Last online: now while any character is, else the latest of theirs.
+    -- Its date and the join date show on hover.
+    local seen, seenDate
+    if onlineKey ~= nil then
+        seen, seenDate = PlayerDetailViewModel.ONLINE_NOW, PlayerDetailViewModel.ONLINE_NOW
+    elseif not left then
+        local away = (members[lastKey] or {}).lastOnline
+        seen = addon.RosterViewModel.FormatLastOnline(away)
+        seenDate = seen
+        if seen ~= nil and now ~= nil then
+            seenDate = formatDate(now - hoursAgo(away) * 3600)
+        end
+    end
     local record = ask(inputs.joined, keys)
-    local joined = tile("joined", "Joined guild", nil, PlayerDetailViewModel.NOT_SET)
+    local joinedDate = PlayerDetailViewModel.NOT_SET
     if type(record) == "table" and (record.beforeTracking or record.source == "before-tracking") then
-        joined = tile("joined", "Joined guild", "Before tracking", PlayerDetailViewModel.NOT_SET)
+        joinedDate = "Before tracking"
     elseif type(record) == "table" and type(record.time) == "number" then
         local approximate = record.approximate or record.source == "first-seen" or record.source == "seen"
-        joined = tile("joined", "Joined guild", (approximate and "≈" or "")
-            .. (PlayerDetailViewModel.RelativeDate(record.time, now) or formatDate(record.time)),
-            PlayerDetailViewModel.NOT_SET)
-        joined.hint = formatDate(record.time) .. (approximate and " (approx.)" or "")
+        joinedDate = formatDate(record.time) .. (approximate and " (approx.)" or "")
     end
+    local lastOnline = tile("lastOnline", "Last online", seen, PlayerDetailViewModel.UNKNOWN)
+    lastOnline.hint = "Last online: " .. (seenDate or PlayerDetailViewModel.UNKNOWN)
+        .. "\nJoined guild: " .. joinedDate
     local tiles = {
         tile("discord", "Discord", panel.discord, PlayerDetailViewModel.NOT_SET),
         tile("grouped", "Grouped", count > 0 and (count .. (count == 1 and " time" or " times")) or nil,
             PlayerDetailViewModel.NEVER),
         lastGrouped,
-        joined,
+        lastOnline,
     }
 
     -- The Characters tab: in-guild characters, main first (as the old
@@ -290,6 +428,9 @@ function PlayerDetailViewModel.Build(inputs)
                 status = row.status,
                 roles = row.roles,
                 online = (members[row.key] or {}).online == true,
+                note = (members[row.key] or {}).note,
+                roleToggles = panel.isSelf and row.key == inputs.selfKey
+                    and roleToggles(inputs.roleCatalog, partition, row.key, token) or nil,
             })
         end
     end
@@ -333,9 +474,13 @@ function PlayerDetailViewModel.Build(inputs)
     return {
         playerId = playerId,
         panel = panel,
+        isSelf = panel.isSelf,
         characters = characters,
+        suggested = panel.isSelf and suggestedOwn(inputs, partition, members, playerId) or nil,
+        waiting = panel.isSelf and waitingRequests(inputs, partition) or nil,
         bioRows = panel.bioRows,
         logRows = panel.logRows,
+        guildLog = ask(inputs.guildLog, playerId),
         grouped = grouped,
         rank = ask(inputs.rankChecklist, playerId),
         header = {

@@ -20,7 +20,7 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 | `/agf minimap` | Hides the minimap button, or brings it back. |
 | `/agf tags` | Turns chat tags off, or back on. |
 | `/agf lfg` | Shows the LFG button if it's hidden, and opens the [Guild LFG Board](#guild-lfg-board). |
-| `/agf profile` | Opens the old window on the **My Profile** tab (see [My Profile](#my-profile)), or closes it. |
+| `/agf profile` | Opens the Roster on your own player (see [Your profile](#your-profile)). |
 | `/agf dnd` | Turns [Do Not Disturb](#do-not-disturb) on, or back off. |
 | `/agf advertise` | Posts your guild ad to General where you are, now. `/agf advertise trade` posts it to Trade. Works in a macro. Won't post again before your timer allows (see [Guild Recruit](#channels-and-timing)). |
 | `/agf channels` | Shows the chat channels Guild Recruit sees where you are: each channel the game lists, whether it's disabled here, and which ones it would post to for General and Trade. |
@@ -45,17 +45,17 @@ The add-on has two windows while its pages move over.
 - **Roster**: the guild's players, mains and alts (see [Using the roster](#using-the-roster)).
 - **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)) and **Greetings** (see [Editing greetings](#editing-greetings)).
 - **Rank management** (officers only, under **Officer**): who's due a promotion, every player's standing, and each rank's requirements (see [Promotions](#promotions)). Its sidebar button counts the players due.
+- **Guild Log** (officers only, under **Officer**): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
 - **Settings** at the bottom.
+- **Your character's name** under Settings: click it to open your own player on the Roster, at the **Characters** tab, even when a search or filter would hide your card. Your player's panel shows a **You** badge. Until the roster knows your character (after the first scan), the click does nothing and its tooltip says why.
 
 `/agf` closes the window when it's showing the Roster, and switches to the Roster from any other page. It remembers where you left it.
 
-**The old window**, with picture tabs down its right edge. Hover a tab to see its name, and click it to show its page. `/agf profile`, `/agf recruit` and `/agf options` open it on their tabs:
+**The old window**, with picture tabs down its right edge. Hover a tab to see its name, and click it to show its page. The minimap button opens it on Recruitment, and `/agf recruit` and `/agf options` open it on their tabs:
 
-- **My Profile**: your own player, its characters and their role preferences, and Do Not Disturb (see [My Profile](#my-profile)).
 - **Recruitment**: your [Guild Recruit](#guild-recruit) settings, and for officers the guild's settings and the **Recruiters** leaderboard (see [Ad counts](#ad-counts)).
 - **Recent Guild Advertisements**: where the guild advertised lately, who posted, and how long ago (see [Ad counts](#ad-counts)).
-- **Guild Log** (officers only): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
-- **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), the version you're running, and for officers the guild note **Conflicts** button, used only until your guild has an [official roster](#the-official-roster).
+- **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), and the version you're running.
 
 Every page scrolls when it's taller than the window. Escape or the close button closes it. It remembers its size and position, and you can resize it down to a minimum.
 
@@ -65,7 +65,7 @@ The settings are in two places that always agree: the window's tabs, and **Esc �
 
 - **General**: show or hide the minimap button, **Auto-list my parties** and **Show my party on the guild's board** (see [Listing your party](#listing-your-party)), and the version you're running.
 - **Chat Tags**: turn chat tags on or off, and choose the colors of the alias tag and the main's-name tag (see [Chat tags](#chat-tags)).
-- **Do Not Disturb**: the same switch as on My Profile and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
+- **Do Not Disturb**: the same switch as in the LFG Board's settings popup and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
 - **Guild Map**: **Share my location with the guild** and **Show guildmates on the map and minimap**, both on unless you turn them off (see [Guild map](#guild-map)).
 - **Guild Greet**: first, **Show greet prompts** turns Guild Greet on or off on every character; under **Prompts**, turn it off on just the character you're playing, choose whether to greet during dungeons and raids, turn **Highlight group friends** on or off, choose **Greet prompts for: Everyone / Grouped with / My Friends** (see [Group friends](#group-friends)), and press **Move greeting pop-ups** to move the prompts; under **Which arrivals to prompt for**, turn each category's prompts on or off, and **Use friend greetings for starred friends**; under **Timing**, set the welcome-back minutes; under **Close my prompt after**, set how many greetings close your prompt for a login or welcome back, and how many welcomes close it for someone who just joined. Last comes a tinted **Officer settings (officer only)** area with the guild's **Slow mode** slider, from 0 (off, the default) to 15 minutes between each greeter's greetings. It applies to everyone in the guild: officers change it, and the newest officer change reaches every add-on user. Everyone else sees the guild's value greyed out, with a line saying only officers can change it. In the AddOns options it also has an **Edit Greetings** button that opens the new window on Greetings, where the same settings are (see [Editing greetings](#editing-greetings)).
 - **Recruitment**: how many guild ads you've posted (all your characters together, and in the last 30 days), then turn [Guild Recruit](#guild-recruit) prompts on or off on the character you're playing, write your own ad, choose whether you also post the officers' guild ad (hover the info icon beside it to read the guild ad), and set your own timers (sliders) for how long General and Trade go without a guild ad before you're asked. On a character that can't invite to the guild these are greyed out, with a line saying why. Officers also get the guild ad, the guild's floor under everyone's timers for General and for Trade, and a pause for the whole guild, under their own **Officer settings** heading because they apply to everyone in the guild. Regular members don't see the officer settings.
@@ -79,7 +79,7 @@ A change made in the window, the AddOns options or a slash command shows up in t
 The roster is the **Guild Roster**, the **Roster** page of [the add-on's window](#the-add-ons-window).
 
 - `/agf` (or `/agf roster`) opens the window on the Guild Roster. If it's already showing it, it closes the window; on another page, it switches to the Roster. The development build uses `/agfdev`.
-- The minimap button opens the old window instead, or closes it, until everything has moved to the new one. For officers, its tooltip shows how many conflicts are waiting. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
+- The minimap button opens the old window instead, or closes it, until everything has moved to the new one. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
 - On Retail, the add-on compartment has an entry for it as well.
 - **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name (in chat, for example), opens the Guild Roster on that player.
 - The guild window gets a **Guild Fellowship** button left of **Invite Member**. If the add-on can't find that button, it skips this one quietly.
@@ -137,11 +137,11 @@ While the Guild Roster is open, selecting a member in the game's guild roster se
 
 ### Organizing by hand
 
-A player card marks a **declared main** (a player who said "this is my main" on purpose), so confirmed players stand apart from characters nobody has organized yet. Players declare their main on [My Profile](#my-profile), or by starting the character's note with `^` (see [Guild notes as requests](#guild-notes-as-requests)). Like the other organizing changes, an officer's declaration is official at once and a member's is a [request](#requests).
+A player card marks a **declared main** (a player who said "this is my main" on purpose), so confirmed players stand apart from characters nobody has organized yet. Players declare their main with **Declare as main** in their player's **⋯** menu (see [Your profile](#your-profile)), or by starting the character's note with `^` (see [Guild notes as requests](#guild-notes-as-requests)). Like the other organizing changes, an officer's declaration is official at once and a member's is a [request](#requests).
 
-Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. **Link as alt of…** and **Merge into player…** swap the panel for a player picker with a search box; **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name, saved at once for your own player or by an officer for anyone.
+Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. Under the **Characters** tab's cards, **Add alt...** (on your own player, and for officers on anyone's) adds a character that isn't part of a player yet: pick it from the list, which shows each one's level, class, rank and when it was last seen. To move an alt between players, use **Link as alt of…** instead. On your own player, the tab also lists **Your other characters on this computer**: characters in the guild that you've logged in on with this install, not yet on your player. **Add as alt** links one to your player, and **Dismiss** stops suggesting it, for good. The section is hidden when there's nothing to suggest. Below it, **Waiting for an officer** lists your requests that no officer's add-on has applied yet, each with what it does and how long ago you sent it; **Undo** takes one back. It's hidden when nothing is waiting, and on everyone else's player. **Add alt...**, **Link as alt of…** and **Merge into player…** open a picker in a popup over the page, which dims behind it, with a search box, **Cancel** and an **X** (a click anywhere else on the page closes it too); **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name, saved at once for your own player or by an officer for anyone.
 
-Members can change only their own player: on anyone else's player, the menus offer only what they may do (**View player…**, **Whisper**, **Invite**). A member can link a character only if the add-on knows it's theirs (it's on their player, or they've logged in on it with this install), and only to a player the add-on knows is theirs: **Link as alt of…** and My Profile's **Add alt** list nobody else. The link is applied once both characters have logged in with the add-on on the same WoW account (see [Account mates](#account-mates)). Officers can change anyone's. **Merge into player…** links the player's main as an alt of another player, the same as **Link as alt of…** on the main. A main that still has alts can't be moved: move its alts or split them off first.
+Members can change only their own player: on anyone else's player, the menus offer only what they may do (**View player…**, **Whisper**, **Invite**). A member can link a character only if the add-on knows it's theirs (it's on their player, or they've logged in on it with this install), and only to a player the add-on knows is theirs: **Link as alt of…** and **Add alt...** list nobody else. The link is applied once both characters have logged in with the add-on on the same WoW account (see [Account mates](#account-mates)). Officers can change anyone's. **Merge into player…** links the player's main as an alt of another player, the same as **Link as alt of…** on the main. A main that still has alts can't be moved: move its alts or split them off first.
 
 Changes show up right away. An officer's changes reach the rest of the guild through [guild sync](#guild-sync), and a member's are [requests](#requests), shown to the member at once and to everyone else once an officer's add-on applies them. Data is saved per guild and shared by every character on this game install.
 
@@ -184,7 +184,7 @@ The first officer's add-on to run this version publishes its roster as the guild
 - Every other add-on then converges to it. Data converted this way counts as older than any real edit, so any edit made after launch wins over it.
 - If two officers publish at the same moment, the earlier one wins (then by name), and the guild settles on that one roster, never a mix of both.
 - Every add-on converts its own characters' role preferences, Discord, location and bio, so nobody's profile is lost.
-- Data from the earlier version of guild sync (pending suggestions, note conflicts, forgery records) is archived on your computer and never used. Members resubmit as requests.
+- Data from the earlier version of guild sync (pending suggestions, forgery records) is archived on your computer and never used. Members resubmit as requests. Guild note conflicts are gone: the saved list of them is deleted when you load in.
 - Add-ons on this version ignore the earlier version's sync messages, and the earlier version ignores this one's.
 
 ### Requests
@@ -196,7 +196,7 @@ Players maintain their own data. A member's **Set alias…**, declared main, **L
 - You don't need to be online at the same time as an officer: guildmates' add-ons carry your request.
 - Chat tells you the outcome, even if you were offline when it happened: "Saved to the guild: …", or "Not saved to the guild: … (why)". A rejected change simply drops from your roster, which shows the official value again.
 - A request is rejected when it's about a player you aren't on, or asks for an alias another player already goes by (ignoring case). A guild note's `Discord:` is also rejected when the username isn't valid or another player already has it.
-- [My Profile](#my-profile) lists your waiting requests under **Waiting for an officer** in plain words, for example "Wrench as an alt of Hammer" or "Alias: Hammers". **Undo** withdraws one. Changing the same thing again replaces your earlier request, and changing it back to the official value drops it.
+- [Your profile](#your-profile) lists your waiting requests under **Waiting for an officer** in plain words, for example "Wrench as an alt of Hammer" or "Alias: Hammers". **Undo** withdraws one. Changing the same thing again replaces your earlier request, and changing it back to the official value drops it.
 
 ### Account mates
 
@@ -385,7 +385,7 @@ Guild Mail lets an officer send one mail to many guild members at once: launch p
   - **Mains only**: one mail per player, to their main. A player with no main set gets it on the character the roster treats as their main. A player whose main isn't in a ticked rank gets nothing.
   - **Most recently online character**: one mail per player, to whichever of their characters in a ticked rank was online most recently.
   - **Every character**: one mail to each character in a ticked rank.
-  - **Skip players with a Discord name on file**: anyone whose My Profile has a Discord name gets nothing. A player who is on Discord but never filled it in still gets the mail.
+  - **Skip players with a Discord name on file**: anyone whose player has a Discord name gets nothing. A player who is on Discord but never filled it in still gets the mail.
   - **Skip characters not online in the last 30 days**.
 - Your own characters are always left out, and so are characters who have left the guild.
 
@@ -537,10 +537,10 @@ Officers who know better can set a date by hand: `/agf setdate join Toolbox 2025
 Officers' add-ons keep a long-term **Guild Log** of the guild's membership: joins, invites (with who invited), leaves, kicks (with who removed them), and promotions and demotions (with who did it, and to which rank). It's read from the game's guild event log, which turns its "3 days ago" ages into dates, and from events the add-on sees as they happen. The same event read more than once, or by several officers, is kept once. Entries are kept forever.
 
 - Officers' add-ons share the log with each other over the officer channel, and catch up when an officer logs in. Members' add-ons never receive or keep it.
-- The **Guild Log** tab lists entries newest first: the date, what happened, the character, its player, and who did it. What happened is colored by event type: joins green, invites teal, leaves orange, kicks red, promotions blue and demotions purple.
-- **Sort** switches between date and name. **Range** steps through all, the last 7, 30 and 90 days. A check box for each event type (Join, Invite, Leave, Kick, Promote, Demote) shows or hides it; each label is in its type's color.
-- Search by character name, alias or main: all of a player's characters show together.
-- Long logs come in pages (`<` and `>`), so even thousands of entries stay smooth.
+- The **Guild Log** page (under **Officer** in the window's sidebar) says how many entries are showing out of the whole log, then lists them newest first under day headings (**Today**, **Yesterday**, then dates), each with its count. Each entry reads as a sentence, such as "Ragnhild (Ragna) promoted Lumashield (Brightmane) to Member", with its time and a dot in its type's color: joins green, invites light green, leaves orange, kicks red, promotions blue and demotions purple. Characters are in their class color with their player's alias in grey after them; click one, or the officer who acted, to open that player on the Roster. A character the roster no longer knows is grey and can't be clicked. Entries known only from the game's guild log, which gives just a rough age, show an approximate date ("~ Nov 26") and a **from the game's log** tag.
+- The search box finds characters, their players' aliases and the officers who acted: all of a player's characters show together. **Range** is all time, or the last 7, 30 or 90 days. **Show** is **All events** or one event type, each with its color dot.
+- The list scrolls through the whole log, however long, and new entries appear while the page is open.
+- On the Roster, a player's **Log** tab adds a **Guild Log** section for officers: every entry for any of that player's characters, newest first, in the same sentences and colors, each with its date. **Open in Guild Log** opens the Guild Log page searched for that player. Members' Log tab has no such section.
 
 Where the game's guild event log can't be read, everything still works from live events, roster scans, sync and hand-set dates. `/agf probe log` reports what the game's event log gives the add-on, and `/agf probe officer` checks the officer channel.
 
@@ -579,7 +579,7 @@ Long names wrap onto more lines at the spaces between words, and the drawer grow
 
 ### The window
 
-`/agf lfg` and **Open Guild LFG Board** open the add-on's new window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Rank management** for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, and the chat line for new groups); the **X** closes the window. The Settings page has a **Chat** tab with the chat tags switch, the same setting as `/agf tags`, and the **Alias tag color** and **Main's name tag color**: click a swatch, or **Custom...** for any color from the game's color picker, and the sample shows the tag in that color. They're the same colors as in the old window's options.
+`/agf lfg` and **Open Guild LFG Board** open the add-on's new window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Rank management** and the **Guild Log** (see [Guild Log](#guild-log)) for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, the chat line for new groups, and at the bottom **Do Not Disturb**, the same account-wide setting as `/agf dnd`); the **X** closes the window. The Settings page has a **Chat** tab with the chat tags switch, the same setting as `/agf tags`, and the **Alias tag color** and **Main's name tag color**: click a swatch, or **Custom...** for any color from the game's color picker, and the sample shows the tag in that color. They're the same colors as in the old window's options. Its **Map** tab has the two [Guild Map](#guild-map) switches, **Share my location with the guild** and **Show guildmates on the map and minimap**, the same account-wide settings as in the old window.
 
 ### The board
 
@@ -632,13 +632,13 @@ The leader's drawer opens and the request slides out under it, such as **Hammer 
 
 ### Do Not Disturb
 
-Turn on **Do Not Disturb** when you don't want group glows or requests. It's in three places that always agree: the check box at the bottom of [My Profile](#my-profile), **Do Not Disturb** in the settings, and `/agf dnd`. It applies to every character on your account. While it's on, the LFG button doesn't glow for new groups, and [Ask to join](#ask-to-join) requests to you are declined automatically.
+Turn on **Do Not Disturb** when you don't want group glows or requests. It's in three places that always agree: the LFG Board's settings popup, **Do Not Disturb** in the settings, and `/agf dnd`. It applies to every character on your account. While it's on, the LFG button doesn't glow for new groups, and [Ask to join](#ask-to-join) requests to you are declined automatically.
 
 The button never glows while you're in a party, in combat or inside an instance either, with nothing to turn on.
 
 ### Role preferences
 
-Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), log into that character and untick it on the [My Profile](#my-profile) tab. Only the roles that character's class can fill are listed. The player panel's **Characters** tab shows each character's role preferences.
+Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), log into that character, click your name at the bottom of the window's sidebar, and click the role on that character's card on the **Characters** tab. Only the roles that character's class can fill are offered, and a change is saved and shared at once. Your other characters, and everyone else's, show their role preferences read-only.
 
 Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself can set them, not officers or anyone else.
 
@@ -672,44 +672,34 @@ A dot disappears when the guildmate:
 
 Nothing is sent during combat, a boss encounter or a keystone run. Location messages from outside the guild, or from add-on versions yours doesn't understand, are ignored.
 
-Two settings, in the window's **Settings** tab and the **Guild Map** page of the AddOns options, apply to every character on this game install:
+Two settings, on the new window's **Settings › Map** tab, the old window's **Settings** tab and the **Guild Map** page of the AddOns options, apply to every character on this game install:
 
 - **Share my location with the guild** (on by default). Turning it off removes your dot from everyone's maps at once, and nothing more is sent until you turn it back on.
 - **Show guildmates on the map and minimap** (on by default). Turning it off clears every guildmate dot and marker from your maps.
 
-## My Profile
+## Your profile
 
-**My Profile** is a tab of the old window (`/agf options`), its first: one place for everything about your own player. Click its tab, or type `/agf profile` to open the old window straight on it (typing it again while it's showing closes the window). Each time the tab comes into view, it reads everything again.
-
-It shows the player of the character you're logged in on: its alias and main at the top, for example **TheTool (Toolbox)**, then the main and each alt still in the guild, in its class color with its level. The character you're logged in on is marked **logged in**.
+Your profile is your own player on the Roster. Click your character's name at the bottom of the window's sidebar, or type `/agf profile`, to open the Roster on your player at the **Characters** tab. Your player is marked **You**. Until the add-on has scanned the roster and knows the character you're on, the name does nothing and says why.
 
 ### Alias, main and alts
 
-Below the heading are the same edits as the roster's right-click menu, for your own player:
+Your player has the same edits as anyone's on the Roster:
 
-- **Alias**: type an alias (up to 48 characters) and press Enter to set it, or empty the box to clear it.
-- **Make main** on an alt makes it your player's main.
-- **Remove** on an alt splits it off as a player of its own (**Split off as own player**).
-- **Declare as my main** says your main is your main on purpose, even if you have no alts. Your main then shows as **declared main**, here and in the roster.
-- **Add alt…** opens a search of the guild's other characters. Pick one and press **Add** to link it as your alt. Once your player has alts (or an alias), it lists only characters on their own: another player's characters can't be taken from them. If the character you're on is still on its own, it also lists other players' characters. Pick one and press **Join** to make the character you're on an alt of that player.
+- **Set alias...**, **Set Discord...** and **Declare as main** are in the **⋯** menu. **Declare as main** says your main is your main on purpose, even if you have no alts. It then shows as **declared main** on your card. The menu offers it until your main is declared.
+- Right-click a character card for **Make this the main** or **Split off as own player**.
+- **Add alt...** opens a picker popup listing the guild's characters that aren't part of a player yet. Pick one to link it as your alt.
 
-These follow the same rules as the roster. An officer's edits are official at once and reach the whole guild. A member's are [requests](#requests). The page shows each change straight away.
+These follow the Roster's usual rules. An officer's edits are official at once and reach the whole guild. A member's are [requests](#requests).
 
-Below your characters, **Your other characters on this computer** lists the characters you've logged in on with this game install, in this guild, that aren't linked to your player yet. Each has **Add as alt**, which links it to your player, and **Dismiss**, which stops offering it on this computer for good. Nothing is ever linked by itself, so on a shared or family computer someone else's characters never end up as yours. Which of them are in this guild is shared as your [account mates](#account-mates), so your own links can be proven; characters in other guilds are never sent.
+Below your characters, **Your other characters on this computer** lists the characters you've logged in on with this game install, in this guild, that aren't linked to your player yet. Each has **Add as alt**, which links it to your player, and **Dismiss**, which stops offering it on this computer for good. Nothing is ever linked by itself, so on a shared or family computer someone else's characters never end up as yours. Which of them are in this guild is shared as your [account mates](#account-mates), so your own links can be proven; characters in other guilds are never sent. **Waiting for an officer** lists your [requests](#requests) no officer's add-on has applied yet, each with **Undo**.
 
 ### About me
 
-Below the alias are your **Discord** username (up to 32 characters), **Location** (up to 40, for example "Ohio, evenings") and a **Bio** (up to 500, in a taller box that wraps onto several lines). Each box shows how many characters you've used. Type in one and press Enter (or click elsewhere) to save it; Escape puts back what was saved. Empty a box and save to stop sharing it.
+Your **Discord** username (set with **Set Discord...**), and your **Location** and **Bio** (each with **Edit** on the **Bio** tab), belong to your player, not to one character. Whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them. Only your own characters and officers can change them.
 
-These belong to your player, not to one character: whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them, and only your own characters and officers can change your location and bio (officers from your player panel's **Bio** tab). Your Discord name can also be set or cleared by an officer with **Set Discord…** (in the player panel's **⋯** menu). Other members can't change any of them. Guildmates see your Discord on your player panel's **Discord** tile, and your location and bio on its **Bio** tab, where you can also edit them.
+### Roles and Do Not Disturb
 
-### Characters and roles
-
-Under each character are its [role preferences](#role-preferences). The character you're logged in on has a check box for each role its class can fill. Ticking one changes it, and the guild hears about it through [guild sync](#guild-sync). Your other characters' roles are shown but can't be changed here: log in on that character to change them.
-
-Along the bottom is the **Do Not Disturb** check box, the same setting as in the settings and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
-
-On a character that isn't in a guild, My Profile just says it needs one. Right after joining, before the add-on has scanned the roster, it asks you to try again after the next scan.
+The card of the character you're logged in on has a toggle for each role its class can fill (see [Role preferences](#role-preferences)). **Do Not Disturb** is in the LFG Board's settings popup and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
 
 ## Supported clients
 

@@ -7,14 +7,12 @@ local _, addon = ...
 -- database is applied directly, which covers the whole first scan.
 --
 -- Guild notes win: a note that disagrees with a link or alias nobody
--- submitted (one from notes or the roster) is applied, with no conflict.
--- Only a disagreement with something submitted through the add-on (set by
--- hand, or through guild sync) becomes a conflict, for an officer to
--- accept or reject; a suggestion rejected that way is not queued again
--- until the note changes. Markers that can't be applied at all
+-- submitted (one from notes or the roster) is applied. Something submitted
+-- through the add-on (set by hand, or through guild sync) wins over a note,
+-- which then changes nothing. Markers that can't be applied at all
 -- (unresolved, ambiguous, cyclic, chains that are too long, and competing
--- aliases) change nothing and queue nothing; an unresolved or ambiguous
--- one is read again when the guild's aliases change.
+-- aliases) change nothing either; an unresolved or ambiguous one is read
+-- again when the guild's aliases change.
 --
 -- Departures: a full scan of a complete roster marks stored characters that
 -- are missing as departed, and clears the flag on any that are back (they
@@ -31,10 +29,6 @@ local _, addon = ...
 -- changes nothing until an alias names someone.
 local ReconcileEngine = {
     MAX_CHAIN_DEPTH = 10,
-    -- The note conflicts a scan queues: a note disagreeing with a submitted
-    -- main link, alias, or (on an alt) a note naming the character itself
-    -- as main.
-    CONFLICT_KINDS = { main = true, alias = true, ["self reference"] = true },
 }
 addon.ReconcileEngine = ReconcileEngine
 
@@ -82,7 +76,7 @@ end
 -- A character with no relationship is unknown, or the only character, main,
 -- and unnamed member of its own player that nobody organized by hand. Only
 -- those are seeded from notes; a manual or synced detach or alias change is a choice
--- that only the conflict queue may change.
+-- that notes never change.
 local function hasRelationship(partition, sizes, key)
     local character = partition:GetCharacter(key)
     if character == nil then
@@ -171,23 +165,6 @@ local function rootOf(key, ref, parseOf, partition, sizes)
     return followChain(key, ref.key, parseOf, partition, sizes)
 end
 
--- Queues a conflict, unless an officer already rejected this note.
-local function addConflict(plan, partition, key, kind, suggestion)
-    local character = partition:GetCharacter(key)
-    if character ~= nil and character.rejected ~= nil
-        and character.rejected[kind] == plan.fingerprints[key]
-    then
-        return
-    end
-    local entry = {
-        character = key,
-        fingerprint = plan.fingerprints[key],
-        kind = kind,
-        suggestion = suggestion,
-    }
-    table.insert(plan.conflicts, entry)
-end
-
 -- Which roster characters a plan processes:
 --   "initial"      every character (the first scan of a guild)
 --   "full" and "incremental"
@@ -211,7 +188,7 @@ end
 -- characters so a scheduler can spread the work across frames), and
 -- notesAreRequests: once the guild is on guild sync v2's cards, notes say
 -- nothing about the roster (they're requests, see NoteInbox), so none is
--- read for markers and none can conflict.
+-- read for markers.
 -- Returns a plan:
 --   members      key -> roster facts to record
 --   fingerprints key -> note fingerprint (never the note text)
@@ -231,7 +208,6 @@ end
 --                new is in the roster
 --   notesChanged how many known characters' notes differ from the ones
 --                last processed
---   conflicts    { character, kind, fingerprint, suggestion? } to queue
 --   departures   stored keys missing from the roster (full scans only)
 --   rejoins      departed keys back in the roster
 --   now          the scan's timestamp (inputs.now)
@@ -266,7 +242,6 @@ function ReconcileEngine.Plan(inputs)
         mode = mode,
         newKeys = {},
         processed = {},
-        conflicts = {},
         departures = {},
         rejoins = {},
         now = inputs.now or 0,
@@ -466,16 +441,15 @@ function ReconcileEngine.Plan(inputs)
                 -- main: seeded on a character nobody organized yet, filled in
                 -- on a player's main nobody declared (or un-declared) by
                 -- hand or through sync. On an alt, the note wins unless its
-                -- link was submitted: it leaves for a player of its own.
+                -- link was submitted: it leaves for a player of its own. A
+                -- submitted link stays, and the note changes nothing.
                 local character = partition:GetCharacter(key)
                 local player = character and partition:GetPlayer(character.player)
                 if seedable[key] or (player ~= nil and player.main == key) then
                     if not partition:IsDeclared(key) and (character == nil or partition:DeclaredUntouched(key)) then
                         plan.declared[key] = true
                     end
-                elseif linkSubmitted(partition, key) then
-                    addConflict(plan, partition, key, "self reference")
-                else
+                elseif not linkSubmitted(partition, key) then
                     plan.splits[key] = true
                     if not partition:IsDeclared(key) and partition:DeclaredUntouched(key) then
                         plan.declared[key] = true
@@ -494,17 +468,15 @@ function ReconcileEngine.Plan(inputs)
                     end
                 else
                     -- Already organized: a note naming a different player
-                    -- wins, unless the link was submitted; then it's for an
-                    -- officer to decide.
+                    -- wins, unless the link was submitted; then the link
+                    -- stays.
                     local rootCharacter = partition:GetCharacter(root)
                     local character = partition:GetCharacter(key)
                     -- A root the store hasn't seen is a new roster member,
                     -- recorded before moves are applied.
-                    if rootCharacter ~= nil and rootCharacter.player == character.player then
-                        -- The note agrees.
-                    elseif linkSubmitted(partition, key) then
-                        addConflict(plan, partition, key, "main", { main = root })
-                    else
+                    if (rootCharacter == nil or rootCharacter.player ~= character.player)
+                        and not linkSubmitted(partition, key)
+                    then
                         plan.moves[key] = root
                     end
                 end
@@ -533,8 +505,8 @@ function ReconcileEngine.Plan(inputs)
     -- An alias on any character's note names that character's player: the
     -- one it joins or moves to, or the one it splits off as. It is applied
     -- unless someone named (or un-named) the player by hand or through
-    -- sync; then a different alias is a conflict. Notes that disagree with
-    -- each other change nothing.
+    -- sync; then the note changes nothing. Notes that disagree with each
+    -- other change nothing either.
     local proposals = {}
     for index = 1, #keys do
         key = keys[index]
@@ -578,10 +550,6 @@ function ReconcileEngine.Plan(inputs)
             for index = 1, #entries do
                 table.insert(fill.entries, entries[index])
             end
-        elseif player.alias == nil or string.lower(player.alias) ~= folded then
-            for index = 1, #entries do
-                addConflict(plan, partition, entries[index].character, "alias", { alias = agreed })
-            end
         end
     end
     local fill
@@ -606,12 +574,6 @@ function ReconcileEngine.Plan(inputs)
         end
     end
 
-    table.sort(plan.conflicts, function(first, second)
-        if first.character ~= second.character then
-            return first.character < second.character
-        end
-        return first.kind < second.kind
-    end)
     return plan
 end
 
@@ -643,7 +605,7 @@ end
 -- Commits a plan to the partition. `checkpoint` is called between
 -- characters, as in Plan. Returns counts for reporting:
 --   recorded, newCharacters (and newKeys, their keys), linked (by notes, moves
---   included), aliased, conflicts, departed, rejoined, promoted, notesChanged
+--   included), aliased, departed, rejoined, promoted, notesChanged
 function ReconcileEngine.Apply(partition, plan, checkpoint)
     checkpoint = checkpoint or function() end
 
@@ -757,33 +719,8 @@ function ReconcileEngine.Apply(partition, plan, checkpoint)
     end
     local promotions = ReconcileEngine.EnsureActingMains(partition, plan.members, plan.now)
 
-    -- Characters this plan skipped keep their pending conflicts; processed
-    -- characters get exactly the conflicts this plan found. Members'
-    -- suggestions wait for an officer to decide them, whatever is rescanned.
-    -- New acting mains are recorded in their player's history, not queued.
-    local conflicts = {}
-    local previous = partition:GetConflicts() or {}
-    for index = 1, #previous do
-        local entry = previous[index]
-        if type(entry) == "table" and (entry.from ~= nil
-            or (not plan.processed[entry.character] and ReconcileEngine.CONFLICT_KINDS[entry.kind]))
-        then
-            table.insert(conflicts, entry)
-        end
-    end
-    for index = 1, #plan.conflicts do
-        table.insert(conflicts, plan.conflicts[index])
-    end
-    table.sort(conflicts, function(first, second)
-        if first.character ~= second.character then
-            return tostring(first.character) < tostring(second.character)
-        end
-        return tostring(first.kind) < tostring(second.kind)
-    end)
-    partition:SetConflicts(conflicts)
-
-    -- Notes count as processed only now, once their links, aliases, and
-    -- conflicts are saved, so a scan cut short (a reload or logout) is
+    -- Notes count as processed only now, once their links and aliases are
+    -- saved, so a scan cut short (a reload or logout) is
     -- redone by the next scan instead of skipped as unchanged. Notes whose
     -- seed was skipped above stay unprocessed too.
     for key in pairs(plan.processed) do
@@ -804,7 +741,6 @@ function ReconcileEngine.Apply(partition, plan, checkpoint)
         newCharacters = #plan.newKeys,
         newKeys = plan.newKeys,
         recorded = recorded,
-        conflicts = #plan.conflicts,
         notesChanged = plan.notesChanged,
         departed = departed,
         rejoined = rejoined,

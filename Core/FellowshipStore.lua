@@ -244,7 +244,7 @@ local function validatePartition(data)
         return false
     end
     local containers = {
-        "characters", "players", "quarantine", "conflicts", "suggestions", "ledger", "forgeries", "unapplied",
+        "characters", "players", "quarantine", "suggestions", "ledger", "forgeries", "unapplied",
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
         "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
@@ -292,25 +292,24 @@ local function validatePartition(data)
         end
     end
     -- Once, for conflicts an earlier build queued: guild notes now win, so
-    -- only members' suggestions are kept. The notes behind the others are
-    -- read again by the next scan, which applies them or, where they
-    -- disagree with a submitted link or alias, queues them again.
+    -- the notes behind them are read again by the next scan.
     if data.notesWin == nil then
-        local kept = {}
-        local entryIndex
-        for entryIndex = 1, #data.conflicts do
-            local entry = data.conflicts[entryIndex]
-            if type(entry) == "table" and entry.from ~= nil then
-                table.insert(kept, entry)
-            elseif type(entry) == "table" and isText(entry.character)
-                and type(data.characters[entry.character]) == "table"
-            then
-                data.characters[entry.character].note = nil
+        if type(data.conflicts) == "table" then
+            local entryIndex
+            for entryIndex = 1, #data.conflicts do
+                local entry = data.conflicts[entryIndex]
+                if type(entry) == "table" and entry.from == nil and isText(entry.character)
+                    and type(data.characters[entry.character]) == "table"
+                then
+                    data.characters[entry.character].note = nil
+                end
             end
         end
-        data.conflicts = kept
         data.notesWin = true
     end
+    -- Note conflicts are retired: nothing queues or reads them any more, so
+    -- the saved list, from any earlier build, is deleted.
+    data.conflicts = nil
 
     local highestId = 0
     local key, record
@@ -1694,26 +1693,6 @@ function Partition:EachPlayer(callback)
     end
 end
 
--- The pending conflict queue: a list of
---   { character, kind, fingerprint, suggestion? }
--- where kind is "main" or "alias" (a note disagreeing with a link or alias
--- submitted through the add-on), with suggestion { main = key } or
--- { alias = text }, or "self reference" (an alt's note naming itself as
--- main, over a submitted link); see ReconcileEngine.CONFLICT_KINDS. Never
--- the note text. (Members' suggestions an earlier version queued here carry
--- `from`; they're archived with guild sync v1's data, see ArchiveV1.)
-function Partition:SetConflicts(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.conflicts = entries
-    return true
-end
-
-function Partition:GetConflicts()
-    return self.data.conflicts
-end
-
 local function isHistoryEntry(entry)
     if type(entry) ~= "table" or not isWholeNumber(entry.at) or type(entry.characters) ~= "table"
         or (entry.dungeon ~= nil and not isText(entry.dungeon))
@@ -2152,7 +2131,7 @@ function Partition:MarkAdoptionAsked(key)
 end
 
 -- Moves guild sync v1's own data (the officer's ledger and forgery log,
--- pending suggestions and withdrawals, and note conflicts) into the
+-- and pending suggestions and withdrawals) into the
 -- archive, kept as it was and never read again, so guild sync v2 starts
 -- clean. Once per guild: returns false when it already was.
 function Partition:ArchiveV1(now)
@@ -2166,10 +2145,9 @@ function Partition:ArchiveV1(now)
         forgeries = self.data.forgeries,
         suggestions = self.data.suggestions,
         withdrawals = self.data.withdrawals,
-        conflicts = self.data.conflicts,
     }
     self.data.ledger, self.data.forgeries, self.data.withdrawals = nil, nil, nil
-    self.data.suggestions, self.data.conflicts = {}, {}
+    self.data.suggestions = {}
     return true
 end
 
@@ -2207,43 +2185,6 @@ function Partition:GetRecruitPosters()
         return nil
     end
     return self.data.recruitPosters
-end
-
--- Removes one conflict, found by character and kind. Returns it, or nil.
-function Partition:RemoveConflict(character, kind)
-    local conflicts = self.data.conflicts
-    local index
-    for index = 1, #conflicts do
-        local entry = conflicts[index]
-        if entry.character == character and entry.kind == kind then
-            table.remove(conflicts, index)
-            return entry
-        end
-    end
-    return nil
-end
-
--- Remembers that a conflict of this kind from this note fingerprint was
--- rejected, so it isn't queued again until the note changes.
-function Partition:SetRejected(key, kind, fingerprint)
-    local character = self.data.characters[key]
-    if character == nil or not isText(kind) or not isText(fingerprint) then
-        return false
-    end
-    character.rejected = character.rejected or {}
-    character.rejected[kind] = fingerprint
-    return true
-end
-
--- Forgets a rejection, once the player accepts that kind of suggestion.
-function Partition:ClearRejected(key, kind)
-    local character = self.data.characters[key]
-    if character ~= nil and character.rejected ~= nil then
-        character.rejected[kind] = nil
-        if next(character.rejected) == nil then
-            character.rejected = nil
-        end
-    end
 end
 
 -- Guild sync ---------------------------------------------------------------
@@ -2722,23 +2663,11 @@ function Partition:Purge(key, timestamp)
             end
         end
     end
-    self:RemoveConflictsFor(key)
     return true
 end
 
-function Partition:RemoveConflictsFor(key)
-    local conflicts = self.data.conflicts
-    local index = #conflicts
-    while index >= 1 do
-        if conflicts[index].character == key then
-            table.remove(conflicts, index)
-        end
-        index = index - 1
-    end
-end
-
 -- What the latest scan found, for the window's status line:
--- { at, mode, newCharacters, linked, aliased, conflicts }.
+-- { at, mode, newCharacters, linked, aliased, departed, rejoined, promoted }.
 function Partition:SetLastScanSummary(summary)
     if type(summary) ~= "table" then
         return false

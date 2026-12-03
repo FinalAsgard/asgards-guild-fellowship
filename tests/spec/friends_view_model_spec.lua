@@ -73,6 +73,23 @@ local function names(cards)
     return table.concat(list, ", ")
 end
 
+test.test("friends view model: a card's whisper target is the online main, else an online alt, else none", function()
+    local world = setup({ Hammer = true, Cog = true })
+    local view = world.build({ mostGrouped = {
+        { player = world.playerOf("Toolbox"), count = 5 },
+        { player = world.playerOf("Cog"), count = 2 },
+        { player = world.playerOf("Anvil"), count = 1 },
+    } })
+    test.assertEqual("Hammer-Area52", view.mostGrouped[1].target, "the online alt")
+    test.assertEqual("Cog-Area52", view.mostGrouped[2].target)
+    test.assertEqual(nil, view.mostGrouped[3].target, "offline")
+
+    world.members[world.keys.Toolbox].online = true
+    test.assertEqual("Toolbox-Area52", world.build({ mostGrouped = {
+        { player = world.playerOf("Toolbox"), count = 5 },
+    } }).mostGrouped[1].target, "the main first")
+end)
+
 test.test("friends view model: no Friends is five empty slots and nothing selected", function()
     local world = setup()
     local view = world.build()
@@ -217,7 +234,7 @@ test.test("friends view model: Most grouped cards come in the given order with c
     } })
 
     test.assertEqual("Cog, TheTool", names(view.mostGrouped))
-    test.assertEqual("12×", view.mostGrouped[1].countText)
+    test.assertEqual("Grouped together 12 times", view.mostGrouped[1].countText)
     test.assertEqual(world.keys.Toolbox, view.mostGrouped[2].key)
     -- No Friends: the first Most grouped is selected.
     test.assertEqual(world.playerOf("Cog"), view.default)

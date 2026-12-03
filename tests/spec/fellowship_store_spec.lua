@@ -162,6 +162,43 @@ test.test("a partition of the wrong shape is left unchanged and reported", funct
     end
 end)
 
+-- Note conflicts are retired: a list an earlier build saved is deleted when
+-- the guild's data loads, and nothing else changes.
+test.test("loading deletes the saved note-conflict list once and leaves the rest untouched", function()
+    local database = foundationRoot()
+    database.guilds["Knights of Camelot-Area52"] = {
+        characters = {
+            ["toolbox-area52"] = { player = 1, name = "Toolbox-Area52", note = "0badf00d" },
+            ["hammer-area52"] = { player = 1, name = "Hammer-Area52", note = "12345678", source = "manual",
+                rejected = { main = "12345678" } },
+        },
+        players = { [1] = { main = "toolbox-area52", alias = "TheTool", aliasSource = "manual" } },
+        nextPlayerId = 2,
+        notesWin = true,
+        conflicts = {
+            { character = "hammer-area52", kind = "main", fingerprint = "12345678",
+                suggestion = { main = "toolbox-area52" } },
+            { character = "toolbox-area52", kind = "alias", fingerprint = "0badf00d",
+                suggestion = { alias = "Tooly" } },
+        },
+        suggestions = {},
+        quarantine = {},
+        cards = { origin = { kept = true } },
+        futureField = { kept = true },
+    }
+    local expected = fixtures.snapshot(database)
+    expected.guilds["Knights of Camelot-Area52"].conflicts = nil
+
+    local partition = newStore(database):Partition(GUILD)
+
+    test.assertTrue(partition ~= nil)
+    fixtures.assertSameData(expected, database)
+
+    -- Loaded again, there's nothing left to delete and nothing else moves.
+    newStore(database):Partition(GUILD)
+    fixtures.assertSameData(expected, database)
+end)
+
 test.test("the store reports unavailable saved data and guild identity", function()
     local partition, reason = newStore(nil):Partition(GUILD)
     test.assertEqual(nil, partition)

@@ -332,7 +332,6 @@ function Scheduler:Run(mode, force)
         newCharacters = result.newCharacters,
         linked = result.linked,
         aliased = result.aliased,
-        conflicts = result.conflicts,
         departed = result.departed,
         rejoined = result.rejoined,
         promoted = result.promoted,

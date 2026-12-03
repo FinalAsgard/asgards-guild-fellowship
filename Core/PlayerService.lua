@@ -1,18 +1,13 @@
 local _, addon = ...
 
--- The operations that organize players, used by conflict resolution, the
--- right-click menu, and (later) the edit panel, plus lookups for other
--- features. Pure: it works on a FellowshipStore partition and never touches
+-- The operations that organize players, used by the right-click menu and
+-- the player panel, plus lookups for other features. Pure: it works on a FellowshipStore partition and never touches
 -- the game, and it never writes guild notes.
 --
 -- Operations the player performs by hand mark what they change as manual,
 -- and every one leaves the acting-main invariant intact: a player with any
 -- in-guild character has an in-guild main.
-local PlayerService = {
-    -- Note conflicts whose suggestion can be applied. A self reference has
-    -- nothing to apply and can only be dismissed.
-    ACCEPTABLE = { main = true, alias = true },
-}
+local PlayerService = {}
 addon.PlayerService = PlayerService
 
 local Service = {}
@@ -71,85 +66,6 @@ function Service:Membership(key)
     return character and character.player, player ~= nil and player.main == key
 end
 
--- Drops pending note conflicts that a manual change has settled.
-function Service:SettleConflicts(keys, kinds)
-    local conflicts = self.partition:GetConflicts() or {}
-    local index = #conflicts
-    while index >= 1 do
-        local entry = conflicts[index]
-        if keys[entry.character] and kinds[entry.kind] then
-            table.remove(conflicts, index)
-        end
-        index = index - 1
-    end
-end
-
-local function findConflict(partition, character, kind)
-    local conflicts = partition:GetConflicts() or {}
-    local index
-    for index = 1, #conflicts do
-        if conflicts[index].character == character and conflicts[index].kind == kind then
-            return conflicts[index]
-        end
-    end
-    return nil
-end
-
--- Applies a conflict's suggestion. Accepted suggestions are marked as coming
--- from a note, since that's where they came from. Returns false and a reason
--- when nothing can be applied (the conflict is then left in the queue).
-function Service:AcceptConflict(character, kind)
-    local conflict = findConflict(self.partition, character, kind)
-    if conflict == nil then
-        return false, "that conflict is no longer pending"
-    end
-    if conflict.from ~= nil then
-        return false, "a member's suggestion is decided through guild sync"
-    end
-    if not PlayerService.ACCEPTABLE[kind] or type(conflict.suggestion) ~= "table" then
-        return false, "there is nothing to apply; dismiss it instead"
-    end
-
-    local source = addon.FellowshipStore.SOURCE_NOTE
-    if kind == "main" then
-        if self.partition:GetCharacter(conflict.suggestion.main) == nil then
-            return false, "the suggested main is no longer known"
-        end
-        local formerPlayer, wasMain = self:Membership(character)
-        if not self.partition:JoinPlayerOf(character, conflict.suggestion.main, source) then
-            return false, "the character could not be moved"
-        end
-        self:KeepActingMains()
-        self:RecordLeaving(formerPlayer, character, wasMain, "moved to " ..
-            tostring(self:PlayerNameOf(character)) .. " by a guild note")
-    elseif kind == "alias" then
-        local record = self.partition:GetCharacter(character)
-        if record == nil or not self.partition:SetAlias(record.player, conflict.suggestion.alias, source) then
-            return false, "the alias could not be set"
-        end
-    end
-    self.partition:RemoveConflict(character, kind)
-    self.partition:ClearRejected(character, kind)
-    return true
-end
-
--- Keeps the database as it is and remembers the note's fingerprint, so the
--- same suggestion isn't queued again until the note changes.
-function Service:RejectConflict(character, kind)
-    local found = findConflict(self.partition, character, kind)
-    if found ~= nil and found.from ~= nil then
-        return false, "a member's suggestion is decided through guild sync"
-    end
-    local conflict = self.partition:RemoveConflict(character, kind)
-    if conflict == nil then
-        return false, "that conflict is no longer pending"
-    end
-    if conflict.fingerprint ~= nil then
-        self.partition:SetRejected(character, kind, conflict.fingerprint)
-    end
-    return true
-end
-
 -- Makes `key` its player's main ("Make this the main"; also how an automatic
 -- promotion is reassigned). The character must be in the guild, so the
 -- acting main always is.
@@ -198,44 +114,6 @@ function Service:PurgeAllDeparted()
     return purged
 end
 
--- Resolves every pending note conflict. Accept all applies every suggestion
--- it can and dismisses the rest. Members' suggestions are left alone: guild
--- sync decides those (see RosterController).
-function Service:AcceptAll()
-    local pending = {}
-    local conflicts = self.partition:GetConflicts() or {}
-    local index
-    for index = 1, #conflicts do
-        table.insert(pending, conflicts[index])
-    end
-    local accepted, dismissed = 0, 0
-    for index = 1, #pending do
-        local conflict = pending[index]
-        if self:AcceptConflict(conflict.character, conflict.kind) then
-            accepted = accepted + 1
-        elseif self:RejectConflict(conflict.character, conflict.kind) then
-            dismissed = dismissed + 1
-        end
-    end
-    return accepted, dismissed
-end
-
-function Service:RejectAll()
-    local pending = {}
-    local conflicts = self.partition:GetConflicts() or {}
-    local index
-    for index = 1, #conflicts do
-        table.insert(pending, conflicts[index])
-    end
-    local rejected = 0
-    for index = 1, #pending do
-        if self:RejectConflict(pending[index].character, pending[index].kind) then
-            rejected = rejected + 1
-        end
-    end
-    return rejected
-end
-
 -- Manual organizing (the right-click menu) ---------------------------------
 
 -- "Link as alt of…": links `key` as an alt of `playerId`.
@@ -259,7 +137,6 @@ function Service:SetMainPlayer(key, playerId)
     if not self.partition:JoinPlayerOf(key, player.main, addon.FellowshipStore.SOURCE_MANUAL) then
         return false, "the character could not be moved"
     end
-    self:SettleConflicts({ [key] = true }, { main = true })
     self:KeepActingMains()
     self:RecordLeaving(formerPlayer, key, wasMain, "moved to " .. tostring(self:PlayerName(playerId)))
     return true
@@ -283,13 +160,6 @@ function Service:SetAlias(key, alias)
     else
         self.partition:SetAlias(playerId, trimmed, addon.FellowshipStore.SOURCE_MANUAL)
     end
-    local keys = {}
-    local members = self.partition:CharactersOf(playerId)
-    local index
-    for index = 1, #members do
-        keys[members[index]] = true
-    end
-    self:SettleConflicts(keys, { alias = true })
     return true
 end
 
@@ -324,7 +194,6 @@ function Service:Detach(key)
     if self.partition:MoveToNewPlayer(key, addon.FellowshipStore.SOURCE_MANUAL) == nil then
         return false, "the character could not be moved"
     end
-    self:SettleConflicts({ [key] = true }, { main = true })
     self:KeepActingMains()
     self:RecordLeaving(formerPlayer, key, wasMain, "detached")
     return true
@@ -405,21 +274,25 @@ end
 
 -- Players matching `query` by alias or any in-guild character's name,
 -- case-insensitively, for the "Link as alt of…" picker. An empty query lists
--- everyone. Each result: { id, label, matched } where `matched` names the
--- character that matched, when it wasn't the alias. Sorted by label.
+-- everyone. Each result: { id, label, matched, alias, main, mainName, count,
+-- aliasMatched } where `matched` names the character that matched, when it
+-- wasn't the alias, `alias` is the player's alias, `main` its main's key
+-- and `mainName` its name, `count` how many of its characters are in the
+-- guild, and `aliasMatched` says a search matched the alias. Sorted by label.
 function Service:SearchPlayers(query, limit)
     local needle = string.lower(type(query) == "string" and query or "")
     needle = string.gsub(needle, "^%s*(.-)%s*$", "%1")
     local results = {}
     self.partition:EachPlayer(function(id, player)
         local keys = self.partition:CharactersOf(id)
-        local inGuild, matched = false, nil
+        local inGuild, matched, count = false, nil, 0
         local aliasMatches = needle == ""
             or (player.alias ~= nil and string.find(string.lower(player.alias), needle, 1, true) ~= nil)
         local index
         for index = 1, #keys do
             if self.partition:IsInGuild(keys[index]) then
                 inGuild = true
+                count = count + 1
                 local name = self:CharacterName(keys[index]) or keys[index]
                 if not aliasMatches and matched == nil and string.find(string.lower(name), needle, 1, true) then
                     matched = name
@@ -427,7 +300,16 @@ function Service:SearchPlayers(query, limit)
             end
         end
         if inGuild and (aliasMatches or matched ~= nil) then
-            table.insert(results, { id = id, label = self:PlayerName(id), matched = matched })
+            table.insert(results, {
+                id = id,
+                label = self:PlayerName(id),
+                matched = matched,
+                alias = player.alias,
+                main = player.main,
+                mainName = self:CharacterName(player.main) or player.main,
+                count = count,
+                aliasMatched = needle ~= "" and matched == nil,
+            })
         end
     end)
     table.sort(results, function(first, second)

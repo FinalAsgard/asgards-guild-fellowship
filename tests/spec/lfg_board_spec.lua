@@ -1467,7 +1467,7 @@ test.test("greetings: the module sits after LFG, with the Greet prompts switch a
     for index = 1, #window.moduleButtons do
         order[index] = window.moduleButtons[index].id
     end
-    test.assertEqual("roster,friends,lfg,greetings,notes,rank,settings", table.concat(order, ","))
+    test.assertEqual("roster,friends,lfg,greetings,notes,rank,guildlog,settings", table.concat(order, ","))
     test.assertEqual("Greetings", window.pages.greetings.title.text)
     test.assertTrue(window.gear.shown)
 
@@ -1692,6 +1692,180 @@ local function rosterCard(page, name)
     return nil
 end
 
+-- A GameTooltip that keeps the lines it was given.
+local function recordTooltip(environment)
+    local tooltip = { lines = {} }
+    function tooltip:SetOwner() self.lines = {} end
+    function tooltip:SetText(text) self.lines = { text } end
+    function tooltip:AddLine(text) table.insert(self.lines, text) end
+    function tooltip:Show() self.shown = true end
+    function tooltip:Hide() self.shown = false end
+    environment.GameTooltip = tooltip
+    return tooltip
+end
+
+test.test("roster: the sidebar's own name opens your own player at Characters, with a You badge", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    fakeFrames.install(world.environment)
+    local tooltip = recordTooltip(world.environment)
+    local _, partition, normalizer = addon.rosterController:QuietContext()
+    local own = partition:GetCharacter(normalizer:Key("Tool Box")).player
+
+    -- Another player is showing on their Grouped tab, under a search that
+    -- hides the user's card.
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+    test.assertTrue(addon.agfWindow:Open("roster"))
+    local page = addon.rosterPage
+    type_(page.search, "Hammer")
+    test.assertEqual(nil, rosterCard(page, "Tool Box"))
+    local hammer = rosterCard(page, "Hammer Smith")
+    click(hammer)
+    page.detail:ShowTab("grouped")
+    test.assertFalse(page.detail.you.shown, "no You badge on someone else")
+    addon.agfWindow:Open("lfg")
+
+    -- The name is a button with a hover and a tooltip.
+    local button = addon.agfWindow.profileButton
+    button.scripts.OnEnter(button)
+    test.assertEqual("Your profile", tooltip.lines[1])
+    test.assertEqual("Your characters, roles and Bio on the Roster.", tooltip.lines[2])
+    test.assertEqual("hover", button.fillColor)
+    button.scripts.OnLeave(button)
+    test.assertEqual("surface", button.fillColor)
+
+    click(button)
+    test.assertEqual("roster", addon.agfWindow:Page())
+    test.assertEqual(own, page:Selected())
+    test.assertEqual("characters", page.detail.tab)
+    test.assertTrue(rosterCard(page, "Tool Box") ~= nil, "the search was cleared")
+    test.assertTrue(page.detail.view.isSelf)
+    test.assertTrue(page.detail.you.shown)
+    test.assertEqual("You", page.detail.you.label.text)
+end)
+
+test.test("roster: the sidebar's name does nothing while the roster doesn't know your character", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Not Yet")
+    fakeFrames.install(world.environment)
+    local tooltip = recordTooltip(world.environment)
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+
+    local button = addon.agfWindow.profileButton
+    button.scripts.OnEnter(button)
+    test.assertEqual("Your profile", tooltip.lines[1])
+    test.assertContains(tooltip.lines[2], "doesn't know your character yet")
+
+    click(button)
+    test.assertEqual("lfg", addon.agfWindow:Page())
+    test.assertFalse(addon.agfWindow:OpenProfile())
+end)
+
+test.test("roster: Add alt... on your own player adds a character on its own to it", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    fakeFrames.install(world.environment)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local page = addon.rosterPage
+    local before = #page.detail.view.characters
+
+    click(page.detail.addAlt)
+    test.assertTrue(page:PickerOpen())
+    local row = page.picker.rows[1]
+    test.assertTrue(row ~= nil and row.shown, "the guild has a character on its own")
+    local key = row.entry.key
+    click(row)
+
+    local _, partition = addon.rosterController:QuietContext()
+    test.assertEqual(page:Selected(), partition:GetCharacter(key).player)
+    test.assertFalse(page:PickerOpen())
+    test.assertEqual(before + 1, #page.detail.view.characters)
+end)
+
+test.test("roster: your logged-in character's card has role toggles for its class, saved at once", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    fakeFrames.install(world.environment)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local page = addon.rosterPage
+    local selfKey = addon.rosterController:SelfKey()
+    local card
+    local _, candidate
+    for _, candidate in ipairs(page.detail.characterCards) do
+        if candidate.shown and candidate.fields and candidate.fields.key == selfKey then
+            card = candidate
+        end
+    end
+    test.assertTrue(card ~= nil)
+    -- A warrior: Tank and DPS, both on until said otherwise.
+    test.assertEqual("Tank", card.toggles[1].label.text)
+    test.assertEqual("DPS", card.toggles[2].label.text)
+    test.assertFalse(card.toggles[3] ~= nil and card.toggles[3].shown)
+    test.assertTrue(card.toggles[1].on)
+
+    click(card.toggles[1])
+    test.assertFalse(addon.settings:Get("role_tank"))
+    local _, partition = addon.rosterController:QuietContext()
+    test.assertEqual("dps", table.concat(partition:GetRoles(selfKey), ","), "saved, and what the LFG Board reads")
+    test.assertFalse(card.toggles[1].on, "the card shows it")
+
+    -- The alt's card has none.
+    for _, candidate in ipairs(page.detail.characterCards) do
+        if candidate.shown and candidate.fields and candidate.fields.key ~= selfKey then
+            test.assertFalse(candidate.toggles[1] ~= nil and candidate.toggles[1].shown)
+        end
+    end
+end)
+
+test.test("roster: your other characters on this computer can be added as alts or dismissed", function()
+    local profile = fixtures.PROFILES[1]
+    local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
+    local _, partition = addon.rosterController:QuietContext()
+    local selfKey = addon.rosterController:SelfKey()
+    local own = partition:GetCharacter(selfKey).player
+    -- Two guild characters off your player that this install has logged in
+    -- on (a main with alts can't be moved, so none of those).
+    local lone = {}
+    partition:EachCharacter(function(key, character)
+        local player = partition:GetPlayer(character.player)
+        local mainWithAlts = player.main == key and partition:CharactersOf(character.player)[2] ~= nil
+        if character.player ~= own and partition:IsInGuild(key) and not mainWithAlts then
+            table.insert(lone, key)
+        end
+    end)
+    table.sort(lone)
+    test.assertTrue(#lone >= 2, "the guild has two characters to suggest")
+    partition:RecordOwnCharacter(lone[1], world.time)
+    partition:RecordOwnCharacter(lone[2], world.time)
+    fakeFrames.install(world.environment)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local detail = addon.rosterPage.detail
+    test.assertTrue(detail.ownLabel.shown)
+    test.assertEqual(2, #detail.view.suggested)
+
+    local function rowFor(key)
+        local _, row
+        for _, row in ipairs(detail.ownRows) do
+            if row.shown and row.key == key then
+                return row
+            end
+        end
+        return nil
+    end
+    local before = #detail.view.characters
+    click(rowFor(lone[1]).adopt)
+    test.assertEqual(own, partition:GetCharacter(lone[1]).player)
+    test.assertEqual(before + 1, #detail.view.characters, "it moved into the cards")
+    test.assertEqual(nil, rowFor(lone[1]))
+
+    click(rowFor(lone[2]).dismiss)
+    test.assertTrue(partition:IsOwnCharacterDismissed(lone[2]))
+    test.assertFalse(detail.ownLabel.shown, "nothing left to suggest")
+    addon.agfWindow:Open("lfg")
+    addon.agfWindow:OpenProfile()
+    test.assertFalse(detail.ownLabel.shown, "and it stays dismissed")
+end)
+
 test.test("roster: the window opens on the Roster, a card per player with the player panel beside it", function()
     local profile = fixtures.PROFILES[1]
     local world, addon = login(profile, fixtures.newChannel(), "Tool Box")
@@ -1796,10 +1970,21 @@ test.test("roster: an officer's menus offer every organizing action", function()
     -- The ⋯ menu: Merge is offered only to a player that's just its main.
     test.assertTrue(page.detail.actions.shown)
     page.detail.actions.scripts.OnClick(page.detail.actions)
-    test.assertEqual("Whisper, Invite, Set alias..., Set Discord...", menuLabels(page))
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Declare as main", menuLabels(page))
     page.menu:Close()
     local zap = rosterCard(page, "Zap Arcane")
     zap.scripts.OnClick(zap, "LeftButton")
+    page.detail.actions.scripts.OnClick(page.detail.actions)
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player..., Declare as main",
+        menuLabels(page))
+
+    -- Declare as main: an officer's is official at once, and the menu
+    -- stops offering it.
+    page.menu.rows[6].scripts.OnClick(page.menu.rows[6])
+    do
+        local _, partition, normalizer = addon.rosterController:QuietContext()
+        test.assertTrue(partition:IsDeclared(normalizer:Key("Zap Arcane")))
+    end
     page.detail.actions.scripts.OnClick(page.detail.actions)
     test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player...", menuLabels(page))
 
@@ -1866,7 +2051,7 @@ test.test("roster: a member is offered only what they may do to their own player
     -- Set Discord... on their own player is their own, saved at once.
     test.assertTrue(page.detail.actions.shown)
     page.detail.actions.scripts.OnClick(page.detail.actions)
-    test.assertEqual("Whisper, Invite, Set alias..., Set Discord...", menuLabels(page))
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Declare as main", menuLabels(page))
     page.menu.rows[4].scripts.OnClick(page.menu.rows[4])
     page.prompt.single:SetValue("hammer#1")
     page.prompt.save.scripts.OnClick(page.prompt.save)

@@ -80,8 +80,17 @@ local function setup(count, online)
                     target = player.online and player.name or nil, isFriend = isFriend, canToggle = true,
                     badge = isFriend and { kind = "friend" } or nil },
                 characters = { { key = "key" .. playerId, name = player.name, isMain = true,
-                    classToken = player.classToken } },
-                panel = { main = "key" .. playerId, canMerge = true },
+                    classToken = player.classToken, roles = "Tank, DPS",
+                    -- `world.toggles` are player 1's logged-in character's.
+                    roleToggles = playerId == 1 and world.toggles or nil } },
+                -- `world.suggested`: player 1's other characters on this
+                -- computer.
+                suggested = playerId == 1 and world.suggested or nil,
+                -- `world.waiting`: player 1's requests waiting for an officer.
+                waiting = playerId == 1 and world.waiting or nil,
+                -- `world.declared`: whether the main was declared (nil:
+                -- not said).
+                panel = { main = "key" .. playerId, canMerge = true, declared = world.declared },
                 tiles = {},
                 -- `world.checklist(playerId)` is the Rank tab's, when set.
                 rank = world.checklist and world.checklist(playerId) or nil,
@@ -156,7 +165,24 @@ local function setup(count, online)
         end,
         searchPlayers = function(key, query)
             table.insert(world.calls, "search " .. key .. " " .. query)
-            return { { id = 2, label = "Player002", matched = "Alty" } }
+            return { { id = 2, label = "Twos (Player002)", alias = "Twos", mainName = "Player002", color = "ffc69b6d",
+                count = 3, matched = "Alty" } }
+        end,
+        -- Characters on their own, for Add alt...
+        altCandidates = function(playerId, query)
+            table.insert(world.calls, "candidates " .. playerId .. " " .. query)
+            local found = {}
+            local _, entry
+            for _, entry in ipairs({
+                { key = "flame", name = "Ragnaflame", color = "ff3fc7eb", facts = "70 Mage · Initiate",
+                    seen = "Online" },
+                { key = "wort", name = "Ragwort", facts = "45 Druid · Initiate", seen = "4 days ago" },
+            }) do
+                if string.find(string.lower(entry.name), string.lower(query), 1, true) then
+                    table.insert(found, entry)
+                end
+            end
+            return found
         end,
         onSetAlias = function(key, text)
             table.insert(world.calls, "alias " .. key .. " " .. text)
@@ -166,6 +192,37 @@ local function setup(count, online)
         end,
         onDetach = function(key)
             table.insert(world.calls, "detach " .. key)
+        end,
+        onDeclare = function(key)
+            table.insert(world.calls, "declare " .. key)
+            world.declared = true
+        end,
+        onUndoRequest = function(item)
+            table.insert(world.calls, "undo " .. item.what)
+            local index
+            for index = #(world.waiting or {}), 1, -1 do
+                if world.waiting[index] == item then
+                    table.remove(world.waiting, index)
+                end
+            end
+        end,
+        onDismissOwn = function(key)
+            table.insert(world.calls, "dismiss " .. key)
+            local index
+            for index = #(world.suggested or {}), 1, -1 do
+                if world.suggested[index].key == key then
+                    table.remove(world.suggested, index)
+                end
+            end
+        end,
+        onRoleToggle = function(role, on)
+            table.insert(world.calls, "role " .. role .. " " .. tostring(on))
+            local _, toggle
+            for _, toggle in ipairs(world.toggles or {}) do
+                if toggle.role == role then
+                    toggle.on = on
+                end
+            end
         end,
     })
     world.page:Refresh()
@@ -454,29 +511,203 @@ test.test("roster page: a character card's Link as alt of... picks the player fr
     test.assertEqual("Link as alt of..., Split off as own player", menuLabels(world))
     click(world.page.menu.rows[1])
     test.assertTrue(world.page:PickerOpen())
-    test.assertFalse(world.page.detail.shown)
+    test.assertTrue(world.page.picker.shown)
+    test.assertTrue(world.page.detail.shown, "the panel stays, dimmed behind the picker")
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
+    test.assertEqual("Link as alt of", world.page.picker.title.text)
     test.assertEqual("Link Player001 as an alt of:", world.page.picker.prompt.text)
+    test.assertEqual("PLAYERS · 1", world.page.picker.label.text)
+    test.assertEqual("Matches aliases and every character's name.", world.page.picker.footnote.text)
     test.assertEqual("search key1 ", world.calls[1])
     local row = world.page.picker.rows[1]
-    test.assertEqual("Player002", row.name.text)
-    test.assertEqual("matches Alty", row.sub.text)
+    -- The alias, the main in class color with the count, and the alt the
+    -- search hit.
+    test.assertEqual("Twos", row.name.text)
+    test.assertEqual("|cffc69b6dPlayer002|r · 3 characters", row.sub.text)
+    test.assertEqual("alt: Alty", row.seen.text)
+    test.assertTrue(row.scripts.OnClick ~= nil)
     click(row)
     test.assertEqual("link key1 2", world.calls[2])
     test.assertFalse(world.page:PickerOpen())
     test.assertTrue(world.page.detail.shown)
+    test.assertEqual(1, world.page.side.alpha)
 end)
 
-test.test("roster page: the picker stays over the panel when the roster changes", function()
+test.test("roster page: Add alt... shows on players the user may change, and only those", function()
+    local world = setup(3, 1)
+    local detail = world.page.detail
+    test.assertTrue(detail.addAlt.shown, "an officer may change anyone")
+    test.assertEqual("Add alt...", detail.addAlt.label.text)
+
+    world.member = true
+    click(cardNamed(world, "Player002"))
+    test.assertFalse(detail.addAlt.shown, "a member, on someone else's player")
+    click(cardNamed(world, "Player001"))
+    test.assertTrue(detail.addAlt.shown, "a member, on their own player")
+
+    -- Only on the Characters tab.
+    detail:ShowTab("bio")
+    test.assertFalse(detail.addAlt.shown)
+end)
+
+test.test("roster page: Add alt... picks a character on its own in a popup over the dimmed panel", function()
+    local world = setup(3, 1)
+    local page, picker = world.page, world.page.picker
+    click(page.detail.addAlt)
+
+    test.assertTrue(page:PickerOpen())
+    test.assertTrue(picker.shown)
+    test.assertTrue(page.detail.shown)
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, page.side.alpha)
+    test.assertEqual("Add alt", picker.title.text)
+    test.assertEqual("Add a character to Player001's player:", picker.prompt.text)
+    test.assertEqual("Search characters", picker.search.placeholder.text)
+    test.assertEqual("CHARACTERS ON THEIR OWN · 2", picker.label.text)
+    test.assertContains(picker.footnote.text, "right-click it and use Link as alt of...")
+    test.assertEqual("candidates 1 ", world.calls[1])
+    local row = picker.rows[1]
+    test.assertEqual("|cff3fc7ebRagnaflame|r", row.name.text)
+    test.assertEqual("70 Mage · Initiate", row.sub.text)
+    test.assertEqual("Online", row.seen.text)
+    test.assertTrue(row.scripts.OnClick ~= nil, "a row is a Button with OnClick")
+
+    -- The search filters them.
+    picker.search.box:SetText("wort")
+    picker.search.box.scripts.OnTextChanged(picker.search.box, true)
+    test.assertEqual("CHARACTERS ON THEIR OWN · 1", picker.label.text)
+    test.assertEqual("Ragwort", picker.rows[1].name.text)
+    test.assertFalse(picker.rows[2].shown)
+
+    -- Picking links it to this player, and the picker closes.
+    click(picker.rows[1])
+    test.assertEqual("link wort 1", world.calls[#world.calls])
+    test.assertFalse(page:PickerOpen())
+    test.assertFalse(picker.shown)
+    test.assertEqual(1, page.side.alpha)
+end)
+
+test.test("roster page: the picker's X, Cancel and a click outside close it without picking", function()
+    local world = setup(3, 1)
+    local page = world.page
+    click(page.detail.addAlt)
+    click(page.picker.close)
+    test.assertFalse(page:PickerOpen())
+    test.assertEqual(1, page.side.alpha)
+
+    click(page.detail.addAlt)
+    click(page.picker.cancel)
+    test.assertFalse(page:PickerOpen())
+    test.assertFalse(page.picker.shown)
+    test.assertFalse(page.picker.catcher.shown, "nothing left over the page")
+    -- Nothing was linked: the candidates were only asked for, once a time.
+    test.assertEqual(2, #world.calls)
+    test.assertEqual("candidates 1 ", world.calls[1])
+    test.assertEqual("candidates 1 ", world.calls[2])
+
+    -- It's a popup: a click anywhere else on the page closes it.
+    click(page.detail.addAlt)
+    test.assertTrue(page.picker.catcher.shown)
+    click(page.picker.catcher)
+    test.assertFalse(page:PickerOpen())
+    test.assertFalse(page.picker.catcher.shown)
+    test.assertEqual(1, page.side.alpha)
+    test.assertEqual(3, #world.calls, "still nothing linked")
+end)
+
+test.test("roster page: the logged-in character's role toggles are Buttons that save the role", function()
+    local world = setup(3, 1)
+    world.toggles = { { role = "tank", label = "Tank", on = true }, { role = "dps", label = "DPS", on = false } }
+    world.page:Refresh()
+    local card = world.page.detail.characterCards[1]
+
+    test.assertEqual("", card.roles.text, "toggles in place of the roles text")
+    test.assertTrue(card.toggles[1].shown)
+    test.assertEqual("Tank", card.toggles[1].label.text)
+    test.assertEqual("green", card.toggles[1].borderColor, "on")
+    test.assertEqual("border", card.toggles[2].borderColor, "off")
+    test.assertTrue(card.toggles[1].scripts.OnClick ~= nil)
+
+    click(card.toggles[2])
+    test.assertEqual("role dps true", world.calls[1])
+    test.assertEqual("green", world.page.detail.characterCards[1].toggles[2].borderColor, "redrawn")
+    click(world.page.detail.characterCards[1].toggles[1])
+    test.assertEqual("role tank false", world.calls[2])
+
+    -- Another player's card: roles as text, no toggles.
+    click(cardNamed(world, "Player002"))
+    card = world.page.detail.characterCards[1]
+    test.assertEqual("Tank, DPS", card.roles.text)
+    test.assertFalse(card.toggles[1].shown)
+end)
+
+test.test("roster page: your other characters on this computer, with Add as alt and Dismiss", function()
+    local world = setup(3, 1)
+    local detail = world.page.detail
+    test.assertFalse(detail.ownLabel.shown, "hidden with nothing to suggest")
+
+    world.suggested = { { key = "ember", name = "Embervow", color = "ff3fc7eb", facts = "70 Mage · on its own" },
+        { key = "quill", name = "Quillwick", facts = "60 Warrior · on its own" } }
+    world.page:Refresh()
+    test.assertTrue(detail.ownLabel.shown)
+    test.assertEqual("YOUR OTHER CHARACTERS ON THIS COMPUTER", detail.ownLabel.text)
+    local row = detail.ownRows[1]
+    test.assertEqual("|cff3fc7ebEmbervow|r", row.name.text)
+    test.assertEqual("70 Mage · on its own", row.facts.text)
+    test.assertEqual("Add as alt", row.adopt.label.text)
+    test.assertTrue(detail.ownRows[2].shown)
+
+    click(detail.ownRows[2].dismiss)
+    test.assertEqual("dismiss quill", world.calls[1])
+    test.assertFalse(detail.ownRows[2].shown, "gone from the section")
+
+    click(detail.ownRows[1].adopt)
+    test.assertEqual("link ember 1", world.calls[2])
+
+    -- Never on someone else's player.
+    click(cardNamed(world, "Player002"))
+    test.assertFalse(detail.ownLabel.shown)
+    test.assertFalse(detail.ownRows[1].shown)
+end)
+
+test.test("roster page: Waiting for an officer lists your requests with Undo", function()
+    local world = setup(3, 1)
+    local detail = world.page.detail
+    test.assertFalse(detail.waitLabel.shown, "hidden with nothing waiting")
+
+    world.waiting = { { character = "key1", what = "link", target = "quill", text = "Quillwick as an alt of Player001",
+        ago = "sent 2 hours ago" }, { character = "key1", what = "alias", text = "Alias: Tooly", ago = "sent just now" } }
+    world.page:Refresh()
+    test.assertTrue(detail.waitLabel.shown)
+    test.assertEqual("WAITING FOR AN OFFICER · 2", detail.waitLabel.text)
+    test.assertContains(detail.waitRows[1].text.text, "Quillwick as an alt of Player001")
+    test.assertContains(detail.waitRows[1].text.text, "sent 2 hours ago")
+    test.assertEqual("Undo", detail.waitRows[1].undo.label.text)
+
+    click(detail.waitRows[1].undo)
+    test.assertEqual("undo link", world.calls[1])
+    test.assertEqual("WAITING FOR AN OFFICER · 1", detail.waitLabel.text, "it leaves the list")
+    click(detail.waitRows[1].undo)
+    test.assertFalse(detail.waitLabel.shown)
+
+    -- Never on someone else's player.
+    world.waiting = { { character = "key1", what = "alias", text = "Alias: Tooly", ago = "" } }
+    click(cardNamed(world, "Player002"))
+    test.assertFalse(detail.waitLabel.shown)
+end)
+
+test.test("roster page: the picker stays open over the panel when the roster changes", function()
     local world = setup(3, 1)
     click(world.page.detail.characterCards[1], "RightButton")
     click(world.page.menu.rows[1])
     world.page:Refresh()
 
     test.assertTrue(world.page:PickerOpen())
-    test.assertFalse(world.page.detail.shown)
+    test.assertTrue(world.page.picker.shown)
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
     click(world.page.picker.cancel)
     test.assertFalse(world.page:PickerOpen())
-    test.assertTrue(world.page.detail.shown)
+    test.assertFalse(world.page.picker.shown)
+    test.assertEqual(1, world.page.side.alpha)
 end)
 
 test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set Discord... and Merge into player...", function()
@@ -488,6 +719,37 @@ test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set D
     test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player...", menuLabels(world))
     click(world.page.menu.rows[5])
     test.assertEqual("Merge into player", world.page.picker.title.text)
+    test.assertEqual("Merge Player001 into player:", world.page.picker.prompt.text)
+    test.assertTrue(world.page.picker.shown)
+    test.assertTrue(world.page.detail.shown, "behind the picker, dimmed")
+    test.assertEqual(world.addon.RosterPage.DIMMED_ALPHA, world.page.side.alpha)
+    -- Picking merges: the player's main joins the picked player.
+    click(world.page.picker.rows[1])
+    test.assertEqual("link key1 2", world.calls[#world.calls])
+    test.assertFalse(world.page:PickerOpen())
+end)
+
+test.test("roster page: the ⋯ menu offers Declare as main until the main is declared", function()
+    local world = setup(3, 1)
+    world.declared = false
+    world.page:Refresh(1)
+
+    click(world.page.detail.actions)
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player..., Declare as main",
+        menuLabels(world))
+    click(world.page.menu.rows[6])
+    test.assertEqual("declare key1", world.calls[#world.calls])
+
+    click(world.page.detail.actions)
+    test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Merge into player...", menuLabels(world))
+    world.page.menu:Close()
+
+    -- Not on a player the user can't change.
+    world.declared = false
+    world.member = true
+    world.page:Refresh(2)
+    click(world.page.detail.actions)
+    test.assertEqual("Whisper, Invite", menuLabels(world))
 end)
 
 test.test("roster page: on someone else's player, a member's ⋯ has only Whisper and Invite, and there's no Edit", function()

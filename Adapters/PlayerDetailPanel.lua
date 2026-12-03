@@ -6,7 +6,7 @@ local _, addon = ...
 -- their level, class and rank, and where they are (wrapping to a second
 -- line when it's long), with a star button at the top right, then Whisper
 -- and Invite on a row of their own. Four tiles sit under it: Discord,
--- Grouped, Last grouped and Joined guild.
+-- Grouped, Last grouped and Last online (the join date on hover).
 --
 -- It takes the view and callbacks only, with no Friends-specific code, so
 -- the roster can embed it as-is when it moves to the new window.
@@ -23,6 +23,30 @@ local DOT = " · "
 local PlayerDetailPanel = {
     STAR_SIZE = 28,
     BADGE_STAR_SIZE = 12,
+    -- "Your other characters on this computer".
+    OWN_HEADING = "Your other characters on this computer",
+    OWN_LABEL_HEIGHT = 22,
+    OWN_ROW_HEIGHT = 36,
+    ADOPT = "Add as alt",
+    ADOPT_WIDTH = 86,
+    DISMISS = "Dismiss",
+    WAIT_HEADING = "Waiting for an officer",
+    UNDO = "Undo",
+    DISMISS_WIDTH = 70,
+    -- The Characters tab's button that opens the Add alt picker.
+    ADD_ALT = "Add alt...",
+    ADD_ALT_WIDTH = 100,
+    -- The Log tab's Guild Log section, for officers.
+    GUILD_LOG = "Guild Log",
+    OPEN_GUILD_LOG = "Open in Guild Log",
+    OPEN_GUILD_LOG_WIDTH = 110,
+    GUILD_LOG_LABEL_HEIGHT = 30,
+    GUILD_LOG_ROW_HEIGHT = 28,
+    GUILD_LOG_DATE_WIDTH = 84,
+    -- The "You" badge on the user's own player.
+    YOU = "You",
+    YOU_WIDTH = 30,
+    YOU_HEIGHT = 16,
     BUTTON_WIDTH = 84,
     TILE_HEIGHT = 52,
     TILE_COUNT = 4,
@@ -153,6 +177,19 @@ end
 --                   automated one), with `note`; the owner saves it and
 --                   shows the view again
 --   onRankSnooze    function(view): the Rank tab's Snooze, likewise
+--   onRoleToggle    function(role, on, view): a role toggle on the user's
+--                   logged-in character's card (its view has roleToggles)
+--   onAdoptOwn      function(key, view) and onDismissOwn(key, view): Add as
+--                   alt and Dismiss on a row of "Your other characters on
+--                   this computer" (view.suggested), on the user's own player
+--   onUndoRequest   function(item, view): Undo on a row of "Waiting for an
+--                   officer" (view.waiting), on the user's own player
+--   onAddAlt        function(view): Add alt... under the Characters tab's
+--                   cards, shown while view.canEdit is true
+--   onOpenPlayer    function(playerId): a name in the Log tab's Guild Log
+--                   (view.guildLog, for officers)
+--   onOpenGuildLog  function(search, view): that section's Open in Guild
+--                   Log (optional; without it, there's no link)
 -- ShowPlayer(view) fills and shows it; ShowEmpty(text) shows only `text`.
 function PlayerDetailPanel.Create(ui, parent, callbacks)
     callbacks = callbacks or {}
@@ -166,6 +203,14 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     panel.name:SetPoint("TOPLEFT", panel, "TOPLEFT", pad, -pad)
     panel.name:SetJustifyH("LEFT")
     panel.name:SetWordWrap(false)
+    -- "You", by the name of the user's own player.
+    panel.you = ui:frame("Frame", panel)
+    ui:Round(panel.you, Theme.RADIUS.small, "surface", "green")
+    panel.you:SetSize(PlayerDetailPanel.YOU_WIDTH, PlayerDetailPanel.YOU_HEIGHT)
+    panel.you:SetPoint("LEFT", panel.name, "RIGHT", Theme.SPACING.s, 0)
+    panel.you.label = ui:Text(panel.you, PlayerDetailPanel.YOU, "semibold", "small", "green")
+    panel.you.label:SetPoint("CENTER", panel.you, "CENTER", 0, 0)
+    panel.you:Hide()
     panel.badgeStar = panel:CreateTexture(nil, "ARTWORK")
     panel.badgeStar:SetTexture(Theme.TEXTURES.star)
     panel.badgeStar:SetVertexColor(Theme.Color("gold"))
@@ -312,6 +357,36 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     end)
     panel.more:SetWidth(120)
     panel.more:Hide()
+    panel.addAlt = ui:Button(list, PlayerDetailPanel.ADD_ALT, "secondary", function()
+        if state.view ~= nil and callbacks.onAddAlt ~= nil then
+            callbacks.onAddAlt(state.view)
+        end
+    end)
+    panel.addAlt:SetWidth(PlayerDetailPanel.ADD_ALT_WIDTH)
+    panel.addAlt:Hide()
+    -- "Your other characters on this computer", each with Add as alt and
+    -- Dismiss.
+    panel.ownLabel = ui:SectionLabel(list, PlayerDetailPanel.OWN_HEADING)
+    panel.ownLabel:Hide()
+    panel.ownRows = {}
+    -- "Waiting for an officer": the user's requests no officer's add-on has
+    -- applied yet, each with Undo.
+    panel.waitLabel = ui:SectionLabel(list, "")
+    panel.waitLabel:Hide()
+    panel.waitRows = {}
+    -- The Log tab's Guild Log, for officers: its heading, Open in Guild
+    -- Log, and the player's entries.
+    panel.logLabel = ui:SectionLabel(list, "")
+    panel.logLabel:Hide()
+    panel.openLog = ui:TextButton(list, PlayerDetailPanel.OPEN_GUILD_LOG, PlayerDetailPanel.OPEN_GUILD_LOG_WIDTH,
+        function()
+            local log = state.view and state.view.guildLog
+            if log ~= nil and callbacks.onOpenGuildLog ~= nil then
+                callbacks.onOpenGuildLog(log.search, state.view)
+            end
+        end)
+    panel.openLog:Hide()
+    panel.logEntries = {}
     panel.rankRows = {}
     panel.snooze = ui:Button(list, PlayerDetailPanel.SNOOZE, "secondary", function()
         if state.view ~= nil and callbacks.onRankSnooze ~= nil then
@@ -323,11 +398,13 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     panel.menu = ui:ContextMenu(panel)
     panel.prompt = ui:TextPrompt(panel)
 
-    -- Places `frame` at height `top` of the list, across it.
-    local function place(frame, top, height)
+    -- Places `frame` at height `top` of the list, across it, `inset` in
+    -- from each side.
+    local function place(frame, top, height, inset)
+        inset = inset or 0
         frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top)
-        frame:SetPoint("RIGHT", list, "RIGHT", 0, 0)
+        frame:SetPoint("TOPLEFT", list, "TOPLEFT", inset, -top)
+        frame:SetPoint("RIGHT", list, "RIGHT", -inset, 0)
         if height ~= nil then
             frame:SetHeight(height)
         end
@@ -344,6 +421,72 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         end
         return text
     end
+    -- Row `index` of "Your other characters on this computer", made on
+    -- first use: the name, its facts, Add as alt and Dismiss.
+    local function ownRow(index)
+        local row = panel.ownRows[index]
+        if row ~= nil then
+            return row
+        end
+        row = ui:Panel(list, { radius = Theme.RADIUS.button, fill = "surface" })
+        row.name = ui:Text(row, "", "semibold", "body", "text")
+        row.name:SetPoint("LEFT", row, "LEFT", Theme.SPACING.m, 0)
+        row.facts = ui:Text(row, "", "regular", "small", "muted")
+        row.facts:SetPoint("LEFT", row.name, "RIGHT", Theme.SPACING.s, 0)
+        row.dismiss = ui:Button(row, PlayerDetailPanel.DISMISS, "secondary", function()
+            if state.view ~= nil and callbacks.onDismissOwn ~= nil then
+                callbacks.onDismissOwn(row.key, state.view)
+            end
+        end)
+        row.dismiss:SetWidth(PlayerDetailPanel.DISMISS_WIDTH)
+        row.dismiss:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.xs, 0)
+        row.adopt = ui:Button(row, PlayerDetailPanel.ADOPT, "primary", function()
+            if state.view ~= nil and callbacks.onAdoptOwn ~= nil then
+                callbacks.onAdoptOwn(row.key, state.view)
+            end
+        end)
+        row.adopt:SetWidth(PlayerDetailPanel.ADOPT_WIDTH)
+        row.adopt:SetPoint("RIGHT", row.dismiss, "LEFT", -Theme.SPACING.xs, 0)
+        panel.ownRows[index] = row
+        return row
+    end
+    -- Row `index` of "Waiting for an officer", made on first use: what the
+    -- request does and when it was sent, and Undo.
+    local function waitRow(index)
+        local row = panel.waitRows[index]
+        if row ~= nil then
+            return row
+        end
+        row = ui:Panel(list, { radius = Theme.RADIUS.button, fill = "surface", border = "gold" })
+        row.text = ui:Text(row, "", "regular", "body", "text")
+        row.text:SetPoint("LEFT", row, "LEFT", Theme.SPACING.m, 0)
+        row.undo = ui:Button(row, PlayerDetailPanel.UNDO, "secondary", function()
+            if state.view ~= nil and callbacks.onUndoRequest ~= nil then
+                callbacks.onUndoRequest(row.item, state.view)
+            end
+        end)
+        row.undo:SetWidth(PlayerDetailPanel.DISMISS_WIDTH)
+        row.undo:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.xs, 0)
+        row.text:SetPoint("RIGHT", row.undo, "LEFT", -Theme.SPACING.s, 0)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        panel.waitRows[index] = row
+        return row
+    end
+    -- Entry `index` of the Log tab's Guild Log, made on first use, drawn as
+    -- the Guild Log page draws its entries.
+    local function logEntry(index)
+        local row = panel.logEntries[index]
+        if row == nil then
+            row = addon.GuildLogPage.Entry(ui, list, function(playerId)
+                if callbacks.onOpenPlayer ~= nil then
+                    callbacks.onOpenPlayer(playerId)
+                end
+            end, PlayerDetailPanel.GUILD_LOG_DATE_WIDTH)
+            panel.logEntries[index] = row
+        end
+        return row
+    end
     local function characterCard(index)
         local card = panel.characterCards[index]
         if card == nil then
@@ -355,7 +498,15 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
                     end
                 end
             end
-            card = addon.PlayerCards.Character(ui, list, onRightClick)
+            local onRoleToggle
+            if callbacks.onRoleToggle ~= nil then
+                onRoleToggle = function(_, role, on)
+                    if state.view ~= nil then
+                        callbacks.onRoleToggle(role, on, state.view)
+                    end
+                end
+            end
+            card = addon.PlayerCards.Character(ui, list, onRightClick, onRoleToggle)
             panel.characterCards[index] = card
         end
         return card
@@ -575,6 +726,14 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         hideAll(panel.edits)
         hideAll(panel.rankRows)
         panel.more:Hide()
+        panel.addAlt:Hide()
+        panel.ownLabel:Hide()
+        hideAll(panel.ownRows)
+        panel.waitLabel:Hide()
+        hideAll(panel.waitRows)
+        panel.logLabel:Hide()
+        panel.openLog:Hide()
+        hideAll(panel.logEntries)
         panel.snooze:Hide()
         local view = state.view
         if view == nil then
@@ -583,12 +742,59 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         local top = 0
         if panel.tab == "characters" then
             local characters = view.characters or {}
+            -- Room around each card for the online one's glow, which the
+            -- scrolling list would otherwise clip.
+            local glow = addon.PlayerCards.CHARACTER_GLOW
+            top = glow
             local cardIndex
             for cardIndex = 1, #characters do
                 local card = characterCard(cardIndex)
-                place(card, top, addon.PlayerCards.CHARACTER_HEIGHT)
+                place(card, top, addon.PlayerCards.CHARACTER_HEIGHT, glow)
                 card:ShowCharacter(characters[cardIndex])
-                top = top + addon.PlayerCards.CHARACTER_HEIGHT + Theme.SPACING.xs
+                top = top + addon.PlayerCards.CHARACTER_HEIGHT + glow
+            end
+            -- Add alt..., right under the cards, for a player the user may
+            -- change.
+            if view.canEdit == true and callbacks.onAddAlt ~= nil then
+                panel.addAlt:ClearAllPoints()
+                panel.addAlt:SetPoint("TOPRIGHT", list, "TOPRIGHT", 0, -top - Theme.SPACING.xs)
+                panel.addAlt:Show()
+                top = top + addon.Widgets.BUTTON_HEIGHT + Theme.SPACING.s
+            end
+            local suggested = view.suggested or {}
+            if suggested[1] ~= nil and callbacks.onAdoptOwn ~= nil then
+                panel.ownLabel:ClearAllPoints()
+                panel.ownLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top - Theme.SPACING.xs)
+                panel.ownLabel:Show()
+                top = top + PlayerDetailPanel.OWN_LABEL_HEIGHT
+                local ownIndex
+                for ownIndex = 1, #suggested do
+                    local row = ownRow(ownIndex)
+                    local item = suggested[ownIndex]
+                    row.key = item.key
+                    row.name:SetText(colored(item.name, item.color))
+                    row.facts:SetText(item.facts or "")
+                    place(row, top, PlayerDetailPanel.OWN_ROW_HEIGHT)
+                    top = top + PlayerDetailPanel.OWN_ROW_HEIGHT + Theme.SPACING.xs
+                end
+            end
+            local waiting = view.waiting or {}
+            if waiting[1] ~= nil and callbacks.onUndoRequest ~= nil then
+                panel.waitLabel:SetText(Theme.Label(PlayerDetailPanel.WAIT_HEADING) .. DOT .. #waiting)
+                panel.waitLabel:ClearAllPoints()
+                panel.waitLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top - Theme.SPACING.xs)
+                panel.waitLabel:Show()
+                top = top + PlayerDetailPanel.OWN_LABEL_HEIGHT
+                local waitIndex
+                for waitIndex = 1, #waiting do
+                    local row = waitRow(waitIndex)
+                    local item = waiting[waitIndex]
+                    row.item = item
+                    local ago = (item.ago ~= nil and item.ago ~= "") and colored(DOT .. item.ago, "ff858c8a") or ""
+                    row.text:SetText((item.text or "") .. ago)
+                    place(row, top, PlayerDetailPanel.OWN_ROW_HEIGHT)
+                    top = top + PlayerDetailPanel.OWN_ROW_HEIGHT + Theme.SPACING.xs
+                end
             end
         elseif panel.tab == "bio" then
             top = textRows(view.bioRows, top, view.canEdit == true and callbacks.onEditProfile ~= nil)
@@ -633,6 +839,31 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             top = rankBody(view.rank, top)
         else
             top = textRows(view.logRows, top)
+            local log = view.guildLog
+            if log ~= nil then
+                -- "GUILD LOG · 6 ENTRIES, ALL CHARACTERS", Open in Guild
+                -- Log, then each entry, newest first.
+                top = top + Theme.SPACING.s
+                local count = log.count == 1 and "1 entry" or (tostring(log.count or 0) .. " entries")
+                panel.logLabel:SetText(Theme.Label(PlayerDetailPanel.GUILD_LOG .. DOT .. count .. ", all characters"))
+                panel.logLabel:ClearAllPoints()
+                panel.logLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top - Theme.SPACING.s)
+                panel.logLabel:Show()
+                if callbacks.onOpenGuildLog ~= nil then
+                    panel.openLog:ClearAllPoints()
+                    panel.openLog:SetPoint("RIGHT", list, "RIGHT", 0, 0)
+                    panel.openLog:SetPoint("TOP", panel.logLabel, "TOP", 0, 4)
+                    panel.openLog:Show()
+                end
+                top = top + PlayerDetailPanel.GUILD_LOG_LABEL_HEIGHT
+                local entryIndex
+                for entryIndex = 1, #(log.entries or {}) do
+                    local row = logEntry(entryIndex)
+                    addon.GuildLogPage.FillEntry(row, log.entries[entryIndex], true)
+                    place(row, top, PlayerDetailPanel.GUILD_LOG_ROW_HEIGHT)
+                    top = top + PlayerDetailPanel.GUILD_LOG_ROW_HEIGHT
+                end
+            end
         end
         list:SetHeight(math.max(top, 1))
     end
@@ -681,6 +912,10 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         showParts(true)
         panel.name:SetText(header.name or "")
         panel.name:SetTextColor(Theme.Color(header.left and "disabled" or "text"))
+        -- "You" comes first, then a Friend or Top badge after it.
+        setShown(panel.you, view.isSelf == true)
+        panel.badgeStar:ClearAllPoints()
+        panel.badgeStar:SetPoint("LEFT", view.isSelf and panel.you or panel.name, "RIGHT", Theme.SPACING.s, 0)
         local badge = PlayerDetailPanel.BadgeText(header.badge)
         panel.badge:SetText(badge or "")
         setShown(panel.badge, badge ~= nil)
@@ -726,6 +961,7 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         showParts(false)
         panel.badge:Hide()
         panel.badgeStar:Hide()
+        panel.you:Hide()
         panel.name:SetText("")
         panel.sub:SetText("")
         panel.hint:SetText(text or "")

@@ -170,6 +170,12 @@ local function datesText(entry, formatDate)
     return table.concat(parts, ", ")
 end
 
+-- Whether player `playerId` holds the user's character `selfKey`.
+local function isSelf(partition, selfKey, playerId)
+    local character = selfKey ~= nil and partition:GetCharacter(selfKey) or nil
+    return character ~= nil and character.player == playerId
+end
+
 -- inputs: partition, playerId, members (live facts by key), normalizer,
 -- formatDate (function(timestamp) -> text), classColor (optional
 -- function(classToken) -> "ffrrggbb" or nil), adStats (optional function(keys)
@@ -181,12 +187,14 @@ end
 -- (optional function(keys) -> lines about each character's join and rank
 -- dates, or nil; only officers get them), wrap (optional function(text) ->
 -- a long line's lines as they fit the panel; by default, lines of at most
--- BIO_LINE bytes).
+-- BIO_LINE bytes), selfKey (optional: the user's logged-in character's key).
 -- Returns nil when the player no longer exists, or:
---   { id, label, alias, main, mainName, canMerge, discord, location, bio,
---     joined, grouped, rows, bioRows, logRows }
--- where `main` is the main's character key, `canMerge` whether the player
--- can be merged into another (only with no alts), `discord` the player's
+--   { id, label, alias, main, mainName, canMerge, declared, discord,
+--     location, bio, joined, grouped, rows, bioRows, logRows, isSelf }
+-- where `isSelf` says the player is the user's own (it holds `selfKey`),
+-- `main` is the main's character key, `canMerge` whether the player
+-- can be merged into another (only with no alts), `declared` whether its
+-- main was declared on purpose, `discord` the player's
 -- Discord username or nil, `location` and `bio` the player's location and
 -- bio or nil, `bioRows` the Bio tab's rows:
 --   { kind = "section", text, field } ("Location" or "Bio", with the field
@@ -353,6 +361,7 @@ function PlayerPanelViewModel.Build(inputs)
         main = player.main,
         mainName = mainName,
         canMerge = altCount == 0,
+        declared = partition:IsDeclared(player.main) == true,
         discord = (partition:PlayerProfileText(inputs.playerId, "discord")),
         joined = joined,
         grouped = grouped,
@@ -361,5 +370,80 @@ function PlayerPanelViewModel.Build(inputs)
         rows = rows,
         bioRows = bioRows(location, bio, wrap),
         logRows = logRows,
+        isSelf = isSelf(partition, inputs.selfKey, inputs.playerId),
     }
+end
+
+-- The characters the Add alt picker offers player `inputs.playerId`:
+-- characters in the guild that aren't part of a player yet (their player
+-- has no other character and no alias), whose name contains `query` (any
+-- case; empty lists them all), sorted by name, at most `limit` (default
+-- 50). One of another player's is never offered: moving an alt between
+-- players is Link as alt of.... `inputs` as for Build, plus className
+-- (optional function(classToken) -> the class's name) and known (optional
+-- function(key) -> boolean; for a member, only characters the add-on knows
+-- are theirs). Each:
+--   { key, name, color, facts ("70 Mage · Initiate"), seen ("Online",
+--     "4 days ago", or "") }
+function PlayerPanelViewModel.AltCandidates(inputs, query, limit)
+    local partition = inputs.partition
+    local members = inputs.members or {}
+    local wanted = string.lower(query or "")
+    local found = {}
+    partition:EachCharacter(function(key, character)
+        if character.player == inputs.playerId or not partition:IsInGuild(key) then
+            return
+        end
+        local player = partition:GetPlayer(character.player)
+        if player == nil or player.alias ~= nil or partition:CharactersOf(character.player)[2] ~= nil then
+            return
+        end
+        if inputs.known ~= nil and not inputs.known(key) then
+            return
+        end
+        local live = members[key] or {}
+        local name = inputs.normalizer:Display(live.name or character.name) or key
+        if wanted ~= "" and string.find(string.lower(name), wanted, 1, true) == nil then
+            return
+        end
+        local classToken = live.classToken or character.class
+        local facts = {}
+        local level = live.level or character.level
+        local className = inputs.className and classToken and inputs.className(classToken) or nil
+        local levelClass = {}
+        if level ~= nil then
+            table.insert(levelClass, tostring(level))
+        end
+        if className ~= nil then
+            table.insert(levelClass, className)
+        end
+        if levelClass[1] ~= nil then
+            table.insert(facts, table.concat(levelClass, " "))
+        end
+        if live.rankName ~= nil then
+            table.insert(facts, live.rankName)
+        end
+        local seen = ""
+        if live.online then
+            seen = "Online"
+        elseif addon.RosterViewModel ~= nil then
+            seen = addon.RosterViewModel.FormatLastOnline(live.lastOnline) or ""
+        end
+        table.insert(found, {
+            key = key,
+            name = name,
+            color = inputs.classColor and classToken and inputs.classColor(classToken) or nil,
+            facts = table.concat(facts, " · "),
+            seen = seen,
+        })
+    end)
+    table.sort(found, function(first, second)
+        return string.lower(first.name) < string.lower(second.name)
+    end)
+    local results = {}
+    local index
+    for index = 1, math.min(#found, limit or 50) do
+        results[index] = found[index]
+    end
+    return results
 end

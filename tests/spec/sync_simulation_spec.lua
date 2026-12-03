@@ -35,10 +35,6 @@ local function newWindow()
         self.shown = false
     end
     function window:SetTitle() end
-    function window:SetConflicts(rows)
-        self.conflicts = rows
-        return true
-    end
     function window:ShowReview(model)
         self.review = model
         return true

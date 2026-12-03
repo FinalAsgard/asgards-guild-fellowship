@@ -1,8 +1,7 @@
 local _, addon = ...
 
--- The old master frame (My Profile, Recruitment, Recent ads, Guild Log and
--- Settings; the roster lives in the AGF window now), with the guild note
--- Conflicts button on its Settings page, built with the Details! Framework. It lives in Adapters/ because it uses game globals
+-- The old master frame (Recruitment, Recent ads and Settings; the roster lives in the AGF window now), built with the
+-- Details! Framework. It lives in Adapters/ because it uses game globals
 -- (CreateFrame, UIParent) and the framework directly; Core never sees
 -- either. It is not unit tested; the in-game checklist covers it.
 --
@@ -39,224 +38,6 @@ local function frameworkFrom(client)
         return nil
     end
     return framework
-end
-
--- The conflict review panel: note conflicts, one line per conflict, its
--- live note, what it suggests, and the current state wrapped in one column,
--- with Accept and Reject (or Dismiss, when there's nothing to apply).
--- Accept all and Reject all decide everything. The section's heading line
--- names its columns.
-local CONFLICT_DETAILS = {
-    { field = "name", header = "Character", x = 8, width = 140 },
-    { field = "details", header = "Note (live), suggests, and currently", x = 152, width = 340, wrap = true },
-}
-local CONFLICT_SECTIONS = {
-    notes = { heading = "Note conflicts", columns = CONFLICT_DETAILS },
-}
-local CONFLICT_ORDER = { "notes" }
--- Room for the wrapped column's three lines, and a fourth when one wraps.
-local CONFLICT_LINE_HEIGHT = 44
-local CONFLICT_BUTTONS_X = 498
-local CONFLICT_WIDTH = 680
-local CONFLICT_HEIGHT = 420
-local CONFLICT_TOP = 62
-
-local function createConflictLine(scroll, index, options)
-    local line = CreateFrame("Frame", nil, scroll)
-    line:SetHeight(CONFLICT_LINE_HEIGHT)
-    line:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, -(index - 1) * CONFLICT_LINE_HEIGHT)
-    line:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -20, -(index - 1) * CONFLICT_LINE_HEIGHT)
-    line.background = line:CreateTexture(nil, "BACKGROUND")
-    line.background:SetAllPoints(line)
-    -- One set of cells per section, shown for that section's lines.
-    line.cells = {}
-    local sectionIndex
-    for sectionIndex = 1, #CONFLICT_ORDER do
-        local section = CONFLICT_ORDER[sectionIndex]
-        local columns = CONFLICT_SECTIONS[section].columns
-        line.cells[section] = {}
-        local columnIndex
-        for columnIndex = 1, #columns do
-            local column = columns[columnIndex]
-            local cell = line:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            cell:SetPoint("LEFT", line, "LEFT", column.x, 0)
-            cell:SetWidth(column.width)
-            cell:SetJustifyH("LEFT")
-            -- No fixed height on the wrapped column, so a long line wraps
-            -- instead of being cut off.
-            cell:SetWordWrap(column.wrap == true)
-            cell:Hide()
-            line.cells[section][column.field] = cell
-        end
-    end
-    line.accept = CreateFrame("Button", nil, line, "UIPanelButtonTemplate")
-    line.accept:SetSize(56, 18)
-    line.accept:SetPoint("LEFT", line, "LEFT", CONFLICT_BUTTONS_X, 0)
-    line.accept:SetText("Accept")
-    line.accept:SetScript("OnClick", function()
-        if line.row == nil then
-            return
-        end
-        options.onAcceptConflict(line.row.character, line.row.kind)
-    end)
-    line.reject = CreateFrame("Button", nil, line, "UIPanelButtonTemplate")
-    line.reject:SetSize(56, 18)
-    line.reject:SetPoint("LEFT", line.accept, "RIGHT", 4, 0)
-    line.reject:SetScript("OnClick", function()
-        if line.row ~= nil then
-            options.onRejectConflict(line.row.character, line.row.kind)
-        end
-    end)
-    return line
-end
-
-local function refreshConflictLines(scroll, rows, offset, totalLines)
-    local lineIndex
-    for lineIndex = 1, totalLines do
-        local dataIndex = lineIndex + offset
-        local row = rows[dataIndex]
-        if row ~= nil then
-            local line = scroll:GetLine(lineIndex)
-            line.row = row
-            local sectionIndex
-            for sectionIndex = 1, #CONFLICT_ORDER do
-                local section = CONFLICT_ORDER[sectionIndex]
-                local columns = CONFLICT_SECTIONS[section].columns
-                local columnIndex
-                for columnIndex = 1, #columns do
-                    local column = columns[columnIndex]
-                    local cell = line.cells[section][column.field]
-                    if section ~= row.section then
-                        cell:Hide()
-                    elseif row.kind == "heading" then
-                        -- The heading names the section over the first
-                        -- column and the other columns over theirs.
-                        local text = columnIndex == 1 and row.name or column.header
-                        cell:SetText("|cffffd100" .. text .. "|r")
-                        cell:Show()
-                    else
-                        local value = row[column.field]
-                        cell:SetText(value ~= nil and tostring(value) or "")
-                        cell:Show()
-                    end
-                end
-            end
-            line.reject:Show()
-            line.accept:SetText("Accept")
-            if row.kind == "heading" then
-                line.accept:Hide()
-                line.reject:Hide()
-            elseif row.canAccept then
-                line.accept:Show()
-                line.reject:SetText("Reject")
-            else
-                line.accept:Hide()
-                line.reject:SetText("Dismiss")
-            end
-            if dataIndex % 2 == 0 then
-                setBackground(line, STRIPE_BACKGROUND)
-            else
-                setBackground(line, NO_BACKGROUND)
-            end
-        end
-    end
-end
-
--- The rows the conflict panel lists: the note conflicts, under a heading
--- line when there are any.
-function RosterWindow.ConflictSections(rows)
-    local sections = {}
-    local index
-    for index = 1, #CONFLICT_ORDER do
-        sections[CONFLICT_ORDER[index]] = {}
-    end
-    for index = 1, #rows do
-        local row = rows[index]
-        local section = row.section
-        if sections[section] == nil then
-            section = "notes"
-        end
-        table.insert(sections[section], row)
-    end
-    local listed = {}
-    for index = 1, #CONFLICT_ORDER do
-        local section = CONFLICT_ORDER[index]
-        local sectionRows = sections[section]
-        if sectionRows[1] ~= nil then
-            table.insert(listed, { kind = "heading", section = section, name = CONFLICT_SECTIONS[section].heading })
-            local rowIndex
-            for rowIndex = 1, #sectionRows do
-                local row = sectionRows[rowIndex]
-                row.section = section
-                table.insert(listed, row)
-            end
-        end
-    end
-    return listed
-end
-
-local function buildConflictPanel(framework, options, frameName)
-    local panel = framework:CreateSimplePanel(
-        UIParent,
-        CONFLICT_WIDTH,
-        CONFLICT_HEIGHT,
-        addon.Identity.displayName .. " - Conflicts",
-        frameName .. "Conflicts"
-    )
-    -- The framework hides its panels on a right-click anywhere inside;
-    -- ours close only with the close button or Escape.
-    panel.DontRightClickClose = true
-    panel:SetFrameStrata("DIALOG")
-
-    local explain = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    explain:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -30)
-    explain:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -30)
-    explain:SetJustifyH("LEFT")
-    explain:SetText("Note conflicts: guild notes that disagree with the roster; accepting applies the note, " ..
-        "rejecting keeps the roster.")
-
-    local scrollHeight = CONFLICT_HEIGHT - CONFLICT_TOP - 40
-    local lineAmount = math.floor(scrollHeight / CONFLICT_LINE_HEIGHT)
-    local function newLine(scrollBox, index)
-        return createConflictLine(scrollBox, index, options)
-    end
-    local scroll = framework:CreateScrollBox(
-        panel,
-        frameName .. "ConflictScroll",
-        refreshConflictLines,
-        {},
-        CONFLICT_WIDTH - 20,
-        scrollHeight,
-        lineAmount,
-        CONFLICT_LINE_HEIGHT,
-        newLine,
-        true
-    )
-    scroll:ClearAllPoints()
-    scroll:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, -CONFLICT_TOP)
-    scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -10, 40)
-    scroll:CreateLines(newLine, lineAmount)
-
-    local acceptAll = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    acceptAll:SetSize(100, 22)
-    acceptAll:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 10, 10)
-    acceptAll:SetText("Accept all")
-    acceptAll:SetScript("OnClick", function()
-        options.onAcceptAll()
-    end)
-    local rejectAll = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    rejectAll:SetSize(100, 22)
-    rejectAll:SetPoint("LEFT", acceptAll, "RIGHT", 6, 0)
-    rejectAll:SetText("Reject all")
-    rejectAll:SetScript("OnClick", function()
-        options.onRejectAll()
-    end)
-    local empty = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    empty:SetPoint("CENTER", panel, "CENTER", 0, 0)
-    empty:SetText("No conflicts. The roster and the guild notes agree.")
-
-    panel:Hide()
-    return { panel = panel, scroll = scroll, empty = empty, acceptAll = acceptAll, rejectAll = rejectAll }
 end
 
 -- A list of rows in columns, as the Recruiters leaderboard and the Recent
@@ -440,151 +221,6 @@ local function buildRecentAds(framework, page, frameName, onTurnBackOn)
     return ads
 end
 
--- Each Guild Log event type's color (hex RGB), on its entries' Event
--- column and its filter check box: arrivals green, departures orange and
--- red, rank changes blue and purple.
-local GUILD_LOG_TYPE_COLORS = {
-    join = "40ff40", invite = "40e0d0", leave = "ff9933", kick = "ff4040", promote = "66b3ff", demote = "d080ff",
-}
-
--- The officers' Guild Log page: every entry newest first, with its date,
--- what happened (in its type's color), the character, its player, and who
--- did it.
-local GUILD_LOG_COLUMNS = {
-    { field = "date", x = 8, width = 84 },
-    { field = "event", x = 96, width = 170, color = function(row)
-        return GUILD_LOG_TYPE_COLORS[row.eventType]
-    end },
-    { field = "character", x = 270, width = 130 },
-    { field = "player", x = 404, width = 120 },
-    { field = "actor", x = 528, width = 130 },
-}
-
--- The Guild Log page's date ranges, in the order its Range button steps
--- through them: days back, or false for all.
-local GUILD_LOG_RANGES = { false, 7, 30, 90 }
-local GUILD_LOG_TYPE_LABELS = {
-    join = "Join", invite = "Invite", leave = "Leave", kick = "Kick", promote = "Promote", demote = "Demote",
-}
-
-local function smallButton(parent, width, text, onClick)
-    local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    button:SetSize(width, 20)
-    button:SetText(text)
-    button:SetScript("OnClick", onClick)
-    return button
-end
-
--- Draws the Guild Log page, below the frame's title bar: a search box, a
--- sort button, a date range button, and page buttons, then a check box for
--- each event type, then the list, filling the page (clear of the scroll
--- bar). Each control calls its `options` handler; SetGuildLog shows where
--- they stand.
-local function buildGuildLog(framework, page, frameName, options)
-    local holder = CreateFrame("Frame", nil, page)
-    holder:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -28)
-    holder:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 10)
-    local controls = {}
-    local search = CreateFrame("EditBox", nil, holder, "InputBoxTemplate")
-    search:SetSize(160, 20)
-    search:SetPoint("TOPLEFT", holder, "TOPLEFT", 120, -2)
-    search:SetAutoFocus(false)
-    local placeholder = search:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    placeholder:SetPoint("LEFT", search, "LEFT", 2, 0)
-    placeholder:SetText("Name, alias or main")
-    search:SetScript("OnTextChanged", function(box)
-        local text = box:GetText()
-        if text == "" then
-            placeholder:Show()
-        else
-            placeholder:Hide()
-        end
-        if options.onGuildLogSearch ~= nil then
-            options.onGuildLogSearch(text)
-        end
-    end)
-    search:SetScript("OnEscapePressed", function(box)
-        box:ClearFocus()
-    end)
-    search:SetScript("OnEnterPressed", function(box)
-        box:ClearFocus()
-    end)
-    controls.sort = smallButton(holder, 96, "Sort: Date", function()
-        if options.onGuildLogSort ~= nil and controls.state ~= nil then
-            options.onGuildLogSort(controls.state.filters.sort == "name" and "date" or "name")
-        end
-    end)
-    controls.sort:SetPoint("LEFT", search, "RIGHT", 10, 0)
-    controls.range = smallButton(holder, 100, "Range: All", function()
-        if options.onGuildLogRange == nil or controls.state == nil then
-            return
-        end
-        local current = controls.state.filters.range or false
-        local index, nextIndex = 1, 1
-        for index = 1, #GUILD_LOG_RANGES do
-            if GUILD_LOG_RANGES[index] == current then
-                nextIndex = index % #GUILD_LOG_RANGES + 1
-            end
-        end
-        options.onGuildLogRange(GUILD_LOG_RANGES[nextIndex] or nil)
-    end)
-    controls.range:SetPoint("LEFT", controls.sort, "RIGHT", 6, 0)
-    controls.previous = smallButton(holder, 24, "<", function()
-        if options.onGuildLogPage ~= nil and controls.state ~= nil then
-            options.onGuildLogPage(controls.state.page - 1)
-        end
-    end)
-    controls.previous:SetPoint("LEFT", controls.range, "RIGHT", 12, 0)
-    controls.pageText = holder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    controls.pageText:SetPoint("LEFT", controls.previous, "RIGHT", 6, 0)
-    controls.pageText:SetWidth(120)
-    controls.next = smallButton(holder, 24, ">", function()
-        if options.onGuildLogPage ~= nil and controls.state ~= nil then
-            options.onGuildLogPage(controls.state.page + 1)
-        end
-    end)
-    controls.next:SetPoint("LEFT", controls.pageText, "RIGHT", 6, 0)
-    controls.types = {}
-    local typeIndex
-    for typeIndex = 1, #addon.GuildLog.TYPES do
-        local eventType = addon.GuildLog.TYPES[typeIndex]
-        local check = CreateFrame("CheckButton", nil, holder, "UICheckButtonTemplate")
-        check:SetSize(22, 22)
-        check:SetPoint("TOPLEFT", holder, "TOPLEFT", 16 + (typeIndex - 1) * 96, -26)
-        local label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        label:SetPoint("LEFT", check, "RIGHT", 2, 0)
-        label:SetText("|cff" .. GUILD_LOG_TYPE_COLORS[eventType] .. GUILD_LOG_TYPE_LABELS[eventType] .. "|r")
-        check:SetScript("OnClick", function(box)
-            if options.onGuildLogType ~= nil then
-                options.onGuildLogType(eventType, box:GetChecked() == true)
-            end
-        end)
-        controls.types[eventType] = check
-    end
-    local listHolder = CreateFrame("Frame", nil, holder)
-    listHolder:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -50)
-    listHolder:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
-    local width, height = page:GetSize()
-    local lines = math.max(1, math.floor((height - 120) / RosterWindow.LINE_HEIGHT))
-    local log = buildList(framework, listHolder, frameName .. "GuildLogScroll", "Guild Log",
-        GUILD_LOG_COLUMNS, width - 16 - RosterWindow.SCROLL_BAR_ROOM, lines)
-    log.scroll:SetPoint("BOTTOMRIGHT", listHolder, "BOTTOMRIGHT", -RosterWindow.SCROLL_BAR_ROOM, 0)
-    log.controls = controls
-    return log
-end
-
--- What the Guild Log page's controls say, from the controller's state
--- (see RosterController:GuildLogView).
-function RosterWindow.GuildLogControlText(state)
-    local filters = state.filters
-    return {
-        sort = filters.sort == "name" and "Sort: Name" or "Sort: Date",
-        range = filters.range ~= nil and ("Range: " .. filters.range .. " days") or "Range: All",
-        page = "Page " .. state.page .. " of " .. state.pages .. " (" .. state.total ..
-            (state.total == 1 and " entry)" or " entries)"),
-    }
-end
-
 local function build(framework, options)
     local frameName = addon.Identity.addonName .. "RosterWindow"
     local host = addon.MasterFrame.Build(framework, {
@@ -593,7 +229,6 @@ local function build(framework, options)
         loadGeometry = options.loadGeometry,
         saveGeometry = options.saveGeometry,
     })
-    -- The Conflicts panel and its review pop out beside the master frame.
     local frame = host.panel
     -- The other pages draw themselves; one that fails is left empty rather
     -- than taking the roster down with it. The Recruitment page hands back
@@ -621,41 +256,11 @@ local function build(framework, options)
             adsPage:HookScript("OnShow", options.onRecentAdsShown)
         end
     end
-    -- The officers' Guild Log page, when the frame has one.
-    local guildLog
-    local logPage = host:Content("guildlog")
-    if logPage ~= nil then
-        local built, log = pcall(buildGuildLog, framework, logPage, frameName, options)
-        guildLog = built and log or nil
-        if options.onGuildLogShown ~= nil then
-            logPage:HookScript("OnShow", options.onGuildLogShown)
-        end
-    end
     if options.onHide ~= nil then
         frame:HookScript("OnHide", options.onHide)
     end
 
-    local conflicts = buildConflictPanel(framework, options, frameName)
-    -- The guild note Conflicts button, at the foot of the Settings page
-    -- (officers only, see SetConflictsShown), until #352 retires conflicts.
-    local settingsPage = host:Content("settings") or frame
-    local conflictsButton = CreateFrame("Button", nil, settingsPage, "UIPanelButtonTemplate")
-    conflictsButton:SetSize(110, 22)
-    conflictsButton:SetPoint("BOTTOMRIGHT", settingsPage, "BOTTOMRIGHT", -36, 10)
-    conflictsButton:SetText("Conflicts (0)")
-    conflictsButton:SetScript("OnClick", function()
-        if conflicts.panel:IsShown() then
-            conflicts.panel:Hide()
-        else
-            conflicts.panel:Show()
-        end
-    end)
-    conflicts.button = conflictsButton
-    frame:HookScript("OnHide", function()
-        conflicts.panel:Hide()
-    end)
-
-    return host, conflicts, recruiters, recentAds, guildLog
+    return host, recruiters, recentAds
 end
 
 -- options.navigator is the PageNavigator with the master frame's pages;
@@ -667,25 +272,21 @@ end
 -- options.onRecentAdsShown() runs whenever the Recent ads page shows, and
 -- options.onTurnBackOn(zoneKey) when a zone's "Turn back on" is pressed;
 -- options.loadGeometry() returns saved geometry or nil;
--- options.saveGeometry(state) stores it;
--- options.onAcceptConflict(character, kind), onRejectConflict(character,
--- kind), onAcceptAll(), and onRejectAll() resolve conflicts.
+-- options.saveGeometry(state) stores it.
 function RosterWindow.Create(client, options)
     local framework = frameworkFrom(client)
     if framework == nil then
         return nil, "the Details! Framework is not available"
     end
-    local ok, host, conflicts, recruiters, recentAds, guildLog = pcall(build, framework, options)
+    local ok, host, recruiters, recentAds = pcall(build, framework, options)
     if not ok or host == nil then
         return nil, "the Details! Framework could not build the window"
     end
     return setmetatable({
         host = host,
         panel = host.panel,
-        conflicts = conflicts,
         recruiters = recruiters,
         recentAds = recentAds,
-        guildLog = guildLog,
     }, Window)
 end
 
@@ -716,43 +317,6 @@ function Window:SetTitle(title)
     end
 end
 
--- Shows the pending conflicts, counted on the footer button.
-function Window:SetConflicts(rows)
-    return (pcall(function()
-        local conflicts = self.conflicts
-        local count = addon.ConflictViewModel.CountToReview(rows)
-        conflicts.button:SetText("Conflicts (" .. count .. ")")
-        conflicts.scroll:SetData(RosterWindow.ConflictSections(rows))
-        conflicts.scroll:Refresh()
-        if #rows == 0 then
-            conflicts.empty:Show()
-        else
-            conflicts.empty:Hide()
-        end
-        if count == 0 then
-            conflicts.acceptAll:Disable()
-            conflicts.rejectAll:Disable()
-        else
-            conflicts.acceptAll:Enable()
-            conflicts.rejectAll:Enable()
-        end
-    end))
-end
-
--- Shows or hides the Conflicts button; hiding it also closes the conflict
--- panel (members never see them).
-function Window:SetConflictsShown(shown)
-    return (pcall(function()
-        local conflicts = self.conflicts
-        if shown then
-            conflicts.button:Show()
-            return
-        end
-        conflicts.button:Hide()
-        conflicts.panel:Hide()
-    end))
-end
-
 -- Shows the officers' Recruiters leaderboard on the Recruitment page (see
 -- RosterController:RecruitersView), or, for nil, hides it. False when the
 -- page has no leaderboard.
@@ -769,43 +333,6 @@ function Window:SetRecruiters(rows)
         recruiters.holder:Show()
         recruiters.scroll:SetData(rows)
         recruiters.scroll:Refresh()
-    end))
-end
-
--- Shows the Guild Log page's rows and where its controls stand (see
--- RosterController:GuildLogView). False when the frame has no Guild Log
--- page.
-function Window:SetGuildLog(rows, state)
-    local guildLog = self.guildLog
-    if guildLog == nil then
-        return false
-    end
-    return (pcall(function()
-        guildLog.scroll:SetData(rows or {})
-        guildLog.scroll:Refresh()
-        local controls = guildLog.controls
-        if state == nil or controls == nil then
-            return
-        end
-        controls.state = state
-        local text = RosterWindow.GuildLogControlText(state)
-        controls.sort:SetText(text.sort)
-        controls.range:SetText(text.range)
-        controls.pageText:SetText(text.page)
-        if state.page > 1 then
-            controls.previous:Enable()
-        else
-            controls.previous:Disable()
-        end
-        if state.page < state.pages then
-            controls.next:Enable()
-        else
-            controls.next:Disable()
-        end
-        local eventType, check
-        for eventType, check in pairs(controls.types) do
-            check:SetChecked(state.filters.types[eventType] == true)
-        end
     end))
 end
 
