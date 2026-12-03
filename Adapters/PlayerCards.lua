@@ -277,7 +277,7 @@ end
 -- badge for the main, "Level 60 Dwarf Warrior", status, and the roles on
 -- the right. ShowCharacter(fields) fills and shows it: name, color
 -- ("ffrrggbb"), isMain, level, race, classToken, className, status, roles
--- (text), online (a golden glow around the card), greyed (never
+-- (text), online (a gold edge and a golden glow around the card), greyed (never
 -- glows), note (the guild note: an icon after the sub line that shows it
 -- on hover), roleToggles ({ role, label, on } each: a toggle Button for each,
 -- in place of the roles text). Given `onRightClick` (function(card)), a
@@ -358,7 +358,9 @@ function PlayerCards.Character(ui, parent, onRightClick, onRoleToggle)
     function card.ShowCharacter(_, fields)
         card.fields = fields
         -- Set on every show, so a reused card never keeps another's glow.
-        card.glow:SetGlow(fields.online == true and fields.greyed ~= true and "gold" or nil)
+        local glowing = fields.online == true and fields.greyed ~= true
+        card.glow:SetGlow(glowing and "gold" or nil)
+        card:SetBorder(glowing and "gold" or "border")
         local initial = PlayerCards.Initial(fields.name)
         card.initial:SetText(colored(initial, fields.color))
         local coords = PlayerCards.ClassIconCoords(ui.environment, fields.classToken)

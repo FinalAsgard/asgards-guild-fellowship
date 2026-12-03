@@ -538,17 +538,21 @@ test.test("friends page: the online character's card glows gold, and a reused ca
 
     test.assertTrue(main.glow.texture.shown, "online: glows")
     test.assertEqual("gold", main.glow.color)
+    test.assertEqual("gold", main.borderColor, "online: a gold edge, which the list can't clip")
     test.assertFalse(alt.glow.texture.shown, "offline: no glow")
+    test.assertEqual("border", alt.borderColor, "offline: the faint edge")
 
     -- They go offline: the same card, drawn again, stops glowing.
     world.players.Anvil.characterOnline = false
     world.page:Refresh()
     test.assertTrue(detail.characterCards[1] == main, "the card is reused")
     test.assertFalse(main.glow.texture.shown)
+    test.assertEqual("border", main.borderColor)
 
     -- A greyed card never glows.
     main:ShowCharacter({ name = "Anvil", online = true, greyed = true })
     test.assertFalse(main.glow.texture.shown)
+    test.assertEqual("border", main.borderColor)
 end)
 
 test.test("friends page: a character with a guild note shows its icon, with the note on hover", function()

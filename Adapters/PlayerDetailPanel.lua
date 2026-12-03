@@ -398,11 +398,13 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     panel.menu = ui:ContextMenu(panel)
     panel.prompt = ui:TextPrompt(panel)
 
-    -- Places `frame` at height `top` of the list, across it.
-    local function place(frame, top, height)
+    -- Places `frame` at height `top` of the list, across it, `inset` in
+    -- from each side.
+    local function place(frame, top, height, inset)
+        inset = inset or 0
         frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top)
-        frame:SetPoint("RIGHT", list, "RIGHT", 0, 0)
+        frame:SetPoint("TOPLEFT", list, "TOPLEFT", inset, -top)
+        frame:SetPoint("RIGHT", list, "RIGHT", -inset, 0)
         if height ~= nil then
             frame:SetHeight(height)
         end
@@ -740,12 +742,16 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         local top = 0
         if panel.tab == "characters" then
             local characters = view.characters or {}
+            -- Room around each card for the online one's glow, which the
+            -- scrolling list would otherwise clip.
+            local glow = addon.PlayerCards.CHARACTER_GLOW
+            top = glow
             local cardIndex
             for cardIndex = 1, #characters do
                 local card = characterCard(cardIndex)
-                place(card, top, addon.PlayerCards.CHARACTER_HEIGHT)
+                place(card, top, addon.PlayerCards.CHARACTER_HEIGHT, glow)
                 card:ShowCharacter(characters[cardIndex])
-                top = top + addon.PlayerCards.CHARACTER_HEIGHT + Theme.SPACING.xs
+                top = top + addon.PlayerCards.CHARACTER_HEIGHT + glow
             end
             -- Add alt..., right under the cards, for a player the user may
             -- change.
