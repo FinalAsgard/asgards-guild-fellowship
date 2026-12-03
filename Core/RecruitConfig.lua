@@ -184,6 +184,7 @@ end
 --   officerAd     the guild ad's text (empty when there's none)
 --   useOfficer    true when the user posts the guild ad
 --   ownAd         the user's own ad
+--   useOwn        false when the user doesn't post their own ad (nil is on)
 --   random        function(low, high) -> a whole number
 -- An ad of only spaces isn't usable.
 function RecruitConfig.PickAd(options)
@@ -194,7 +195,7 @@ function RecruitConfig.PickAd(options)
     if options.useOfficer and usable(options.officerAd) then
         table.insert(ads, options.officerAd)
     end
-    if usable(options.ownAd) then
+    if options.useOwn ~= false and usable(options.ownAd) then
         table.insert(ads, options.ownAd)
     end
     if #ads <= 1 then

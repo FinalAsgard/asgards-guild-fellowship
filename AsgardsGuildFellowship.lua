@@ -1130,6 +1130,26 @@ if clientProfile.supported then
             return true
         end,
     })
+    -- The My ad card's switch: whether the user's own ad is one of the ads
+    -- a prompt picks from.
+    settings:Add("recruitment", {
+        id = "recruitUseOwnAd",
+        kind = "toggle",
+        label = "Post my own ad",
+        enabled = recruitAvailable,
+        get = function()
+            local store = rosterController:Store()
+            return store == nil or store:RecruitUseOwnAd()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil then
+                return nil, "saved data is unavailable"
+            end
+            store:SetRecruitUseOwnAd(enabled)
+            return true
+        end,
+    })
     -- The member's own timers: how long a channel goes without an ad before
     -- they're asked. The guild's gaps are a floor under them.
     local function myGap(id, channel, label)
@@ -5806,7 +5826,7 @@ if clientProfile.supported then
     })
     settings:OnChange(function(id, value)
         local entry = settings:Entry(id)
-        if id == "recruitOptIn" or id == "recruitAd" or id == "recruitUseOfficerAd"
+        if id == "recruitOptIn" or id == "recruitAd" or id == "recruitUseOfficerAd" or id == "recruitUseOwnAd"
             or id == "recruitMyGeneralGap" or id == "recruitMyTradeGap"
         then
             guildRecruit:Refresh()

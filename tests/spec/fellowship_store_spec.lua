@@ -534,6 +534,21 @@ test.test("guild recruit: posting the officer ad is on by default and saved acco
     test.assertFalse(store:SetRecruitUseOfficerAd("no"))
 end)
 
+test.test("guild recruit: posting the user's own ad is on by default and saved account-wide", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertTrue(store:RecruitUseOwnAd())
+    test.assertTrue(store:SetRecruitUseOwnAd(false))
+    test.assertFalse(newStore(database):RecruitUseOwnAd())
+    test.assertTrue(store:SetRecruitUseOwnAd(true))
+    test.assertTrue(newStore(database):RecruitUseOwnAd())
+    test.assertFalse(store:SetRecruitUseOwnAd("no"))
+    -- An unusable saved value counts as on.
+    database.recruit.useOwnAd = "maybe"
+    test.assertTrue(newStore(database):RecruitUseOwnAd())
+end)
+
 test.test("guild recruit: the user's own timers default to 60 minutes and save account-wide", function()
     local database = foundationRoot()
     local store = newStore(database)

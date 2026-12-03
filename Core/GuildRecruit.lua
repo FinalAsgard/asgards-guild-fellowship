@@ -256,6 +256,7 @@ function Recruit:pickAd(random)
         officerAd = config:Get("guildAd"),
         useOfficer = store == nil or store:RecruitUseOfficerAd(),
         ownAd = store and store:RecruitAd() or "",
+        useOwn = store == nil or store:RecruitUseOwnAd(),
         random = random,
     })
 end

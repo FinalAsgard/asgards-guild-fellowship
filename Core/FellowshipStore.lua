@@ -1327,6 +1327,27 @@ function Store:SetRecruitUseOfficerAd(enabled)
     return true
 end
 
+-- Whether the user posts their own ad. On unless turned off; an unusable
+-- saved value counts as on.
+function Store:RecruitUseOwnAd()
+    local state = type(self.database) == "table" and self.database.recruit or nil
+    return type(state) ~= "table" or state.useOwnAd ~= false
+end
+
+-- Turns posting the user's own ad on or off, for every character on the
+-- account.
+function Store:SetRecruitUseOwnAd(enabled)
+    if type(enabled) ~= "boolean" then
+        return false
+    end
+    local state = self:GetRecruitState()
+    if state == nil then
+        return false
+    end
+    state.useOwnAd = enabled
+    return true
+end
+
 -- The zones the user turned off with Off here, shared by every character on
 -- the account: zone key -> { name, at } (when it was turned off). Unusable
 -- entries are left out.

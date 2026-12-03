@@ -1063,6 +1063,23 @@ test.test("officer guild ad: unchecking use officer ad, or the guild ad being cl
     test.assertEqual("My own ad", world.chat[1].text)
 end)
 
+test.test("officer guild ad: turning off my own ad posts only the guild ad, and both off offers no prompts", function()
+    local world = login("Retail", { playerName = OFFICER })
+    world.addon.settings:Set("recruitGuildAd", "Knights recruit!")
+    world.addon.settings:Set("recruitAd", "My own ad")
+    world.addon.settings:Set("recruitOptIn", true)
+    test.assertTrue(world.addon.settings:Get("recruitUseOwnAd"))
+
+    test.assertTrue(world.addon.settings:Set("recruitUseOwnAd", false))
+    test.assertFalse(world.database.recruit.useOwnAd)
+    world.handlers.post(world.shown[1].key)
+    test.assertEqual("Knights recruit!", world.chat[1].text)
+
+    world.addon.settings:Set("recruitUseOfficerAd", false)
+    -- No ad that's on: no prompts.
+    test.assertEqual(0, #world.shown)
+end)
+
 test.test("officer guild ad: with no officer around, the user's own ad posts, and no ask-config is sent", function()
     local world = login("Retail", { playerName = MEMBER })
     optIn(world, "My own ad")
