@@ -102,14 +102,13 @@ end)
 
 test.test("group history: never part of what guild sync passes on", function()
     local addon = test.newAddon("Core/FellowshipStore.lua", "Core/RoleCatalog.lua", "Core/ReconcileEngine.lua",
-        "Core/SyncFacts.lua", "Core/GroupHistory.lua")
+        "Core/CardStore.lua", "Core/GroupHistory.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 3, guilds = {} }):Partition(GUILD)
     partition:RecordCharacter("hammer", { name = "Hammer", classToken = "PALADIN", level = 24 })
     addon.GroupHistory.Create(partition):OnParty({ "hammer" }, NOW)
 
-    local facts = addon.SyncFacts.Create(partition, { now = function() return NOW end }):SharedFacts()
-
-    test.assertEqual(0, #facts)
+    -- Guild sync carries only cards, and no card is about group history.
+    test.assertEqual(nil, next(partition:GetCards()))
 end)
 
 -- The player panel --------------------------------------------------------------------

@@ -25,6 +25,8 @@ local Theme = {
         -- Selection and primary buttons.
         green = { 0.27, 0.62, 0.38, 1 },
         greenHover = { 0.32, 0.70, 0.44, 1 },
+        -- A role toggle that's on: the green, faint.
+        greenSoft = { 0.27, 0.62, 0.38, 0.22 },
         -- "For you": the button glow, the count and relevant cards' border.
         gold = { 0.85, 0.69, 0.22, 1 },
         -- "A slot opened in your party".

@@ -1490,6 +1490,19 @@ function Client:FormatDate(timestamp)
     return tostring(timestamp)
 end
 
+-- A timestamp's local calendar parts, { year, month, day, hour, min }, or
+-- nil when the client has no date function.
+function Client:DateParts(timestamp)
+    if type(timestamp) ~= "number" then
+        return nil
+    end
+    local ok, parts = callFunction(self.environment.date, "*t", timestamp)
+    if not ok or type(parts) ~= "table" or type(parts.year) ~= "number" then
+        return nil
+    end
+    return { year = parts.year, month = parts.month, day = parts.day, hour = parts.hour or 0, min = parts.min or 0 }
+end
+
 -- A timestamp as "2026-10-05 21:04:09" (local time), or the raw number
 -- when the client has no date function.
 function Client:FormatDateTime(timestamp)

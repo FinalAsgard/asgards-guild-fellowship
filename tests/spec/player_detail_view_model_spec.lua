@@ -6,7 +6,8 @@ local RULES = { twoPartNames = false, homeRealm = "Area52" }
 -- Anvil, and Bolt. `live` sets roster facts by character name.
 local function setup(live)
     local addon = test.newAddon("Core/NameNormalizer.lua", "Core/FellowshipStore.lua", "Core/RosterViewModel.lua",
-        "Core/PlayerPanelViewModel.lua", "Core/LfgHistoryView.lua", "Core/PlayerDetailViewModel.lua")
+        "Core/PlayerPanelViewModel.lua", "Core/LfgHistoryView.lua", "Core/RoleCatalog.lua", "Core/RequestEngine.lua",
+        "Core/PlayerDetailViewModel.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
         :Partition({ name = "Knights", realm = "Area52" })
     local normalizer = addon.NameNormalizer.Create(RULES)
@@ -162,30 +163,85 @@ test.test("player detail view model: the tiles, with Not set and Never when a fa
     test.assertEqual("Never", tiles[2].value)
     test.assertTrue(tiles[2].notSet)
     test.assertEqual("Never", tiles[3].value)
-    test.assertEqual("Joined guild", tiles[4].label)
-    test.assertEqual("Not set", tiles[4].value)
+    test.assertEqual("Last online", tiles[4].label)
+    test.assertEqual("Unknown", tiles[4].value)
     test.assertTrue(tiles[4].notSet)
+    test.assertEqual("Last online: Unknown\nJoined guild: Not set", tiles[4].hint)
 
-    world.partition:SetProfileText(world.keys.Bolt, "discord", "bolt1", 1790000000, world.keys.Bolt)
-    world.grouped.Bolt = { 1, 1790000000 }
+    local day = 86400
+    local now = 1790000000
+    world.partition:SetProfileText(world.keys.Bolt, "discord", "bolt1", now, world.keys.Bolt)
+    world.grouped.Bolt = { 1, now - 3 * day }
+    world.members[world.keys.Bolt].lastOnline = { days = 2, hours = 5 }
     tiles = world.build("Bolt", {
+        now = now,
         joined = function()
-            return "2026-10-01"
+            return { time = now - 70 * day, source = "log" }
         end,
     }).tiles
     test.assertEqual("bolt1", tiles[1].value)
     test.assertFalse(tiles[1].notSet)
     test.assertEqual("1 time", tiles[2].value)
-    test.assertEqual("day 1790000000", tiles[3].value)
+    -- Dates read as how long ago, the date itself on hover.
+    test.assertEqual("3 days ago", tiles[3].value)
+    test.assertEqual("day " .. (now - 3 * day), tiles[3].hint)
     test.assertFalse(tiles[3].notSet)
-    test.assertEqual("2026-10-01", tiles[4].value)
+    -- Last online, with its date and the join date on hover.
+    test.assertEqual("2 days ago", tiles[4].value)
+    test.assertFalse(tiles[4].notSet)
+    test.assertEqual("Last online: day " .. (now - (2 * 24 + 5) * 3600) .. "\nJoined guild: day " .. (now - 70 * day),
+        tiles[4].hint)
 
-    -- A join date nobody knows is not set.
-    test.assertTrue(world.build("Bolt", {
-        joined = function()
-            return "unknown"
-        end,
-    }).tiles[4].notSet)
+    -- An approximate join says so.
+    local approximate = world.build("Bolt", { now = now, joined = function()
+        return { time = now - 10 * day, source = "first-seen" }
+    end }).tiles[4]
+    test.assertContains(approximate.hint, "Joined guild: day " .. (now - 10 * day) .. " (approx.)")
+    test.assertContains(world.build("Bolt", { joined = function()
+        return { time = now, source = "before-tracking" }
+    end }).tiles[4].hint, "Joined guild: Before tracking")
+end)
+
+test.test("player detail view model: Last online is now while any character is, else the latest character's", function()
+    local world = setup({
+        Toolbox = { lastOnline = { days = 9 } },
+        Hammer = { lastOnline = { hours = 3 } },
+        Nail = { lastOnline = { months = 1 } },
+    })
+    test.assertEqual("3 hours ago", world.build("Toolbox").tiles[4].value, "any character, not just the main")
+
+    world.members[world.keys.Nail].online = true
+    local tile = world.build("Toolbox").tiles[4]
+    test.assertEqual("Online now", tile.value)
+    test.assertContains(tile.hint, "Last online: Online now")
+end)
+
+test.test("player detail view model: each character carries its live guild note", function()
+    local world = setup({ Hammer = { note = "Bank alt, ask for mats" } })
+    local characters = world.build("Toolbox").characters
+    local notes = {}
+    local _, character
+    for _, character in ipairs(characters) do
+        notes[character.key] = character.note
+    end
+    test.assertEqual("Bank alt, ask for mats", notes[world.keys.Hammer])
+    test.assertEqual(nil, notes[world.keys.Toolbox])
+end)
+
+test.test("player detail view model: dates read as how long ago, in their largest unit", function()
+    local relative = test.newAddon("Core/NameNormalizer.lua", "Core/NoteParser.lua", "Core/FellowshipStore.lua",
+        "Core/RosterViewModel.lua", "Core/PlayerPanelViewModel.lua", "Core/PlayerDetailViewModel.lua")
+        .PlayerDetailViewModel.RelativeDate
+    local now, day = 1790000000, 86400
+    test.assertEqual("today", relative(now - 3600, now))
+    test.assertEqual("yesterday", relative(now - day, now))
+    test.assertEqual("5 days ago", relative(now - 5 * day, now))
+    test.assertEqual("3 weeks ago", relative(now - 21 * day, now))
+    test.assertEqual("1 month ago", relative(now - 45 * day, now))
+    test.assertEqual("11 months ago", relative(now - 364 * day, now))
+    test.assertEqual("1 year ago", relative(now - 400 * day, now))
+    test.assertEqual("today", relative(now + 30, now), "a clock that runs a little behind")
+    test.assertEqual(nil, relative(now, nil))
 end)
 
 test.test("player detail view model: a player who no longer exists has no view", function()
@@ -212,12 +268,17 @@ test.test("player detail view model: Characters lists in-guild characters, main 
     test.assertEqual("Toolbox", characters[1].name)
     test.assertTrue(characters[1].isMain)
     test.assertEqual("Warrior", characters[1].className)
+    -- The game's token, for its class icon.
+    test.assertEqual("WARRIOR", characters[1].classToken)
     test.assertEqual(60, characters[1].level)
     test.assertEqual("Tank, DPS", characters[1].roles)
     test.assertEqual("ffwarrio", characters[1].color)
     test.assertEqual("Nail", characters[2].name)
     test.assertFalse(characters[2].isMain)
     test.assertEqual("Online, Duskwood", characters[2].status)
+    -- Which one is online, for its card's glow.
+    test.assertTrue(characters[2].online)
+    test.assertFalse(characters[1].online)
 end)
 
 test.test("player detail view model: Grouped shows only parties with this player, newest first, their characters marked", function()
@@ -312,4 +373,115 @@ test.test("player detail view model: Bio and Log are the old player panel's rows
     test.assertEqual("Posted 3 ads", view.logRows[1].text)
     test.assertEqual(#old.bioRows, #view.bioRows)
     test.assertEqual("Likes boats", view.bioRows[4].text)
+end)
+
+test.test("player detail view model: only the logged-in character's card gets toggles, for its class's roles", function()
+    local world = setup()
+    world.partition:SetRoles(world.keys.Hammer, { "tank" }, 100, world.keys.Hammer)
+    local catalog = world.addon.RoleCatalog.For("retail")
+    local function charactersOf(name, selfKey)
+        local byName = {}
+        local _, character
+        for _, character in ipairs(world.build(name, { selfKey = selfKey, roleCatalog = catalog }).characters) do
+            byName[character.name] = character
+        end
+        return byName
+    end
+
+    local own = charactersOf("Toolbox", world.keys.Hammer)
+    local toggles = own.Hammer.roleToggles
+    test.assertEqual(3, #toggles, "a paladin can fill every role")
+    test.assertEqual("tank", toggles[1].role)
+    test.assertEqual("Tank", toggles[1].label)
+    test.assertTrue(toggles[1].on)
+    test.assertFalse(toggles[2].on)
+    test.assertEqual(nil, own.Toolbox.roleToggles, "an alt's roles are read-only")
+    test.assertEqual(nil, own.Nail.roleToggles)
+
+    -- Logged in on the priest: only Healer and DPS; her class's roles are
+    -- all she's willing to play until she says otherwise.
+    toggles = charactersOf("Toolbox", world.keys.Nail).Nail.roleToggles
+    test.assertEqual(2, #toggles)
+    test.assertEqual("healer", toggles[1].role)
+    test.assertEqual("dps", toggles[2].role)
+    test.assertTrue(toggles[1].on and toggles[2].on)
+
+    -- Someone else's player: no toggles anywhere.
+    test.assertEqual(nil, charactersOf("Bolt", world.keys.Hammer).Bolt.roleToggles)
+    -- Without a catalog, none either.
+    local _, character
+    for _, character in ipairs(world.build("Toolbox", { selfKey = world.keys.Hammer }).characters) do
+        test.assertEqual(nil, character.roleToggles)
+    end
+end)
+
+test.test("player detail view model: your own player suggests your other characters on this computer", function()
+    local world = setup({ Anvil = { rankName = "Initiate" } })
+    local partition = world.partition
+    -- This install has logged in on Hammer (the user), Nail (already on the
+    -- player), Anvil (on its own) and Bolt.
+    partition:RecordOwnCharacter(world.keys.Hammer, 10)
+    partition:RecordOwnCharacter(world.keys.Nail, 10)
+    partition:RecordOwnCharacter(world.keys.Anvil, 10)
+    partition:RecordOwnCharacter(world.keys.Bolt, 10)
+    local function suggested(name, extra)
+        local fields = { selfKey = world.keys.Hammer }
+        local field, value
+        for field, value in pairs(extra or {}) do
+            fields[field] = value
+        end
+        return world.build(name, fields).suggested
+    end
+
+    local list = suggested("Toolbox")
+    test.assertEqual(2, #list)
+    test.assertEqual("Anvil", list[1].name)
+    test.assertEqual(world.keys.Anvil, list[1].key)
+    test.assertEqual("52 Mage · Initiate · on its own", list[1].facts)
+    test.assertEqual("ffmage", list[1].color)
+    test.assertEqual("Bolt", list[2].name)
+
+    -- Dismissed for good: no longer suggested.
+    partition:DismissOwnCharacter(world.keys.Bolt)
+    list = suggested("Toolbox")
+    test.assertEqual(1, #list)
+    test.assertEqual("Anvil", list[1].name)
+
+    -- One that left the guild isn't suggested either.
+    partition:MarkDeparted(world.keys.Anvil, 20)
+    test.assertEqual(0, #suggested("Toolbox"))
+
+    -- Never on someone else's player.
+    test.assertEqual(nil, suggested("Bolt"))
+end)
+
+test.test("player detail view model: your own player lists your requests still waiting for an officer", function()
+    local world = setup()
+    local engine = world.addon.RequestEngine
+    local hammer, anvil = world.keys.Hammer, world.keys.Anvil
+    local requests = {
+        { s = engine.SubjectOf(hammer, engine.WHAT_ALIAS), v = engine.ValueOf(hammer, "Tooly"), t = 1000 },
+        { s = engine.SubjectOf(hammer, engine.WHAT_LINK, anvil), v = engine.ValueOf(anvil, world.keys.Toolbox),
+            t = 1000 + 3 * 3600 },
+    }
+    local function waiting(name, selfKey)
+        return world.build(name, { selfKey = selfKey, waiting = requests, now = 1000 + 5 * 3600 }).waiting
+    end
+
+    local list = waiting("Toolbox", hammer)
+    test.assertEqual(2, #list)
+    test.assertEqual("Alias: Tooly", list[1].text)
+    test.assertEqual("sent 5 hours ago", list[1].ago)
+    test.assertEqual(hammer, list[1].character)
+    test.assertEqual("alias", list[1].what)
+    test.assertEqual(nil, list[1].target)
+    test.assertEqual("Anvil as an alt of Toolbox", list[2].text)
+    test.assertEqual("sent 2 hours ago", list[2].ago)
+    test.assertEqual("link", list[2].what)
+    test.assertEqual(anvil, list[2].target, "Undo names the character a link moves")
+
+    -- Nothing waiting: an empty list. Someone else's player: none at all.
+    requests = {}
+    test.assertEqual(0, #waiting("Toolbox", hammer))
+    test.assertEqual(nil, waiting("Bolt", hammer))
 end)

@@ -16,7 +16,8 @@ local function setup(pinnedNames)
     local _, name
     for _, name in ipairs({ "Anvil", "Bolt", "Cog" }) do
         world.players[name] = { playerId = string.byte(name), key = string.lower(name), name = name,
-            mainName = name, level = 60, className = "Warrior", online = name == "Bolt", left = false, status = "" }
+            mainName = name, level = 60, className = "Warrior", online = name == "Bolt", left = false, status = "",
+            target = name == "Bolt" and "Bolt-Area52" or nil }
     end
     for _, name in ipairs(pinnedNames or {}) do
         table.insert(world.pinned, world.players[name])
@@ -41,7 +42,7 @@ local function setup(pinnedNames)
                     for field, value in pairs(entry) do
                         card[field] = value
                     end
-                    card.countText = "7×"
+                    card.countText = "Grouped together 7 times"
                     table.insert(view.mostGrouped, card)
                     if entry.playerId == selected then
                         view.selected = selected
@@ -113,7 +114,7 @@ local function setup(pinnedNames)
                         },
                         characters = {
                             { name = player.name, isMain = true, level = 60, className = "Warrior",
-                                status = "Online", roles = "Tank" },
+                                status = "Online", roles = "Tank", online = player.characterOnline ~= false },
                             { name = player.name .. "alt", isMain = false, level = 20, className = "Priest",
                                 status = "Offline" },
                         },
@@ -139,7 +140,7 @@ local function setup(pinnedNames)
                             { label = "Discord", value = "Not set", notSet = true },
                             { label = "Grouped", value = "3 times", notSet = false },
                             { label = "Last grouped", value = "2026-11-01", notSet = false },
-                            { label = "Joined guild", value = "Not set", notSet = true },
+                            { label = "Last online", value = "Unknown", notSet = true },
                         },
                     }
                 end
@@ -289,6 +290,18 @@ test.test("friends page: Cancel backs out of Choose a friend without changing an
     test.assertEqual(0, #world.calls)
 end)
 
+test.test("friends page: an update waits while the picker's open, and Cancel shows it", function()
+    local world = setup({ "Anvil" })
+    click(world.page.cards[2])
+    local built = #world.shown
+    world.page:Update()
+    test.assertEqual(built, #world.shown, "the covered panel isn't built")
+
+    click(world.page.picker.cancel)
+    test.assertEqual(built + 1, #world.shown)
+    test.assertTrue(world.page.detail.shown)
+end)
+
 test.test("friends page: hovering a Friend shows the X, which removes them", function()
     local world = setup({ "Anvil", "Bolt" })
     local card = world.page.cards[1]
@@ -314,18 +327,18 @@ test.test("friends page: right-clicking a Friend offers Replace... and Remove fr
 
     local menu = world.page.menu
     test.assertTrue(menu:IsOpen())
-    test.assertEqual("Replace…", menu.rows[1].label.text)
-    test.assertEqual("Remove friend", menu.rows[2].label.text)
+    test.assertEqual("Replace…", menu.rows[3].label.text)
+    test.assertEqual("Remove friend", menu.rows[4].label.text)
     test.assertTrue(contains(world.content.texts, "Anvil"))
 
-    click(menu.rows[1])
+    click(menu.rows[3])
     test.assertTrue(world.page:PickerOpen())
     click(pickerRow(world, "Cog"))
     test.assertEqual("replace " .. world.players.Anvil.playerId .. " cog", world.calls[1])
     test.assertEqual("Cog", world.page.cards[1].name.text)
 
     click(world.page.cards[2], "RightButton")
-    click(menu.rows[2])
+    click(menu.rows[4])
     test.assertEqual("remove " .. world.players.Bolt.playerId, world.calls[2])
     -- An empty slot has no menu.
     click(world.page.cards[3], "RightButton")
@@ -353,7 +366,10 @@ test.test("friends page: Most grouped shows its cards with counts, or a hint wit
     local card = world.page.mostCards[1]
     test.assertFalse(world.page.noHistory.shown)
     test.assertEqual("Cog", card.name.text)
-    test.assertEqual("7×", card.count.text)
+    -- The online dot, with the party count on hover.
+    test.assertTrue(card.dot.shown)
+    test.assertEqual("", card.count.text)
+    test.assertEqual("Grouped together 7 times", card.hint)
     test.assertTrue(card.star.shown)
     test.assertEqual(nil, rawget(card, "remove"))
 
@@ -369,13 +385,13 @@ test.test("friends page: leaving Replace… by clicking a card drops it, so Add 
     local menu = world.page.menu
 
     click(world.page.cards[1], "RightButton")
-    click(menu.rows[1])
+    click(menu.rows[3])
     test.assertTrue(world.page:PickerOpen())
     -- Back to Anvil's detail without choosing anyone.
     click(world.page.cards[1])
     test.assertFalse(world.page:PickerOpen())
     click(world.page.mostCards[1], "RightButton")
-    click(menu.rows[1])
+    click(menu.rows[3])
     test.assertEqual("add cog", world.calls[1])
 end)
 
@@ -386,9 +402,9 @@ test.test("friends page: right-clicking a Most grouped card offers Add as friend
     local menu = world.page.menu
 
     click(world.page.mostCards[1], "RightButton")
-    test.assertEqual("Add as friend", menu.rows[1].label.text)
-    test.assertFalse(menu.rows[1].disabled)
-    click(menu.rows[1])
+    test.assertEqual("Add as friend", menu.rows[3].label.text)
+    test.assertFalse(menu.rows[3].disabled)
+    click(menu.rows[3])
     test.assertEqual("add cog", world.calls[1])
     test.assertEqual(world.players.Cog.playerId, world.page:Selected())
     -- Cog is a Friend now, so Most grouped is empty again.
@@ -404,10 +420,37 @@ test.test("friends page: right-clicking a Most grouped card offers Add as friend
     full.most = { full.players.Cog }
     full.page:Refresh()
     click(full.page.mostCards[1], "RightButton")
-    test.assertTrue(full.page.menu.rows[1].disabled)
-    click(full.page.menu.rows[1])
+    test.assertTrue(full.page.menu.rows[3].disabled)
+    click(full.page.menu.rows[3])
     test.assertEqual(0, #full.calls)
     test.assertTrue(full.page.menu:IsOpen())
+end)
+
+test.test("friends page: Friend and Most grouped menus start with Whisper and Invite, greyed out while offline", function()
+    local world = setup({ "Bolt", "Anvil" })
+    world.most = { world.players.Cog }
+    world.page:Refresh()
+    local menu = world.page.menu
+
+    -- Bolt is online.
+    test.assertEqual("Bolt", world.page.cards[1].name.text)
+    click(world.page.cards[1], "RightButton")
+    test.assertEqual("Whisper", menu.rows[1].label.text)
+    test.assertEqual("Invite", menu.rows[2].label.text)
+    test.assertFalse(menu.rows[1].disabled)
+    click(menu.rows[1])
+    click(world.page.cards[1], "RightButton")
+    click(menu.rows[2])
+    test.assertEqual("whisper Bolt-Area52", world.calls[1])
+    test.assertEqual("invite Bolt-Area52", world.calls[2])
+
+    -- Cog, in Most grouped, is offline.
+    click(world.page.mostCards[1], "RightButton")
+    test.assertEqual("Whisper", menu.rows[1].label.text)
+    test.assertTrue(menu.rows[1].disabled)
+    test.assertTrue(menu.rows[2].disabled)
+    click(menu.rows[1])
+    test.assertEqual(2, #world.calls)
 end)
 
 test.test("friends page: the detail panel shows the header, badge and tiles; Whisper and Invite reach the online character", function()
@@ -488,6 +531,47 @@ test.test("friends page: a Friend whose player is gone still shows their name, w
     test.assertEqual("remove " .. world.players.Anvil.playerId, world.calls[1])
 end)
 
+test.test("friends page: the online character's card glows gold, and a reused card follows its character", function()
+    local world = setup({ "Anvil" })
+    local detail = world.page.detail
+    local main, alt = detail.characterCards[1], detail.characterCards[2]
+
+    test.assertTrue(main.glow.texture.shown, "online: glows")
+    test.assertEqual("gold", main.glow.color)
+    test.assertEqual("gold", main.borderColor, "online: a gold edge, which the list can't clip")
+    test.assertFalse(alt.glow.texture.shown, "offline: no glow")
+    test.assertEqual("border", alt.borderColor, "offline: the faint edge")
+
+    -- They go offline: the same card, drawn again, stops glowing.
+    world.players.Anvil.characterOnline = false
+    world.page:Refresh()
+    test.assertTrue(detail.characterCards[1] == main, "the card is reused")
+    test.assertFalse(main.glow.texture.shown)
+    test.assertEqual("border", main.borderColor)
+
+    -- A greyed card never glows.
+    main:ShowCharacter({ name = "Anvil", online = true, greyed = true })
+    test.assertFalse(main.glow.texture.shown)
+    test.assertEqual("border", main.borderColor)
+end)
+
+test.test("friends page: a character with a guild note shows its icon, with the note on hover", function()
+    local world = setup({ "Anvil" })
+    local card = world.page.detail.characterCards[1]
+    test.assertFalse(card.note.shown, "no note: no icon")
+
+    card:ShowCharacter({ name = "Anvil", level = 30, className = "Shaman", status = "3 days ago",
+        note = "Raid lead, ask about Tuesday" })
+    test.assertTrue(card.note.shown)
+    test.assertEqual("Raid lead, ask about Tuesday", card.note.hint)
+    test.assertEqual("Level 30 Shaman · 3 days ago", card.sub.text)
+
+    -- A reused card for a character without one drops it.
+    card:ShowCharacter({ name = "Bolt", note = "" })
+    test.assertFalse(card.note.shown)
+    test.assertEqual(nil, rawget(card.note, "hint"))
+end)
+
 test.test("friends page: the detail tabs draw Characters, Bio, Grouped with Show more, and Log", function()
     local world = setup({ "Anvil" })
     local detail = world.page.detail
@@ -498,7 +582,9 @@ test.test("friends page: the detail tabs draw Characters, Bio, Grouped with Show
     test.assertEqual("Bio", detail.tabs.tabs[2].label.text)
     test.assertEqual("Grouped · 0", detail.tabs.tabs[3].label.text)
     test.assertEqual("Log", detail.tabs.tabs[4].label.text)
-    test.assertEqual(4, #detail.tabs.tabs)
+    -- The fifth, Rank, shows only with a checklist.
+    test.assertEqual(5, #detail.tabs.tabs)
+    test.assertFalse(detail.tabs.tabs[5].shown)
     local main, alt = detail.characterCards[1], detail.characterCards[2]
     test.assertEqual("Anvil", main.name.text)
     test.assertTrue(main.main.shown)
@@ -573,4 +659,10 @@ test.test("friends page: opened on a player with no card, none is selected and t
     world.gone = true
     world.page:Refresh("nobody")
     test.assertEqual(nil, world.page:Selected())
+end)
+
+test.test("friends page: the player panel has no ⋯ actions button", function()
+    local world = setup({ "Anvil" })
+
+    test.assertEqual(nil, rawget(world.page.detail, "actions"))
 end)

@@ -9,7 +9,7 @@ local MEMBER = "hammer-area52"
 local RANKS = { "Guild Master", "Officer", "Veteran", "Member", "Initiate" }
 
 local function load()
-    return test.newAddon("Core/SyncFacts.lua", "Core/RankRequirements.lua", "Core/PromotionsViewModel.lua")
+    return test.newAddon("Core/CardStore.lua", "Core/RankRequirements.lua", "Core/PromotionsViewModel.lua")
 end
 
 local function isOfficer(key)
@@ -143,23 +143,24 @@ test.test("the editor warns when the game's rank name no longer matches the one 
     test.assertContains(model.mismatch, "\"Raider\"")
 end)
 
-test.test("a snapshot covers what's held only when it has every record, as new or newer", function()
-    local requirements = newRequirements()
-    local other = newRequirements()
-    requirements:Add(3, "Hi", "check", "Veteran", OFFICER, NOW)
+test.test("the Requirements tab lists each rank by the rank promoted to, the newest members' first", function()
+    local requirements, addon = newRequirements()
+    requirements:Add(2, "Lead a raid", "check", "Veteran", OFFICER, NOW)
+    requirements:SetAutomated(2, "level", true, 60, "Veteran", OFFICER, NOW)
+    requirements:Add(4, "Read the rules", "check", "Initiate", OFFICER, NOW)
+    local list = addon.PromotionsViewModel.RankList(requirements, RANKS)
 
-    test.assertTrue(requirements:CoveredBy(requirements:Snapshot()))
-    test.assertFalse(requirements:CoveredBy(other:Snapshot()))
-    test.assertTrue(other:CoveredBy(requirements:Snapshot()))
-    local index
-    local snapshot = requirements:Snapshot()
-    for index = 1, #snapshot do
-        test.assertTrue(other:Apply(snapshot[index]))
-    end
-    test.assertTrue(requirements:CoveredBy(other:Snapshot()))
-    requirements:Rename(requirements:Items(3)[1].id, "Hello", OFFICER, NOW + 1)
-    test.assertFalse(requirements:CoveredBy(snapshot))
-    test.assertFalse(requirements:CoveredBy("junk"))
+    -- The guild master's rank has nothing above it.
+    test.assertEqual(4, #list)
+    test.assertEqual(4, list[1].rank)
+    test.assertEqual("→ Member", list[1].text)
+    test.assertEqual("1 requirement", list[1].countText)
+    test.assertEqual("→ Veteran", list[2].text)
+    test.assertEqual("None", list[2].countText)
+    test.assertEqual(0, list[2].count)
+    test.assertEqual("→ Officer", list[3].text)
+    test.assertEqual("2 requirements", list[3].countText)
+    test.assertEqual("→ Guild Master", list[4].text)
 end)
 
 test.test("the editor shows the picked rank, what it promotes to, and a clear message when empty", function()
@@ -171,9 +172,6 @@ test.test("the editor shows the picked rank, what it promotes to, and a clear me
     test.assertEqual("Initiate (rank 4)", model.rankText)
     test.assertEqual("Promotes to Member", model.nextText)
     test.assertEqual(Model.NONE_ANYWHERE, model.empty)
-    -- The guild master's rank has nothing above it.
-    test.assertEqual(4, Model.StepRank(1, -1, RANKS))
-    test.assertEqual(1, Model.StepRank(4, 1, RANKS))
 
     requirements:Add(2, "Lead a raid", "check", "Veteran", OFFICER, NOW)
     requirements:Add(2, "Write a guide", "check-note", "Veteran", OFFICER, NOW + 1)
@@ -352,66 +350,6 @@ local function newHub(names)
     return hub
 end
 
-test.test("a change reaches every add-on, and one that logs in later catches up", function()
-    local hub = newHub({ OFFICER, OTHER_OFFICER, MEMBER })
-    local officer = hub.nodes[OFFICER]
-
-    officer.sync:Share(officer.requirements():Add(3, "Hi", "check", "Veteran", OFFICER, NOW))
-    hub:deliver()
-    test.assertEqual("Hi", labels(hub.nodes[MEMBER].requirements(), 3))
-    test.assertEqual(1, hub.nodes[MEMBER].changes)
-
-    -- Someone with nothing asks; one answer covers it.
-    local late = newHub({ OFFICER, OTHER_OFFICER, "late-area52" })
-    late.nodes[OFFICER].saved = officer.saved
-    late.nodes[OTHER_OFFICER].saved = hub.nodes[OTHER_OFFICER].saved
-    late.nodes["late-area52"].sync:AskOnce()
-    late:runTimers()
-    test.assertEqual("Hi", labels(late.nodes["late-area52"].requirements(), 3))
-    test.assertEqual(2, late.sent, "one ask and one answer: the first answer covered the second officer's")
-    test.assertFalse(late.nodes["late-area52"].sync:AskOnce(), "once a session")
-end)
-
-test.test("records are taken only from officers' add-ons, so a member can't send one in an officer's name", function()
-    local hub = newHub({ OFFICER, MEMBER, "other-area52" })
-    local member = hub.nodes[MEMBER]
-
-    -- A forged item, in the officer's name, sent from the member's add-on.
-    member.sync:Share({ { t = "item", id = "forged", rank = 3, label = "Forged", kind = "check", position = 1,
-        at = NOW, by = OFFICER } })
-    hub:deliver()
-    test.assertEqual("", labels(hub.nodes[OFFICER].requirements(), 3))
-    test.assertEqual("", labels(hub.nodes["other-area52"].requirements(), 3))
-
-    -- A member holding requirements doesn't answer an ask: no one takes
-    -- them from it.
-    member.saved.items = { a = { t = "item", id = "a", rank = 3, label = "Hi", kind = "check", position = 1,
-        at = NOW, by = OFFICER } }
-    local sent = hub.sent
-    hub.nodes["other-area52"].sync:AskOnce()
-    hub:runTimers()
-    test.assertEqual(sent + 1, hub.sent, "only the ask went out")
-    test.assertEqual("", labels(hub.nodes["other-area52"].requirements(), 3))
-end)
-
-test.test("a catch-up from an officer keeps items made by an officer since demoted", function()
-    local hub = newHub({ OFFICER, "late-area52" })
-    -- The officer's add-on holds two items; one is by a former officer.
-    hub.nodes[OFFICER].saved.items = {
-        a = { t = "item", id = "a", rank = 3, label = "Hi", kind = "check", position = 1, at = NOW, by = OFFICER },
-        b = { t = "item", id = "b", rank = 3, label = "Raid", kind = "check", position = 2, at = NOW,
-            by = "former-area52" },
-    }
-
-    hub.nodes["late-area52"].sync:AskOnce()
-    hub:runTimers()
-
-    test.assertEqual("Hi,Raid", labels(hub.nodes["late-area52"].requirements(), 3), "the whole checklist arrives")
-    -- Taken directly, a record still needs its author to be an officer now.
-    test.assertFalse(hub.nodes["late-area52"].requirements():Apply({ t = "item", id = "c", rank = 3, label = "New",
-        kind = "check", position = 3, at = NOW, by = "former-area52" }))
-end)
-
 -- Matching alts ------------------------------------------------------------------------
 
 test.test("every rank but the guild master's matches alts until an officer turns it off", function()
@@ -467,7 +405,7 @@ test.test("match records are officer-only and the newest wins", function()
     test.assertFalse(addon.RankRequirements.IsRecord({ t = "match", rank = 3, at = NOW, by = OFFICER }))
 end)
 
-test.test("match records are in the snapshot and the cover check", function()
+test.test("match records are in the snapshot", function()
     local requirements = newRequirements()
     local other = newRequirements()
     requirements:Add(3, "Hi", "check", "Veteran", OFFICER, NOW)
@@ -481,42 +419,6 @@ test.test("match records are in the snapshot and the cover check", function()
         other:Apply(snapshot[index])
     end
     test.assertFalse(other:MatchesAlts(2))
-    test.assertTrue(requirements:CoveredBy(other:Snapshot()))
-
-    -- Without the match record the snapshot doesn't cover it, nor one
-    -- with an older one.
-    test.assertFalse(requirements:CoveredBy({ snapshot[1], snapshot[3] }))
-    requirements:SetMatchesAlts(2, true, OFFICER, NOW + 1)
-    test.assertFalse(requirements:CoveredBy(snapshot))
-end)
-
-test.test("records of a type an add-on doesn't know are refused one at a time", function()
-    local hub = newHub({ OFFICER, MEMBER })
-    hub.nodes[OFFICER].sync:Share({
-        { t = "someday", rank = 3, at = NOW, by = OFFICER },
-        { t = "match", rank = 3, on = false, at = NOW, by = OFFICER },
-        { t = "item", id = "a", rank = 3, label = "Hi", kind = "check", position = 1, at = NOW, by = OFFICER },
-    })
-    hub:deliver()
-
-    local member = hub.nodes[MEMBER].requirements()
-    test.assertEqual("Hi", labels(member, 3))
-    test.assertFalse(member:MatchesAlts(3))
-    test.assertEqual(2, #member:Snapshot(), "the unknown record isn't kept")
-end)
-
-test.test("a match change reaches every add-on, and one that logs in later catches up", function()
-    local hub = newHub({ OFFICER, MEMBER })
-    local officer = hub.nodes[OFFICER]
-    officer.sync:Share(officer.requirements():SetMatchesAlts(1, false, OFFICER, NOW))
-    hub:deliver()
-    test.assertFalse(hub.nodes[MEMBER].requirements():MatchesAlts(1))
-
-    local late = newHub({ OFFICER, "late-area52" })
-    late.nodes[OFFICER].saved = officer.saved
-    late.nodes["late-area52"].sync:AskOnce()
-    late:runTimers()
-    test.assertFalse(late.nodes["late-area52"].requirements():MatchesAlts(1))
 end)
 
 -- Snooze length -------------------------------------------------------------------
@@ -587,26 +489,10 @@ test.test("snooze records are officer-only, the newest wins, and they're in the 
         other:Apply(snapshot[index])
     end
     test.assertEqual(3, other:SnoozeDays(3))
-    test.assertTrue(requirements:CoveredBy(other:Snapshot()))
-    test.assertFalse(requirements:CoveredBy({ snapshot[1], snapshot[2], snapshot[4] }), "without the snooze record")
 end)
 
 -- (An older add-on refuses a snooze record alone, as it does any type it
 -- doesn't know: see "records of a type an add-on doesn't know".)
-test.test("a snooze length reaches every add-on, and one that logs in later catches up", function()
-    local hub = newHub({ OFFICER, MEMBER })
-    local officer = hub.nodes[OFFICER]
-    officer.sync:Share(officer.requirements():SetSnoozeDays(2, 21, OFFICER, NOW))
-    hub:deliver()
-    test.assertEqual(21, hub.nodes[MEMBER].requirements():SnoozeDays(2))
-
-    local late = newHub({ OFFICER, "late-area52" })
-    late.nodes[OFFICER].saved = officer.saved
-    late.nodes["late-area52"].sync:AskOnce()
-    late:runTimers()
-    test.assertEqual(21, late.nodes["late-area52"].requirements():SnoozeDays(2))
-end)
-
 -- In the composed add-on -----------------------------------------------------------
 
 local NAMES = {
@@ -654,6 +540,11 @@ local function settle(channel, seconds)
     end
 end
 
+-- The newest members' rank, the first the Requirements tab lists.
+local function newest(addon)
+    return addon.promotions.rankList()[1].rank
+end
+
 local function hasTab(addon, id)
     local tabs = addon.pages:Tabs()
     local index
@@ -669,67 +560,69 @@ for profileIndex = 1, #fixtures.PROFILES do
     local profile = fixtures.PROFILES[profileIndex]
     local names = NAMES[profile]
 
-    test.test(profile .. " officers edit requirements on the officer-only Promotions tab, and members get them", function()
+    test.test(profile .. " officers edit requirements in Rank management, and members get them", function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, names[1])
         local hammer = login(profile, channel, names[2])
         settle(channel, 5)
 
-        test.assertTrue(hasTab(tool.addon, "promotions"))
+        -- The old window's Promotion Requirements page is gone.
+        test.assertFalse(hasTab(tool.addon, "promotions"))
         test.assertFalse(hasTab(hammer.addon, "promotions"))
-        local model = tool.addon.promotions.view()
+        local model = tool.addon.promotions.editor(newest(tool.addon))
         test.assertEqual(tool.addon.PromotionsViewModel.NONE_ANYWHERE, model.empty)
 
-        test.assertTrue(tool.addon.promotions.add("Attend an event", true))
-        test.assertTrue(tool.addon.promotions.add("Read the rules", false))
-        model = tool.addon.promotions.view()
+        test.assertTrue(tool.addon.promotions.add(newest(tool.addon), "Attend an event", true))
+        test.assertTrue(tool.addon.promotions.add(newest(tool.addon), "Read the rules", false))
+        model = tool.addon.promotions.editor(newest(tool.addon))
         test.assertEqual(2, #model.items)
         test.assertTrue(tool.addon.promotions.move(model.items[2].id, -1))
-        model = tool.addon.promotions.view()
+        model = tool.addon.promotions.editor(newest(tool.addon))
         test.assertEqual("Attend an event", model.items[2].label)
         test.assertTrue(tool.addon.promotions.rename(model.items[2].id, "Attend a guild event"))
         settle(channel, 5)
 
-        local memberView = hammer.addon.promotions.view()
+        local memberView = hammer.addon.promotions.editor(newest(hammer.addon))
         test.assertEqual(model.rank, memberView.rank)
         test.assertEqual("Read the rules", memberView.items[1].label)
         test.assertEqual("Attend a guild event", memberView.items[2].label)
-        local ok, reason = hammer.addon.promotions.add("Sneaky", false)
+        local ok, reason = hammer.addon.promotions.add(newest(hammer.addon), "Sneaky", false)
         test.assertFalse(ok)
         test.assertEqual("only officers can change promotion requirements", reason)
 
         test.assertTrue(tool.addon.promotions.delete(memberView.items[1].id))
         settle(channel, 5)
-        test.assertEqual(1, #hammer.addon.promotions.view().items)
+        test.assertEqual(1, #hammer.addon.promotions.editor(newest(hammer.addon)).items)
 
         -- A member who logs in later catches up.
         channel.time = tool.time
         local late = login(profile, channel, names[2])
-        test.assertEqual(0, #late.addon.promotions.view().items)
+        test.assertEqual(0, #late.addon.promotions.editor(newest(late.addon)).items)
         settle(channel, 200)
-        test.assertEqual("Attend a guild event", late.addon.promotions.view().items[1].label)
+        test.assertEqual("Attend a guild event", late.addon.promotions.editor(newest(late.addon)).items[1].label)
     end)
 
-    test.test(profile .. " an officer sets the rank's snooze length on the Promotions page, and members get it",
+    test.test(profile .. " an officer sets the rank's snooze length, and members get it",
         function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, names[1])
         local hammer = login(profile, channel, names[2])
         settle(channel, 5)
         local promotions = tool.addon.promotions
+        local rank = newest(tool.addon)
 
-        test.assertEqual(7, promotions.view().snoozeDays)
-        test.assertTrue(promotions.snoozeDays("14"))
-        test.assertEqual(14, promotions.view().snoozeDays)
-        local ok, reason = promotions.snoozeDays("0")
+        test.assertEqual(7, promotions.editor(rank).snoozeDays)
+        test.assertTrue(promotions.snoozeDays(rank, "14"))
+        test.assertEqual(14, promotions.editor(rank).snoozeDays)
+        local ok, reason = promotions.snoozeDays(rank, "0")
         test.assertFalse(ok)
         test.assertEqual("a snooze needs to be 1 to 90 whole days", reason)
-        test.assertFalse((promotions.snoozeDays("")), "a blank box is refused")
-        test.assertEqual(14, promotions.view().snoozeDays)
+        test.assertFalse((promotions.snoozeDays(rank, "")), "a blank box is refused")
+        test.assertEqual(14, promotions.editor(rank).snoozeDays)
         settle(channel, 5)
 
-        test.assertEqual(14, hammer.addon.promotions.view().snoozeDays)
-        ok, reason = hammer.addon.promotions.snoozeDays("30")
+        test.assertEqual(14, hammer.addon.promotions.editor(newest(hammer.addon)).snoozeDays)
+        ok, reason = hammer.addon.promotions.snoozeDays(newest(hammer.addon), "30")
         test.assertFalse(ok)
         test.assertEqual("only officers can change promotion requirements", reason)
     end)

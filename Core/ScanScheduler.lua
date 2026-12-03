@@ -309,6 +309,8 @@ function Scheduler:Run(mode, force)
         force = force,
         checkpoint = checkpoint,
         now = now,
+        -- On guild sync v2's cards, notes are only requests.
+        notesAreRequests = partition:IsOnCards(),
     })
     -- An incremental check that finds nobody new or returning, no note
     -- changed, and no rank or level changed, changes nothing.
@@ -330,7 +332,6 @@ function Scheduler:Run(mode, force)
         newCharacters = result.newCharacters,
         linked = result.linked,
         aliased = result.aliased,
-        conflicts = result.conflicts,
         departed = result.departed,
         rejoined = result.rejoined,
         promoted = result.promoted,

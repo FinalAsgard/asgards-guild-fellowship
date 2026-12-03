@@ -1,0 +1,787 @@
+local _, addon = ...
+
+-- The officers' Rank management page in the AGF window. Its Due tab lists
+-- the players up for a rank (RankUpViewModel.Due) in a pooled list: each
+-- row names the player and the rank they'd be promoted to ("→ Member"),
+-- says Ready, Match or Due, and lists the characters to promote or what
+-- the player is still waiting on. A row has no Snooze: an officer snoozes
+-- from the player panel, after seeing the player's checklist. A search box
+-- narrows the list; the footer counts Ready, Match, Due and snoozed and
+-- says that the promotion itself happens on the guild roster.
+--
+-- Promotions for picks one rank (or All ranks): the list narrows to the
+-- players up for it and becomes a grid, a column per requirement of the
+-- rank, each headed by its label. Clicking a header puts the players who
+-- meet that requirement first (its label turns green); clicking it again
+-- goes back to the usual order. An automated cell says met or missing with the
+-- add-on's detail; an officer check is a check box, ticked or unticked at
+-- once with no confirm. A check that needs a note asks for it first (Save
+-- ticks it, Cancel leaves it unticked), and a ticked one shows its note or
+-- who ticked it. Right-clicking a failed automated cell offers Override as
+-- met... (with an optional reason), and an overridden one Remove override.
+--
+-- Missing picks one requirement of the picked rank (or of any rank): the
+-- list keeps the Due players missing it, a chip with an X names it, its
+-- column header is highlighted in the grid, and the footer counts them.
+--
+-- The All players tab (labelled with the player count) lists every player
+-- with its status in words (RankUpViewModel.All), the soonest first, and
+-- a status filter: All, Snoozed or Not yet.
+--
+-- The Requirements tab is the requirements editor (RequirementsEditor).
+--
+-- Outside the grid the list is a column on the left, and the selected
+-- player (the first row until another is clicked) shows on the right in
+-- the shared player panel (PlayerDetailPanel), on its Rank tab: every
+-- requirement with its detail and the characters to promote, where an
+-- officer ticks, notes, overrides and snoozes without leaving the page.
+--
+-- It's built when the page is shown (Refresh), and again when the owner
+-- says something changed (Update), keeping the list where it's scrolled.
+local Theme = addon.Theme
+
+local RankManagementPage = {
+    TABS = {
+        { id = "due", label = "Due" },
+        { id = "all", label = "All players" },
+        { id = "requirements", label = "Requirements" },
+    },
+    ALL_LABEL = "All players (%d)",
+    -- All players' status filter.
+    FILTERS = {
+        { id = "all", label = "All" },
+        { id = "snoozed", label = "Snoozed" },
+        { id = "notyet", label = "Not yet" },
+    },
+    FILTER_WIDTH = 240,
+    EMPTY_ALL = "No players in the guild yet.",
+    SEARCH_WIDTH = 260,
+    -- The list's column beside the player panel, outside the grid.
+    LIST_WIDTH = 360,
+    DETAIL_EMPTY = "Click a player to see their checklist.",
+    PICKER_HINT = "Pick a rank to see everyone due for it in a grid, a column per requirement, and tick checks there.",
+    SEARCH_PLACEHOLDER = "Search by alias or character name",
+    ROW_HEIGHT = 54,
+    STATUS_WIDTH = 70,
+    PICKER_WIDTH = 200,
+    -- The grid: the player's name and sub line, then a column per
+    -- requirement, each a share of GRID_SPACE between its narrowest and
+    -- widest.
+    NAME_WIDTH = 190,
+    GRID_SPACE = 440,
+    CELL_MIN = 56,
+    CELL_MAX = 110,
+    HEADER_HEIGHT = 30,
+    SCROLL_STEP = 54,
+    VIEWPORT = 480,
+    EMPTY = "Nobody is due a promotion right now.",
+    NO_MATCHES = "No players match.",
+    EMPTY_RANK = "Nobody is up for %s right now.",
+    PROMOTE_TO = "Promotions for: ",
+    -- The sorted column's header.
+    SORTED = "green",
+    SORT_HINT = "Click to put the players who meet this first. Click again for the usual order.",
+    -- A column with a number (days, level).
+    SORT_NUMBER_HINT = "Click to sort highest first, again for lowest first, and once more for the usual order.",
+    MISSING = "Missing...",
+    MISSING_WIDTH = 100,
+    MISSING_CHIP = "Missing: ",
+    NO_MISSING = "Nobody due is missing that.",
+    -- The filtered requirement's header.
+    HIGHLIGHT = "gold",
+    -- An automated cell's color, by its state.
+    CELL_COLORS = { met = "green", missing = "red", overridden = "gold" },
+    OVERRIDE = "Override as met...",
+    REMOVE_OVERRIDE = "Remove override",
+    -- The most a note or reason holds (PromotionChecks' limit).
+    NOTE_LETTERS = 100,
+}
+addon.RankManagementPage = RankManagementPage
+
+local Page = {}
+Page.__index = Page
+
+local function setShown(frame, shown)
+    if shown then
+        frame:Show()
+    else
+        frame:Hide()
+    end
+end
+
+-- Draws the page into `content` with widget factory `ui`. options:
+--   model  function(search) -> RankUpViewModel.Due's view, or nil outside
+--          a guild
+--   onSnooze function(key) -> true, or false and why not: snoozes the
+--          player whose profile character is `key`
+--   onError function(text): tells the user why something didn't happen
+--   targets function() -> RankUpViewModel.Targets' choices, for Promotions for
+--   missing function(rank) -> RankUpViewModel.MissingChoices' choices for
+--           the picked rank (nil for All ranks), for Missing
+--   players function(search, filter) -> RankUpViewModel.All's view, for All
+--           players, or nil outside a guild
+--   detail  function(playerId, groupedShown) -> PlayerDetailViewModel's
+--           view, for the player panel beside the list
+--   onWhisper, onInvite function(target); onToggleFriend function(view) ->
+--           true, or false and why not; formatDate function(at) -> text:
+--           the player panel's buttons and dates
+--   requirements the Requirements tab's actions (see RequirementsEditor
+--           .Create)
+--   onTick  function(key, item, ticked, note) -> true, or false and why
+--           not: ticks or unticks officer check `item` for the player whose
+--           profile character is `key`, with `note` (a check's note, or an
+--           override's reason); ticking a failed automated item overrides
+--           it, and unticking it takes the override back
+-- `model` is called as model(search, rank, missing, sortBy), `rank` the
+-- rank promoted to that was picked, or nil for All ranks, `missing` the
+-- Missing choice picked, or nil, `sortBy` the id of the grid's sorted
+-- column, or nil, and `sortAscending` true when a numeric column sorts
+-- lowest first.
+function RankManagementPage.Create(content, ui, options)
+    local page = setmetatable({ content = content, ui = ui, options = options, query = "", tab = "due",
+        filter = "all" }, Page)
+    page:build()
+    return page
+end
+
+function Page:build()
+    local ui, content, owner = self.ui, self.content, self
+    self.tabs = ui:Tabs(content, RankManagementPage.TABS, function(id)
+        owner:showTab(id)
+    end)
+    self.tabs:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+    self.tabs:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    self.search = ui:SearchBox(content, RankManagementPage.SEARCH_WIDTH, RankManagementPage.SEARCH_PLACEHOLDER,
+        function(text)
+            owner.query = text
+            owner:rebuild(true)
+        end)
+    self.search:SetPoint("TOPLEFT", self.tabs, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    self.picker = ui:Button(content, "", "secondary", function(button)
+        owner:pickerMenu(button)
+    end)
+    self.picker:SetWidth(RankManagementPage.PICKER_WIDTH)
+    self.picker:SetPoint("LEFT", self.search, "RIGHT", Theme.SPACING.m, 0)
+    ui:Hint(self.picker, RankManagementPage.PICKER_HINT)
+    self.missingPicker = ui:Button(content, RankManagementPage.MISSING, "secondary", function(button)
+        owner:missingMenu(button)
+    end)
+    self.missingPicker:SetWidth(RankManagementPage.MISSING_WIDTH)
+    self.missingPicker:SetPoint("LEFT", self.picker, "RIGHT", Theme.SPACING.m, 0)
+    self.chip = ui:Chip(content, function()
+        owner:filterMissing(nil)
+    end)
+    self.chip:SetPoint("LEFT", self.missingPicker, "RIGHT", Theme.SPACING.m, 0)
+    self.chip:Hide()
+    -- All players' status filter, where Promotions for is on Due.
+    self.filterBar = ui:Segmented(content, RankManagementPage.FILTERS, RankManagementPage.FILTER_WIDTH,
+        function(id)
+            owner.filter = id
+            owner:rebuild(false)
+        end)
+    self.filterBar:SetPoint("LEFT", self.search, "RIGHT", Theme.SPACING.m, 0)
+    self.filterBar:Hide()
+    self.menu = ui:ContextMenu(content)
+    self.prompt = ui:TextPrompt(content)
+    -- The grid's column labels, over the list while a rank is picked.
+    self.header = ui:frame("Frame", content)
+    self.header:SetHeight(RankManagementPage.HEADER_HEIGHT)
+    self.header:SetPoint("TOPLEFT", self.search, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    self.header:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    self.header.labels = {}
+    self.footer = ui:Text(content, "", "regular", "body", "muted")
+    self.footer:SetPoint("BOTTOMLEFT", content, "BOTTOMLEFT", 0, 0)
+    self.footer:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    self.footer:SetJustifyH("LEFT")
+    self.list = ui:PooledList(content, {
+        height = RankManagementPage.ROW_HEIGHT,
+        gap = Theme.SPACING.xs,
+        step = RankManagementPage.SCROLL_STEP,
+        viewport = RankManagementPage.VIEWPORT,
+        build = function(_, parent)
+            return owner:buildRow(parent)
+        end,
+        fill = function(frame, row)
+            owner:fillRow(frame, row)
+        end,
+    })
+    self.empty = ui:Text(content, RankManagementPage.EMPTY, "regular", "body", "muted")
+    self:buildDetail()
+    -- The Requirements tab, under the tabs.
+    self.editorHost = ui:frame("Frame", content)
+    self.editorHost:SetPoint("TOPLEFT", self.tabs, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    self.editorHost:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+    self.editor = addon.RequirementsEditor.Create(self.editorHost, ui, self.options.requirements or {})
+    self.editorHost:Hide()
+    self:placeList(false)
+    self:labelPicker()
+end
+
+-- The player panel beside the list, opening on its Rank tab.
+function Page:buildDetail()
+    local ui, owner, options = self.ui, self, self.options
+    local side = ui:Panel(self.content)
+    side:SetPoint("TOPLEFT", self.list, "TOPRIGHT", Theme.SPACING.l, 0)
+    side:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 24)
+    self.side = side
+    local onRankTick, onRankSnooze = addon.PlayerDetailPanel.RankCallbacks({
+        onRankTick = options.onTick,
+        onSnooze = options.onSnooze,
+        onError = options.onError,
+    }, function()
+        owner:Update()
+    end)
+    self.detail = addon.PlayerDetailPanel.Create(ui, side, {
+        onRankTick = onRankTick,
+        onRankSnooze = onRankSnooze,
+        onWhisper = function(target)
+            if options.onWhisper ~= nil then
+                options.onWhisper(target)
+            end
+        end,
+        onInvite = function(target)
+            if options.onInvite ~= nil then
+                options.onInvite(target)
+            end
+        end,
+        onToggleFriend = function(view)
+            owner:toggleFriend(view)
+        end,
+        onMoreGrouped = function()
+            owner.groupedShown = (owner.groupedShown or addon.LfgHistoryView.PAGE_SIZE)
+                + addon.LfgHistoryView.PAGE_SIZE
+            owner:showDetail()
+        end,
+        formatDate = function(at)
+            return options.formatDate and options.formatDate(at) or nil
+        end,
+    })
+    self.detail:ShowTab("rank")
+    self.detail:ShowEmpty(RankManagementPage.DETAIL_EMPTY)
+end
+
+-- The panel's star: pins or unpins the player as a Friend.
+function Page:toggleFriend(view)
+    local ok, why = true, nil
+    if self.options.onToggleFriend ~= nil then
+        ok, why = self.options.onToggleFriend(view)
+    end
+    if ok == false and self.options.onError ~= nil then
+        self.options.onError("That friend wasn't changed: " .. tostring(why) .. ".")
+    end
+    self:showDetail()
+end
+
+-- A click on a row: that player in the panel.
+function Page:select(playerId)
+    if playerId == nil then
+        return
+    end
+    self.selected = playerId
+    -- Refills the rows in view, moving the green border.
+    self.list.Layout()
+    self:showDetail()
+end
+
+-- The selected player in the panel, or its empty state.
+function Page:showDetail()
+    if self.selected ~= self.detailFor then
+        self.detailFor, self.groupedShown = self.selected, nil
+    end
+    local view = nil
+    if self.selected ~= nil and self.options.detail ~= nil then
+        view = self.options.detail(self.selected, self.groupedShown)
+    end
+    if view == nil then
+        self.detail:ShowEmpty(RankManagementPage.DETAIL_EMPTY)
+    else
+        self.detail:ShowPlayer(view)
+    end
+end
+
+-- After the list is built: the selection kept while its player is listed,
+-- else the first row's player, and the panel beside the list (none beside
+-- the grid).
+function Page:follow(grid)
+    local rows = self.view and self.view.rows or {}
+    local listed = false
+    local _, row
+    for _, row in ipairs(rows) do
+        if row.playerId == self.selected then
+            listed = true
+        end
+    end
+    if not listed and not grid then
+        self.selected = rows[1] and rows[1].playerId or nil
+        self.list.Layout()
+    end
+    setShown(self.side, not grid)
+    if not grid then
+        self:showDetail()
+    end
+end
+
+-- Shows tab `id`: Due's picker and Missing, or All players' filter.
+function Page:showTab(id)
+    self.tab = id
+    local all, editing = id == "all", id == "requirements"
+    local due = not all and not editing
+    setShown(self.picker, due)
+    setShown(self.missingPicker, due)
+    setShown(self.chip, due and self.missing ~= nil)
+    setShown(self.filterBar, all)
+    -- The Requirements tab has none of the lists' parts.
+    setShown(self.search, not editing)
+    setShown(self.list, not editing)
+    setShown(self.footer, not editing)
+    setShown(self.editorHost, editing)
+    if editing then
+        self.header:Hide()
+        self.empty:Hide()
+        self.side:Hide()
+    end
+    self:rebuild(false)
+end
+
+-- The All players tab's label, with the player count.
+function Page:labelAll(count)
+    self.tabs:SetLabel("all", string.format(RankManagementPage.ALL_LABEL, count or 0))
+end
+
+-- The list under the grid's header, across the page; or under the search,
+-- in a column beside the player panel.
+function Page:placeList(grid)
+    self.list:ClearAllPoints()
+    if grid then
+        self.list:SetPoint("TOPLEFT", self.header, "BOTTOMLEFT", 0, 0)
+        self.list:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 24)
+    else
+        self.list:SetPoint("TOPLEFT", self.search, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+        self.list:SetPoint("BOTTOMLEFT", self.content, "BOTTOMLEFT", 0, 24)
+        self.list:SetWidth(RankManagementPage.LIST_WIDTH)
+    end
+    self.empty:ClearAllPoints()
+    self.empty:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, 0)
+    setShown(self.header, grid)
+end
+
+-- "Promotions for: Member", the picked rank by name, or All ranks.
+function Page:labelPicker()
+    local text, arrow = self.rankText, addon.RankUpViewModel.ARROW
+    if text ~= nil and string.sub(text, 1, #arrow) == arrow then
+        text = string.sub(text, #arrow + 1)
+    end
+    self.picker:SetLabel(RankManagementPage.PROMOTE_TO .. (text or addon.RankUpViewModel.ANY_RANK))
+end
+
+-- Promotions for's menu: All ranks, then each rank with requirements.
+function Page:pickerMenu(anchor)
+    local owner, items = self, {}
+    local _, target
+    for _, target in ipairs(self.options.targets ~= nil and self.options.targets() or {}) do
+        local rank, label = target.rank, target.text
+        table.insert(items, { label = label, onClick = function()
+            owner.rank = rank
+            owner.rankText = rank ~= nil and label or nil
+            -- Another rank has other columns.
+            owner.sortBy, owner.sortAscending = nil, false
+            owner:labelPicker()
+            -- A requirement of another rank isn't one this rank can miss.
+            if owner.missing ~= nil and rank ~= nil and owner.missing.rank ~= rank then
+                owner:filterMissing(nil)
+            else
+                owner:rebuild(false)
+            end
+        end })
+    end
+    self.menu:Open(anchor, items)
+end
+
+-- Missing's menu: the requirements the picked rank (or any rank) can miss.
+function Page:missingMenu(anchor)
+    local owner, items = self, {}
+    local _, choice
+    for _, choice in ipairs(self.options.missing ~= nil and self.options.missing(self.rank) or {}) do
+        local picked = choice
+        table.insert(items, { label = choice.text, onClick = function()
+            owner:filterMissing(picked)
+        end })
+    end
+    self.menu:Open(anchor, items)
+end
+
+-- Filters the list to the players missing `choice`, or clears the filter
+-- for nil.
+function Page:filterMissing(choice)
+    self.missing = choice
+    setShown(self.chip, choice ~= nil)
+    if choice ~= nil then
+        self.chip:SetLabel(RankManagementPage.MISSING_CHIP .. choice.text)
+    end
+    self:rebuild(false)
+end
+
+-- A grid column's width, for `count` columns.
+local function cellWidth(count)
+    local width = math.floor(RankManagementPage.GRID_SPACE / math.max(count, 1))
+    return math.max(RankManagementPage.CELL_MIN, math.min(RankManagementPage.CELL_MAX, width))
+end
+
+-- Where column `index` starts on a row, or on the header.
+local function cellLeft(index, width)
+    return RankManagementPage.NAME_WIDTH + Theme.SPACING.m + (index - 1) * width
+end
+
+-- A click on column `id`'s header: the players who meet it first, or the
+-- usual order again when it's the sorted one. A column with a number
+-- (`numeric`) goes highest first, then lowest first, then the usual order.
+function Page:sortColumn(id, numeric)
+    if self.sortBy ~= id then
+        self.sortBy, self.sortAscending = id, false
+    elseif numeric and not self.sortAscending then
+        self.sortAscending = true
+    else
+        self.sortBy, self.sortAscending = nil, false
+    end
+    self:rebuild(false)
+end
+
+-- The header's labels for `columns`, a label per column, each over a
+-- button that sorts by it.
+function Page:labelColumns(columns)
+    local width = cellWidth(#columns)
+    local owner = self
+    local index
+    for index = 1, math.max(#columns, #self.header.labels) do
+        local label = self.header.labels[index]
+        if label == nil and columns[index] ~= nil then
+            local sorter = self.ui:frame("Button", self.header)
+            sorter:RegisterForClicks("LeftButtonUp")
+            sorter:SetScript("OnClick", function(self)
+                if self.column ~= nil then
+                    owner:sortColumn(self.column.id, self.column.numeric == true)
+                end
+            end)
+            self.ui:Hint(sorter, RankManagementPage.SORT_HINT)
+            label = self.ui:Text(sorter, "", "semibold", "small", "label")
+            label:SetJustifyH("LEFT")
+            label:SetJustifyV("BOTTOM")
+            label:SetWordWrap(true)
+            label:SetAllPoints(sorter)
+            label.sorter = sorter
+            self.header.labels[index] = label
+        end
+        if label ~= nil then
+            local column = columns[index]
+            setShown(label.sorter, column ~= nil)
+            setShown(label, column ~= nil)
+            label.sorter.column = column
+            if column ~= nil then
+                local sorter = label.sorter
+                sorter.hint = column.numeric and RankManagementPage.SORT_NUMBER_HINT or RankManagementPage.SORT_HINT
+                sorter:ClearAllPoints()
+                sorter:SetPoint("BOTTOMLEFT", self.header, "BOTTOMLEFT", cellLeft(index, width), Theme.SPACING.xs)
+                sorter:SetWidth(width - Theme.SPACING.s)
+                sorter:SetHeight(RankManagementPage.HEADER_HEIGHT - Theme.SPACING.xs)
+                label:SetText(column.label)
+                local missing = self.missing
+                label.highlighted = missing ~= nil and missing.rank == self.rank and missing.id == column.id
+                label.sorted = self.sortBy == column.id
+                local color = "label"
+                if label.sorted then
+                    color = RankManagementPage.SORTED
+                elseif label.highlighted then
+                    color = RankManagementPage.HIGHLIGHT
+                end
+                label:SetTextColor(Theme.Color(color))
+            end
+        end
+    end
+end
+
+-- A player's row: the name and the rank promoted to, Ready or Due on the
+-- right, and under them the characters to promote or what's missing. A
+-- click shows the player in the panel beside the list.
+function Page:buildRow(parent)
+    local ui, owner = self.ui, self
+    local row = ui:frame("Button", parent)
+    ui:Round(row, Theme.RADIUS.card, "surface", "border")
+    row:RegisterForClicks("LeftButtonUp")
+    row:SetScript("OnClick", function()
+        if row.entry ~= nil and row.entry.cells == nil then
+            owner:select(row.entry.playerId)
+        end
+    end)
+    row:SetScript("OnEnter", function(self)
+        if self.entry ~= nil and self.entry.cells == nil then
+            self:SetFill("hover")
+        end
+    end)
+    row:SetScript("OnLeave", function(self)
+        self:SetFill("surface")
+    end)
+    row.name = ui:Text(row, "", "semibold", "body", "text")
+    row.name:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m, -Theme.SPACING.s)
+    row.name:SetJustifyH("LEFT")
+    row.sub = ui:Text(row, "", "regular", "small", "muted")
+    row.sub:SetJustifyH("LEFT")
+    row.sub:SetWordWrap(false)
+    row.status = ui:Text(row, "", "semibold", "body", "text")
+    row.status:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.m, 0)
+    row.status:SetWidth(RankManagementPage.STATUS_WIDTH)
+    row.status:SetJustifyH("RIGHT")
+    row.cells = {}
+    return row
+end
+
+-- Cell `index` of `row`, built the first time: a check box for an officer
+-- check, a line of text for an automated one.
+function Page:cellOf(row, index)
+    if row.cells[index] ~= nil then
+        return row.cells[index]
+    end
+    local ui, owner = self.ui, self
+    -- A button, for an automated cell's right-click menu.
+    local cell = ui:frame("Button", row)
+    cell:SetHeight(RankManagementPage.ROW_HEIGHT)
+    cell:RegisterForClicks("RightButtonUp")
+    cell:SetScript("OnClick", function(_, button)
+        if button == "RightButton" and row.entry ~= nil and cell.column ~= nil then
+            owner:cellMenu(cell, row.entry, cell.column, cell.value)
+        end
+    end)
+    cell.box = ui:CheckBox(cell, function(wanted)
+        if row.entry ~= nil and cell.column ~= nil then
+            owner:check(row.entry, cell.column, cell.value, wanted)
+        end
+    end)
+    cell.box:SetPoint("LEFT", cell, "LEFT", 0, 0)
+    cell.text = ui:Text(cell, "", "regular", "small", "text")
+    cell.text:SetPoint("RIGHT", cell, "RIGHT", -Theme.SPACING.xs, 0)
+    cell.text:SetJustifyH("LEFT")
+    cell.text:SetWordWrap(false)
+    row.cells[index] = cell
+    return cell
+end
+
+-- A click on a check box: unticking, or ticking a check without a note,
+-- saves at once; ticking one that needs a note asks for the note first.
+function Page:check(entry, column, value, wanted)
+    if not wanted or value == nil or not value.needsNote then
+        self:tick(entry, column, wanted, nil, wanted and "ticked" or "unticked")
+        return
+    end
+    local owner = self
+    self.prompt:Open({
+        title = column.label .. " for " .. entry.name,
+        maxLetters = RankManagementPage.NOTE_LETTERS,
+        onSave = function(note)
+            owner:tick(entry, column, true, note, "ticked")
+        end,
+    })
+end
+
+-- An automated cell's right-click menu: Override as met... when it's
+-- missing, Remove override when an override meets it.
+function Page:cellMenu(anchor, entry, column, value)
+    if value == nil or value.check then
+        return
+    end
+    local owner, items = self, {}
+    if value.state == addon.RankUpViewModel.MISSING then
+        table.insert(items, { label = RankManagementPage.OVERRIDE, onClick = function()
+            owner.prompt:Open({
+                title = "Override " .. column.label .. " for " .. entry.name .. " (reason optional)",
+                maxLetters = RankManagementPage.NOTE_LETTERS,
+                onSave = function(reason)
+                    owner:tick(entry, column, true, reason, "overridden")
+                end,
+            })
+        end })
+    elseif value.state == addon.RankUpViewModel.OVERRIDDEN then
+        table.insert(items, { label = RankManagementPage.REMOVE_OVERRIDE, onClick = function()
+            owner:tick(entry, column, false, nil, "un-overridden")
+        end })
+    end
+    if items[1] ~= nil then
+        self.menu:Open(anchor, items, entry.name)
+    end
+end
+
+-- Ticks or unticks `column` for `entry`'s player, at once; `done` says
+-- what didn't happen when it's refused ("ticked").
+function Page:tick(entry, column, wanted, note, done)
+    local ok, why = true, nil
+    if self.options.onTick ~= nil then
+        ok, why = self.options.onTick(entry.key, column.id, wanted, note)
+    end
+    if ok == false and self.options.onError ~= nil then
+        self.options.onError(entry.name .. "'s " .. column.label .. " wasn't " .. done .. ": " .. tostring(why) .. ".")
+    end
+    self:Update()
+end
+
+-- The grid's cells on `frame` for `entry` (none outside the grid).
+function Page:fillCells(frame, entry)
+    local columns = self.view and self.view.columns or {}
+    local cells = entry.cells or {}
+    local width = cellWidth(#columns)
+    local index
+    for index = 1, math.max(#cells, #frame.cells) do
+        local value = cells[index]
+        local cell = value ~= nil and self:cellOf(frame, index) or frame.cells[index]
+        setShown(cell, value ~= nil)
+        if value ~= nil then
+            cell.column = columns[index]
+            cell.value = value
+            cell:ClearAllPoints()
+            cell:SetPoint("TOPLEFT", frame, "TOPLEFT", cellLeft(index, width), 0)
+            cell:SetWidth(width)
+            setShown(cell.box, value.check)
+            cell.text:ClearAllPoints()
+            cell.text:SetPoint("RIGHT", cell, "RIGHT", -Theme.SPACING.xs, 0)
+            cell.text:SetText(value.text or "")
+            if value.check then
+                -- A ticked check's note, or who ticked it, after the box.
+                cell.text:SetPoint("LEFT", cell.box, "RIGHT", Theme.SPACING.xs, 0)
+                cell.box:SetChecked(value.checked)
+                cell.color = "muted"
+            else
+                cell.text:SetPoint("LEFT", cell, "LEFT", 0, 0)
+                cell.color = RankManagementPage.CELL_COLORS[value.state] or "text"
+            end
+            cell.text:SetTextColor(Theme.Color(cell.color))
+        end
+    end
+end
+
+function Page:fillRow(frame, entry)
+    frame.entry = entry
+    local grid = entry.cells ~= nil
+    frame.selected = not grid and entry.playerId ~= nil and entry.playerId == self.selected
+    frame:SetBorder(frame.selected and "green" or "border")
+    -- In the grid, the name and sub line keep to their column; outside it
+    -- they stop short of the status, so a long alias is cut there.
+    frame.name:ClearAllPoints()
+    frame.name:SetPoint("TOPLEFT", frame, "TOPLEFT", Theme.SPACING.m, -Theme.SPACING.s)
+    frame.sub:ClearAllPoints()
+    frame.sub:SetPoint("TOPLEFT", frame.name, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    if grid then
+        frame.sub:SetWidth(RankManagementPage.NAME_WIDTH - Theme.SPACING.m)
+        frame.name:SetWidth(RankManagementPage.NAME_WIDTH - Theme.SPACING.m)
+    else
+        local room = -RankManagementPage.STATUS_WIDTH - 2 * Theme.SPACING.m
+        frame.sub:SetPoint("RIGHT", frame, "RIGHT", room, 0)
+        frame.name:SetPoint("RIGHT", frame, "RIGHT", room, 0)
+    end
+    frame.name:SetWordWrap(false)
+    self:fillCells(frame, entry)
+    local RankUpViewModel = addon.RankUpViewModel
+    frame.name:SetText(entry.name .. (entry.rankText and ("  |cff9d9d9d" .. entry.rankText .. "|r") or ""))
+    frame.status:SetText(entry.status == RankUpViewModel.NONE and "" or entry.status)
+    local due = entry.status == RankUpViewModel.DUE
+    local color = "text"
+    if entry.status == RankUpViewModel.READY then
+        color = "green"
+    elseif due then
+        color = "gold"
+    elseif entry.status == RankUpViewModel.SNOOZED or entry.status == RankUpViewModel.NOT_YET then
+        color = "muted"
+    end
+    frame.status:SetTextColor(Theme.Color(color))
+    if entry.statusText ~= nil then
+        -- An All players row: its status in words, past what the column holds.
+        local said = entry.status == RankUpViewModel.SNOOZED or entry.status == RankUpViewModel.NOT_YET
+            or entry.status == RankUpViewModel.NONE
+        frame.sub:SetText(said and entry.statusText or "")
+    elseif due then
+        frame.sub:SetText("Waiting on: " .. (entry.waitingText or ""))
+    else
+        frame.sub:SetText("Promote: " .. (entry.promoteText or ""))
+    end
+end
+
+-- The list again from the rules engine; `keepPlace` leaves it scrolled
+-- where it is, else it starts at the top.
+function Page:rebuild(keepPlace)
+    if self.tab == "requirements" then
+        self.editor:Refresh()
+        return
+    end
+    if self.tab == "all" then
+        self:rebuildAll(keepPlace)
+        return
+    end
+    self.view = self.options.model(self.query, self.rank, self.missing, self.sortBy, self.sortAscending)
+        or { rows = {}, count = 0, footer = "" }
+    local grid = self.view.columns ~= nil
+    self:placeList(grid)
+    self:labelColumns(self.view.columns or {})
+    if not keepPlace then
+        self.list:ScrollTo(0)
+    end
+    self.list:SetRows(self.view.rows)
+    self.footer:SetText(self.view.footer or "")
+    local empty = RankManagementPage.EMPTY
+    if self.missing ~= nil then
+        empty = RankManagementPage.NO_MISSING
+    elseif self.query ~= "" and self.view.count > 0 then
+        empty = RankManagementPage.NO_MATCHES
+    elseif self.rankText ~= nil then
+        empty = string.format(RankManagementPage.EMPTY_RANK, self.rankText)
+    end
+    self.empty:SetText(empty)
+    setShown(self.empty, self.view.rows[1] == nil)
+    self:follow(grid)
+end
+
+-- All players again, filtered and searched.
+function Page:rebuildAll(keepPlace)
+    local players = self.options.players
+    self.view = players ~= nil and players(self.query, self.filter) or nil
+    self.view = self.view or { rows = {}, count = 0, snoozed = 0, notYet = 0 }
+    self:placeList(false)
+    self:labelColumns({})
+    if not keepPlace then
+        self.list:ScrollTo(0)
+    end
+    self.list:SetRows(self.view.rows)
+    self:labelAll(self.view.count)
+    self.footer:SetText(self.view.count .. (self.view.count == 1 and " player" or " players") .. " · "
+        .. (self.view.snoozed or 0) .. " snoozed · " .. (self.view.notYet or 0) .. " not yet")
+    local empty = RankManagementPage.EMPTY_ALL
+    if self.view.count > 0 then
+        empty = RankManagementPage.NO_MATCHES
+    end
+    self.empty:SetText(empty)
+    setShown(self.empty, self.view.rows[1] == nil)
+    self:follow(false)
+end
+
+-- Builds the page again, from the top, on Due.
+function Page:Refresh()
+    self.tabs:Select("due")
+    local players = self.options.players ~= nil and self.options.players("", "all") or nil
+    self:labelAll(players and players.count or 0)
+    self:showTab("due")
+end
+
+-- Something changed (a tick, a scan): the list again, in its place, and
+-- All players' count (its own list keeps it on that tab).
+function Page:Update()
+    if self.tab ~= "all" and self.options.players ~= nil then
+        local players = self.options.players("", "all")
+        self:labelAll(players and players.count or 0)
+    end
+    self:rebuild(true)
+end
+
+-- The selected player's id, or nil.
+function Page:Selected()
+    return self.selected
+end
+
+-- The rows showing, for the owner.
+function Page:Rows()
+    return self.view and self.view.rows or {}
+end

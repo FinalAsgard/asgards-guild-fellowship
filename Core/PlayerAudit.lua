@@ -46,7 +46,9 @@ function PlayerAudit.ChangeText(entry, name)
     if entry.by ~= nil then
         what = what .. ", by " .. name(entry.by)
     end
-    if entry.via == "sync" then
+    if entry.via == "sync" and entry.relay ~= nil then
+        what = what .. " (guild sync, passed on by " .. tostring(entry.relay) .. ")"
+    elseif entry.via == "sync" then
         what = what .. " (guild sync)"
     elseif entry.via == "local" then
         what = what .. " (here)"

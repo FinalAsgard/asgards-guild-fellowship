@@ -10,7 +10,7 @@ local function newButton(extra)
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Core/LfgDrawerModel.lua",
         "Adapters/LfgButton.lua")
     local environment = fakeFrames.install({})
-    local state = { shown = true, opened = 0, hidden = 0 }
+    local state = { shown = true, opened = 0, hidden = 0, pages = {} }
     local options = {
         frameName = "AgfTestLfgButton",
         shown = function()
@@ -18,6 +18,12 @@ local function newButton(extra)
         end,
         onOpenBoard = function()
             state.opened = state.opened + 1
+        end,
+        onOpenRoster = function()
+            table.insert(state.pages, "roster")
+        end,
+        onOpenFriends = function()
+            table.insert(state.pages, "friends")
         end,
         onHide = function()
             state.hidden = state.hidden + 1
@@ -75,7 +81,7 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
     button:Update({ count = 0, fresh = {}, top = { kind = "none" } })
 
     rightClick(button)
-    button.menu.rows[2].scripts.OnClick(button.menu.rows[2])
+    button.menu.rows[4].scripts.OnClick(button.menu.rows[4])
     local drawer = button.drawer
     test.assertTrue(button:DrawerOpen())
     test.assertEqual("NEARBY IN IRONFORGE", drawer.heading.text)
@@ -119,7 +125,7 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
     test.assertFalse(rows[1].shown)
 end)
 
-test.test("lfg button: right-click offers Open Guild LFG Board, Show Nearby and Hide LFG button", function()
+test.test("lfg button: right-click offers the board, the Roster, Friends, Show Nearby and Hide LFG button", function()
     local button, state = newButton()
     button:Refresh()
 
@@ -127,15 +133,23 @@ test.test("lfg button: right-click offers Open Guild LFG Board, Show Nearby and 
     local menu = button.menu
     test.assertTrue(menu:IsOpen())
     test.assertEqual("Open Guild LFG Board", menu.items[1].label)
-    test.assertEqual("Show Nearby", menu.items[2].label)
-    test.assertEqual("Hide LFG button", menu.items[3].label)
+    test.assertEqual("Open Roster", menu.items[2].label)
+    test.assertEqual("Open Friends", menu.items[3].label)
+    test.assertEqual("Show Nearby", menu.items[4].label)
+    test.assertEqual("Hide LFG button", menu.items[5].label)
 
     menu.rows[1].scripts.OnClick(menu.rows[1])
     test.assertEqual(1, state.opened)
     test.assertFalse(menu:IsOpen())
 
     rightClick(button)
+    menu.rows[2].scripts.OnClick(menu.rows[2])
+    rightClick(button)
     menu.rows[3].scripts.OnClick(menu.rows[3])
+    test.assertEqual("roster,friends", table.concat(state.pages, ","))
+
+    rightClick(button)
+    menu.rows[5].scripts.OnClick(menu.rows[5])
     test.assertEqual(1, state.hidden)
     button:Refresh()
     test.assertFalse(button:IsShowing())
@@ -207,13 +221,23 @@ local function registerProfileTests(profile)
         test.assertTrue(addon.agfWindow:IsOpen())
         test.assertEqual("lfg", addon.agfWindow:Page())
         test.assertEqual(0, #world.messages)
+
+        -- Open Roster and Open Friends switch the open window to them.
+        addon.lfgButton:OpenMenu()
+        menu.rows[2].scripts.OnClick(menu.rows[2])
+        test.assertEqual("roster", addon.agfWindow:Page())
+        addon.lfgButton:OpenMenu()
+        menu.rows[3].scripts.OnClick(menu.rows[3])
+        test.assertEqual("friends", addon.agfWindow:Page())
+        test.assertTrue(addon.agfWindow:IsOpen())
+        test.assertEqual(0, #world.messages)
     end)
 
     test.test(profile .. " a hidden LFG button stays hidden after a reload, until /agf lfg brings it back", function()
         local world, addon = loggedIn(profile)
         addon.lfgButton:OpenMenu()
         local menu = addon.lfgButton.menu
-        menu.rows[3].scripts.OnClick(menu.rows[3])
+        menu.rows[5].scripts.OnClick(menu.rows[5])
 
         test.assertFalse(addon.lfgButton:IsShowing())
         test.assertFalse(addon.settings:Get("lfgButton"))
@@ -247,6 +271,43 @@ local function registerProfileTests(profile)
         switch.scripts.OnClick(switch)
         test.assertTrue(addon.lfgButton:IsShowing())
         test.assertTrue(switch:IsOn())
+    end)
+
+    test.test(profile .. " the LFG gear popup ends with Do Not Disturb, the same setting as /agf dnd", function()
+        local world, addon = loggedIn(profile)
+        addon.agfWindow:Open("lfg")
+        addon.agfWindow:ToggleSettingsPopup()
+        local function shown(text)
+            local index
+            for index = 1, #world.environment.pages do
+                if fakeFrames.contains(world.environment.pages[index].texts, text) then
+                    return true
+                end
+            end
+            return false
+        end
+        test.assertTrue(shown("Do Not Disturb"))
+        test.assertTrue(shown("No group requests reach you, on every character."))
+        local switch = addon.agfWindow:Switches("dnd")[1]
+        test.assertFalse(switch:IsOn())
+
+        -- Changed by the slash command: the switch follows.
+        fixtures.slash(world, "dnd")
+        test.assertTrue(switch:IsOn())
+
+        switch.scripts.OnClick(switch)
+        test.assertFalse(addon.settings:Get("dnd"))
+        switch.scripts.OnClick(switch)
+        test.assertTrue(addon.settings:Get("dnd"))
+
+        -- Account-wide: another character on the same account is on DND too.
+        local other = fixtures.newEnvironment(profile)
+        other.database = world.database
+        other.environment.UnitGUID = function()
+            return "Player-1-SomeoneElse"
+        end
+        local _, otherAddon = loggedIn(profile, other)
+        test.assertTrue(otherAddon.settings:Get("dnd"))
     end)
 
     test.test(profile .. " the LFG button is hidden or shown per character", function()

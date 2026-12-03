@@ -119,7 +119,6 @@ test.test("core modules never inspect the client", function()
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
         "Core/RosterViewModel.lua",
-        "Core/ConflictViewModel.lua",
         "Core/PlayerPanelViewModel.lua",
         "Core/ScanScheduler.lua",
         "Core/RosterController.lua",

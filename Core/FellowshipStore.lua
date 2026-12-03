@@ -196,7 +196,12 @@ local function playerProblem(player)
     if player.aliasFor ~= nil and not isText(player.aliasFor) then
         return "player alias anchor is invalid"
     end
-    -- "Don't sync": this client keeps its own version of the player.
+    -- Guild sync v2: the player's identity, the same on every add-on (see
+    -- CardRules).
+    if player.identity ~= nil and not isText(player.identity) then
+        return "player identity is invalid"
+    end
+    -- An earlier version's "Don't sync" flag, kept as it was and unused.
     if player.noSync ~= nil and player.noSync ~= true then
         return "player don't sync flag is invalid"
     end
@@ -239,10 +244,11 @@ local function validatePartition(data)
         return false
     end
     local containers = {
-        "characters", "players", "quarantine", "conflicts", "suggestions", "ledger", "forgeries", "unapplied",
+        "characters", "players", "quarantine", "suggestions", "ledger", "forgeries", "unapplied",
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
-        "rankRequirements", "promotionChecks", "slowModeConfig",
+        "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
+        "requestOutcomes", "adoptionAsked",
     }
     local index
     for index = 1, #containers do
@@ -277,7 +283,8 @@ local function validatePartition(data)
         unapplied = true, ledger = true, forgeries = true, recruitLedger = true, recruitConfig = true,
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
-        rankRequirements = true, promotionChecks = true, slowModeConfig = true,
+        rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
+        archive = true, requestOutcomes = true, adoptionAsked = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -285,25 +292,24 @@ local function validatePartition(data)
         end
     end
     -- Once, for conflicts an earlier build queued: guild notes now win, so
-    -- only members' suggestions are kept. The notes behind the others are
-    -- read again by the next scan, which applies them or, where they
-    -- disagree with a submitted link or alias, queues them again.
+    -- the notes behind them are read again by the next scan.
     if data.notesWin == nil then
-        local kept = {}
-        local entryIndex
-        for entryIndex = 1, #data.conflicts do
-            local entry = data.conflicts[entryIndex]
-            if type(entry) == "table" and entry.from ~= nil then
-                table.insert(kept, entry)
-            elseif type(entry) == "table" and isText(entry.character)
-                and type(data.characters[entry.character]) == "table"
-            then
-                data.characters[entry.character].note = nil
+        if type(data.conflicts) == "table" then
+            local entryIndex
+            for entryIndex = 1, #data.conflicts do
+                local entry = data.conflicts[entryIndex]
+                if type(entry) == "table" and entry.from == nil and isText(entry.character)
+                    and type(data.characters[entry.character]) == "table"
+                then
+                    data.characters[entry.character].note = nil
+                end
             end
         end
-        data.conflicts = kept
         data.notesWin = true
     end
+    -- Note conflicts are retired: nothing queues or reads them any more, so
+    -- the saved list, from any earlier build, is deleted.
+    data.conflicts = nil
 
     local highestId = 0
     local key, record
@@ -606,6 +612,26 @@ function Store:SetLfgAutoList(enabled)
         return false
     end
     self.database.lfgAutoList = enabled
+    return true
+end
+
+-- Whether the player's unlisted parties show on guildmates' Guild LFG
+-- Boards as Playing (Show my party on the guild's board); on unless turned
+-- off, and an unusable saved value reads as on. Account-wide.
+function Store:LfgShareParty()
+    return not (type(self.database) == "table" and self.database.lfgShareParty == false)
+end
+
+-- Turns Show my party on the guild's board on or off. An unusable existing
+-- value is left alone.
+function Store:SetLfgShareParty(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.lfgShareParty ~= nil and type(self.database.lfgShareParty) ~= "boolean" then
+        return false
+    end
+    self.database.lfgShareParty = enabled
     return true
 end
 
@@ -1667,73 +1693,6 @@ function Partition:EachPlayer(callback)
     end
 end
 
--- The pending conflict queue: a list of
---   { character, kind, fingerprint, suggestion? }
--- where kind is "main" or "alias" (a note disagreeing with a link or alias
--- submitted through the add-on), with suggestion { main = key } or
--- { alias = text }, or "self reference" (an alt's note naming itself as
--- main, over a submitted link); see ReconcileEngine.CONFLICT_KINDS. Never
--- the note text. A member's suggestion queued for an officer has a
--- SuggestionService kind ("suggested main", ...), plus `from` (the
--- member's key) and `at` (when they made the edit); see SuggestionService.
-function Partition:SetConflicts(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.conflicts = entries
-    return true
-end
-
-function Partition:GetConflicts()
-    return self.data.conflicts
-end
-
--- This member's own edits waiting for an officer's decision: a list of the
--- facts they stamped (see SyncFacts and SuggestionService).
-function Partition:GetSuggestions()
-    return self.data.suggestions
-end
-
-function Partition:SetSuggestions(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.suggestions = entries
-    return true
-end
-
--- A member's withdrawn suggestions (SuggestionService), kept to tell
--- officers who log in later.
-function Partition:GetWithdrawals()
-    return self.data.withdrawals or {}
-end
-
-function Partition:SetWithdrawals(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.withdrawals = entries
-    return true
-end
-
--- An officer's ledger of the facts they wrote, and the log of forged edits
--- relayed in their name (see SyncLedger).
-function Partition:GetLedger()
-    return self.data.ledger
-end
-
-function Partition:SetLedger(ledger)
-    if type(ledger) ~= "table" then
-        return false
-    end
-    self.data.ledger = ledger
-    return true
-end
-
-function Partition:GetForgeries()
-    return self.data.forgeries
-end
-
 local function isHistoryEntry(entry)
     if type(entry) ~= "table" or not isWholeNumber(entry.at) or type(entry.characters) ~= "table"
         or (entry.dungeon ~= nil and not isText(entry.dungeon))
@@ -2054,6 +2013,149 @@ function Partition:GetPromotionChecks()
     return self.data.promotionChecks
 end
 
+-- Guild sync v2's cards (see CardStore), created on first use.
+function Partition:GetCards()
+    if self.data.cards == nil then
+        self.data.cards = {}
+    end
+    return self.data.cards
+end
+
+-- Whether the guild is on guild sync v2's cards: it holds the origin of
+-- an official roster (see Migration). Creates nothing.
+function Partition:IsOnCards()
+    return type(self.data.cards) == "table" and type(self.data.cards.origin) == "table"
+        and next(self.data.cards.origin) ~= nil
+end
+
+-- Makes the stored players match `projection` (RosterProjection.Project),
+-- the roster as the cards say it is: every character on its player, and
+-- each player's identity, main, alias and declared main. A player keeps its
+-- local id (and with it its history, Log and friends) while it keeps its
+-- identity, or else most of its characters; a player left with no
+-- characters is removed.
+function Partition:ApplyRoster(projection)
+    local players = self.data.players
+    local characters = self.data.characters
+    local assigned, claimed = {}, {}
+    local id, player
+    for id, player in pairs(players) do
+        local identity = player.identity
+        if identity ~= nil and projection.players[identity] ~= nil and assigned[identity] == nil then
+            assigned[identity], claimed[id] = id, true
+        end
+    end
+    local identities = {}
+    local identity
+    for identity in pairs(projection.players) do
+        if assigned[identity] == nil then
+            table.insert(identities, identity)
+        end
+    end
+    table.sort(identities)
+    local index, memberIndex
+    for index = 1, #identities do
+        identity = identities[index]
+        local counts = {}
+        local keys = projection.players[identity].characters
+        for memberIndex = 1, #keys do
+            local character = characters[keys[memberIndex]]
+            if character ~= nil and not claimed[character.player] then
+                counts[character.player] = (counts[character.player] or 0) + 1
+            end
+        end
+        local best
+        local count
+        for id, count in pairs(counts) do
+            if best == nil or count > counts[best] or (count == counts[best] and id < best) then
+                best = id
+            end
+        end
+        if best == nil or players[best] == nil then
+            best = self.data.nextPlayerId
+            self.data.nextPlayerId = best + 1
+            players[best] = {}
+        end
+        assigned[identity], claimed[best] = best, true
+    end
+    local key
+    for key, identity in pairs(projection.playerOf) do
+        local character = characters[key]
+        if character ~= nil then
+            character.player = assigned[identity]
+        end
+    end
+    for identity, id in pairs(assigned) do
+        local projected = projection.players[identity]
+        player = players[id]
+        local oldAlias = player.alias
+        player.identity = identity
+        player.main = projected.main
+        player.alias = projected.alias
+        self:AliasesChanged(oldAlias, projected.alias)
+        for memberIndex = 1, #projected.characters do
+            key = projected.characters[memberIndex]
+            if characters[key] ~= nil then
+                characters[key].declared = (projected.declared and key == projected.main) or nil
+            end
+        end
+    end
+    for id in pairs(players) do
+        if not claimed[id] then
+            players[id] = nil
+        end
+    end
+    self.members = nil
+    return assigned
+end
+
+-- Which of this user's request receipts they were told about, by
+-- request subject (see Requests:Outcomes), created on first use. Local
+-- only, never synced.
+function Partition:RequestOutcomes()
+    if self.data.requestOutcomes == nil then
+        self.data.requestOutcomes = {}
+    end
+    return self.data.requestOutcomes
+end
+
+-- Whether `key` was already asked to adopt the guild's orphaned officer
+-- cards (see AdoptPrompt): asked once per character. Local only.
+function Partition:AdoptionAsked(key)
+    return type(self.data.adoptionAsked) == "table" and self.data.adoptionAsked[key] == true
+end
+
+function Partition:MarkAdoptionAsked(key)
+    self.data.adoptionAsked = self.data.adoptionAsked or {}
+    self.data.adoptionAsked[key] = true
+end
+
+-- Moves guild sync v1's own data (the officer's ledger and forgery log,
+-- and pending suggestions and withdrawals) into the
+-- archive, kept as it was and never read again, so guild sync v2 starts
+-- clean. Once per guild: returns false when it already was.
+function Partition:ArchiveV1(now)
+    if self.data.archive ~= nil and self.data.archive.v1 ~= nil then
+        return false
+    end
+    self.data.archive = self.data.archive or {}
+    self.data.archive.v1 = {
+        at = now,
+        ledger = self.data.ledger,
+        forgeries = self.data.forgeries,
+        suggestions = self.data.suggestions,
+        withdrawals = self.data.withdrawals,
+    }
+    self.data.ledger, self.data.forgeries, self.data.withdrawals = nil, nil, nil
+    self.data.suggestions = {}
+    return true
+end
+
+-- What ArchiveV1 kept, or nil.
+function Partition:GetV1Archive()
+    return self.data.archive and self.data.archive.v1
+end
+
 -- The guild's membership dates (see MembershipDates), created on first use.
 function Partition:GetMembershipDates()
     if self.data.membershipDates == nil then
@@ -2083,51 +2185,6 @@ function Partition:GetRecruitPosters()
         return nil
     end
     return self.data.recruitPosters
-end
-
-function Partition:SetForgeries(entries)
-    if type(entries) ~= "table" then
-        return false
-    end
-    self.data.forgeries = entries
-    return true
-end
-
--- Removes one conflict, found by character and kind. Returns it, or nil.
-function Partition:RemoveConflict(character, kind)
-    local conflicts = self.data.conflicts
-    local index
-    for index = 1, #conflicts do
-        local entry = conflicts[index]
-        if entry.character == character and entry.kind == kind then
-            table.remove(conflicts, index)
-            return entry
-        end
-    end
-    return nil
-end
-
--- Remembers that a conflict of this kind from this note fingerprint was
--- rejected, so it isn't queued again until the note changes.
-function Partition:SetRejected(key, kind, fingerprint)
-    local character = self.data.characters[key]
-    if character == nil or not isText(kind) or not isText(fingerprint) then
-        return false
-    end
-    character.rejected = character.rejected or {}
-    character.rejected[kind] = fingerprint
-    return true
-end
-
--- Forgets a rejection, once the player accepts that kind of suggestion.
-function Partition:ClearRejected(key, kind)
-    local character = self.data.characters[key]
-    if character ~= nil and character.rejected ~= nil then
-        character.rejected[kind] = nil
-        if next(character.rejected) == nil then
-            character.rejected = nil
-        end
-    end
 end
 
 -- Guild sync ---------------------------------------------------------------
@@ -2364,6 +2421,19 @@ function Partition:SetRoles(key, roles, at, by)
     return true
 end
 
+-- Forgets `key`'s role preferences and their stamp, so its class's roles
+-- apply again. False for an unknown character.
+function Partition:ClearRoles(key)
+    local character = self.data.characters[key]
+    if character == nil then
+        return false
+    end
+    character.roles = nil
+    character.rolesAt = nil
+    character.rolesBy = nil
+    return true
+end
+
 -- Whether `text` can be a value of profile field `field`: text no longer
 -- than the field allows ("" clears it).
 function FellowshipStore.IsProfileText(field, text)
@@ -2459,22 +2529,6 @@ function Partition:ClearAliasStamp(key)
     end
 end
 
--- "Don't sync": whether this client keeps its own version of a player,
--- ignoring guild sync for it.
-function Partition:IsNoSync(playerId)
-    local player = self.data.players[playerId]
-    return player ~= nil and player.noSync == true
-end
-
-function Partition:SetNoSync(playerId, enabled)
-    local player = self.data.players[playerId]
-    if player == nil then
-        return false
-    end
-    player.noSync = enabled and true or nil
-    return true
-end
-
 -- Departure and history -------------------------------------------------
 
 -- Marks a character as having left the guild at `timestamp`.
@@ -2531,7 +2585,8 @@ end
 -- was `from`) or "left" (`character` went to the player whose main is
 -- `to`). `by` is who made the edit (a character key) and `via` where it
 -- came from: "local" (this user), "sync" (a guildmate's add-on) or
--- "resync" (copied whole from an officer's add-on, see Resync).
+-- "resync" (an earlier version's copy from an officer's add-on), and, for a
+-- card heard over guild sync, `relay`: who passed it on (a name).
 function Partition:LogChange(playerId, entry)
     local player = self.data.players[playerId]
     if player == nil or type(entry) ~= "table" or not isText(entry.kind) then
@@ -2608,23 +2663,11 @@ function Partition:Purge(key, timestamp)
             end
         end
     end
-    self:RemoveConflictsFor(key)
     return true
 end
 
-function Partition:RemoveConflictsFor(key)
-    local conflicts = self.data.conflicts
-    local index = #conflicts
-    while index >= 1 do
-        if conflicts[index].character == key then
-            table.remove(conflicts, index)
-        end
-        index = index - 1
-    end
-end
-
 -- What the latest scan found, for the window's status line:
--- { at, mode, newCharacters, linked, aliased, conflicts }.
+-- { at, mode, newCharacters, linked, aliased, departed, rejoined, promoted }.
 function Partition:SetLastScanSummary(summary)
     if type(summary) ~= "table" then
         return false

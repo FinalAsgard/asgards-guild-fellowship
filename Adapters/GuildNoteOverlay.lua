@@ -75,7 +75,10 @@ Overlay.__index = Overlay
 --               officer (OfficerAuthority); nobody else sees anything
 --   rowFor      function(name) -> the NoteAudit row for the roster member
 --               named `name`, or nil when the note is up to date (or
---               ignored)
+--               ignored); once the guild is on guild sync v2's cards, a row
+--               for a note holding requests instead, with `label` before
+--               its suggestion, `noIgnore` and `noMarker` (a waiting
+--               `Alt:` alone: shown, not marked)
 --   ignore      function(row) -> leaves the row's mismatch alone until its
 --               note or suggestion changes (Partition:IgnoreNote); the
 --               overlay redraws afterwards
@@ -122,7 +125,7 @@ function GuildNoteOverlay.Lines(row)
         table.insert(problems, GuildNoteOverlay.PROBLEM_TEXT[row.problems[index]] or row.problems[index])
     end
     return {
-        suggested = "Should be: " .. suggested,
+        suggested = (row.label or "Should be: ") .. suggested,
         problems = table.concat(problems, "; "),
         tooLong = row.tooLong and GuildNoteOverlay.TOO_LONG_TEXT or "",
     }
@@ -278,7 +281,8 @@ function Overlay:ShowMember(name)
             noteLines[index]:Hide()
         end
     end
-    if row ~= nil then
+    -- A note's requests aren't ignored: the officer clears them.
+    if row ~= nil and not row.noIgnore then
         panel.ignore:Show()
     else
         panel.ignore:Hide()
@@ -481,7 +485,7 @@ function Overlay:MarkRow(row)
     local outOfDate = false
     if name ~= nil and self.isOfficer() then
         local ok, found = pcall(self.rowFor, name)
-        outOfDate = ok and found ~= nil
+        outOfDate = ok and found ~= nil and not found.noMarker
     end
     if outOfDate then
         marker:Show()

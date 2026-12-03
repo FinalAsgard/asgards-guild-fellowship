@@ -10,8 +10,7 @@ local _, addon = ...
 -- all optional, so v1 data is already valid v2 data and upgrading only
 -- raises the version. An older add-on then refuses the data instead of
 -- dropping fields it doesn't know. Unstamped facts count as the oldest
--- possible; an officer's unstamped manual edits are stamped later, once
--- the roster shows they are an officer (SyncSession:UpgradeLegacy).
+-- possible. (Guild sync v2 converts them to cards; see Migration.)
 --
 -- Schema 3 adds player profile data on character records: each
 -- character's role preferences, and when and by whom they were set. Like

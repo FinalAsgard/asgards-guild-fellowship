@@ -967,12 +967,11 @@ function Mail:CloseEntry()
 end
 
 -- The window's Welcome mail page, for officers: it starts from the saved
--- welcome mail, and asks the other officers' add-ons for a newer one.
+-- welcome mail (guild sync keeps it current).
 function Mail:OpenWelcome()
     if self.welcome == nil or not self:IsOfficer() then
         return false
     end
-    pcall(self.welcome.AskOnce, self.welcome)
     self:compose()
     self.welcomeEdit = { subject = self.welcome:Subject(), body = self.welcome:Body() }
     return self:Open(self.mailboxOpen)

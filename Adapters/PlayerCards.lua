@@ -9,12 +9,37 @@ local Theme = addon.Theme
 local PlayerCards = {
     SMALL_HEIGHT = 44,
     CHARACTER_HEIGHT = 48,
+    -- A role toggle on the logged-in character's card.
+    TOGGLE_WIDTH = 52,
+    TOGGLE_HEIGHT = 20,
+    -- How far an online character card's glow spreads past its edge.
+    CHARACTER_GLOW = 6,
     INITIAL_SIZE = 30,
     DOT_SIZE = 8,
     STAR_SIZE = 12,
     REMOVE_SIZE = 20,
+    -- What a long name leaves for the tag after it: the name yields, so a
+    -- rank tag still shows.
+    TAG_ROOM = 64,
+    -- The game's class icons: one sheet, cut by its CLASS_ICON_TCOORDS.
+    CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES",
+    ICON_SIZE = 26,
+    -- The game's guild note icon, after a character's sub line when it has
+    -- a note; hovering it shows the note.
+    NOTE_ICON = "Interface\\Buttons\\UI-GuildButton-PublicNote-Up",
+    NOTE_SIZE = 14,
 }
 addon.PlayerCards = PlayerCards
+
+-- Where class `token` ("WARRIOR") sits on the game's class icon sheet, as
+-- { left, right, top, bottom }, or nil when the game doesn't say.
+function PlayerCards.ClassIconCoords(environment, token)
+    local coords = environment and rawget(environment, "CLASS_ICON_TCOORDS") or nil
+    if type(token) ~= "string" or type(coords) ~= "table" or type(coords[token]) ~= "table" then
+        return nil
+    end
+    return coords[token]
+end
 
 -- A UTF-8 character at the start of a string.
 local CHARACTER = "^[%z\1-\127\194-\244][\128-\191]*"
@@ -39,9 +64,11 @@ end
 --   onClick       a left click
 --   onRightClick  a right click
 --   onRemove      the hover X; without it there's no X
--- ShowPlayer(fields) fills and shows it: name, initial?, sub (may carry
--- color codes), color (the initial's class color, "ffrrggbb"), star,
--- online, count (text shown in the online dot's place), greyed. ShowEmpty
+-- ShowPlayer(fields) fills and shows it: name, initial?, classToken? (the
+-- game's class icon in the initial's place, where the game has it), sub
+-- (may carry color codes), color (the initial's class color, "ffrrggbb"), star,
+-- online, count (text shown in the online dot's place), greyed, tag (quiet
+-- text after the name and star). ShowEmpty
 -- (text) makes it an empty slot that only shows `text`. SetSelected(on)
 -- borders it green.
 function PlayerCards.Small(ui, parent, callbacks)
@@ -57,6 +84,10 @@ function PlayerCards.Small(ui, parent, callbacks)
     card.tile:SetPoint("LEFT", card, "LEFT", pad + 2, 0)
     card.initial = ui:Text(card.tile, "", "semibold", "title", "text")
     card.initial:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon = card.tile:CreateTexture(nil, "ARTWORK")
+    card.icon:SetSize(PlayerCards.ICON_SIZE, PlayerCards.ICON_SIZE)
+    card.icon:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon:Hide()
 
     card.name = ui:Text(card, "", "semibold", "title", "text")
     card.name:SetPoint("TOPLEFT", card.tile, "TOPRIGHT", pad, -1)
@@ -73,6 +104,9 @@ function PlayerCards.Small(ui, parent, callbacks)
     card.star:SetVertexColor(Theme.Color("gold"))
     card.star:SetSize(PlayerCards.STAR_SIZE, PlayerCards.STAR_SIZE)
     card.star:SetPoint("LEFT", card.name, "RIGHT", 4, 0)
+    card.tag = ui:Text(card, "", "regular", "small", "label")
+    card.tag:SetJustifyH("LEFT")
+    card.tag:SetWordWrap(false)
     card.dot = card:CreateTexture(nil, "ARTWORK")
     card.dot:SetTexture(Theme.TEXTURES.rounded)
     card.dot:SetSize(PlayerCards.DOT_SIZE, PlayerCards.DOT_SIZE)
@@ -147,14 +181,40 @@ function PlayerCards.Small(ui, parent, callbacks)
         if type(fields.color) == "string" and not fields.greyed then
             card.initial:SetText(colored(fields.initial or PlayerCards.Initial(fields.name), fields.color))
         end
+        -- The class icon, where the game has one for the class, in the
+        -- initial's place; greyed with the card.
+        local coords = PlayerCards.ClassIconCoords(ui.environment, fields.classToken)
+        card.iconShown = coords ~= nil
+        if coords ~= nil then
+            card.icon:SetTexture(PlayerCards.CLASS_ICONS)
+            card.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+            card.icon:SetDesaturated(fields.greyed == true)
+            card.icon:Show()
+            card.initial:Hide()
+        else
+            card.icon:Hide()
+        end
         card.name:SetText(fields.name or "")
         card.name:SetTextColor(Theme.Color(fields.greyed and "disabled" or "text"))
         card.sub:SetText(fields.sub or "")
-        if fields.star and not fields.greyed then
+        local starred = fields.star and not fields.greyed
+        if starred then
             card.star:Show()
         else
             card.star:Hide()
         end
+        card.tag:SetText(fields.tag or "")
+        -- A long name is cut short before it crowds out the star and tag.
+        local cardWidth, nameWidth = card:GetWidth(), card.name:GetStringWidth()
+        if type(cardWidth) == "number" and type(nameWidth) == "number" and cardWidth > 0 and nameWidth > 0 then
+            local room = cardWidth - (2 * pad + 2 + PlayerCards.INITIAL_SIZE) - (pad + PlayerCards.DOT_SIZE + 6)
+                - (starred and PlayerCards.STAR_SIZE + 4 or 0) - ((fields.tag or "") ~= "" and PlayerCards.TAG_ROOM or 0)
+            card.name:SetWidth(math.max(1, math.min(nameWidth, room)))
+        end
+        card.tag:ClearAllPoints()
+        card.tag:SetPoint("LEFT", starred and card.star or card.name, "RIGHT", Theme.SPACING.xs + 2, 0)
+        -- Clear of the online dot; a long tag is cut short.
+        card.tag:SetPoint("RIGHT", card, "RIGHT", -pad - PlayerCards.DOT_SIZE - 6, 0)
         card.dot:SetVertexColor(Theme.Color(fields.online and "green" or "disabled"))
         card.count:SetText(fields.count or "")
         if fields.greyed or fields.count ~= nil then
@@ -173,8 +233,11 @@ function PlayerCards.Small(ui, parent, callbacks)
         card.empty = true
         card.fields = nil
         showParts(false)
+        card.icon:Hide()
+        card.iconShown = false
         card.star:Hide()
         card.dot:Hide()
+        card.tag:SetText("")
         card.count:SetText("")
         if card.remove ~= nil then
             card.remove:Hide()
@@ -209,13 +272,28 @@ local function levelRaceClass(fields)
     return table.concat(words, " ")
 end
 
--- A character card on `parent`: the initial on a rounded tile, the name in
--- class color with a MAIN badge for the main, "Level 60 Dwarf Warrior",
--- the status, and the roles on the right. ShowCharacter(fields) fills and
--- shows it: name, color ("ffrrggbb"), isMain, level, race, className,
--- status, roles (text).
-function PlayerCards.Character(ui, parent)
-    local card = ui:frame("Frame", parent)
+-- A character card on `parent`: the game's class icon (or, without one,
+-- the initial) on a rounded tile, the name in class color with a MAIN
+-- badge for the main, "Level 60 Dwarf Warrior", status, and the roles on
+-- the right. ShowCharacter(fields) fills and shows it: name, color
+-- ("ffrrggbb"), isMain, level, race, classToken, className, status, roles
+-- (text), online (a gold edge and a golden glow around the card), greyed (never
+-- glows), note (the guild note: an icon after the sub line that shows it
+-- on hover), roleToggles ({ role, label, on } each: a toggle Button for each,
+-- in place of the roles text). Given `onRightClick` (function(card)), a
+-- right click on the card calls it; given `onRoleToggle` (function(card,
+-- role, on)), a toggle's click asks for that role on or off. `card.fields`
+-- holds what it shows.
+function PlayerCards.Character(ui, parent, onRightClick, onRoleToggle)
+    local card = ui:frame(onRightClick ~= nil and "Button" or "Frame", parent)
+    if onRightClick ~= nil then
+        card:RegisterForClicks("RightButtonUp")
+        card:SetScript("OnClick", function(self, button)
+            if button == "RightButton" then
+                onRightClick(self)
+            end
+        end)
+    end
     card:SetHeight(PlayerCards.CHARACTER_HEIGHT)
     ui:Round(card, Theme.RADIUS.card, "surface", "border")
     local pad = Theme.SPACING.s
@@ -225,6 +303,10 @@ function PlayerCards.Character(ui, parent)
     card.tile:SetPoint("LEFT", card, "LEFT", pad + 2, 0)
     card.initial = ui:Text(card.tile, "", "semibold", "title", "text")
     card.initial:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon = card.tile:CreateTexture(nil, "ARTWORK")
+    card.icon:SetSize(PlayerCards.ICON_SIZE, PlayerCards.ICON_SIZE)
+    card.icon:SetPoint("CENTER", card.tile, "CENTER", 0, 0)
+    card.icon:Hide()
 
     card.name = ui:Text(card, "", "semibold", "title", "text")
     card.name:SetPoint("TOPLEFT", card.tile, "TOPRIGHT", pad, -1)
@@ -238,13 +320,60 @@ function PlayerCards.Character(ui, parent)
     card.sub:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -3)
     card.sub:SetJustifyH("LEFT")
     card.sub:SetWordWrap(false)
+    card.note = ui:frame("Frame", card)
+    card.note:SetSize(PlayerCards.NOTE_SIZE, PlayerCards.NOTE_SIZE)
+    card.note:SetPoint("LEFT", card.sub, "RIGHT", Theme.SPACING.xs, 0)
+    card.note.icon = card.note:CreateTexture(nil, "ARTWORK")
+    card.note.icon:SetAllPoints(card.note)
+    card.note.icon:SetTexture(PlayerCards.NOTE_ICON)
+    card.note:EnableMouse(true)
+    ui:Hint(card.note, nil)
+    card.note:Hide()
     card.roles = ui:Text(card, "", "regular", "small", "muted")
     card.roles:SetPoint("RIGHT", card, "RIGHT", -pad - 2, 0)
     card.roles:SetJustifyH("RIGHT")
+    card.toggles = {}
+    card.glow = ui:Glow(card, PlayerCards.CHARACTER_GLOW)
+
+    -- The `index`th role toggle, made on first use: a pill, green while on.
+    local function toggle(index)
+        local button = card.toggles[index]
+        if button ~= nil then
+            return button
+        end
+        button = ui:frame("Button", card)
+        button:SetSize(PlayerCards.TOGGLE_WIDTH, PlayerCards.TOGGLE_HEIGHT)
+        ui:Round(button, PlayerCards.TOGGLE_HEIGHT / 2, "surface", "border")
+        button.label = ui:Text(button, "", "semibold", "small", "muted")
+        button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
+        button:SetScript("OnClick", function(self)
+            if onRoleToggle ~= nil and self.role ~= nil then
+                onRoleToggle(card, self.role, not self.on)
+            end
+        end)
+        card.toggles[index] = button
+        return button
+    end
 
     function card.ShowCharacter(_, fields)
+        card.fields = fields
+        -- Set on every show, so a reused card never keeps another's glow.
+        local glowing = fields.online == true and fields.greyed ~= true
+        card.glow:SetGlow(glowing and "gold" or nil)
+        card:SetBorder(glowing and "gold" or "border")
         local initial = PlayerCards.Initial(fields.name)
         card.initial:SetText(colored(initial, fields.color))
+        local coords = PlayerCards.ClassIconCoords(ui.environment, fields.classToken)
+        card.iconShown = coords ~= nil
+        if coords ~= nil then
+            card.icon:SetTexture(PlayerCards.CLASS_ICONS)
+            card.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+            card.icon:Show()
+            card.initial:Hide()
+        else
+            card.icon:Hide()
+            card.initial:Show()
+        end
         card.name:SetText(colored(fields.name or "", fields.color))
         if fields.isMain then
             card.main:Show()
@@ -260,7 +389,35 @@ function PlayerCards.Character(ui, parent)
             table.insert(parts, fields.status)
         end
         card.sub:SetText(table.concat(parts, " · "))
-        card.roles:SetText(fields.roles or "")
+        local note = type(fields.note) == "string" and fields.note ~= "" and fields.note or nil
+        card.note.hint = note
+        if note ~= nil then
+            card.note:Show()
+        else
+            card.note:Hide()
+        end
+        -- The logged-in character's own roles are toggles; anyone else's
+        -- are text.
+        local toggles = onRoleToggle ~= nil and fields.roleToggles or nil
+        card.roles:SetText(toggles == nil and (fields.roles or "") or "")
+        local count = toggles and #toggles or 0
+        local index
+        for index = 1, math.max(count, #card.toggles) do
+            if index <= count then
+                local button, item = toggle(index), toggles[index]
+                button.role, button.on = item.role, item.on == true
+                button.label:SetText(item.label)
+                button.label:SetTextColor(Theme.Color(button.on and "text" or "muted"))
+                button:SetFill(button.on and "greenSoft" or "surface")
+                button:SetBorder(button.on and "green" or "border")
+                button:ClearAllPoints()
+                button:SetPoint("RIGHT", card, "RIGHT",
+                    -pad - 2 - (count - index) * (PlayerCards.TOGGLE_WIDTH + Theme.SPACING.xs), 0)
+                button:Show()
+            else
+                card.toggles[index]:Hide()
+            end
+        end
         card:Show()
     end
 

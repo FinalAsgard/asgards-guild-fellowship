@@ -7,8 +7,7 @@ local function load()
         "Core/NoteParser.lua",
         "Core/FellowshipStore.lua",
         "Core/ReconcileEngine.lua",
-        "Core/SyncFacts.lua",
-        "Core/SuggestionService.lua"
+        "Core/CardStore.lua"
     )
 end
 
@@ -75,7 +74,6 @@ test.test("initial seeding links alts to their main and applies the alias", func
     test.assertEqual(3, result.recorded)
     test.assertEqual(1, result.linked)
     test.assertEqual(1, result.aliased)
-    test.assertEqual(0, result.conflicts)
     local main = playerOf(partition, "toolbox-area52")
     test.assertEqual(main, playerOf(partition, "hammer-area52"))
     test.assertEqual("toolbox-area52", main.main)
@@ -120,7 +118,6 @@ test.test("Forever seeding resolves two-word names and unique first names", func
     test.assertEqual(main, playerOf(partition, "zélie rune-camelot"))
     test.assertTrue(playerOf(partition, "bob cat-camelot") ~= playerOf(partition, "ann lee-camelot"))
     -- An ambiguous first name links nothing and queues nothing.
-    test.assertEqual(0, result.conflicts)
     test.assertTrue(partition:GetCharacter("bob cat-camelot").awaitsAlias)
 end)
 
@@ -154,8 +151,6 @@ test.test("unresolved and cyclic markers change nothing and queue nothing, and a
     local result = addon.ReconcileEngine.Apply(partition, plan())
 
     test.assertEqual(0, result.linked)
-    test.assertEqual(0, result.conflicts)
-    test.assertEqual(0, #partition:GetConflicts())
     -- Naming itself as main: a declared main.
     test.assertTrue(partition:IsDeclared("self-area52"))
     -- ^ starting the note says the same.
@@ -175,10 +170,9 @@ test.test("competing aliases on one player change nothing and queue nothing", fu
     local result = addon.ReconcileEngine.Apply(partition, plan())
 
     test.assertEqual(nil, playerOf(partition, "toolbox-area52").alias)
-    test.assertEqual(0, result.conflicts)
 end)
 
-test.test("a changed note wins over links and aliases nobody submitted, with no conflict", function()
+test.test("a changed note wins over links and aliases nobody submitted", function()
     local addon, partition, plan = setup(RETAIL, {
         { "Toolbox-Area52", "@TheTool" },
         { "Hammer-Area52", ">Toolbox" },
@@ -202,7 +196,6 @@ test.test("a changed note wins over links and aliases nobody submitted, with no 
 
     test.assertEqual(playerOf(partition, "visitor-area52"), playerOf(partition, "hammer-area52"))
     test.assertEqual("SomeoneElse", playerOf(partition, "toolbox-area52").alias)
-    test.assertEqual(0, #partition:GetConflicts())
     local history = playerOf(partition, "toolbox-area52").history
     test.assertEqual("hammer-area52", history[#history].character)
     test.assertEqual("moved by a guild note", history[#history].reason)
@@ -233,7 +226,7 @@ local function registerSubmittedTests(profile, rules)
         return string.lower(name(word))
     end
 
-    test.test(profile .. " a note disagreeing with a link or alias set by hand is a conflict, keeping both", function()
+    test.test(profile .. " a note disagreeing with a link or alias set by hand changes nothing", function()
         local addon, partition, plan = setup(rules, {
             { name("Toolbox"), "" },
             { name("Hammer"), "" },
@@ -252,19 +245,10 @@ local function registerSubmittedTests(profile, rules)
         test.assertEqual(0, result.linked)
         test.assertEqual(playerOf(partition, key("Toolbox")), playerOf(partition, key("Hammer")))
         test.assertEqual("TheTool", playerOf(partition, key("Toolbox")).alias)
-        local kinds = {}
-        local conflicts = partition:GetConflicts()
-        local index
-        for index = 1, #conflicts do
-            kinds[conflicts[index].character] = conflicts[index]
-        end
-        test.assertEqual("main", kinds[key("Hammer")].kind)
-        test.assertEqual(key("Visitor"), kinds[key("Hammer")].suggestion.main)
-        test.assertEqual("alias", kinds[key("Toolbox")].kind)
-        test.assertEqual("SomeoneElse", kinds[key("Toolbox")].suggestion.alias)
+        test.assertEqual(nil, partition.data.conflicts, "nothing is queued")
     end)
 
-    test.test(profile .. " a note disagreeing with a link and alias from notes is applied with no conflict", function()
+    test.test(profile .. " a note disagreeing with a link and alias from notes is applied", function()
         local addon, partition, plan = setup(rules, {
             { name("Toolbox"), "@TheTool" },
             { name("Hammer"), ">" .. name("Toolbox") },
@@ -280,10 +264,8 @@ local function registerSubmittedTests(profile, rules)
 
         test.assertEqual(1, result.linked)
         test.assertEqual(1, result.aliased)
-        test.assertEqual(0, result.conflicts)
         test.assertEqual(playerOf(partition, key("Visitor")), playerOf(partition, key("Hammer")))
         test.assertEqual("SomeoneElse", playerOf(partition, key("Toolbox")).alias)
-        test.assertEqual(0, #partition:GetConflicts())
     end)
 
     test.test(profile .. " an alt's note naming itself as main splits it off unless its link was submitted", function()
@@ -305,59 +287,7 @@ local function registerSubmittedTests(profile, rules)
         test.assertEqual(key("Hammer"), playerOf(partition, key("Hammer")).main)
         test.assertTrue(partition:IsDeclared(key("Hammer")))
         test.assertEqual(key("Toolbox"), playerOf(partition, key("Wrench")).main)
-        local conflicts = partition:GetConflicts()
-        test.assertEqual(1, #conflicts)
-        test.assertEqual(key("Wrench"), conflicts[1].character)
-        test.assertEqual("self reference", conflicts[1].kind)
-    end)
-
-    test.test(profile .. " officers queue a member's submission only where it differs from the guild notes", function()
-        local addon, partition, plan = setup(rules, {
-            { name("Toolbox"), "" },
-            { name("Hammer"), ">" .. name("Toolbox") },
-            { name("Visitor"), "" },
-        })
-        addon.ReconcileEngine.Apply(partition, plan())
-        local officer = key("Visitor")
-        local service = addon.SuggestionService.Create(partition, {
-            isOfficer = function(candidate)
-                return candidate == officer
-            end,
-            now = function()
-                return 1790000000
-            end,
-        })
-        local member = key("Hammer")
-
-        -- Linked to Toolbox, as the notes say: nothing to review.
-        test.assertEqual(0, service:Queue({
-            { kind = "main", character = member, main = key("Toolbox"), at = 1790000000, by = member },
-        }, member))
-        -- Split off as a main of its own, against the notes: for an officer.
-        test.assertEqual(1, service:Queue({
-            { kind = "main", character = member, main = member, at = 1790000001, by = member },
-        }, member))
-
-        local conflicts = partition:GetConflicts()
-        test.assertEqual(1, #conflicts)
-        test.assertEqual(member, conflicts[1].from)
-        test.assertEqual("suggested main", conflicts[1].kind)
-        -- A rescan of every note keeps it, and the notes still decide the
-        -- officer's own roster.
-        addon.ReconcileEngine.Apply(partition, addon.ReconcileEngine.Plan({
-            partition = partition,
-            members = roster(addon, rules, {
-                { name("Toolbox"), "" },
-                { name("Hammer"), ">" .. name("Toolbox") },
-                { name("Visitor"), "" },
-            }),
-            normalizer = addon.NameNormalizer.Create(rules),
-            rules = rules,
-            mode = "full",
-            force = true,
-        }))
-        test.assertEqual(1, #partition:GetConflicts())
-        test.assertEqual(key("Toolbox"), playerOf(partition, member).main)
+        test.assertFalse(partition:IsDeclared(key("Wrench")))
     end)
 
     test.test(profile .. " a note naming someone new in the roster moves a character there", function()
@@ -375,7 +305,6 @@ local function registerSubmittedTests(profile, rules)
 
         test.assertEqual(1, result.linked)
         test.assertEqual(key("Newbie"), playerOf(partition, key("Hammer")).main)
-        test.assertEqual(0, #partition:GetConflicts())
     end)
 
     test.test(profile .. " a marker that named nobody is read again once that character joins", function()
@@ -457,7 +386,6 @@ local function registerSubmittedTests(profile, rules)
             mode = "incremental",
         }))
         test.assertEqual(key("Visitor"), playerOf(partition, key("Hammer")).main)
-        test.assertEqual(0, #partition:GetConflicts())
     end)
 
     test.test(profile .. " notes naming each other's players change nothing", function()
@@ -521,14 +449,12 @@ test.test("an organized player nobody named takes a later note's alias, and a la
     local result = rescan({ { "Toolbox-Area52", "" }, { "Hammer-Area52", ">Toolbox @Bity" } })
 
     test.assertEqual(1, result.aliased)
-    test.assertEqual(0, result.conflicts)
     test.assertEqual("Bity", playerOf(partition, "toolbox-area52").alias)
 
     -- Only Toolbox's note changed: the note wins over the alias notes gave.
     result = rescan({ { "Toolbox-Area52", "@Tools" }, { "Hammer-Area52", ">Toolbox @Bity" } })
     test.assertEqual(1, result.aliased)
     test.assertEqual("Tools", playerOf(partition, "toolbox-area52").alias)
-    test.assertEqual(0, result.conflicts)
 end)
 
 test.test("an organized player's characters naming different aliases change nothing", function()
@@ -552,48 +478,6 @@ test.test("an organized player's characters naming different aliases change noth
 
     test.assertEqual(0, result.aliased)
     test.assertEqual(nil, playerOf(partition, "toolbox-area52").alias)
-    test.assertEqual(0, result.conflicts)
-    test.assertEqual(0, #partition:GetConflicts())
-end)
-
-test.test("on a new install notes seed first, and officer data arriving later replaces them", function()
-    local entries = {
-        { "Toolbox-Area52", "@TheTool" },
-        { "Hammer-Area52", ">Toolbox" },
-        { "Visitor-Area52", "" },
-        { "Wrench-Area52", "" },
-    }
-    local addon, partition, plan = setup(RETAIL, entries)
-    addon.ReconcileEngine.Apply(partition, plan())
-    test.assertEqual("toolbox-area52", playerOf(partition, "hammer-area52").main)
-
-    local officer = "boss-area52"
-    local applied = addon.SyncFacts.Create(partition, {
-        isOfficer = function(key)
-            return key == officer
-        end,
-    }):ApplyAll({
-        { kind = "main", character = "hammer-area52", main = "visitor-area52", at = 1790000000, by = officer },
-        { kind = "alias", character = "toolbox-area52", alias = "Tools", at = 1790000000, by = officer },
-    })
-
-    test.assertEqual(2, applied)
-    test.assertEqual("visitor-area52", playerOf(partition, "hammer-area52").main)
-    test.assertEqual("Tools", playerOf(partition, "toolbox-area52").alias)
-
-    -- The notes still disagree; a later scan queues them and changes nothing.
-    local result = addon.ReconcileEngine.Apply(partition, addon.ReconcileEngine.Plan({
-        partition = partition,
-        members = roster(addon, RETAIL, entries),
-        normalizer = addon.NameNormalizer.Create(RETAIL),
-        rules = RETAIL,
-        mode = "incremental",
-    }))
-    test.assertEqual(0, result.linked)
-    test.assertEqual(0, result.aliased)
-    test.assertEqual(2, result.conflicts)
-    test.assertEqual("visitor-area52", playerOf(partition, "hammer-area52").main)
-    test.assertEqual("Tools", playerOf(partition, "toolbox-area52").alias)
 end)
 
 test.test("the store keeps a note fingerprint, never the note text", function()
@@ -635,16 +519,6 @@ local function rescan(addon, partition, rules, entries, mode, force)
     }))
 end
 
-local function conflictKinds(partition)
-    local kinds = {}
-    local conflicts = partition:GetConflicts()
-    local index
-    for index = 1, #conflicts do
-        kinds[conflicts[index].character] = conflicts[index]
-    end
-    return kinds
-end
-
 local ALIAS_SCANS = {
     { rules = RETAIL, profile = "Retail", main = "Toolbox-Area52", mainKey = "toolbox-area52",
         alts = { { "Hammer-Area52", "hammer-area52" }, { "Wrench-Area52", "wrench-area52" } } },
@@ -666,7 +540,6 @@ for scanIndex = 1, #ALIAS_SCANS do
         local result = addon.ReconcileEngine.Apply(partition, plan())
 
         test.assertEqual(2, result.linked)
-        test.assertEqual(0, result.conflicts)
         local main = playerOf(partition, scan.mainKey)
         test.assertEqual(scan.mainKey, main.main)
         test.assertEqual("Tinker", main.alias)
@@ -699,7 +572,6 @@ for scanIndex = 1, #ALIAS_SCANS do
         partition:SetMain(playerId, scan.alts[1][2])
         result = rescan(addon, partition, scan.rules, entries, "full", true)
 
-        test.assertEqual(0, result.conflicts)
         test.assertEqual(0, result.linked)
         test.assertEqual(playerId, partition:GetCharacter(scan.alts[2][2]).player)
         test.assertEqual(scan.alts[1][2], partition:GetPlayer(playerId).main)
@@ -728,7 +600,6 @@ test.test("an alt repeating its player's alias next to >Alias is not ambiguous",
 
     local result = addon.ReconcileEngine.Apply(partition, plan())
 
-    test.assertEqual(0, result.conflicts)
     test.assertEqual("toolbox-area52", playerOf(partition, "hammer-area52").main)
     test.assertEqual("toolbox-area52", playerOf(partition, "wrench-area52").main)
     test.assertEqual("Tinker", playerOf(partition, "toolbox-area52").alias)
@@ -742,7 +613,6 @@ test.test("a note naming its own player's alias changes nothing and declares not
 
     local result = addon.ReconcileEngine.Apply(partition, plan())
 
-    test.assertEqual(0, result.conflicts)
     test.assertEqual("toolbox-area52", playerOf(partition, "hammer-area52").main)
     test.assertFalse(partition:IsDeclared("toolbox-area52"))
 
@@ -751,7 +621,6 @@ test.test("a note naming its own player's alias changes nothing and declares not
         { "Toolbox-Area52", ">Tinker @Tinker" },
         { "Hammer-Area52", ">Tinker" },
     }, "full", true)
-    test.assertEqual(0, result.conflicts)
     test.assertFalse(partition:IsDeclared("toolbox-area52"))
 end)
 
@@ -771,7 +640,6 @@ test.test("an organized character naming another player's alias moves to that pl
 
     test.assertEqual(1, result.linked)
     test.assertEqual("tool box-camelot", playerOf(partition, "wrench bolt-camelot").main)
-    test.assertEqual(nil, conflictKinds(partition)["wrench bolt-camelot"])
 end)
 
 test.test("existing >Main notes behave as before when the word is nobody's alias", function()
@@ -807,10 +675,6 @@ test.test("a multi-word alias set by hand is never matched by a note", function(
     test.assertTrue(playerOf(partition, "wrench bolt-camelot") ~= playerOf(partition, "tool box-camelot"))
 end)
 
-local function conflictOf(partition, key)
-    return conflictKinds(partition)[key]
-end
-
 -- Toolbox and Hammer are their own players; Wrench's note points at `word`.
 local function aliasRetrySetup(rules, word)
     local addon, partition, plan = setup(rules, {
@@ -836,7 +700,6 @@ test.test("an alias shared by several players links nothing and queues nothing",
     local result = rescan(addon, partition, RETAIL, RETRY_ENTRIES)
 
     test.assertEqual(0, result.linked)
-    test.assertEqual(nil, conflictOf(partition, "wrench-area52"))
     test.assertTrue(partition:GetCharacter("wrench-area52").awaitsAlias)
     test.assertEqual("wrench-area52", playerOf(partition, "wrench-area52").main)
 end)
@@ -850,7 +713,6 @@ test.test("two notes setting the same alias for different players link nothing o
 
     addon.ReconcileEngine.Apply(partition, plan())
 
-    test.assertEqual(nil, conflictOf(partition, "wrench bolt-camelot"))
     test.assertTrue(partition:GetCharacter("wrench bolt-camelot").awaitsAlias)
     test.assertEqual("wrench bolt-camelot", playerOf(partition, "wrench bolt-camelot").main)
 end)
@@ -885,25 +747,6 @@ test.test("an alias set by another note makes the next scan re-read an unresolve
     rescan(addon, partition, RETAIL, RETRY_ENTRIES, "incremental")
 
     test.assertEqual("toolbox-area52", playerOf(partition, "wrench-area52").main)
-    test.assertEqual(nil, conflictOf(partition, "wrench-area52"))
-end)
-
-test.test("an alias arriving through sync makes the next scan re-read an unresolved note", function()
-    local addon, partition = aliasRetrySetup(RETAIL, "Tinker")
-    local officer = "boss-area52"
-
-    local applied = addon.SyncFacts.Create(partition, {
-        isOfficer = function(key)
-            return key == officer
-        end,
-    }):ApplyAll({
-        { kind = "alias", character = "hammer-area52", alias = "Tinker", at = 1790000000, by = officer },
-    })
-    test.assertEqual(1, applied)
-    rescan(addon, partition, RETAIL, RETRY_ENTRIES, "incremental")
-
-    test.assertEqual("hammer-area52", playerOf(partition, "wrench-area52").main)
-    test.assertEqual(nil, conflictOf(partition, "wrench-area52"))
 end)
 
 test.test("clearing one of two shared aliases lets the next scan link to the other player", function()
@@ -917,7 +760,6 @@ test.test("clearing one of two shared aliases lets the next scan link to the oth
     rescan(addon, partition, RETAIL, RETRY_ENTRIES, "incremental")
 
     test.assertEqual("toolbox-area52", playerOf(partition, "wrench-area52").main)
-    test.assertEqual(nil, conflictOf(partition, "wrench-area52"))
 end)
 
 test.test("an alias change that doesn't change the alias's spelling ignoring case re-reads nothing", function()
@@ -934,3 +776,28 @@ test.test("an alias change that doesn't change the alias's spelling ignoring cas
     test.assertTrue(addon ~= nil)
 end)
 
+
+test.test("once the guild is on cards, notes are requests: no note links or aliases", function()
+    local addon = load()
+    local partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
+        :Partition({ name = "Knights", realm = RETAIL.homeRealm })
+    local members, normalizer = roster(addon, RETAIL, {
+        { "Toolbox-Area52", "@TheTool" },
+        { "Hammer-Area52", ">Toolbox" },
+    })
+
+    local result = addon.ReconcileEngine.Plan({
+        partition = partition,
+        members = members,
+        normalizer = normalizer,
+        rules = RETAIL,
+        mode = "initial",
+        notesAreRequests = true,
+    })
+    addon.ReconcileEngine.Apply(partition, result)
+
+    test.assertEqual(nil, next(result.links))
+    test.assertEqual(nil, next(result.aliases))
+    test.assertEqual("hammer-area52", playerOf(partition, "hammer-area52").main)
+    test.assertEqual(nil, playerOf(partition, "toolbox-area52").alias)
+end)

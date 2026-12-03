@@ -830,6 +830,27 @@ for index = 1, #fixtures.PROFILES do
 end
 
 -- Every Guild Recruit message of type `kind` the world sent, deserialized.
+-- The officer setting cards the world sent (guild sync v2), as
+-- { name, value } by setting.
+local function settingCards(world)
+    local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+    local found = {}
+    local index, cardIndex
+    for index = 1, #world.sentMessages do
+        local _, message = serializer:Deserialize(world.sentMessages[index].text)
+        if type(message) == "table" and message.t == "cards" and message.v == 2 then
+            for cardIndex = 1, #message.c do
+                local card = message.c[cardIndex]
+                if card.k == "setting" then
+                    local _, name, entry = world.addon.RecruitConfig.EntryOf(card)
+                    table.insert(found, { name = name, value = entry.value, message = message })
+                end
+            end
+        end
+    end
+    return found
+end
+
 local function sentOfType(world, kind)
     local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
     local found = {}
@@ -988,9 +1009,12 @@ test.test("officer guild ad: a change is saved per guild with when and by whom, 
     test.assertEqual("Knights recruit!", saved.guildAd.value)
     test.assertEqual(world.time, saved.guildAd.at)
     test.assertEqual(world.addon.rosterController:SelfKey(), saved.guildAd.by)
-    local configs = sentOfType(world, "config")
-    test.assertEqual(1, #configs)
-    test.assertEqual("Knights recruit!", configs[1].s.guildAd.value)
+    -- As an officer card, never an old "config".
+    test.assertEqual(0, #sentOfType(world, "config"))
+    local cards = settingCards(world)
+    test.assertEqual(1, #cards)
+    test.assertEqual("guildAd", cards[1].name)
+    test.assertEqual("Knights recruit!", cards[1].value)
 
     local reloaded = login("Retail", { playerName = OFFICER, database = world.database })
     test.assertEqual("Knights recruit!", reloaded.addon.settings:Get("recruitGuildAd"))
@@ -1039,55 +1063,28 @@ test.test("officer guild ad: unchecking use officer ad, or the guild ad being cl
     test.assertEqual("My own ad", world.chat[1].text)
 end)
 
-test.test("officer guild ad: config is taken only from officers, newest change winning", function()
-    local world = login("Retail", { playerName = MEMBER })
-    optIn(world, "My own ad")
-    local recruit = world.addon.guildRecruit
-    local officerKey = "toolbox-area52"
-    local function config(value, at, by)
-        return { v = 1, t = "config", s = { guildAd = { value = value, at = at, by = by } } }
-    end
-
-    -- A member can't send settings, even naming an officer as the author.
-    test.assertFalse(recruit:OnMessage(config("Forged", world.time, officerKey), "Hammer-Area52"))
-    -- An officer can't pass on a change by a non-officer.
-    test.assertFalse(recruit:OnMessage(config("Relayed", world.time, "visitor-stormrage"), OFFICER))
-    test.assertEqual("", recruit:Config():Get("guildAd"))
-
-    test.assertTrue(recruit:OnMessage(config("Knights recruit!", world.time, officerKey), OFFICER))
-    test.assertEqual("Knights recruit!", recruit:Config():Get("guildAd"))
-    test.assertFalse(recruit:OnMessage(config("Stale", world.time - 1, officerKey), OFFICER))
-    test.assertTrue(recruit:OnMessage(config("Newest", world.time + 1, officerKey), OFFICER))
-    test.assertEqual("Newest", recruit:Config():Get("guildAd"))
-    test.assertFalse(recruit:OnMessage({ v = 1, t = "config", s = "everything" }, OFFICER))
-end)
-
-test.test("officer guild ad: with no officer around, ask-config goes unanswered and the user's own ad posts", function()
+test.test("officer guild ad: with no officer around, the user's own ad posts, and no ask-config is sent", function()
     local world = login("Retail", { playerName = MEMBER })
     optIn(world, "My own ad")
 
-    test.assertEqual(1, #sentOfType(world, "ask-config"))
     fixtures.runTimers(world, 60)
     test.assertTrue(world.addon.settings:Get("recruitUseOfficerAd"))
     world.handlers.post(world.shown[1].key)
     test.assertEqual("My own ad", world.chat[1].text)
-    -- Asked once a session.
+    -- The settings come with guild sync v2's catch-up instead.
     fixtures.fire(world, "ZONE_CHANGED_NEW_AREA")
-    test.assertEqual(1, #sentOfType(world, "ask-config"))
+    test.assertEqual(0, #sentOfType(world, "ask-config"))
 end)
 
-test.test("officer guild ad: only an officer with settings answers ask-config", function()
+test.test("officer guild ad: nobody answers an older add-on's ask-config", function()
     local member = login("Retail", { playerName = MEMBER })
     test.assertFalse(member.addon.guildRecruit:OnMessage({ v = 1, t = "ask-config" }, "Anvil-Area52"))
 
     local officer = login("Retail", { playerName = OFFICER })
-    test.assertFalse(officer.addon.guildRecruit:OnMessage({ v = 1, t = "ask-config" }, "Anvil-Area52"))
     officer.addon.settings:Set("recruitGuildAd", "Knights recruit!")
-    local before = #sentOfType(officer, "config")
-    officer.environment.math = setmetatable({ random = function() return 2 end }, { __index = math })
-    test.assertTrue(officer.addon.guildRecruit:OnMessage({ v = 1, t = "ask-config" }, "Anvil-Area52"))
-    fixtures.runTimers(officer, 2)
-    test.assertEqual(before + 1, #sentOfType(officer, "config"))
+    test.assertFalse(officer.addon.guildRecruit:OnMessage({ v = 1, t = "ask-config" }, "Anvil-Area52"))
+    fixtures.runTimers(officer, 10)
+    test.assertEqual(0, #sentOfType(officer, "config"))
 end)
 
 test.test("officer gaps and pause: only officers see them, and gaps under the minimum are refused", function()
@@ -1165,9 +1162,9 @@ test.test("officer gaps and pause: a member goes by the floor an officer sends",
     inCity(world, "Dornogal")
     world.handlers.post(promptFor(world, "Advertise in Trade?").key)
 
-    world.addon.guildRecruit:OnMessage({ v = 1, t = "config", s = {
-        tradeGapMinutes = { value = 15, at = world.time, by = "toolbox-area52" },
-    } }, OFFICER)
+    -- The officer's setting arrives as a card.
+    world.addon.cardSync:Receive({ v = 2, t = "cards", c = { world.addon.RecruitConfig.CardFor("recruit",
+        "tradeGapMinutes", { value = 15, at = world.time, by = "toolbox-area52" }) } }, OFFICER)
     fixtures.runTimers(world, 15 * 60 - 1)
     test.assertEqual(nil, promptFor(world, "Advertise in Trade?"))
     fixtures.runTimers(world, 1)
@@ -1199,8 +1196,8 @@ test.test("officer gaps and pause: pausing closes everyone's prompts, and liftin
 
     test.assertTrue(officer.addon.settings:Set("recruitPaused", true))
     test.assertEqual(0, #officer.shown)
-    local paused = sentOfType(officer, "config")
-    member.addon.guildRecruit:OnMessage(paused[#paused], OFFICER)
+    local paused = settingCards(officer)
+    member.addon.cardSync:Receive(paused[#paused].message, OFFICER)
     test.assertEqual(0, #member.shown)
     test.assertEqual(nil, member.addon.guildRecruit:Post("general:map:2339"))
     fixtures.runTimers(member, 2 * 60 * 60)
@@ -1208,8 +1205,8 @@ test.test("officer gaps and pause: pausing closes everyone's prompts, and liftin
 
     officer.time = member.time
     test.assertTrue(officer.addon.settings:Set("recruitPaused", false))
-    local resumed = sentOfType(officer, "config")
-    member.addon.guildRecruit:OnMessage(resumed[#resumed], OFFICER)
+    local resumed = settingCards(officer)
+    member.addon.cardSync:Receive(resumed[#resumed].message, OFFICER)
     test.assertEqual(1, #member.shown)
     test.assertEqual(1, #officer.shown)
 end)
@@ -1398,9 +1395,6 @@ local function openRecruitment(world)
     function frame:Show() self.shown = true end
     function frame:Hide() self.shown = false end
     function frame:SetTitle() end
-    function frame:SetStatus() end
-    function frame:SetRows() return true end
-    function frame:SetConflicts() return true end
     function frame:ShowPage(id) table.insert(self.pages, id) end
     function frame:SetRecruiters(rows)
         self.given = self.given + 1
@@ -1642,13 +1636,12 @@ test.test("recent ads: ads posted before a relog are still known, and nothing is
     test.assertEqual(0, #much.addon.guildRecruit:KnownAds())
 end)
 
-test.test("officer guild ad: an officer who isn't recruiting still asks for the newest settings at login", function()
+test.test("officer guild ad: an officer's add-on no longer asks for the settings at login", function()
     local officer = login("Retail", { playerName = OFFICER })
     test.assertEqual(nil, officer.addon.settings:Get("recruitOptIn") and true or nil)
-    test.assertEqual(1, #sentOfType(officer, "ask-config"))
-    -- Once a session.
+    test.assertEqual(0, #sentOfType(officer, "ask-config"))
     fixtures.fire(officer, "GUILD_ROSTER_UPDATE")
-    test.assertEqual(1, #sentOfType(officer, "ask-config"))
+    test.assertEqual(0, #sentOfType(officer, "ask-config"))
 
     local member = login("Retail", { playerName = MEMBER })
     test.assertEqual(0, #sentOfType(member, "ask-config"))

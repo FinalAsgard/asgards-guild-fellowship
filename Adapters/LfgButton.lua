@@ -3,7 +3,8 @@ local _, addon = ...
 -- The LFG button: a small rounded-square tile with a thin green frame and
 -- the tree icon, free on the screen and separate from the minimap icon.
 -- It's dragged anywhere, with its place saved per character, and stays put
--- in instances. Right-click gives Open Guild LFG Board and Hide LFG button.
+-- in instances. Right-click gives Open Guild LFG Board, Open Roster, Open
+-- Friends, Show Nearby and Hide LFG button.
 -- Whether it shows is the caller's (a per-character setting); hidden means
 -- "not participating right now", and it never comes back by itself.
 --
@@ -80,6 +81,8 @@ end
 --   shown           function() -> whether it shows on this character
 --   onOpenBoard     function(): the menu's Open Guild LFG Board, and a
 --                   click in the drawer
+--   onOpenRoster    function(): the menu's Open Roster (the Guild Roster)
+--   onOpenFriends   function(): the menu's Open Friends
 --   onHide          function(): the menu's Hide LFG button
 --   onDrawerOpened  function(): the drawer opened, so what's new is seen
 --   onStartGroup    function(): the drawer's Start a group
@@ -294,7 +297,8 @@ function Button:buildDrawer()
     self.askGuildButton:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", pad, pad + LfgButton.TILE_SIZE + Theme.SPACING.s)
     self.askGuildButton:SetPoint("RIGHT", drawer, "RIGHT", -pad, 0)
     self.askGuildButton:Hide()
-    -- Edit and End listing, side by side, on the player's own listing.
+    -- Edit and Stop looking (the board's word for it, with its tooltip),
+    -- side by side, on the player's own listing.
     local half = (LfgButton.DRAWER_WIDTH - 2 * pad - Theme.SPACING.xs) / 2
     self.editListingButton = ui:Button(drawer, "Edit", "secondary", function()
         owner:CloseDrawer()
@@ -303,12 +307,13 @@ function Button:buildDrawer()
         end
     end)
     self.editListingButton:SetWidth(half)
-    self.endListingButton = ui:Button(drawer, "End listing", "secondary", function()
+    self.endListingButton = ui:Button(drawer, "Stop looking", "secondary", function()
         owner:CloseDrawer()
         if owner.options.onEndListing ~= nil then
             owner.options.onEndListing()
         end
     end)
+    ui:Hint(self.endListingButton, "Your party stays together but shows as Playing.")
     self.endListingButton:SetWidth(half)
     self.endListingButton:SetPoint("LEFT", self.editListingButton, "RIGHT", Theme.SPACING.xs, 0)
     self.editListingButton:Hide()
@@ -537,9 +542,9 @@ function Button:refreshDrawer()
     local slot = kind == addon.LfgDrawerModel.SLOT
     local gate = kind == addon.LfgDrawerModel.GATE or slot
     local asking = kind == addon.LfgDrawerModel.ASK or gate
-    local headings = { [addon.LfgDrawerModel.PARTY] = top.party ~= nil and top.party.solo and "Your listing"
-        or "Your party", [addon.LfgDrawerModel.ASK] = "List your party?",
-        [addon.LfgDrawerModel.GATE] = "List your party?", [addon.LfgDrawerModel.SLOT] = "Your party" }
+    local headings = { [addon.LfgDrawerModel.PARTY] = top.party ~= nil and top.party.solo and "Open to the guild"
+        or "Your party", [addon.LfgDrawerModel.ASK] = "Open to the guild?",
+        [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "New for you"))
     -- Asking whether to list a party with outsiders, or to fill an empty
     -- slot, is a plain yes or no.
@@ -560,7 +565,7 @@ function Button:refreshDrawer()
         -- Posted as: the purpose and the open role, where they're known.
         local info = top.party or {}
         local role = info.slotRole and ("needs " .. (addon.Widgets.ROLE_LABELS[info.slotRole] or info.slotRole))
-        drawer.slotDetails:SetText(join({ info.label or "Not listed", role }))
+        drawer.slotDetails:SetText(join({ info.label or "Playing", role }))
     end
     local newest, party = kind == addon.LfgDrawerModel.NEWEST, kind == addon.LfgDrawerModel.PARTY
     setShown(drawer.icon, newest)
@@ -634,7 +639,7 @@ function Button:refreshDrawer()
         end
     elseif party then
         local info = top.party
-        drawer.party:SetText(info.label or "Not listed")
+        drawer.party:SetText(info.label or "Playing")
         drawer.partyDetails:SetText(join({ sizeText(info), needs(info) }))
         drawer.note:SetText(info.note or "")
         if info.kind == "dungeon" then
@@ -920,6 +925,16 @@ function Button:OpenMenu()
     self.menu:Open(self.button, {
         { label = "Open Guild LFG Board", onClick = function()
             options.onOpenBoard()
+        end },
+        { label = "Open Roster", onClick = function()
+            if options.onOpenRoster ~= nil then
+                options.onOpenRoster()
+            end
+        end },
+        { label = "Open Friends", onClick = function()
+            if options.onOpenFriends ~= nil then
+                options.onOpenFriends()
+            end
         end },
         { label = "Show Nearby", onClick = function()
             owner:ShowNearby()

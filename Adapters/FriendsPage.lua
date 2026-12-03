@@ -3,10 +3,12 @@ local _, addon = ...
 -- The Friends page in the AGF window. The left column holds the Friend
 -- slots (FriendsViewModel): the pinned players as small player cards, then
 -- "+ Add a friend" for each open slot. Hovering a Friend shows an X that
--- removes them; right-clicking one offers Replace... and Remove friend.
--- Under them, Most grouped with shows the players grouped with most who
--- aren't Friends, each with their party count; right-clicking one offers
--- Add as friend, greyed out while every slot is taken.
+-- removes them; right-clicking one offers Whisper, Invite, Replace... and
+-- Remove friend. Under them, Most grouped with shows the players grouped
+-- with most who aren't Friends, each with its online dot and its party
+-- count on hover; right-clicking one offers Whisper, Invite and Add as
+-- friend, greyed out while every slot is taken. Whisper and Invite are
+-- greyed out while none of the player's characters is online.
 --
 -- The right side shows the selected player in the shared player detail
 -- panel (PlayerDetailPanel), or how to add friends when there are none. + Add a friend (or Replace...) swaps it for Choose a
@@ -46,6 +48,8 @@ Page.__index = Page
 --   onRemove  function(playerId)
 --   onReplace function(playerId, key) -> true, or false and why not
 --   onError   function(text): tells the user why something didn't happen
+--   onRankTick, onSnooze  the panel's Rank tab (see
+--             PlayerDetailPanel.RankCallbacks)
 --   detail    function(playerId, groupedShown) -> PlayerDetailViewModel
 --             .Build's view (showing `groupedShown` Grouped parties, nil for
 --             the first page), or nil when the player is gone
@@ -155,6 +159,8 @@ function Page:build()
         })
         card:SetPoint("TOPLEFT", column, "TOPLEFT", 0, -mostTop - 20 - (index - 1) * step)
         card:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+        -- How often they grouped, on hover.
+        ui:Hint(card, nil)
         card:Hide()
         self.mostCards[index] = card
     end
@@ -172,7 +178,12 @@ end
 -- friends.
 function Page:buildDetail(side)
     local owner = self
+    local onRankTick, onRankSnooze = addon.PlayerDetailPanel.RankCallbacks(self.options, function()
+        owner:showDetail()
+    end)
     self.detail = addon.PlayerDetailPanel.Create(self.ui, side, {
+        onRankTick = onRankTick,
+        onRankSnooze = onRankSnooze,
         onWhisper = function(target)
             if owner.options.onWhisper ~= nil then
                 owner.options.onWhisper(target)
@@ -323,9 +334,10 @@ function Page:Refresh(focus)
                 sub = subLine(entry),
                 color = entry.color,
                 star = true,
-                count = entry.countText,
+                online = entry.online,
                 greyed = entry.left,
             })
+            card.hint = entry.countText
             card:SetSelected(entry.playerId == self.selected)
         else
             card.playerId, card.friend = nil, nil
@@ -392,6 +404,15 @@ function Page:showDetail()
         return
     end
     self.detail:ShowPlayer(view or fallbackView(friend, self:isFriend(friend.playerId)))
+end
+
+-- The roster or a checklist changed: the selected player's panel shows
+-- what's new (an officer's Rank tab goes once they're not). The cards and
+-- an open picker stay as they are.
+function Page:Update()
+    if self.view ~= nil and not self.pickerOpen then
+        self:showDetail()
+    end
 end
 
 -- Whether `playerId` is one of the pinned Friends.
@@ -477,6 +498,8 @@ end
 function Page:ClosePicker()
     self.replacing = nil
     self:showPicker(false)
+    -- What changed while the picker covered the panel (see Update) shows.
+    self:showDetail()
 end
 
 -- Whether Choose a friend is showing.
@@ -505,27 +528,52 @@ function Page:clickCard(card)
     self:showDetail()
 end
 
+-- A card menu's Whisper and Invite for `entry` (the card's view), then
+-- `items`; Whisper and Invite are greyed out while none of the player's
+-- characters is online.
+function Page:withReach(entry, items)
+    local options = self.options
+    local target = entry and entry.target or nil
+    local menu = {
+        { label = "Whisper", disabled = target == nil, onClick = function()
+            if options.onWhisper ~= nil then
+                options.onWhisper(target)
+            end
+        end },
+        { label = "Invite", disabled = target == nil, onClick = function()
+            if options.onInvite ~= nil then
+                options.onInvite(target)
+            end
+        end },
+    }
+    local index
+    for index = 1, #items do
+        table.insert(menu, items[index])
+    end
+    return menu
+end
+
 function Page:friendMenu(card)
     local owner, playerId = self, card.playerId
-    self.menu:Open(card, {
+    self.menu:Open(card, self:withReach(card.friend, {
         { label = "Replace…", onClick = function()
             owner:OpenPicker(playerId)
         end },
         { label = "Remove friend", onClick = function()
             owner:remove(playerId)
         end },
-    }, card.friend and card.friend.name or nil)
+    }), card.friend and card.friend.name or nil)
 end
 
 function Page:mostGroupedMenu(card)
     local owner, entry = self, card.friend
-    self.menu:Open(card, {
+    self.menu:Open(card, self:withReach(entry, {
         { label = "Add as friend", disabled = self.view.full, onClick = function()
             -- Into an open slot, never one being replaced.
             owner.replacing = nil
             owner:pick(entry)
         end },
-    }, entry and entry.name or nil)
+    }), entry and entry.name or nil)
 end
 
 function Page:remove(playerId)

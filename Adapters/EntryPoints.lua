@@ -1,9 +1,8 @@
 local _, addon = ...
 
 -- The ways to open the roster besides `/agf`:
---   * a minimap button (LibDataBroker launcher shown by LibDBIcon), whose
---     tooltip shows the pending-conflict count; its position and hidden
---     state live in SavedVariables
+--   * a minimap button (LibDataBroker launcher shown by LibDBIcon); its
+--     position and hidden state live in SavedVariables
 --   * an add-on compartment entry on clients that have the compartment
 --   * a "Guild Fellowship" button on the game's guild window, left of its
 --     Invite Member button, when that button can be found
@@ -24,16 +23,14 @@ Points.__index = Points
 -- options:
 --   client          the compatibility adapter
 --   toggle          function() that shows or hides the roster
---   conflictCount   function() -> pending conflicts for the current guild,
---                   or nil when this user doesn't review them (a member)
+--   minimapToggle   function() for the minimap button (the old window, until
+--                   everything has moved to the new one); `toggle` when nil
 --   minimapState    function() -> the saved LibDBIcon table, or nil
 function EntryPoints.Create(options)
     return setmetatable({
         client = options.client,
         toggle = options.toggle,
-        conflictCount = options.conflictCount or function()
-            return 0
-        end,
+        minimapToggle = options.minimapToggle or options.toggle,
         minimapState = options.minimapState or function()
             return nil
         end,
@@ -54,21 +51,10 @@ local function library(environment, major)
 end
 
 function Points:TooltipLines()
-    local count = self.conflictCount()
-    local lines = {
+    return {
         addon.Identity.displayName,
-        "Click to open or close the roster.",
+        "Click to open or close the add-on's old window.",
     }
-    -- No count (a member): no conflicts line at all.
-    if count == nil then
-        return lines
-    end
-    if count > 0 then
-        table.insert(lines, count .. (count == 1 and " conflict" or " conflicts") .. " to review")
-    else
-        table.insert(lines, "No conflicts to review")
-    end
-    return lines
 end
 
 -- The minimap button. Returns true when it was registered.
@@ -88,7 +74,7 @@ function Points:StartMinimap()
             label = addon.Identity.displayName,
             icon = EntryPoints.ICON,
             OnClick = function()
-                self.toggle()
+                self.minimapToggle()
             end,
             OnTooltipShow = function(tooltip)
                 local lines = self:TooltipLines()
