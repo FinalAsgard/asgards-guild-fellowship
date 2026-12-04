@@ -76,6 +76,11 @@ local PlayerDetailPanel = {
     NO_REQUIREMENTS = "This rank has no requirements to show.",
     OVERRIDE = "Override as met...",
     REMOVE_OVERRIDE = "Remove override",
+    -- A Grouped party's right-click menu.
+    RENAME_PARTY = "Rename...",
+    DELETE_PARTY = "Delete...",
+    DELETE_PARTY_TITLE = "Delete this party?",
+    DELETE_PARTY_NOTE = "It's gone from your Grouped history for good, and no longer counts toward group friends.",
     -- The most a note or reason holds (PromotionChecks' limit).
     NOTE_LETTERS = 100,
     SNOOZE = "Snooze",
@@ -163,6 +168,11 @@ end
 --   onMoreGrouped   function(view): Show more on the Grouped tab; the
 --                   owner shows the view again with another page
 --   formatDate      function(at) -> text, for the Grouped tab's dates
+--   onRenameParty   function(entry, name, view): Rename... on a Grouped
+--                   party's right-click menu, saved; blank clears the name
+--                   (optional; without it and onDeleteParty, no menu)
+--   onDeleteParty   function(entry, view): Delete... on that menu, once
+--                   the player confirmed
 --   onCharacterMenu function(card, character, view): a right click on a
 --                   Characters tab card (optional; without it, no menu)
 --   onActions       function(button, view): the ⋯ button left of the star
@@ -408,6 +418,7 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     panel.snooze:Hide()
     panel.menu = ui:ContextMenu(panel)
     panel.prompt = ui:TextPrompt(panel)
+    panel.confirm = ui:ConfirmPrompt(panel)
 
     -- Places `frame` at height `top` of the list, across it, `inset` in
     -- from each side.
@@ -535,11 +546,63 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         end
         return button
     end
-    -- A Grouped party: its date and dungeon or "Party", then its members.
+    -- A Grouped party's title: its date, then its name, dungeon or "Party".
+    local function partyTitle(party)
+        local date = callbacks.formatDate and callbacks.formatDate(party.at) or nil
+        local title = {}
+        if date ~= nil then
+            table.insert(title, date)
+        end
+        table.insert(title, party.place or "Party")
+        return table.concat(title, DOT)
+    end
+    -- A Grouped party's right-click menu: Rename... and Delete... (its date
+    -- and who was in it never change). Each passes the view it was opened
+    -- on, so a refresh to another player can't move it to them.
+    local function partyMenu(anchor, party)
+        local view = state.view
+        local items = {}
+        if callbacks.onRenameParty ~= nil then
+            table.insert(items, { label = PlayerDetailPanel.RENAME_PARTY, onClick = function()
+                panel.prompt:Open({
+                    title = "Name this party",
+                    text = party.place or "",
+                    maxLetters = addon.FellowshipStore.PARTY_NAME_MAX,
+                    onSave = function(name)
+                        callbacks.onRenameParty(party.entry, name, view)
+                    end,
+                })
+            end })
+        end
+        if callbacks.onDeleteParty ~= nil then
+            table.insert(items, { label = PlayerDetailPanel.DELETE_PARTY, onClick = function()
+                panel.confirm:Open({
+                    title = PlayerDetailPanel.DELETE_PARTY_TITLE,
+                    text = partyTitle(party) .. "\n" .. PlayerDetailPanel.DELETE_PARTY_NOTE,
+                    action = "Delete",
+                    onConfirm = function()
+                        callbacks.onDeleteParty(party.entry, view)
+                    end,
+                })
+            end })
+        end
+        if items[1] ~= nil then
+            panel.menu:Open(anchor, items, partyTitle(party))
+        end
+    end
+    -- A Grouped party: its date and name, dungeon or "Party", then its
+    -- members. A right click opens its menu.
     local function partyRow(index)
         local row = panel.parties[index]
         if row == nil then
-            row = ui:Panel(list)
+            row = ui:frame("Button", list)
+            ui:Round(row, Theme.RADIUS.card, "surface", "border")
+            row:RegisterForClicks("RightButtonUp")
+            row:SetScript("OnClick", function(self, button)
+                if button == "RightButton" and self.party ~= nil and self.party.entry ~= nil then
+                    partyMenu(self, self.party)
+                end
+            end)
             row.title = ui:Text(row, "", "semibold", "body", "text")
             row.title:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m, -Theme.SPACING.s)
             row.members = ui:Text(row, "", "regular", "body", "muted")
@@ -819,13 +882,7 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
                 local party = grouped.parties[partyIndex]
                 local row = partyRow(partyIndex)
                 row.party = party
-                local date = callbacks.formatDate and callbacks.formatDate(party.at) or nil
-                local title = {}
-                if date ~= nil then
-                    table.insert(title, date)
-                end
-                table.insert(title, party.place or "Party")
-                row.title:SetText(table.concat(title, DOT))
+                row.title:SetText(partyTitle(party))
                 -- Their character in gold, the rest in grey.
                 local names = {}
                 local memberIndex

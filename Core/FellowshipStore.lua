@@ -1722,7 +1722,7 @@ end
 
 local function isHistoryEntry(entry)
     if type(entry) ~= "table" or not isWholeNumber(entry.at) or type(entry.characters) ~= "table"
-        or (entry.dungeon ~= nil and not isText(entry.dungeon))
+        or (entry.dungeon ~= nil and not isText(entry.dungeon)) or (entry.name ~= nil and not isText(entry.name))
     then
         return false
     end
@@ -1803,11 +1803,48 @@ function Partition:AddGroupHistory(entry)
     return true
 end
 
+-- The longest name the player can give a party.
+FellowshipStore.PARTY_NAME_MAX = 60
+
+-- The player names group history entry `entry` (one GetGroupHistory gave)
+-- `name`, shown in place of its dungeon or "Party". Blank clears the name.
+-- Its time and characters never change. Returns true when it was renamed.
+function Partition:RenameGroupHistory(entry, name)
+    if type(name) ~= "string" or string.len(name) > FellowshipStore.PARTY_NAME_MAX then
+        return false
+    end
+    local stored = self.data.groupHistory or {}
+    local index
+    for index = 1, #stored do
+        if stored[index] == entry then
+            name = string.match(name, "^%s*(.-)%s*$")
+            entry.name = name ~= "" and name or nil
+            return true
+        end
+    end
+    return false
+end
+
+-- The player deletes group history entry `entry` (one GetGroupHistory
+-- gave). Returns true when it was there to delete.
+function Partition:RemoveGroupHistory(entry)
+    local stored = self.data.groupHistory or {}
+    local index
+    for index = 1, #stored do
+        if stored[index] == entry then
+            table.remove(stored, index)
+            return true
+        end
+    end
+    return false
+end
+
 -- Cheap marks of the group history's state, without reading it all: how
 -- many entries are stored, the last readable one, and how many characters
--- it holds. Entries are only ever added, and only the last readable one
--- (the one GetGroupHistory ends with) gains characters, so any change to
--- the history changes one of these. Only an unreadable tail is stepped
+-- it holds. Entries are added or deleted (changing the count), and only
+-- the last readable one (the one GetGroupHistory ends with) gains
+-- characters, so any change to who was grouped with changes one of these
+-- (a rename changes none of it). Only an unreadable tail is stepped
 -- over to find it.
 function Partition:GroupHistoryMark()
     local stored = self.data.groupHistory

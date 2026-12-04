@@ -101,6 +101,12 @@ local function setup(pinnedNames)
             table.insert(world.calls, "remove " .. playerId)
             table.remove(world.pinned, find(playerId))
         end,
+        onRenameParty = function(entry, name)
+            table.insert(world.calls, "rename " .. entry.id .. " " .. name)
+        end,
+        onDeleteParty = function(entry)
+            table.insert(world.calls, "delete " .. entry.id)
+        end,
         -- The detail view, as PlayerDetailViewModel builds it.
         detail = function(playerId, shown)
             table.insert(world.shown, shown or 0)
@@ -633,6 +639,53 @@ test.test("friends page: the detail tabs draw Characters, Bio, Grouped with Show
     test.assertEqual("HISTORY", detail.lines[2].text)
     test.assertEqual("Oldie · Alt · until 1 · left the guild", detail.lines[3].text)
     test.assertFalse(detail.parties[1].shown)
+end)
+
+test.test("friends page: right-clicking a Grouped party renames it, or deletes it once confirmed", function()
+    local world = setup({ "Anvil" })
+    local detail = world.page.detail
+    world.parties = {
+        { at = 300, place = "Party", entry = { id = "p1" }, members = { { name = "Anvil", theirs = true } } },
+    }
+    world.page:Refresh()
+    click(detail.tabs.tabs[3])
+    local row = detail.parties[1]
+    -- The row is a Button; a left click does nothing.
+    row.scripts.OnClick(row, "LeftButton")
+    test.assertFalse(detail.menu.shown == true)
+
+    row.scripts.OnClick(row, "RightButton")
+    local menu = detail.menu
+    test.assertTrue(menu.shown)
+    test.assertEqual("day 300 · Party", menu.title.text)
+    test.assertEqual("Rename...", menu.rows[1].label.text)
+    test.assertEqual("Delete...", menu.rows[2].label.text)
+
+    -- Rename... asks for the name, starting from what it shows now.
+    click(menu.rows[1])
+    test.assertTrue(detail.prompt:IsOpen())
+    test.assertEqual("Party", detail.prompt.single:GetValue())
+    detail.prompt.single:SetValue("Scarlet Monastery run")
+    detail.prompt:Save()
+    test.assertEqual("rename p1 Scarlet Monastery run", world.calls[#world.calls])
+
+    -- Delete... asks first; Cancel deletes nothing.
+    row.scripts.OnClick(row, "RightButton")
+    click(menu.rows[2])
+    test.assertTrue(detail.confirm:IsOpen())
+    test.assertEqual("Delete this party?", detail.confirm.title.text)
+    test.assertContains(detail.confirm.text.text, "day 300 · Party")
+    test.assertEqual("Delete", detail.confirm.action.labelText)
+    local calls = #world.calls
+    click(detail.confirm.cancel)
+    test.assertFalse(detail.confirm:IsOpen())
+    test.assertEqual(calls, #world.calls)
+
+    row.scripts.OnClick(row, "RightButton")
+    click(menu.rows[2])
+    click(detail.confirm.action)
+    test.assertEqual("delete p1", world.calls[#world.calls])
+    test.assertFalse(detail.confirm:IsOpen())
 end)
 
 test.test("friends page: another player's Grouped tab starts at its first page", function()

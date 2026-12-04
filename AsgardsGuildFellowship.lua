@@ -1448,6 +1448,12 @@ if clientProfile.supported then
                 end,
                 draw = function(content, ui)
                     friendsUi.rankPage = addon.RankManagementPage.Create(content, ui, {
+                    onRenameParty = function(entry, name)
+                        friendsUi.renameParty(entry, name)
+                    end,
+                    onDeleteParty = function(entry)
+                        friendsUi.deleteParty(entry)
+                    end,
                         model = function(search, rank, missing, sortBy, sortAscending)
                             return promotions.due(search, rank, missing, sortBy, sortAscending)
                         end,
@@ -5301,6 +5307,20 @@ if clientProfile.supported then
     end
     -- Player `playerId` as the shared player detail panel shows them
     -- (PlayerDetailViewModel), with `groupedShown` Grouped parties, or nil.
+    -- A Grouped party's right-click menu: renaming or deleting one of the
+    -- player's own parties (local only, like the history itself).
+    friendsUi.renameParty = function(entry, name)
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil or not partition:RenameGroupHistory(entry, name) then
+            rosterController:Print("That party couldn't be renamed.")
+        end
+    end
+    friendsUi.deleteParty = function(entry)
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil or not partition:RemoveGroupHistory(entry) then
+            rosterController:Print("That party couldn't be deleted.")
+        end
+    end
     friendsUi.detail = function(playerId, groupedShown)
         local friends = currentFriends()
         local fields = friendsUi.inputs({
@@ -5385,6 +5405,12 @@ if clientProfile.supported then
     friendsUi.draw = function(content, ui)
         local inputs, change, pinnable = friendsUi.inputs, friendsUi.change, friendsUi.pinnable
         friendsUi.page = addon.FriendsPage.Create(content, ui, {
+            onRenameParty = function(entry, name)
+                friendsUi.renameParty(entry, name)
+            end,
+            onDeleteParty = function(entry)
+                friendsUi.deleteParty(entry)
+            end,
             onRankTick = function(key, item, ticked, note)
                 return promotions.tick(key, item, ticked, note)
             end,
@@ -5456,6 +5482,12 @@ if clientProfile.supported then
             return rosterController[method](rosterController, ...)
         end
         friendsUi.roster = addon.RosterPage.Create(content, ui, {
+            onRenameParty = function(entry, name)
+                friendsUi.renameParty(entry, name)
+            end,
+            onDeleteParty = function(entry)
+                friendsUi.deleteParty(entry)
+            end,
             onRankTick = function(key, item, ticked, note)
                 return promotions.tick(key, item, ticked, note)
             end,

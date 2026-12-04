@@ -1,12 +1,13 @@
 local test = require("tests.test_helper")
 local fixtures = require("tests.client_fixtures")
+local fakeFrames = require("tests.fake_frames")
 
 local GUILD = { name = "Knights of Camelot", realm = "Camelot" }
 local NOW = 1790000000
 
 local function newHistory()
     local addon = test.newAddon("Core/FellowshipStore.lua", "Core/GroupHistory.lua", "Core/NameNormalizer.lua",
-        "Core/RosterViewModel.lua", "Core/PlayerPanelViewModel.lua")
+        "Core/RosterViewModel.lua", "Core/PlayerPanelViewModel.lua", "Core/LfgHistoryView.lua")
     local database = { schemaVersion = 3, guilds = {} }
     local partition = addon.FellowshipStore.Create(database):Partition(GUILD)
     return addon, partition, addon.GroupHistory.Create(partition), database
@@ -100,6 +101,38 @@ test.test("group history: kept in the guild partition, unreadable entries skippe
     test.assertEqual(1502, #stored.groupHistory)
 end)
 
+test.test("group history: the player renames or deletes a party; its time and who was in it stay", function()
+    local addon, partition, _, database = newHistory()
+    local stored = database.guilds["Knights of Camelot-Camelot"]
+    partition:AddGroupHistory({ at = NOW, characters = { "hammer" } })
+    partition:AddGroupHistory({ at = NOW + 60, characters = { "zap" }, dungeon = "The Deadmines" })
+    local first, second = partition:GetGroupHistory()[1], partition:GetGroupHistory()[2]
+
+    test.assertTrue(partition:RenameGroupHistory(first, "  Questing in Westfall "))
+    test.assertEqual("Questing in Westfall", stored.groupHistory[1].name)
+    test.assertEqual(NOW, stored.groupHistory[1].at)
+    test.assertEqual("hammer", stored.groupHistory[1].characters[1])
+    -- The name shows in place of the dungeon or "Party".
+    local page = addon.LfgHistoryView.Create():Page(partition:GetGroupHistory())
+    test.assertEqual("Questing in Westfall", page.parties[2].place)
+    test.assertEqual(first, page.parties[2].entry)
+    test.assertEqual("The Deadmines", page.parties[1].place)
+    -- Too long, or not text: refused. Blank clears the name.
+    test.assertFalse(partition:RenameGroupHistory(first, string.rep("x", addon.FellowshipStore.PARTY_NAME_MAX + 1)))
+    test.assertFalse(partition:RenameGroupHistory(first, nil))
+    test.assertTrue(partition:RenameGroupHistory(first, "   "))
+    test.assertEqual(nil, stored.groupHistory[1].name)
+    -- An entry not in the history isn't renamed.
+    test.assertFalse(partition:RenameGroupHistory({ at = NOW, characters = {} }, "Nope"))
+
+    test.assertTrue(partition:RemoveGroupHistory(first))
+    test.assertEqual(1, #stored.groupHistory)
+    test.assertEqual(second, partition:GetGroupHistory()[1])
+    test.assertFalse(partition:RemoveGroupHistory(first))
+    -- A deleted party no longer counts toward how often you grouped.
+    test.assertEqual(0, (addon.GroupHistory.Create(partition):Stats({ "hammer" })))
+end)
+
 test.test("group history: never part of what guild sync passes on", function()
     local addon = test.newAddon("Core/FellowshipStore.lua", "Core/RoleCatalog.lua", "Core/ReconcileEngine.lua",
         "Core/CardStore.lua", "Core/GroupHistory.lua")
@@ -179,4 +212,25 @@ test.test("composed: joining a party with a guildmate records it, once", functio
     test.assertEqual(1, #entries)
     test.assertEqual("visitor-stormrage", entries[1].characters[1])
     test.assertEqual(world.time, entries[1].at)
+
+    -- On the Roster, Visitor's Grouped tab renames the party, then deletes
+    -- it once confirmed.
+    fakeFrames.install(world.environment)
+    local playerId = partition:GetCharacter("visitor-stormrage").player
+    test.assertTrue(addon.agfWindow:Open("roster", { player = playerId, tab = "grouped" }))
+    local panel = addon.rosterPage.detail
+    local row = panel.parties[1]
+    test.assertContains(row.title.text, "Party")
+    row.scripts.OnClick(row, "RightButton")
+    panel.menu.rows[1].scripts.OnClick(panel.menu.rows[1], "LeftButton")
+    panel.prompt.single:SetValue("Leveling in Hellfire")
+    panel.prompt:Save()
+    test.assertEqual("Leveling in Hellfire", partition:GetGroupHistory()[1].name)
+    test.assertContains(panel.parties[1].title.text, "Leveling in Hellfire")
+
+    row.scripts.OnClick(row, "RightButton")
+    panel.menu.rows[2].scripts.OnClick(panel.menu.rows[2], "LeftButton")
+    panel.confirm:Confirm()
+    test.assertEqual(0, #partition:GetGroupHistory())
+    test.assertFalse(panel.parties[1].shown)
 end)

@@ -60,6 +60,8 @@ Page.__index = Page
 --             .Build's view (showing `groupedShown` Grouped parties, nil for
 --             the first page), or nil when the player is gone
 --   formatDate function(at) -> text, for the Grouped tab
+--   onRenameParty function(entry, name), onDeleteParty function(entry):
+--             a Grouped party's right-click menu (see PlayerDetailPanel)
 --   onWhisper function(target): whispers that character
 --   onInvite  function(target): invites that character
 function FriendsPage.Create(content, ui, options)
@@ -287,6 +289,18 @@ function Page:buildDetail(side)
         end,
         formatDate = function(at)
             return owner.options.formatDate and owner.options.formatDate(at) or nil
+        end,
+        onRenameParty = function(entry, name)
+            if owner.options.onRenameParty ~= nil then
+                owner.options.onRenameParty(entry, name)
+            end
+            owner:showDetail()
+        end,
+        onDeleteParty = function(entry)
+            if owner.options.onDeleteParty ~= nil then
+                owner.options.onDeleteParty(entry)
+            end
+            owner:showDetail()
         end,
     })
 end

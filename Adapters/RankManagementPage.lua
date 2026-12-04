@@ -143,6 +143,8 @@ end
 --   onWhisper, onInvite function(target); onToggleFriend function(view) ->
 --           true, or false and why not; formatDate function(at) -> text:
 --           the player panel's buttons and dates
+--   onRenameParty function(entry, name), onDeleteParty function(entry):
+--           a Grouped party's right-click menu (see PlayerDetailPanel)
 --   requirements the Requirements tab's actions (see RequirementsEditor
 --           .Create)
 --   reach   function(playerId, key) -> { online (the online character to
@@ -276,6 +278,18 @@ function Page:buildDetail()
         end,
         formatDate = function(at)
             return options.formatDate and options.formatDate(at) or nil
+        end,
+        onRenameParty = function(entry, name)
+            if options.onRenameParty ~= nil then
+                options.onRenameParty(entry, name)
+            end
+            owner:showDetail()
+        end,
+        onDeleteParty = function(entry)
+            if options.onDeleteParty ~= nil then
+                options.onDeleteParty(entry)
+            end
+            owner:showDetail()
         end,
         onClose = function()
             owner:closePlayer()

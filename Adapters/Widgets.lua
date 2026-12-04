@@ -29,6 +29,8 @@ local Widgets = {
     SCROLLBAR_MIN_THUMB = 24,
     -- A text prompt, and its multiline field.
     PROMPT_WIDTH = 360,
+    -- The least room a ConfirmPrompt gives its line: two lines of body text.
+    CONFIRM_TEXT_HEIGHT = 36,
     PROMPT_MULTILINE_HEIGHT = 96,
     DOT_SIZE = 6,
     INFO_SIZE = 16,
@@ -1358,6 +1360,103 @@ function UI:TextPrompt(parent)
         prompt:Close()
         if options ~= nil and field ~= nil and options.onSave ~= nil then
             options.onSave(field:GetValue())
+        end
+    end
+    function prompt.Close()
+        prompt.open = false
+        catcher:Hide()
+        prompt:Hide()
+    end
+    function prompt.IsOpen()
+        return prompt.open == true
+    end
+    return prompt
+end
+
+-- A small dialog over everything that asks the player to confirm an
+-- action: a title, a line about what happens, and the action's button
+-- (red) with Cancel. Open(options) shows it:
+--   title     the question ("Delete this party?")
+--   text      what happens, in grey under it
+--   action    the button's words ("Delete")
+--   onConfirm function(): the button was pressed
+-- A click outside it or Cancel closes it and does nothing. (It takes no
+-- keys, so it never swallows the player's keybinds.) Close(), IsOpen() and
+-- Confirm() (as the button does) are there for its owner.
+function UI:ConfirmPrompt(parent)
+    local screen = self.environment.UIParent or parent
+    local pad = Theme.SPACING.l
+    local width = Widgets.PROMPT_WIDTH
+    local prompt = self:Panel(screen, { fill = "raised" })
+    prompt:SetFrameStrata("FULLSCREEN_DIALOG")
+    prompt:SetWidth(width)
+    prompt:SetPoint("CENTER", screen, "CENTER", 0, 80)
+    prompt:EnableMouse(true)
+    prompt:Hide()
+    local catcher = self:frame("Button", screen)
+    catcher:SetAllPoints(screen)
+    catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+    catcher:RegisterForClicks("AnyDown")
+    catcher:SetScript("OnClick", function()
+        prompt:Close()
+    end)
+    catcher:Hide()
+    prompt.catcher = catcher
+    prompt:SetScript("OnHide", function()
+        prompt.open = false
+        catcher:Hide()
+    end)
+    if parent ~= screen and type(parent.HookScript) == "function" then
+        parent:HookScript("OnHide", function()
+            prompt:Hide()
+        end)
+    end
+    prompt.title = self:Text(prompt, "", "semibold", "title", "text")
+    prompt.title:SetPoint("TOPLEFT", prompt, "TOPLEFT", pad, -pad)
+    prompt.title:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
+    prompt.title:SetJustifyH("LEFT")
+    prompt.text = self:Text(prompt, "", "regular", "body", "muted")
+    prompt.text:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    prompt.text:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
+    prompt.text:SetJustifyH("LEFT")
+    prompt.text:SetWordWrap(true)
+    prompt.action = self:Button(prompt, "", "danger", function()
+        prompt:Confirm()
+    end)
+    prompt.action:SetWidth(90)
+    prompt.action:SetPoint("BOTTOMRIGHT", prompt, "BOTTOMRIGHT", -pad, pad)
+    prompt.cancel = self:Button(prompt, "Cancel", "secondary", function()
+        prompt:Close()
+    end)
+    prompt.cancel:SetWidth(90)
+    prompt.cancel:SetPoint("RIGHT", prompt.action, "LEFT", -Theme.SPACING.s, 0)
+
+    function prompt.Open(_, options)
+        prompt.options = options
+        prompt.title:SetText(options.title or "")
+        prompt.text:SetText(options.text or "")
+        prompt.action:SetLabel(options.action or "OK")
+        local ok, height = pcall(prompt.text.GetStringHeight, prompt.text)
+        local textHeight = math.max(Widgets.CONFIRM_TEXT_HEIGHT, ok and type(height) == "number" and height or 0)
+        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
+        prompt.open = true
+        catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)
+        prompt:SetFrameLevel(Widgets.MENU_LEVEL)
+        catcher:Show()
+        prompt:Show()
+        if type(prompt.Raise) == "function" then
+            prompt:Raise()
+        end
+    end
+    function prompt.Confirm()
+        -- A closed prompt (cancelled, or already confirmed) does nothing.
+        if not prompt.open then
+            return
+        end
+        local options = prompt.options
+        prompt:Close()
+        if options ~= nil and options.onConfirm ~= nil then
+            options.onConfirm()
         end
     end
     function prompt.Close()

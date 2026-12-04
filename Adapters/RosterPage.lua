@@ -109,6 +109,8 @@ Page.__index = Page
 --             .Build's view (showing `groupedShown` Grouped parties, nil for
 --             the first page), or nil when the player is gone
 --   formatDate function(at) -> text, for the Grouped tab
+--   onRenameParty function(entry, name), onDeleteParty function(entry):
+--             a Grouped party's right-click menu (see PlayerDetailPanel)
 --   onWhisper function(target): whispers that character
 --   onInvite  function(target): invites that character
 --   onToggleFriend function(view) -> true, or false and why not: the star
@@ -255,6 +257,14 @@ function Page:build()
         onAdoptOwn = function(key, view)
             owner:call("onSetMain", key, view.playerId)
             owner:changed()
+        end,
+        onRenameParty = function(entry, name)
+            owner:call("onRenameParty", entry, name)
+            owner:showDetail()
+        end,
+        onDeleteParty = function(entry)
+            owner:call("onDeleteParty", entry)
+            owner:showDetail()
         end,
         onDismissOwn = function(key)
             owner:call("onDismissOwn", key)
