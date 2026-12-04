@@ -142,9 +142,11 @@ function LfgFillCandidates.List(inputs)
     return rows
 end
 
--- The whisper asking a guildmate to log over to their alt `altName` for a
--- listing whose purpose reads `label`.
+-- The whisper asking a guildmate whether they'd like to log over to their
+-- alt `altName` for a listing whose purpose reads `label`: a request, not
+-- a demand. It opens in the chat box for the player to change before
+-- sending.
 function LfgFillCandidates.LogOver(label, altName)
-    return "Could you log over to " .. tostring(altName) .. "? We have a spot for them" ..
-        (label and (" in " .. label) or "") .. "."
+    return "Hi! Would you like to log over to " .. tostring(altName) .. "? There's a spot" ..
+        (label and (" in " .. label) or "") .. " if you're up for it, no worries if not."
 end
