@@ -345,6 +345,14 @@ if clientProfile.supported then
                 if friendsUi.roster ~= nil and agfWindow:Page() == "roster" then
                     friendsUi.roster:Update()
                 end
+                -- Recruiters name players by alias or main, which a
+                -- change here may have changed.
+                local recruitment = friendsUi.recruitmentPage
+                if recruitment ~= nil and agfWindow:Page() == "recruitment"
+                    and recruitment:Tab() == addon.RecruitmentPage.RECRUITERS
+                then
+                    recruitment:RefreshRecruiters()
+                end
                 friendsUi.followRank()
             end
         end,

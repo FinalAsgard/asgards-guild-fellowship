@@ -1613,6 +1613,33 @@ test.test("recruitment settings: the user's own count goes up with each post, an
     test.assertEqual("You've posted 1 guild ad (1 in the last 30 days).", page.summary.text)
 end)
 
+test.test("recruiters: the open tab follows an alias change at once", function()
+    local world = login("Retail", { playerName = OFFICER })
+    optIn(world)
+    world.handlers.post(world.shown[1].key)
+    fakeFrames.install(world.environment)
+    fixtures.slash(world, "recruit")
+    local page = world.addon.recruitmentPage
+    page:ShowTab("recruiters")
+    local function ownAlias()
+        local rows = page:RecruiterRows()
+        local index
+        for index = 1, #rows do
+            if rows[index].own then
+                return rows[index].alias.text
+            end
+        end
+        return nil
+    end
+    test.assertContains(ownAlias(), "(TheTool)")
+
+    local controller = world.addon.rosterController
+    controller:UseCurrentGuild()
+    test.assertTrue(controller:SetAlias(controller:SelfKey(), "Tools"))
+
+    test.assertContains(ownAlias(), "(Tools)")
+end)
+
 test.test("recent ads: zones turned off with Off here are listed, each with a button to turn it back on", function()
     local world = login("Retail", { playerName = MEMBER })
     world.environment.date = function(format, timestamp)

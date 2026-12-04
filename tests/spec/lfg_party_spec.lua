@@ -343,6 +343,30 @@ test.test("Forever with Auto-list off, forming a party lists nothing and asks no
     test.assertEqual("xxooo", table.concat(filled))
 end)
 
+test.test("Forever an unlisted party whose roles don't fit the role row shows a person tile per member", function()
+    local channel = fixtures.newChannel()
+    local tool, addon = login(channel, "Tool Box")
+    setGameRole(tool, "Hammer", "TANK")
+    setGameRole(tool, "Tool", "TANK")
+
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    fixtures.deliver(channel)
+
+    addon.lfgButton:OpenDrawer()
+    local drawer = addon.lfgButton.drawer
+    test.assertEqual("Playing", drawer.party.text)
+    -- Two tanks would fill only one Tank tile, so every member gets a
+    -- plain tile of their own instead.
+    test.assertFalse(drawer.roleTiles[1].shown, "not the role row")
+    local filled = {}
+    local index
+    for index = 1, 5 do
+        test.assertTrue(drawer.anyTiles[index].shown)
+        filled[index] = drawer.anyTiles[index].filled and "x" or "o"
+    end
+    test.assertEqual("xxooo", table.concat(filled))
+end)
+
 test.test("Forever with Auto-list on, forming a party lists it at once for what it looks like it's for", function()
     local channel = fixtures.newChannel()
     local tool, addon = login(channel, "Tool Box")

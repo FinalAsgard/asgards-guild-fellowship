@@ -48,7 +48,7 @@ Everything the add-on shows is in one window. `/agf`, the minimap button, the ad
 - **Settings** at the bottom (see [Settings](#settings)).
 - **Your character's name** under Settings: click it to open your own player on the Roster, at the **Characters** tab, even when a search or filter would hide your card. Your player's panel shows a **You** badge. Until the roster knows your character (after the first scan), the click does nothing and its tooltip says why.
 
-`/agf` closes the window when it's showing the Roster, and switches to the Roster from any other page. The minimap button opens or closes it. The window remembers where you left it.
+`/agf` and the minimap button work alike: they open the window on the Roster, close it when it's already showing the Roster, and switch to the Roster from any other page. The window remembers where you left it.
 
 Up to v0.17 the add-on also had an older window with picture tabs, for Recruitment, Recent Guild Advertisements and Settings. Those pages now live in this window, and the old window is gone. Its saved size and position stay in your saved variables, unused.
 
@@ -71,7 +71,7 @@ A change made in the window or a slash command shows up everywhere at once. Sett
 The roster is the **Guild Roster**, the **Roster** page of [the add-on's window](#the-add-ons-window).
 
 - `/agf` (or `/agf roster`) opens the window on the Guild Roster. If it's already showing it, it closes the window; on another page, it switches to the Roster. The development build uses `/agfdev`.
-- The minimap button opens the window, or closes it. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
+- The minimap button works like `/agf`: it opens the window on the Roster, closes it from the Roster, and switches to the Roster from another page. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
 - On Retail, the add-on compartment has an entry for it as well.
 - **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name (in chat, for example), opens the Guild Roster on that player.
 - The guild window gets a **Guild Fellowship** button left of **Invite Member**. If the add-on can't find that button, it skips this one quietly.

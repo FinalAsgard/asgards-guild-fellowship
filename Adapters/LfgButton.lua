@@ -485,6 +485,25 @@ local function setShown(frame, shown)
     end
 end
 
+-- Whether `members` (each { role }) fit the role row's one tank, one healer
+-- and three DPS. Five DPS don't, and are shown as plain person tiles so
+-- every member still fills one.
+local function fitsRoleRow(members)
+    local limits = { tank = 1, healer = 1, dps = 3 }
+    local counts = {}
+    local index
+    for index = 1, #members do
+        local role = members[index].role
+        if role ~= nil then
+            counts[role] = (counts[role] or 0) + 1
+            if counts[role] > (limits[role] or 0) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 -- "Healer, DPS" for a dungeon's open roles, or the players still wanted.
 local function needs(listing)
     if listing.kind == "dungeon" then
@@ -656,10 +675,10 @@ function Button:refreshDrawer()
         drawer.party:SetText(info.label or "Playing")
         drawer.partyDetails:SetText(join({ sizeText(info), needs(info) }))
         drawer.note:SetText(info.note or "")
-        if info.kind == "dungeon" or (info.kind == "other" and info.members ~= nil) then
+        if info.kind == "dungeon" or (info.kind == "other" and info.members ~= nil and fitsRoleRow(info.members)) then
             -- Without the roster (a party listed by someone else), only
             -- the roles it asks for are open. An unlisted party (Playing)
-            -- shows its members' roles.
+            -- shows its members' roles, when they fit the role row.
             addon.Widgets.ShowRoles(drawer.roleTiles, info.members or {}, info.openRoles)
         elseif info.kind == "raid" then
             drawer.raidTile:SetFilled((info.size or 0) >= (info.maxSize or 0))

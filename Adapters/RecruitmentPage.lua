@@ -636,8 +636,8 @@ function Page:buildMyAds(tab)
     self.myAd = myAd
 
     local guildAd = card("Guild ad", RecruitmentPage.USE_GUILD)
-    guildAd:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
-    guildAd:SetPoint("LEFT", controls, "CENTER", Theme.SPACING.s / 2, 0)
+    -- One left edge: My ad's right edge, a gap over.
+    guildAd:SetPoint("TOPLEFT", myAd, "TOPRIGHT", Theme.SPACING.s, 0)
     guildAd:SetPoint("RIGHT", controls, "RIGHT", 0, 0)
     guildAd.text = ui:Text(guildAd, "", "regular", "body", "text")
     guildAd.text:SetPoint("TOPLEFT", guildAd.title, "BOTTOMLEFT", 0, -Theme.SPACING.m)
