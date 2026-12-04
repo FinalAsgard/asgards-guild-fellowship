@@ -29,6 +29,8 @@ local Widgets = {
     SCROLLBAR_MIN_THUMB = 24,
     -- A text prompt, and its multiline field.
     PROMPT_WIDTH = 360,
+    -- A TextPrompt's note under its title: one line of small text.
+    PROMPT_NOTE_HEIGHT = 14,
     -- The least room a ConfirmPrompt gives its text: three lines of body
     -- text, in case the client can't measure it yet.
     CONFIRM_TEXT_HEIGHT = 54,
@@ -1255,6 +1257,8 @@ end
 -- A small dialog over everything that asks for one piece of text: a title,
 -- a field, and Save and Cancel. Open(options) shows it:
 --   title      what's asked ("Alias for Toolbox")
+--   note       a small grey line under the title ("Leave empty to clear."),
+--              or nil for none
 --   text       what the field starts with
 --   maxLetters the most characters it holds
 --   maxBytes   the most bytes, for a multiline field (an accented letter
@@ -1295,6 +1299,11 @@ function UI:TextPrompt(parent)
     prompt.title:SetPoint("TOPLEFT", prompt, "TOPLEFT", pad, -pad)
     prompt.title:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
     prompt.title:SetJustifyH("LEFT")
+    prompt.note = self:Text(prompt, "", "regular", "small", "muted")
+    prompt.note:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    prompt.note:SetWidth(width - 2 * pad)
+    prompt.note:SetJustifyH("LEFT")
+    prompt.note:Hide()
     prompt.single = self:field(prompt, width - 2 * pad)
     prompt.multi = self:field(prompt, width - 2 * pad)
     prompt.multi:SetHeight(Widgets.PROMPT_MULTILINE_HEIGHT)
@@ -1304,7 +1313,6 @@ function UI:TextPrompt(parent)
     prompt.multi.box:SetPoint("BOTTOMRIGHT", prompt.multi, "BOTTOMRIGHT", -Theme.SPACING.s, 5)
     local _, field
     for _, field in ipairs({ prompt.single, prompt.multi }) do
-        field:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.m)
         field.box:SetScript("OnEscapePressed", function()
             prompt:Close()
         end)
@@ -1330,6 +1338,19 @@ function UI:TextPrompt(parent)
         local hidden = options.multiline and prompt.single or prompt.multi
         hidden:Hide()
         shown:Show()
+        -- The field goes under the note when there is one, else the title.
+        local hasNote = type(options.note) == "string" and options.note ~= ""
+        prompt.note:SetText(hasNote and options.note or "")
+        shown:ClearAllPoints()
+        if hasNote then
+            prompt.note:Show()
+            shown:SetPoint("TOPLEFT", prompt.note, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+        else
+            prompt.note:Hide()
+            shown:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+        end
+        local noteHeight = hasNote and (Theme.SPACING.xs + Widgets.PROMPT_NOTE_HEIGHT - Theme.SPACING.m
+            + Theme.SPACING.s) or 0
         prompt.field = shown
         shown.box:SetMaxLetters(options.maxLetters or 0)
         if options.maxBytes ~= nil then
@@ -1338,7 +1359,8 @@ function UI:TextPrompt(parent)
         end
         shown:SetValue(options.text or "")
         local fieldHeight = options.multiline and Widgets.PROMPT_MULTILINE_HEIGHT or Widgets.INPUT_HEIGHT
-        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.m + fieldHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
+        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.m + noteHeight + fieldHeight + Theme.SPACING.l
+            + Widgets.BUTTON_HEIGHT)
         prompt.open = true
         catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)
         prompt:SetFrameLevel(Widgets.MENU_LEVEL)

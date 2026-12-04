@@ -88,6 +88,8 @@ local RosterPage = {
             end },
     },
     ALIAS_LETTERS = 48,
+    -- Under the title of the boxes for an alias, Discord, location or bio.
+    EMPTY_CLEARS = "Leave empty to clear.",
     TABS = {
         { id = "members", label = "Members" },
         { id = "departed", label = "Departed" },
@@ -1118,7 +1120,8 @@ function Page:run(entry, title)
         self:changed()
     elseif action == "alias" then
         self.prompt:Open({
-            title = "Alias for " .. tostring(title) .. " (leave empty to clear)",
+            title = "Alias for " .. tostring(title),
+            note = RosterPage.EMPTY_CLEARS,
             text = self:call("aliasOf", key) or "",
             maxLetters = RosterPage.ALIAS_LETTERS,
             onSave = function(text)
@@ -1128,7 +1131,8 @@ function Page:run(entry, title)
         })
     elseif action == "discord" then
         self.prompt:Open({
-            title = "Discord username for " .. tostring(title) .. " (leave empty to clear)",
+            title = "Discord username for " .. tostring(title),
+            note = RosterPage.EMPTY_CLEARS,
             text = entry.current or "",
             maxLetters = addon.FellowshipStore.PROFILE_FIELDS.discord,
             onSave = function(text)
@@ -1171,8 +1175,8 @@ function Page:editProfile(field, view)
     local owner, key = self, panel.main
     local limit = addon.FellowshipStore.PROFILE_FIELDS[field]
     self.prompt:Open({
-        title = (field == "bio" and "Bio" or "Location") .. " for " .. tostring(view.header and view.header.name)
-            .. " (leave empty to clear)",
+        title = (field == "bio" and "Bio" or "Location") .. " for " .. tostring(view.header and view.header.name),
+        note = RosterPage.EMPTY_CLEARS,
         text = panel[field] or "",
         maxLetters = limit,
         maxBytes = field == "bio" and limit or nil,

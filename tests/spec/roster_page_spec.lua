@@ -768,6 +768,14 @@ test.test("roster page: an officer setting a Discord another player has is asked
         world.page.prompt:Save()
     end
 
+    -- The box's title asks for the name; leaving it empty is a small note.
+    click(world.page.detail.actions)
+    click(world.page.menu.rows[4])
+    test.assertEqual("Discord username for Player001", world.page.prompt.title.text)
+    test.assertEqual("Leave empty to clear.", world.page.prompt.note.text)
+    test.assertTrue(world.page.prompt.note.shown)
+    world.page.prompt:Close()
+
     setDiscord("Twosie")
     local confirm = world.page.confirm
     test.assertTrue(confirm:IsOpen())
