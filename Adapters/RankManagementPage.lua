@@ -20,6 +20,10 @@ local _, addon = ...
 -- who ticked it. Right-clicking a failed automated cell offers Override as
 -- met... (with an optional reason), and an overridden one Remove override.
 --
+-- In the grid a player's name is a button: clicking it narrows the page to
+-- the list column and that player's panel, the rank still picked, and the
+-- panel's X brings the full grid back.
+--
 -- Missing picks one requirement of the picked rank (or of any rank): the
 -- list keeps the Due players missing it, a chip with an X names it, its
 -- column header is highlighted in the grid, and the footer counts them.
@@ -59,6 +63,9 @@ local RankManagementPage = {
     -- The list's column beside the player panel, outside the grid.
     LIST_WIDTH = 360,
     DETAIL_EMPTY = "Click a player to see their checklist.",
+    -- The panel's X while a grid player is open.
+    CLOSE_HINT = "Back to the full grid",
+    NAME_HINT = "Click to see their checklist beside the list.",
     PICKER_HINT = "Pick a rank to see everyone due for it in a grid, a column per requirement, and tick checks there.",
     SEARCH_PLACEHOLDER = "Search by alias or character name",
     ROW_HEIGHT = 54,
@@ -255,6 +262,10 @@ function Page:buildDetail()
         formatDate = function(at)
             return options.formatDate and options.formatDate(at) or nil
         end,
+        onClose = function()
+            owner:closePlayer()
+        end,
+        closeHint = RankManagementPage.CLOSE_HINT,
     })
     self.detail:ShowTab("rank")
     self.detail:ShowEmpty(RankManagementPage.DETAIL_EMPTY)
@@ -270,6 +281,28 @@ function Page:toggleFriend(view)
         self.options.onError("That friend wasn't changed: " .. tostring(why) .. ".")
     end
     self:showDetail()
+end
+
+-- A click on a name in the grid: the list column and that player's panel,
+-- the picked rank kept.
+function Page:openPlayer(playerId)
+    if playerId == nil then
+        return
+    end
+    self.focused, self.selected = playerId, playerId
+    self:rebuild(true)
+end
+
+-- The panel's X: the full grid again.
+function Page:closePlayer()
+    self.focused = nil
+    self:rebuild(true)
+end
+
+-- Whether `entry`'s row is drawn in the grid: a rank is picked and no
+-- player is open from it.
+function Page:inGrid(entry)
+    return entry.cells ~= nil and self.focused == nil
 end
 
 -- A click on a row: that player in the panel.
@@ -317,6 +350,7 @@ function Page:follow(grid)
     end
     setShown(self.side, not grid)
     if not grid then
+        self.detail:SetClosable(self.focused ~= nil)
         self:showDetail()
     end
 end
@@ -324,6 +358,7 @@ end
 -- Shows tab `id`: Due's picker and Missing, or All players' filter.
 function Page:showTab(id)
     self.tab = id
+    self.focused = nil
     local all, editing = id == "all", id == "requirements"
     local due = not all and not editing
     setShown(self.picker, due)
@@ -383,6 +418,7 @@ function Page:pickerMenu(anchor)
         table.insert(items, { label = label, onClick = function()
             owner.rank = rank
             owner.rankText = rank ~= nil and label or nil
+            owner.focused = nil
             -- Another rank has other columns.
             owner.sortBy, owner.sortAscending = nil, false
             owner:labelPicker()
@@ -508,12 +544,12 @@ function Page:buildRow(parent)
     ui:Round(row, Theme.RADIUS.card, "surface", "border")
     row:RegisterForClicks("LeftButtonUp")
     row:SetScript("OnClick", function()
-        if row.entry ~= nil and row.entry.cells == nil then
+        if row.entry ~= nil and not owner:inGrid(row.entry) then
             owner:select(row.entry.playerId)
         end
     end)
     row:SetScript("OnEnter", function(self)
-        if self.entry ~= nil and self.entry.cells == nil then
+        if self.entry ~= nil and not owner:inGrid(self.entry) then
             self:SetFill("hover")
         end
     end)
@@ -530,6 +566,24 @@ function Page:buildRow(parent)
     row.status:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.m, 0)
     row.status:SetWidth(RankManagementPage.STATUS_WIDTH)
     row.status:SetJustifyH("RIGHT")
+    -- In the grid, the name's column opens the player.
+    row.nameButton = ui:frame("Button", row)
+    row.nameButton:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+    row.nameButton:SetSize(RankManagementPage.NAME_WIDTH, RankManagementPage.ROW_HEIGHT)
+    row.nameButton:RegisterForClicks("LeftButtonUp")
+    row.nameButton:SetScript("OnClick", function()
+        if row.entry ~= nil and owner:inGrid(row.entry) then
+            owner:openPlayer(row.entry.playerId)
+        end
+    end)
+    ui:Hint(row.nameButton, RankManagementPage.NAME_HINT)
+    row.nameButton:HookScript("OnEnter", function()
+        row:SetFill("hover")
+    end)
+    row.nameButton:HookScript("OnLeave", function()
+        row:SetFill("surface")
+    end)
+    row.nameButton:Hide()
     row.cells = {}
     return row
 end
@@ -624,7 +678,7 @@ end
 -- The grid's cells on `frame` for `entry` (none outside the grid).
 function Page:fillCells(frame, entry)
     local columns = self.view and self.view.columns or {}
-    local cells = entry.cells or {}
+    local cells = self:inGrid(entry) and entry.cells or {}
     local width = cellWidth(#columns)
     local index
     for index = 1, math.max(#cells, #frame.cells) do
@@ -657,7 +711,8 @@ end
 
 function Page:fillRow(frame, entry)
     frame.entry = entry
-    local grid = entry.cells ~= nil
+    local grid = self:inGrid(entry)
+    setShown(frame.nameButton, grid and entry.playerId ~= nil)
     frame.selected = not grid and entry.playerId ~= nil and entry.playerId == self.selected
     frame:SetBorder(frame.selected and "green" or "border")
     -- In the grid, the name and sub line keep to their column; outside it
@@ -714,9 +769,9 @@ function Page:rebuild(keepPlace)
     end
     self.view = self.options.model(self.query, self.rank, self.missing, self.sortBy, self.sortAscending)
         or { rows = {}, count = 0, footer = "" }
-    local grid = self.view.columns ~= nil
+    local grid = self.view.columns ~= nil and self.focused == nil
     self:placeList(grid)
-    self:labelColumns(self.view.columns or {})
+    self:labelColumns(grid and self.view.columns or {})
     if not keepPlace then
         self.list:ScrollTo(0)
     end
@@ -761,6 +816,7 @@ end
 -- Builds the page again, from the top, on Due.
 function Page:Refresh()
     self.tabs:Select("due")
+    self.focused = nil
     local players = self.options.players ~= nil and self.options.players("", "all") or nil
     self:labelAll(players and players.count or 0)
     self:showTab("due")

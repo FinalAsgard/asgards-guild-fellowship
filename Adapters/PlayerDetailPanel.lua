@@ -190,6 +190,9 @@ end
 --                   (view.guildLog, for officers)
 --   onOpenGuildLog  function(search, view): that section's Open in Guild
 --                   Log (optional; without it, there's no link)
+--   onClose         function(): an X at the top right, right of the star,
+--                   while SetClosable(true) (optional; without it, no X),
+--                   with `closeHint` on mouseover
 -- ShowPlayer(view) fills and shows it; ShowEmpty(text) shows only `text`.
 function PlayerDetailPanel.Create(ui, parent, callbacks)
     callbacks = callbacks or {}
@@ -251,6 +254,14 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         end
     end)
     panel.star:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -pad, -pad)
+    if callbacks.onClose ~= nil then
+        panel.close = ui:IconButton(panel, Theme.TEXTURES.close, PlayerDetailPanel.STAR_SIZE, function()
+            callbacks.onClose()
+        end)
+        panel.close:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -pad, -pad)
+        ui:Hint(panel.close, callbacks.closeHint)
+        panel.close:Hide()
+    end
     if callbacks.onActions ~= nil then
         panel.actions = ui:TextButton(panel, PlayerDetailPanel.ACTIONS, PlayerDetailPanel.ACTIONS_WIDTH, function(button)
             if state.view ~= nil then
@@ -954,6 +965,20 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         panel.tabs:Select(panel.tab)
         panel.refreshBody()
         panel:Show()
+    end
+
+    -- Shows or hides the X (with onClose), the star moving left of it.
+    function panel.SetClosable(_, closable)
+        if panel.close == nil then
+            return
+        end
+        setShown(panel.close, closable)
+        panel.star:ClearAllPoints()
+        if closable then
+            panel.star:SetPoint("RIGHT", panel.close, "LEFT", -Theme.SPACING.xs, 0)
+        else
+            panel.star:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -pad, -pad)
+        end
     end
 
     function panel.ShowEmpty(_, text)

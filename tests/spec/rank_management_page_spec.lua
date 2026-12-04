@@ -964,3 +964,79 @@ test.test("rank management page: picking another rank drops the sort", function(
     pick(world, 3)
     test.assertEqual("none", world.sorts[#world.sorts])
 end)
+
+-- A grid name opens the player ------------------------------------------------
+
+test.test("rank management page: in the grid, a name is a button; outside it, it isn't", function()
+    local world = setup()
+    local row = shown(world)[1]
+    test.assertFalse(row.nameButton.shown, "All ranks: rows select as before")
+
+    pick(world, 2)
+    row = shown(world)[1]
+    test.assertTrue(row.nameButton.shown)
+    test.assertTrue(row.nameButton.scripts.OnClick ~= nil)
+    -- A click elsewhere on a grid row still opens nothing.
+    click(row)
+    test.assertTrue(world.page.header.shown)
+    test.assertFalse(world.page.side.shown)
+end)
+
+test.test("rank management page: clicking a grid name shows the list and that player's panel, the rank kept", function()
+    local world = setup()
+    pick(world, 2)
+    local asked = #world.ranks
+
+    local entry = shown(world)[1].entry
+    click(shown(world)[1].nameButton)
+
+    test.assertEqual(3, world.ranks[#world.ranks], "the same rank is still picked")
+    test.assertTrue(#world.ranks > asked)
+    test.assertEqual("Promotions for: Member", world.page.picker.label.text)
+    test.assertFalse(world.page.header.shown)
+    test.assertTrue(world.page.side.shown)
+    test.assertEqual(entry.playerId, world.page:Selected())
+    test.assertEqual(entry.name, world.page.detail.name.text)
+    test.assertEqual("rank", world.page.detail.tabs:Selected())
+    test.assertTrue(world.page.detail.close.shown)
+    local row = shown(world)[1]
+    test.assertTrue(row.selected)
+    test.assertFalse(row.nameButton.shown)
+    local _, cell
+    for _, cell in ipairs(row.cells) do
+        test.assertFalse(cell.shown, "no grid cells beside the panel")
+    end
+end)
+
+test.test("rank management page: the panel's X brings back the full grid with every requirement column", function()
+    local world = setup()
+    pick(world, 2)
+    click(shown(world)[1].nameButton)
+
+    click(world.page.detail.close)
+
+    test.assertTrue(world.page.header.shown)
+    test.assertFalse(world.page.side.shown)
+    test.assertEqual("Promotions for: Member", world.page.picker.label.text)
+    local labels = world.page.header.labels
+    test.assertEqual("In the guild 7 days", labels[1].text)
+    test.assertEqual("Level 70", labels[2].text)
+    test.assertEqual("Read the rules", labels[3].text)
+    test.assertTrue(shown(world)[1].cells[1].shown)
+    test.assertTrue(shown(world)[1].nameButton.shown)
+    -- Outside the grid the panel has no X.
+    pick(world, 1)
+    test.assertTrue(world.page.side.shown)
+    test.assertFalse(world.page.detail.close.shown)
+end)
+
+test.test("rank management page: picking another rank while a grid player is open shows that rank's grid", function()
+    local world = setup()
+    pick(world, 2)
+    click(shown(world)[1].nameButton)
+
+    pick(world, 3)
+
+    test.assertTrue(world.page.header.shown)
+    test.assertFalse(world.page.side.shown)
+end)
