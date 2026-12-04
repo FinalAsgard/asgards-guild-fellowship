@@ -1,33 +1,6 @@
 local test = require("tests.test_helper")
 local fixtures = require("tests.client_fixtures")
 
--- A window that records what the controller asks of it.
-local function newWindow()
-    local window = { shown = false, title = nil }
-    function window:IsShown()
-        return self.shown
-    end
-    function window:Show()
-        self.shown = true
-    end
-    function window:Hide()
-        self.shown = false
-    end
-    function window:SetTitle(title)
-        self.title = title
-    end
-    -- `window.recruiters` is false once told to hide the Recruiters view.
-    function window:SetRecruiters(rows)
-        self.recruiters = rows or false
-        return true
-    end
-    function window:SetRecentAds(rows)
-        self.recentAds = rows
-        return true
-    end
-    return window
-end
-
 local MODULES = {
     "Adapters/ClientProfile.lua",
     "Adapters/WoW.lua",
@@ -51,8 +24,6 @@ local function build(profile, options)
     if database == nil then
         database = { schemaVersion = 1, guilds = {} }
     end
-    local window = newWindow()
-    local windowsCreated = 0
     local controller = addon.RosterController.Create({
         client = client,
         nameRules = client:GetClientProfile().nameRules,
@@ -61,23 +32,12 @@ local function build(profile, options)
         end,
         isOfficer = options.isOfficer,
         recruitRecord = options.recruitRecord,
-        createWindow = function()
-            windowsCreated = windowsCreated + 1
-            if options.noFramework then
-                return nil, "the Details! Framework is not available"
-            end
-            return window
-        end,
     })
     local setup = {
         controller = controller,
         database = database,
-        window = window,
         world = world,
     }
-    function setup.windowsCreated()
-        return windowsCreated
-    end
     -- Logs in: saved data becomes ready and the roster reports in.
     function setup.login()
         controller:OnSavedDataReady()
@@ -126,9 +86,6 @@ local function registerProfileTests(profile)
         test.assertEqual(setup.world.time, partition.lastFullScan)
         test.assertContains(setup.world.messages[1],
             "Roster scanned: 3 new characters, 1 alt linked, 1 alias set.")
-
-        test.assertTrue(setup.controller:Toggle())
-        test.assertContains(setup.window.title, "Knights of Camelot")
     end)
 
     test.test(profile .. " the scan probe shows the last full scan and how many notes the last scan changed", function()
@@ -149,26 +106,16 @@ local function registerProfileTests(profile)
         test.assertEqual(2, #lines)
     end)
 
-    test.test(profile .. " opening the window never scans", function()
+    test.test(profile .. " reading the roster's views never scans", function()
         local setup = build(profile)
 
-        test.assertTrue(setup.controller:Toggle())
+        test.assertTrue(setup.controller:UseCurrentGuild())
+        setup.controller:RecruitersView()
+        setup.controller:RecentAdsView()
 
         test.assertEqual(0, setup.world.rosterRequests)
         test.assertEqual(nil, setup.partition().lastFullScan)
         test.assertEqual(0, #setup.world.messages)
-    end)
-
-    test.test(profile .. " /agf toggles the window, hiding rather than destroying it", function()
-        local setup = build(profile)
-
-        setup.controller:Toggle()
-        test.assertTrue(setup.window.shown)
-        setup.controller:Toggle()
-        test.assertFalse(setup.window.shown)
-        setup.controller:Toggle()
-        test.assertTrue(setup.window.shown)
-        test.assertEqual(1, setup.windowsCreated())
     end)
 
     test.test(profile .. " rescan waits for the refreshed roster, then scans", function()
@@ -223,23 +170,11 @@ local function registerProfileTests(profile)
     test.test(profile .. " a character not in a guild gets a clear message", function()
         local setup = build(profile, { world = { guild = false } })
 
-        test.assertFalse(setup.controller:Toggle())
+        test.assertFalse(setup.controller:Rescan())
 
         test.assertEqual(1, #setup.world.messages)
         test.assertContains(setup.world.messages[1], "You're not in a guild")
-        test.assertEqual(0, setup.windowsCreated())
         test.assertEqual(nil, next(setup.database.guilds))
-    end)
-
-    test.test(profile .. " a missing Details! Framework gives a clear message instead of errors", function()
-        local setup = build(profile, { noFramework = true })
-
-        local ok, opened = pcall(setup.controller.Toggle, setup.controller)
-
-        test.assertTrue(ok)
-        test.assertFalse(opened)
-        test.assertContains(setup.world.messages[1], "The roster window can't open")
-        test.assertContains(setup.world.messages[1], "Details! Framework is not available")
     end)
 end
 
@@ -251,7 +186,7 @@ end
 test.test("unusable saved data stops the roster with a message", function()
     local setup = build("Retail", { database = false })
 
-    test.assertFalse(setup.controller:Toggle())
+    test.assertFalse(setup.controller:Rescan())
     test.assertContains(setup.world.messages[1], "Saved data is unavailable")
 end)
 
@@ -281,9 +216,8 @@ test.test("the Recruiters leaderboard and recent ads are for everyone, with the 
         end,
     })
     setup.login()
-    setup.controller:Toggle()
 
-    local rows = setup.window.recruiters
+    local rows = setup.controller:RecruitersView()
     test.assertEqual("heading", rows[1].kind)
     test.assertEqual("Player", rows[1].label)
     test.assertEqual("recruiter", rows[2].kind)
@@ -298,7 +232,7 @@ test.test("the Recruiters leaderboard and recent ads are for everyone, with the 
     -- Recent ads have a page of their own now.
     test.assertEqual(2, #rows)
     -- Without a source of recent ads, that page says there are none.
-    local ads = setup.window.recentAds
+    local ads = setup.controller:RecentAdsView()
     test.assertEqual("heading", ads[1].kind)
     test.assertEqual("Posted by", ads[1].by)
     test.assertEqual("empty", ads[2].kind)
@@ -306,11 +240,8 @@ test.test("the Recruiters leaderboard and recent ads are for everyone, with the 
 
     -- A member who isn't an officer gets the same leaderboard.
     officer = false
-    setup.window.recruiters = nil
-    setup.window.recentAds = nil
-    setup.controller:RefreshRecruiters()
-    test.assertEqual("TheTool", setup.window.recruiters[2].label)
-    test.assertEqual("No recent ads known.", setup.window.recentAds[2].label)
+    test.assertEqual("TheTool", setup.controller:RecruitersView()[2].label)
+    test.assertEqual("No recent ads known.", setup.controller:RecentAdsView()[2].label)
 end)
 
 test.test("a scan that found nothing isn't reported, and one that found something is", function()
@@ -327,8 +258,7 @@ end)
 test.test("without a stats source, nobody gets the Recruiters view", function()
     local setup = build("Retail", { isOfficer = function() return true end })
     setup.login()
-    setup.controller:Toggle()
 
     test.assertEqual(nil, setup.controller:Recruiters())
-    test.assertFalse(setup.window.recruiters)
+    test.assertEqual(nil, setup.controller:RecruitersView())
 end)

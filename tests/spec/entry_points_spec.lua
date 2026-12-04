@@ -68,7 +68,7 @@ local function installGuildWindow(world)
 end
 
 local function registerProfileTests(profile)
-    test.test(profile .. " minimap button toggles the roster and names what a click does", function()
+    test.test(profile .. " minimap button toggles the AGF window and names what a click does", function()
         local world = fixtures.newEnvironment(profile)
         local broker, icon = installMinimapLibraries(world.environment)
         local saved = { minimapPos = 200 }
@@ -85,7 +85,7 @@ local function registerProfileTests(profile)
         local lines = {}
         launcher.OnTooltipShow({ AddLine = function(_, text) table.insert(lines, text) end })
         test.assertEqual("Asgard's Guild Fellowship", lines[1])
-        test.assertEqual("Click to open or close the add-on's old window.", lines[2])
+        test.assertEqual("Click to open or close the Guild Fellowship window.", lines[2])
         test.assertEqual(2, #lines, "no conflicts line")
     end)
 

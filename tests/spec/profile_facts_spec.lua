@@ -166,9 +166,6 @@ end)
 local function loggedIn(profile)
     local world = fixtures.newEnvironment(profile)
     local addon = fixtures.loadAddon(world)
-    addon.RosterWindow.Create = function()
-        return nil
-    end
     fixtures.fire(world, "ADDON_LOADED", world.addonName)
     world.loggedIn = true
     fixtures.fire(world, "PLAYER_LOGIN")

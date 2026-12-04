@@ -545,17 +545,6 @@ local function newest(addon)
     return addon.promotions.rankList()[1].rank
 end
 
-local function hasTab(addon, id)
-    local tabs = addon.pages:Tabs()
-    local index
-    for index = 1, #tabs do
-        if tabs[index].id == id then
-            return true
-        end
-    end
-    return false
-end
-
 for profileIndex = 1, #fixtures.PROFILES do
     local profile = fixtures.PROFILES[profileIndex]
     local names = NAMES[profile]
@@ -566,9 +555,6 @@ for profileIndex = 1, #fixtures.PROFILES do
         local hammer = login(profile, channel, names[2])
         settle(channel, 5)
 
-        -- The old window's Promotion Requirements page is gone.
-        test.assertFalse(hasTab(tool.addon, "promotions"))
-        test.assertFalse(hasTab(hammer.addon, "promotions"))
         local model = tool.addon.promotions.editor(newest(tool.addon))
         test.assertEqual(tool.addon.PromotionsViewModel.NONE_ANYWHERE, model.empty)
 

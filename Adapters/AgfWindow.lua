@@ -14,8 +14,8 @@ local _, addon = ...
 -- main setting. A click anywhere else in the window closes the popup,
 -- and switching modules keeps it open, retitled. The Settings page holds
 -- settings that belong to no module, in tabs across the top; each switch
--- there is a SettingsModel toggle, so it always agrees with the old window
--- and the slash commands.
+-- there is a SettingsModel toggle, so it always agrees with the slash
+-- commands.
 --
 -- The window is made on first open. Like the other adapters, a frame call
 -- that fails is reported back rather than raised.

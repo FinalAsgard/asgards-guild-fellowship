@@ -1,8 +1,8 @@
 local _, addon = ...
 
 -- The one list of the add-on's settings, grouped into a section per feature.
--- The settings panel draws itself from it and slash commands change settings
--- through it, so the two can never disagree. A feature adds a setting by
+-- The AGF window draws its settings from it and slash commands change
+-- settings through it, so the two can never disagree. A feature adds a setting by
 -- adding one entry; nothing else needs to know about it.
 --
 -- Entry kinds:
@@ -20,10 +20,6 @@ local _, addon = ...
 --            `format(value) -> text` when given
 --   input    get() -> a line of text the user edits, at most `maxLength`
 --            characters; set(text) -> true, or nil and a reason
---   heading  a title within a section that sets the entries after it apart
---            (e.g. officer-only settings); it holds no value. With
---            `style = "officer"` it's drawn as a tinted block, so an area of
---            settings that apply to the whole guild stands out
 --   choice   get() -> the id of one of `choices` ({ id, label } each, in
 --            the order shown); set(id) -> true, or nil and a reason
 --   color    get() -> a color as "rrggbb"; set(color) -> true, or nil and a
@@ -31,24 +27,15 @@ local _, addon = ...
 --            { label, color }; `sample` is text shown in the chosen color;
 --            `default` is the color shown when the setting can't be read
 -- `get`, `set` and `run` are called protected, so a failing feature never
--- breaks the panel or a slash command. A toggle, or an action with
--- `active`, marked `offOnClose` is a mode that only lasts while the panel is
--- open (see Model:Closed). An entry
--- with `enabled() -> false, reason` can't be changed or run until it
--- answers true again. An entry with `shown() -> false` is left off the panel
--- (e.g. officer-only settings for other members). An entry with `info() ->
--- text` gets an info icon on the panel that shows the text on mouseover.
---
--- Settings are drawn in two hosts: the master frame's pages ("frame") and
--- the game's AddOns options ("options"). Each section names the master
--- frame page it belongs on. An entry with `host` set is drawn only in that
--- host (e.g. a button that opens the frame, which the frame doesn't need).
+-- breaks the window or a slash command. An action with `active` marked
+-- `offOnClose` is a mode that only lasts while the AGF window is open. An
+-- entry with `enabled() -> false, reason` can't be changed or run until it
+-- answers true again. An entry with `shown() -> false` is left out (e.g.
+-- officer-only settings for other members). An entry with `info() -> text`
+-- has text that explains it.
 local SettingsModel = {
-    KINDS = { toggle = true, action = true, text = true, number = true, input = true, heading = true, color = true,
+    KINDS = { toggle = true, action = true, text = true, number = true, input = true, color = true,
         choice = true },
-    HOSTS = { frame = true, options = true },
-    PAGES = { settings = true, greetings = true, recruitment = true },
-    HEADING_STYLES = { officer = true },
 }
 addon.SettingsModel = SettingsModel
 
@@ -68,43 +55,16 @@ local function isText(value)
     return type(value) == "string" and value ~= ""
 end
 
--- Adds a section, shown in the order sections are added. `options.page`
--- names the master frame page it belongs on (see SettingsModel.PAGES; the
--- Settings page unless given); in the AddOns options each section gets a
--- sub-page of its own. A section with `options.home` is instead drawn on
--- the add-on's own page in the AddOns options, and on no master frame page.
--- False when the id is unusable or already taken, or the page is unknown.
-function Model:AddSection(id, label, options)
-    options = type(options) == "table" and options or {}
-    local home = options.home == true
-    local page = not home and (options.page or "settings") or nil
-    if not isText(id) or not isText(label) or self.sectionsById[id] ~= nil
-        or (not home and not SettingsModel.PAGES[page])
-    then
+-- Adds a section, kept in the order sections are added. False when the id
+-- is unusable or already taken.
+function Model:AddSection(id, label)
+    if not isText(id) or not isText(label) or self.sectionsById[id] ~= nil then
         return false
     end
-    local section = { id = id, label = label, entries = {}, page = page, home = home }
+    local section = { id = id, label = label, entries = {} }
     self.sectionsById[id] = section
     table.insert(self.sections, section)
     return true
-end
-
--- The sections on the master frame page `page`, in order.
-function Model:SectionsOn(page)
-    local found = {}
-    local index
-    for index = 1, #self.sections do
-        if self.sections[index].page == page then
-            table.insert(found, self.sections[index])
-        end
-    end
-    return found
-end
-
--- Whether the entry is drawn in `host` ("frame" or "options").
-function Model:InHost(id, host)
-    local entry = self.entries[id]
-    return entry ~= nil and (entry.host == nil or entry.host == host)
 end
 
 -- Returns nil when `entry` can be added, or why not.
@@ -118,24 +78,12 @@ local function entryProblem(entry)
     if not isText(entry.label) and entry.kind ~= "text" then
         return "entry has no label"
     end
-    if entry.host ~= nil and not SettingsModel.HOSTS[entry.host] then
-        return "entry's host is unknown"
-    end
     if entry.kind == "action" then
         if type(entry.run) ~= "function" then
             return "action has no run function"
         end
         if entry.active ~= nil and (type(entry.active) ~= "function" or not isText(entry.activeLabel)) then
             return "action's active check needs a function and an active label"
-        end
-        return nil
-    end
-    if entry.kind == "heading" then
-        if entry.shown ~= nil and type(entry.shown) ~= "function" then
-            return "entry's shown check isn't a function"
-        end
-        if entry.style ~= nil and not SettingsModel.HEADING_STYLES[entry.style] then
-            return "heading style is unknown"
         end
         return nil
     end
@@ -194,7 +142,7 @@ function Model:Add(sectionId, entry)
     return true
 end
 
--- The sections in order, each with its entries in order. For drawing only.
+-- The sections in order, each with its entries in order.
 function Model:Sections()
     return self.sections
 end
@@ -369,22 +317,6 @@ function Model:Toggle(id)
         return nil, reason
     end
     return enabled
-end
-
--- The settings panel closed: turns off every toggle, and runs every active
--- action, marked `offOnClose`, so such a mode is never left on behind a
--- closed panel.
-function Model:Closed()
-    local id, entry
-    for id, entry in pairs(self.entries) do
-        if entry.offOnClose then
-            if entry.kind == "toggle" and self:Get(id) == true then
-                self:Set(id, false)
-            elseif entry.kind == "action" and self:IsActive(id) then
-                self:Run(id)
-            end
-        end
-    end
 end
 
 -- Performs an action entry. Returns true, or false and, when the action gave

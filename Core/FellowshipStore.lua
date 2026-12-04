@@ -388,38 +388,6 @@ function Store:Partition(guild)
     return partition
 end
 
--- The master frame's saved geometry, shared by every guild, or nil when
--- absent or unusable. Until the frame saves its own, the old roster
--- window's saved position is its starting point; that window's size is
--- left behind, so the frame opens at its larger default size.
-function Store:GetFrameState()
-    if type(self.database) ~= "table" then
-        return nil
-    end
-    local frame = self.database.frame
-    if type(frame) == "table" then
-        return frame
-    end
-    local window = self.database.window
-    if frame ~= nil or type(window) ~= "table" then
-        return nil
-    end
-    return { point = window.point, relativePoint = window.relativePoint, x = window.x, y = window.y }
-end
-
--- Replaces the master frame's saved geometry. An unusable existing value is
--- left alone.
-function Store:SetFrameState(state)
-    if type(self.database) ~= "table" or type(state) ~= "table" then
-        return false
-    end
-    if self.database.frame ~= nil and type(self.database.frame) ~= "table" then
-        return false
-    end
-    self.database.frame = state
-    return true
-end
-
 -- Where the player panel was last left on screen ({ point, relativePoint,
 -- x, y }), shared by every character, or nil when it was never moved or an
 -- unusable value is stored.

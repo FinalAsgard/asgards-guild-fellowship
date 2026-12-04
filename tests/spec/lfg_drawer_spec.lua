@@ -467,11 +467,10 @@ test.test("lfg auto-list setting: off by default, saved, and unusable saved data
     test.assertEqual("corrupt", database.lfgAutoList)
 end)
 
-test.test("Forever Auto-list my parties is off by default, in the LFG popup and the AddOns options", function()
+test.test("Forever Auto-list my parties is off by default, in the LFG popup", function()
     local channel = fixtures.newChannel()
     local hammer, addon = login(channel, "Hammer Smith")
     test.assertFalse(addon.settings:Get("lfgAutoList"))
-    test.assertTrue(addon.settings:InHost("lfgAutoList", "options"))
     addon.agfWindow:Open("lfg")
     addon.agfWindow:ToggleSettingsPopup()
     local switch = addon.agfWindow:Switches("lfgAutoList")[1]

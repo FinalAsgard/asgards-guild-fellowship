@@ -149,8 +149,8 @@ function FakeFrames.install(environment)
     return environment
 end
 
--- A master frame tab's content frame for a page to draw on: one
--- that knows whether it's shown (IsShown), with its hooked scripts kept.
+-- A content frame for a page to draw on: one that knows whether it's
+-- shown (IsShown), with its hooked scripts kept.
 function FakeFrames.host(environment)
     local host = environment.CreateFrame("Frame", nil, nil)
     rawset(host, "IsShown", function(self)

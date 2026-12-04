@@ -157,7 +157,6 @@ test.test("composed: joining a party with a guildmate records it, once", functio
     environment.UnitClass = function(unit) return "x", units[unit] and units[unit].class end
     environment.IsInGroup = function() return grouped end
     local addon = fixtures.loadAddon(world)
-    addon.RosterWindow.Create = function() return nil end
     fixtures.fire(world, "ADDON_LOADED", world.addonName)
     world.loggedIn = true
     fixtures.fire(world, "PLAYER_LOGIN")

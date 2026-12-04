@@ -303,7 +303,6 @@ local function controllerSetup(_, options)
         client = client,
         nameRules = client:GetClientProfile().nameRules,
         getDatabase = function() return database end,
-        createWindow = function() return window end,
         onDiscordChanged = options.onDiscordChanged,
         onProfileTextChanged = options.onProfileTextChanged,
         isOfficer = function() return options.officer == true end,
@@ -311,7 +310,7 @@ local function controllerSetup(_, options)
     controller:OnSavedDataReady()
     controller:OnRosterUpdate()
     fixtures.runTimers(world)
-    controller:Toggle()
+    controller:UseCurrentGuild()
     return controller, window, client, addon
 end
 

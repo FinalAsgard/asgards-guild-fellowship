@@ -159,13 +159,10 @@ for index = 1, #fixtures.PROFILES do
         local world, addon = loggedIn(profile)
         local sections = addon.settings:Sections()
 
-        -- After the add-on's own page in the AddOns options.
-        test.assertTrue(sections[1].home)
-        test.assertEqual("General", sections[2].label)
-        test.assertEqual("Chat Tags", sections[3].label)
+        test.assertEqual("General", sections[1].label)
+        test.assertEqual("Chat Tags", sections[2].label)
         test.assertTrue(addon.settings:Get("minimap"))
         test.assertTrue(addon.settings:Get("chatTags"))
-        test.assertContains(addon.settings:Get("version"), "Version ")
         test.assertEqual(nil, world.database.chatTags)
     end)
 
@@ -231,61 +228,31 @@ test.test("without a minimap button the setting explains why and keeps its value
     test.assertTrue(addon.settings:Get("minimap"))
 end)
 
-test.test("each section names its master frame page, Settings unless it says otherwise", function()
+test.test("sections keep the order they were added in, and an id is used once", function()
     local model = newModel()
 
     test.assertTrue(model:AddSection("general", "General"))
-    test.assertTrue(model:AddSection("greet", "Guild Greet", { page = "greetings" }))
-    test.assertTrue(model:AddSection("chat", "Chat Tags", { page = "settings" }))
-    test.assertTrue(model:AddSection("recruit", "Recruitment", { page = "recruitment" }))
-    test.assertTrue(model:AddSection("about", "Asgard's Guild Fellowship", { home = true }))
-    test.assertFalse(model:AddSection("odd", "Odd", { page = "nowhere" }))
+    test.assertTrue(model:AddSection("greet", "Guild Greet"))
+    test.assertFalse(model:AddSection("general", "Again"))
+    test.assertFalse(model:AddSection("", "No id"))
 
-    local onSettings = model:SectionsOn("settings")
-    test.assertEqual(2, #onSettings)
-    test.assertEqual("general", onSettings[1].id)
-    test.assertEqual("chat", onSettings[2].id)
-    test.assertEqual("greet", model:SectionsOn("greetings")[1].id)
-    test.assertEqual("recruit", model:SectionsOn("recruitment")[1].id)
-    test.assertEqual(0, #model:SectionsOn("nowhere"))
-    -- A home section belongs to the AddOns options' own page, on no tab.
     local sections = model:Sections()
-    test.assertTrue(sections[5].home)
-    test.assertEqual(nil, sections[5].page)
+    test.assertEqual(2, #sections)
+    test.assertEqual("general", sections[1].id)
+    test.assertEqual("greet", sections[2].id)
 end)
 
-test.test("an entry kept to one host is drawn only there; others are drawn in both", function()
-    local model = newModel()
-    model:AddSection("general", "General")
-    local saved = {}
-    test.assertTrue(model:Add("general", toggle("minimap", saved)))
-    test.assertTrue(model:Add("general", { id = "openRoster", kind = "action", label = "Open Roster", host = "options",
-        run = function() end }))
-    test.assertFalse(model:Add("general", toggle("odd", saved, { host = "elsewhere" })))
-
-    test.assertTrue(model:InHost("minimap", "frame"))
-    test.assertTrue(model:InHost("minimap", "options"))
-    test.assertTrue(model:InHost("openRoster", "options"))
-    test.assertFalse(model:InHost("openRoster", "frame"))
-    test.assertFalse(model:InHost("missing", "options"))
-end)
-
-test.test("the composed add-on puts each section on its page and the Open window button on no tab", function()
+test.test("the composed add-on's sections, one per feature, in order", function()
     local _, addon = loggedIn("Retail")
-    local settings = addon.settings
+    local sections = addon.settings:Sections()
+    local ids = {}
+    local index
+    for index = 1, #sections do
+        table.insert(ids, sections[index].id)
+    end
 
-    local onSettings = settings:SectionsOn("settings")
-    test.assertEqual(4, #onSettings)
-    test.assertEqual("general", onSettings[1].id)
-    test.assertEqual("chatTags", onSettings[2].id)
-    test.assertEqual("groupFinder", onSettings[3].id)
-    test.assertEqual("guildMap", onSettings[4].id)
-    test.assertEqual("guildGreet", settings:SectionsOn("greetings")[1].id)
-    test.assertEqual("recruitment", settings:SectionsOn("recruitment")[1].id)
-    test.assertTrue(settings:Sections()[1].home)
-    test.assertEqual("openWindow", settings:Sections()[1].entries[1].id)
-    test.assertTrue(settings:InHost("version", "frame"))
-    test.assertTrue(settings:InHost("minimap", "frame"))
+    test.assertEqual("general,chatTags,guildGreet,groupFinder,guildMap,recruitment", table.concat(ids, ","))
+    test.assertEqual("minimap", sections[1].entries[1].id)
 end)
 
 test.test("guild map settings are on by default and saved account-wide", function()
@@ -341,7 +308,7 @@ test.test("the Guild Greet section's Move greeting pop-ups button refuses when t
     test.assertEqual("Move greeting pop-ups", addon.settings:Label("greetMove"))
 end)
 
-test.test("an action with a mode reads its active label while on, and closing the panel turns it off", function()
+test.test("an action with a mode reads its active label while on", function()
     local model = newModel()
     local state = { on = false, runs = 0 }
     model:AddSection("general", "General")
@@ -364,11 +331,8 @@ test.test("an action with a mode reads its active label while on, and closing th
     test.assertEqual("Stop", model:Label("mode"))
     test.assertEqual("mode", heard[1], "listeners hear the action ran")
 
-    model:Closed()
-    test.assertFalse(state.on)
+    test.assertTrue(model:Run("mode"))
     test.assertEqual("Start", model:Label("mode"))
-    -- Already off: closing again doesn't run it.
-    model:Closed()
     test.assertEqual(2, state.runs)
 end)
 
@@ -434,34 +398,11 @@ test.test("the Guild Greet section has category, threshold and this-character se
     test.assertTrue(next(world.database.greet.offCharacters) ~= nil)
 end)
 
-test.test("closing the panel turns off modes marked to end on close, and nothing else", function()
-    local model = newModel()
-    local saved = { unlock = true, minimap = true }
-    model:AddSection("general", "General")
-    model:Add("general", toggle("unlock", saved, { offOnClose = true }))
-    model:Add("general", toggle("minimap", saved))
-    local changes = {}
-    model:OnChange(function(id, value)
-        table.insert(changes, id .. "=" .. tostring(value))
-    end)
-
-    model:Closed()
-
-    test.assertFalse(saved.unlock)
-    test.assertTrue(saved.minimap)
-    test.assertEqual("unlock=false", table.concat(changes, ","))
-    -- Already off: closing again changes nothing.
-    model:Closed()
-    test.assertEqual(1, #changes)
-end)
-
-test.test("moving the greet prompts is a mode that ends when the panel closes, shown on every host", function()
+test.test("moving the greet prompts is a mode that ends when the window closes", function()
     local _, addon = loggedIn("Retail")
 
     test.assertTrue(addon.settings:Entry("greetMove").offOnClose)
     test.assertEqual("Done moving", addon.settings:Entry("greetMove").activeLabel)
-    test.assertTrue(addon.settings:InHost("greetMove", "frame"))
-    test.assertTrue(addon.settings:InHost("greetMove", "options"))
 end)
 
 test.test("a text setting saves text up to its length and refuses anything else", function()
@@ -613,81 +554,47 @@ end
 registerTagColorTest("Forever")
 registerTagColorTest("Retail")
 
--- The ids of the Guild Greet entries drawn on `host`, in order.
-local function greetIds(addon, host)
-    local section = addon.settings:SectionsOn("greetings")[1]
+-- The ids of the Guild Greet entries, in order.
+local function greetIds(addon)
+    local sections = addon.settings:Sections()
     local ids = {}
-    local index
-    for index = 1, #section.entries do
-        if addon.settings:InHost(section.entries[index].id, host) then
-            table.insert(ids, section.entries[index].id)
+    local index, entryIndex
+    for index = 1, #sections do
+        if sections[index].id == "guildGreet" then
+            for entryIndex = 1, #sections[index].entries do
+                table.insert(ids, sections[index].entries[entryIndex].id)
+            end
         end
     end
     return ids
 end
 
-test.test("the Guild Greet settings open with Show greet prompts, then headed groups for prompts, arrivals, timing and closing", function()
-    local _, addon = loggedIn("Retail")
-    local ids = greetIds(addon, "frame")
-
-    test.assertEqual("guildGreet", ids[1])
-    test.assertEqual("Show greet prompts", addon.settings:Entry("guildGreet").label)
-    test.assertEqual("greetPromptOptionsHeading", ids[2])
-    test.assertEqual("Prompts", addon.settings:Entry("greetPromptOptionsHeading").label)
-    test.assertEqual("greetCharacter", ids[3])
-    test.assertEqual("greetInInstances", ids[4])
-    test.assertEqual("greetHighlightFriends", ids[5])
-    test.assertEqual("Highlight group friends", addon.settings:Entry("greetHighlightFriends").label)
-    test.assertEqual("greetFor", ids[6])
-    test.assertEqual("Greet prompts for", addon.settings:Entry("greetFor").label)
-    test.assertEqual("choice", addon.settings:Entry("greetFor").kind)
-    test.assertEqual("greetMove", ids[7])
-    test.assertEqual("greetPromptsHeading", ids[8])
-    test.assertEqual("greetCategory:join", ids[9])
-    test.assertEqual("greetTimingHeading", ids[13])
-    test.assertEqual("welcomeBackMinutes", ids[14])
-    test.assertEqual("greetCloseHeading", ids[15])
-    test.assertEqual("greetCap", ids[16])
-    test.assertEqual("welcomeCap", ids[17])
-    test.assertEqual("greetOfficerHeading", ids[18])
-    test.assertEqual("greetSlowMode", ids[19])
-    test.assertEqual("greetSlowModeReadOnly", ids[20])
-    test.assertEqual(20, #ids)
-    -- "This character" explains how it differs from the main switch, by name.
-    local info = addon.settings:Info("greetCharacter")
-    test.assertContains(info, "every character on this account")
-    test.assertContains(info, "\"Show greet prompts\"")
-    test.assertFalse(string.find(info, "setting above", 1, true) ~= nil)
-end)
-
-test.test("on every host, Show greet prompts is the only Guild Greet entry before a heading", function()
-    local _, addon = loggedIn("Retail")
-    for _, host in ipairs({ "frame", "options" }) do
-        local ids = greetIds(addon, host)
-        test.assertEqual("guildGreet", ids[1], host)
-        -- Everything after the first heading is under a heading.
-        test.assertEqual("heading", addon.settings:Entry(ids[2]).kind, host)
-        test.assertTrue(#ids > 2, host)
-    end
-end)
-
-test.test("the Officer settings area closes the Guild Greet section, under an officer-only heading in the officer style",
+test.test("the Guild Greet settings open with Show greet prompts, then the prompts, arrivals, timing and closing",
     function()
         local _, addon = loggedIn("Retail")
-        for _, host in ipairs({ "frame", "options" }) do
-            local ids = greetIds(addon, host)
-            local index
-            for index = 1, #ids do
-                if ids[index] == "greetOfficerHeading" then
-                    test.assertEqual("greetSlowMode", ids[index + 1], host)
-                    test.assertEqual("greetSlowModeReadOnly", ids[index + 2], host)
-                    test.assertEqual(index + 2, #ids, host)
-                end
-            end
-        end
-        local heading = addon.settings:Entry("greetOfficerHeading")
-        test.assertEqual("officer", heading.style)
-        test.assertContains(heading.label, "officer only")
+        local ids = greetIds(addon)
+
+        test.assertEqual("guildGreet", ids[1])
+        test.assertEqual("Show greet prompts", addon.settings:Entry("guildGreet").label)
+        test.assertEqual("greetCharacter", ids[2])
+        test.assertEqual("greetInInstances", ids[3])
+        test.assertEqual("greetHighlightFriends", ids[4])
+        test.assertEqual("Highlight group friends", addon.settings:Entry("greetHighlightFriends").label)
+        test.assertEqual("greetFor", ids[5])
+        test.assertEqual("Greet prompts for", addon.settings:Entry("greetFor").label)
+        test.assertEqual("choice", addon.settings:Entry("greetFor").kind)
+        test.assertEqual("greetMove", ids[6])
+        test.assertEqual("greetCategory:join", ids[7])
+        test.assertEqual("welcomeBackMinutes", ids[11])
+        test.assertEqual("greetCap", ids[12])
+        test.assertEqual("welcomeCap", ids[13])
+        test.assertEqual("greetSlowMode", ids[14])
+        test.assertEqual(14, #ids)
+        -- "This character" explains how it differs from the main switch, by name.
+        local info = addon.settings:Info("greetCharacter")
+        test.assertContains(info, "every character on this account")
+        test.assertContains(info, "\"Show greet prompts\"")
+        test.assertFalse(string.find(info, "setting above", 1, true) ~= nil)
         local slider = addon.settings:Entry("greetSlowMode")
         test.assertTrue(slider.slider)
         test.assertEqual(0, slider.min)
@@ -703,7 +610,6 @@ test.test("officers change Slow mode; everyone else sees the guild's value read-
 
     test.assertEqual(0, addon.settings:Get("greetSlowMode"))
     test.assertTrue(addon.settings:IsEnabled("greetSlowMode"))
-    test.assertFalse(addon.settings:IsShown("greetSlowModeReadOnly"))
     test.assertTrue(addon.settings:Set("greetSlowMode", 5))
     test.assertEqual(5, addon.settings:Get("greetSlowMode"))
     test.assertFalse(addon.settings:Set("greetSlowMode", 16) == true)
@@ -716,18 +622,8 @@ test.test("officers change Slow mode; everyone else sees the guild's value read-
     local enabled, reason = addon.settings:IsEnabled("greetSlowMode")
     test.assertFalse(enabled)
     test.assertEqual("only officers can change it", reason)
-    test.assertTrue(addon.settings:IsShown("greetSlowModeReadOnly"))
-    test.assertEqual("Only officers can change it.", addon.settings:Get("greetSlowModeReadOnly"))
     test.assertFalse(addon.settings:Set("greetSlowMode", 10) == true)
     test.assertEqual(5, addon.settings:Get("greetSlowMode"))
-end)
-
-test.test("a heading's style must be one the panel knows", function()
-    local model = newModel()
-    model:AddSection("general", "General")
-
-    test.assertTrue(model:Add("general", { id = "officer", kind = "heading", label = "Officers", style = "officer" }))
-    test.assertFalse(model:Add("general", { id = "loud", kind = "heading", label = "Loud", style = "shouting" }))
 end)
 
 test.test("settings: a choice entry needs its choices, and only takes one of them", function()

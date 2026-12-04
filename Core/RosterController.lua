@@ -1,8 +1,7 @@
 local _, addon = ...
 
 -- Connects the guild roster, the store and the scan scheduler, for the AGF
--- window's Guild Roster and `/agf rescan`, and draws the old window's
--- pages (Recruitment, Recent ads, Settings).
+-- window's pages and `/agf rescan`.
 --
 -- Opening the window never scans: it only reads live roster facts for
 -- display. Scans are the ScanScheduler's job (daily at login, new members
@@ -24,9 +23,6 @@ Controller.__index = Controller
 --   client        the compatibility adapter
 --   nameRules     the client profile's name rules
 --   getDatabase   function() -> the SavedVariables root, or nil
---   createWindow  function() -> window or nil, reason
---   pages         optional PageNavigator: the window's pages, chosen by
---                 the entry point that opens it
 --   onMainLinksChanged  optional function(keys, before): after a manual
 --                 change to main links, with the set of every character
 --                 key whose player was involved, and each one's main before
@@ -87,8 +83,6 @@ function RosterController.Create(options)
         onOrganized = options.onOrganized,
         onScanFinished = options.onScanFinished,
         onChanged = options.onChanged,
-        createWindow = options.createWindow,
-        pages = options.pages,
         getDatabase = options.getDatabase,
         nameRules = options.nameRules or {},
     }, Controller)
@@ -353,8 +347,7 @@ function Controller:Service()
 end
 
 -- Makes the current guild the one menus and organizing changes apply to,
--- for the new window's Roster, which works without the old window having
--- opened. False without a guild.
+-- for the AGF window's Roster. False without a guild.
 function Controller:UseCurrentGuild()
     local guild, partition = self:QuietContext()
     if guild == nil then
@@ -782,11 +775,9 @@ function Controller:LiveMembers(normalizer)
 end
 
 -- Something the roster shows changed (saved data, live facts, or a view
--- setting): bump the revision and redraw.
+-- setting): bump the revision and tell whoever shows it.
 function Controller:Refresh()
-    self.revision = (self.revision or 0) + 1
     self.dataRevision = (self.dataRevision or 0) + 1
-    self:Redraw()
     self:NotifyChanged()
 end
 
@@ -796,32 +787,14 @@ function Controller:NotifyChanged()
     end
 end
 
--- Data changed: a shown window redraws now; a hidden one when it next
--- opens. `fromRoster` when it's only the live roster that may have changed
--- (a roster update), not saved data.
+-- Data changed: whoever shows the roster draws it again. `fromRoster` when
+-- it's only the live roster that may have changed (a roster update), not
+-- saved data.
 function Controller:Invalidate(fromRoster)
-    self.revision = (self.revision or 0) + 1
     if not fromRoster then
         self.dataRevision = (self.dataRevision or 0) + 1
     end
-    if self.window ~= nil and self.window:IsShown() then
-        self:Redraw()
-    end
     self:NotifyChanged()
-end
-
--- Titles the old window for the current guild, only when the revision or
--- guild changed since the last draw.
-function Controller:Redraw()
-    if self.window == nil or self.current == nil then
-        return
-    end
-    local stamp = self.current.partition.key .. "#" .. tostring(self.revision or 0)
-    if self.drawnStamp ~= stamp then
-        self.drawnStamp = stamp
-        self.window:SetTitle(addon.Identity.displayName .. " - " .. self.current.guild.name)
-    end
-    self:RefreshRecruiters()
 end
 
 -- The Recruiters rows (see RecruitStats.Recruiters) for the current
@@ -951,26 +924,11 @@ function Controller:RecentAdsView()
     return rows
 end
 
--- "Turn back on" on the Recent ads page: prompts in the zone `zoneKey`
--- may show again, and the page redraws.
+-- "Turn back on" on the Recent ads tab: prompts in the zone `zoneKey`
+-- may show again.
 function Controller:TurnBackOn(zoneKey)
     if self.turnBackOn ~= nil then
         pcall(self.turnBackOn, zoneKey)
-    end
-    self:RefreshRecruiters()
-end
-
--- Redraws the Recruiters leaderboard on the Recruitment page, and the
--- Recent ads page, when the window is open.
-function Controller:RefreshRecruiters()
-    if self.window == nil or not self.window:IsShown() then
-        return
-    end
-    if type(self.window.SetRecruiters) == "function" then
-        self.window:SetRecruiters(self:RecruitersView())
-    end
-    if type(self.window.SetRecentAds) == "function" then
-        self.window:SetRecentAds(self:RecentAdsView())
     end
 end
 
@@ -1144,83 +1102,4 @@ function Controller:RefreshGuildLog()
     if self.onGuildLogChanged ~= nil then
         self.onGuildLogChanged()
     end
-end
-
--- Shows or hides the tabs whose pages follow the character's rank (see
--- PageNavigator), falling back to the home page when the page showing is
--- hidden now. Run when the roster changes, so a promotion or demotion
--- needs no reload.
-function Controller:RefreshPages()
-    if self.window ~= nil and type(self.window.ShowPage) == "function" then
-        self.window:ShowPage(nil)
-    end
-end
-
--- Selects the page `entry` opens (see PageNavigator:PageFor) and shows it
--- in the window.
-function Controller:ShowPage(entry)
-    if self.pages == nil or self.window == nil then
-        return
-    end
-    self.pages:Select(self.pages:PageFor(entry))
-    if type(self.window.ShowPage) == "function" then
-        self.window:ShowPage(self.pages:Current())
-    end
-end
-
--- The minimap button: closes the old window whatever page it shows, else
--- opens it as Toggle does on `entry`'s page.
-function Controller:ToggleWindow(entry)
-    if self.window ~= nil and self.window:IsShown() then
-        self.window:Hide()
-        return true
-    end
-    return self:Toggle(entry)
-end
-
--- The minimap button and the like: opens the old window on the page
--- `entry` opens (its first page unless it names another), whatever page
--- showed last. When the window is already showing that page, it closes instead.
--- Never scans.
-function Controller:Toggle(entry)
-    if self.window ~= nil and self.window:IsShown() then
-        if self.pages ~= nil and self.pages:Current() ~= self.pages:PageFor(entry) then
-            self:ShowPage(entry)
-            return true
-        end
-        self.window:Hide()
-        return true
-    end
-
-    local guild, partition = self:Context()
-    if guild == nil then
-        return false
-    end
-    if self.window == nil then
-        local window, reason = self.createWindow()
-        if window == nil then
-            self:Print("The roster window can't open: " .. tostring(reason) ..
-                ". Reinstall the add-on, or in a development checkout run tools/Fetch-Libraries.ps1.")
-            return false
-        end
-        self.window = window
-    end
-
-    -- Reopening with nothing changed reuses the last build.
-    self.current = { guild = guild, partition = partition }
-    self:Redraw()
-    self:ShowPage(entry)
-    self.window:Show()
-    self:RefreshRecruiters()
-    return true
-end
-
--- The AddOns options' Open window button: shows the window on the page
--- `entry` opens, leaving it open when it already is.
-function Controller:Open(entry)
-    if self.window ~= nil and self.window:IsShown() then
-        self:ShowPage(entry)
-        return true
-    end
-    return self:Toggle(entry)
 end

@@ -3,8 +3,7 @@ local addonName, addon = ...
 -- The new UI's look, in one place: colors, corner radii, spacing, the
 -- bundled Inter font and the textures shipped in Media/. The new window and
 -- every widget read from here, so later features moved into the window look
--- the same. It uses no framework: the old window keeps the Details!
--- Framework until each of its features moves over.
+-- the same. It uses no framework.
 local MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
 
 local Theme = {

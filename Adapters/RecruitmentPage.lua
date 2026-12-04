@@ -32,7 +32,7 @@ local _, addon = ...
 -- so typing or dragging sends one change, not one per step.
 --
 -- Every switch, the ad and the timers are SettingsModel entries, so they
--- always agree with the slash commands and the old window.
+-- always agree with the slash commands.
 local RecruitmentPage = {
     MY_ADS = "myads",
     RECENT = "recent",
