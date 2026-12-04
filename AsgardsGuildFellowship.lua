@@ -2218,6 +2218,16 @@ if clientProfile.supported then
                 party.members[index] = { role = fields.mb[index].r }
             end
         end
+        -- An unlisted party (Playing): who's in it and their roles, for
+        -- the drawer's role tiles.
+        if fields == nil and grouped and not raid then
+            local members = lfgMembers()
+            party.members = {}
+            local index
+            for index = 1, #members do
+                party.members[index] = { role = members[index].role }
+            end
+        end
         -- A leader's unlisted party: Find guildmates, greyed out.
         if fields == nil and grouped and client:IsGroupLeader() then
             party.find = { reason = addon.LfgBoardPage.FILL_UNLISTED }

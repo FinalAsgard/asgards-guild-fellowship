@@ -250,6 +250,18 @@ test.test("lfg button: the drawer's newest group, none, and the party", function
     test.assertFalse(drawer.anyTiles[1].shown)
     test.assertFalse(button.startButton.shown)
 
+    -- An unlisted party (Playing) shows its members' roles.
+    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
+        kind = "other", size = 3, maxSize = 5, members = { { role = "dps" }, { role = "healer" }, { role = "dps" } },
+    } } })
+    filled = {}
+    for index = 1, 5 do
+        test.assertTrue(drawer.roleTiles[index].shown)
+        filled[index] = drawer.roleTiles[index].filled and "x" or "o"
+    end
+    test.assertEqual("oxxxo", table.concat(filled))
+    test.assertFalse(drawer.anyTiles[1].shown)
+
     -- Questing: person tiles, the first `size` filled; a raid: one tile.
     button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
         kind = "questing", label = "Questing in Duskwood", size = 2, maxSize = 5,

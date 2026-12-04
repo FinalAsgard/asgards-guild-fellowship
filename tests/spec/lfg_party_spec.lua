@@ -315,6 +315,8 @@ test.test("Forever with Auto-list off, forming a party lists nothing and asks no
     local tool, addon = login(channel, "Tool Box")
     local zap = login(channel, "Zap Arcane")
     test.assertFalse(addon.settings:Get("lfgAutoList"))
+    setGameRole(tool, "Hammer", "HEALER")
+    setGameRole(tool, "Tool", "TANK")
 
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     fixtures.deliver(channel)
@@ -323,10 +325,22 @@ test.test("Forever with Auto-list off, forming a party lists nothing and asks no
     test.assertFalse(addon.lfgTrigger:Asking())
     test.assertFalse(addon.lfgListing:IsActive())
     test.assertEqual(nil, zap.addon.lfgBoard:Listings(zap.time)[1])
-    -- The drawer just shows the party, unlisted.
+    -- The drawer just shows the party, unlisted, with each member's role
+    -- on the tiles.
     addon.lfgButton:OpenDrawer()
-    test.assertEqual("YOUR PARTY", addon.lfgButton.drawer.heading.text)
-    test.assertEqual("Playing", addon.lfgButton.drawer.party.text)
+    local drawer = addon.lfgButton.drawer
+    test.assertEqual("YOUR PARTY", drawer.heading.text)
+    test.assertEqual("Playing", drawer.party.text)
+    test.assertFalse(drawer.anyTiles[1].shown, "not the plain person tiles")
+    local filled = {}
+    local index
+    for index = 1, 5 do
+        test.assertTrue(drawer.roleTiles[index].shown)
+        test.assertTrue(drawer.roleTiles[index].icon.shown)
+        filled[index] = drawer.roleTiles[index].filled and "x" or "o"
+    end
+    -- Tank and Healer taken, the three DPS open.
+    test.assertEqual("xxooo", table.concat(filled))
 end)
 
 test.test("Forever with Auto-list on, forming a party lists it at once for what it looks like it's for", function()

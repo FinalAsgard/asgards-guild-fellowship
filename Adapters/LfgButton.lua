@@ -653,9 +653,10 @@ function Button:refreshDrawer()
         drawer.party:SetText(info.label or "Playing")
         drawer.partyDetails:SetText(join({ sizeText(info), needs(info) }))
         drawer.note:SetText(info.note or "")
-        if info.kind == "dungeon" then
+        if info.kind == "dungeon" or (info.kind == "other" and info.members ~= nil) then
             -- Without the roster (a party listed by someone else), only
-            -- the roles it asks for are open.
+            -- the roles it asks for are open. An unlisted party (Playing)
+            -- shows its members' roles.
             addon.Widgets.ShowRoles(drawer.roleTiles, info.members or {}, info.openRoles)
         elseif info.kind == "raid" then
             drawer.raidTile:SetFilled((info.size or 0) >= (info.maxSize or 0))
