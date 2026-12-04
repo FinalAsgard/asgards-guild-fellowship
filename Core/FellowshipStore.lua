@@ -565,6 +565,25 @@ function Store:SetFriendsCountOfficers(enabled)
     return true
 end
 
+-- Whether a new Ask to join request plays the ready-check sound; on
+-- unless turned off. Account-wide.
+function Store:LfgAskSound()
+    return type(self.database) ~= "table" or self.database.lfgAskSound ~= false
+end
+
+-- Turns the Ask to join sound on or off. An unusable existing value is left
+-- alone.
+function Store:SetLfgAskSound(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.lfgAskSound ~= nil and type(self.database.lfgAskSound) ~= "boolean" then
+        return false
+    end
+    self.database.lfgAskSound = enabled
+    return true
+end
+
 -- Whether a chat line announces each new Guild LFG Board group the
 -- character could join; off unless turned on. Account-wide.
 function Store:LfgChatLine()

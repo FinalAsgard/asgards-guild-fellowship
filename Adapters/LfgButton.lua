@@ -33,6 +33,7 @@ local LfgButton = {
     TILE_SIZE = 22,
     NONE_TEXT = "No groups for you right now",
     ASK_GUILD_TEXT = "Ask in guild",
+    TOAST_STRATA = "DIALOG",
     EDIT_TEXT = "Edit",
     STOP_TEXT = "Stop looking",
     FIND_TEXT = "Find guildmates",
@@ -385,7 +386,9 @@ function Button:toast(index)
     end
     local ui, owner, pad = self.ui, self, Theme.SPACING.m
     toast = ui:Panel(self.environment.UIParent, { fill = "background", border = "gold" })
-    toast:SetFrameStrata("MEDIUM")
+    -- Above the AGF window (HIGH) and every other window, so a request is
+    -- never missed.
+    toast:SetFrameStrata(LfgButton.TOAST_STRATA)
     toast:SetSize(LfgButton.DRAWER_WIDTH, LfgButton.TOAST_HEIGHT)
     toast:EnableMouse(true)
     if index == 1 then

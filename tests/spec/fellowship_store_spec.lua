@@ -718,3 +718,19 @@ test.test("counting officers as friends is off by default, saved account-wide, a
     test.assertFalse(store:SetFriendsCountOfficers(true))
     test.assertEqual("corrupt", database.friendsOfficers)
 end)
+
+test.test("the Ask to join sound is on by default, saved account-wide, and an unusable value is kept", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertTrue(store:LfgAskSound())
+    test.assertTrue(store:SetLfgAskSound(false))
+    test.assertFalse(newStore(database):LfgAskSound(), "kept across a reload")
+    test.assertTrue(store:SetLfgAskSound(true))
+    test.assertTrue(newStore(database):LfgAskSound())
+
+    database.lfgAskSound = "corrupt"
+    test.assertTrue(store:LfgAskSound())
+    test.assertFalse(store:SetLfgAskSound(false))
+    test.assertEqual("corrupt", database.lfgAskSound)
+end)

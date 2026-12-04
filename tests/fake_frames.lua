@@ -3,7 +3,7 @@
 -- the page it belongs to, so a spec can read what each options page shows.
 -- Pages are the plain frames made with no parent; a frame made inside a page
 -- (a scroll area, a row) records into that same page. Check boxes keep
--- their checked state, frames their width and height (and scroll frames
+-- their checked state, frames their strata, width and height (and scroll frames
 -- their child) and how many anchors they have, font strings whether they
 -- wrap, and scripts and hooked scripts are kept by name.
 local FakeFrames = {}
@@ -76,6 +76,10 @@ function FakeFrames.install(environment)
                 elseif method == "ClearAllPoints" then
                     return function(self)
                         rawset(self, "anchors", 0)
+                    end
+                elseif method == "SetFrameStrata" then
+                    return function(self, strata)
+                        rawset(self, "strata", strata)
                     end
                 elseif method == "SetAlpha" then
                     return function(self, alpha)

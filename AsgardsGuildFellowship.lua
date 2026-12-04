@@ -418,6 +418,23 @@ if clientProfile.supported then
     })
     -- A chat line for each new Guild LFG Board group the character could
     -- join, account-wide, off unless turned on.
+    -- Account-wide: a new Ask to join request plays the ready-check sound.
+    settings:Add("general", {
+        id = "lfgAskSound",
+        kind = "toggle",
+        label = "Play a sound for Ask to join requests",
+        get = function()
+            local store = rosterController:Store()
+            return store == nil or store:LfgAskSound()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil or not store:SetLfgAskSound(enabled) then
+                return nil, "saved data is unavailable"
+            end
+            return true
+        end,
+    })
     settings:Add("general", {
         id = "lfgChatLine",
         kind = "toggle",
@@ -1224,6 +1241,8 @@ if clientProfile.supported then
                     { id = "lfgShareParty", label = "Show my party on the guild's board", info = true },
                     { id = "lfgChatLine", label = "Chat line for new groups",
                         info = "A line in chat for each new group you could join." },
+                    { id = "lfgAskSound", label = "Play a sound for Ask to join requests",
+                        info = "The ready-check sound, when a guildmate asks to join your group." },
                     -- The same account-wide setting as /agf dnd.
                     { id = "dnd", label = "Do Not Disturb", divider = true,
                         description = "No group requests reach you, on every character." },
@@ -2995,6 +3014,11 @@ if clientProfile.supported then
             -- Looked at again when it would expire.
             client:After(addon.LfgRequests.EXPIRE_SECONDS, lfgRefresh)
             lfgRefresh()
+            -- A new request (not one asked again) is heard, unless the
+            -- player turned the sound off.
+            if added and settings:Get("lfgAskSound") ~= false then
+                client:PlayReadyCheckSound()
+            end
             if added and lfgButton ~= nil and lfgButton:IsShowing() and not lfgButton:DrawerOpen() then
                 lfgButton:OpenDrawer()
             end
