@@ -1528,10 +1528,12 @@ function Widgets.ShowRoles(tiles, members, openRoles)
     end
 end
 
--- A small menu of text items. Open(anchor, items, title?) shows it under
--- `anchor` with one row per item ({ label, onClick, disabled? }); picking
--- one closes it and runs its onClick, and a click anywhere outside it
--- closes it. A disabled item is greyed out and does nothing.
+-- A small menu of text items. Open(anchor, items, title?, subtitle?) shows
+-- it under `anchor` with one row per item ({ label, onClick, disabled?,
+-- detail? }, `detail` a grey note on the row's right; or { divider = true }
+-- for a line between groups); picking one closes it and runs its onClick,
+-- and a click anywhere outside it closes it. A disabled item is greyed out
+-- and does nothing. `subtitle` is a grey line under the title.
 -- Close() hides it.
 function UI:ContextMenu(parent)
     -- It lives on the screen itself, over everything, rather than inside
@@ -1547,12 +1549,17 @@ function UI:ContextMenu(parent)
     menu.title = self:Text(menu, "", "semibold", "body", "text")
     menu.title:SetPoint("TOPLEFT", menu, "TOPLEFT", 4 + Theme.SPACING.s, -4)
     menu.title:SetHeight(22)
+    menu.subtitle = self:Text(menu, "", "regular", "small", "muted")
+    menu.subtitle:SetPoint("TOPLEFT", menu.title, "BOTTOMLEFT", 0, 0)
+    menu.subtitle:SetHeight(16)
+    menu.subtitle:Hide()
     menu.divider = menu:CreateTexture(nil, "ARTWORK")
     menu.divider:SetTexture(Theme.TEXTURES.white)
     menu.divider:SetVertexColor(Theme.Color("border"))
     menu.divider:SetHeight(1)
-    menu.divider:SetPoint("TOPLEFT", menu, "TOPLEFT", Theme.SPACING.s, -4 - 22 - 2)
     menu.divider:SetPoint("RIGHT", menu, "RIGHT", -Theme.SPACING.s, 0)
+    -- The lines between an item group and the next, made as they're needed.
+    menu.lines = {}
     -- A click anywhere outside the open menu closes it: a catcher covering
     -- the screen sits just under it.
     local host = screen
@@ -1580,11 +1587,14 @@ function UI:ContextMenu(parent)
     -- The width it was made, read on first open.
     local baseWidth
     -- Opens under `anchor` with `items`; `title` (text, may carry color
-    -- codes) heads them when given. It widens to fit its longest line.
-    function menu.Open(_, anchor, items, title)
+    -- codes) heads them when given, with `subtitle` under it. It widens to
+    -- fit its longest line.
+    function menu.Open(_, anchor, items, title, subtitle)
         local hasTitle = title ~= nil and title ~= ""
+        local hasSubtitle = hasTitle and subtitle ~= nil and subtitle ~= ""
         menu.titleText = hasTitle and title or nil
         menu.title:SetText(hasTitle and title or "")
+        menu.subtitle:SetText(hasSubtitle and subtitle or "")
         if hasTitle then
             menu.title:Show()
             menu.divider:Show()
@@ -1592,7 +1602,19 @@ function UI:ContextMenu(parent)
             menu.title:Hide()
             menu.divider:Hide()
         end
-        local first = hasTitle and (22 + 5) or 0
+        if hasSubtitle then
+            menu.subtitle:Show()
+        else
+            menu.subtitle:Hide()
+        end
+        local head = hasTitle and (22 + (hasSubtitle and 16 or 0)) or 0
+        menu.divider:ClearAllPoints()
+        menu.divider:SetPoint("TOPLEFT", menu, "TOPLEFT", Theme.SPACING.s, -4 - head - 2)
+        menu.divider:SetPoint("RIGHT", menu, "RIGHT", -Theme.SPACING.s, 0)
+        local first = hasTitle and (head + 5) or 0
+        -- Where each row goes: items 22 high, divider lines 9.
+        local y = 4 + first
+        local lineIndex = 0
         local index
         for index = 1, math.max(#items, #menu.rows) do
             local item = items[index]
@@ -1603,6 +1625,8 @@ function UI:ContextMenu(parent)
                 round(row, Theme.RADIUS.small, "raised", false)
                 row.label = ui:Text(row, "", "regular", "body", "text")
                 row.label:SetPoint("LEFT", row, "LEFT", Theme.SPACING.s, 0)
+                row.detail = ui:Text(row, "", "regular", "small", "muted")
+                row.detail:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.s, 0)
                 row:SetScript("OnEnter", function(self)
                     if not self.disabled then
                         self:SetFill("hover")
@@ -1624,18 +1648,39 @@ function UI:ContextMenu(parent)
             end
             if row ~= nil then
                 row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -4 - first - (index - 1) * 22)
+                row:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -y)
                 row:SetPoint("RIGHT", menu, "RIGHT", -4, 0)
-                if item ~= nil then
+                if item ~= nil and item.divider then
+                    row:Hide()
+                    lineIndex = lineIndex + 1
+                    local line = menu.lines[lineIndex]
+                    if line == nil then
+                        line = menu:CreateTexture(nil, "ARTWORK")
+                        line:SetTexture(Theme.TEXTURES.white)
+                        line:SetVertexColor(Theme.Color("border"))
+                        line:SetHeight(1)
+                        menu.lines[lineIndex] = line
+                    end
+                    line:ClearAllPoints()
+                    line:SetPoint("TOPLEFT", menu, "TOPLEFT", Theme.SPACING.s, -y - 4)
+                    line:SetPoint("RIGHT", menu, "RIGHT", -Theme.SPACING.s, 0)
+                    line:Show()
+                    y = y + 9
+                elseif item ~= nil then
                     row.label:SetText(item.label)
+                    row.detail:SetText(item.detail or "")
                     row.onClick = item.onClick
                     row.disabled = item.disabled == true
                     row.label:SetTextColor(Theme.Color(row.disabled and "disabled" or "text"))
                     row:Show()
+                    y = y + 22
                 else
                     row:Hide()
                 end
             end
+        end
+        for index = lineIndex + 1, #menu.lines do
+            menu.lines[index]:Hide()
         end
         menu.items = items
         menu.anchor = anchor
@@ -1648,11 +1693,19 @@ function UI:ContextMenu(parent)
             baseWidth = number(menu:GetWidth()) or 180
         end
         local widest = hasTitle and (number(menu.title:GetStringWidth()) or 0) or 0
+        if hasSubtitle then
+            widest = math.max(widest, number(menu.subtitle:GetStringWidth()) or 0)
+        end
         for index = 1, #items do
-            widest = math.max(widest, number(menu.rows[index].label:GetStringWidth()) or 0)
+            if not items[index].divider then
+                local row = menu.rows[index]
+                local detail = items[index].detail ~= nil
+                    and (number(row.detail:GetStringWidth()) or 0) + Theme.SPACING.l or 0
+                widest = math.max(widest, (number(row.label:GetStringWidth()) or 0) + detail)
+            end
         end
         menu:SetWidth(math.max(baseWidth, math.ceil(widest) + 2 * (4 + Theme.SPACING.s)))
-        menu:SetHeight(8 + first + #items * 22)
+        menu:SetHeight(y + 4)
         menu:ClearAllPoints()
         menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
         menu.open = true

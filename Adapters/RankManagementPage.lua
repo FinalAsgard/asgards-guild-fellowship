@@ -4,8 +4,7 @@ local _, addon = ...
 -- the players up for a rank (RankUpViewModel.Due) in a pooled list: each
 -- row names the player and the rank they'd be promoted to ("→ Member"),
 -- says Ready, Match or Due, and lists the characters to promote or what
--- the player is still waiting on. A row has no Snooze: an officer snoozes
--- from the player panel, after seeing the player's checklist. A search box
+-- the player is still waiting on. A search box
 -- narrows the list; the footer counts Ready, Match, Due and snoozed and
 -- says that the promotion itself happens on the guild roster.
 --
@@ -31,6 +30,12 @@ local _, addon = ...
 -- The All players tab (labelled with the player count) lists every player
 -- with its status in words (RankUpViewModel.All), the soonest first, and
 -- a status filter: All, Snoozed or Not yet.
+--
+-- Right-clicking a player's row, on Due, All players or the grid, opens a
+-- menu headed by the player, where they're online and their status: Whisper
+-- and Invite to group (to the online character; offline, Whisper goes to
+-- the main and Invite is greyed out), then, for a Due player, Snooze with
+-- the rank's snooze length, the same snooze as the panel's.
 --
 -- The Requirements tab is the requirements editor (RequirementsEditor).
 --
@@ -102,6 +107,12 @@ local RankManagementPage = {
     REMOVE_OVERRIDE = "Remove override",
     -- The most a note or reason holds (PromotionChecks' limit).
     NOTE_LETTERS = 100,
+    -- The row menu.
+    WHISPER = "Whisper",
+    INVITE = "Invite to group",
+    SNOOZE = "Snooze",
+    ONLINE_AS = "Online as %s",
+    OFFLINE = "Offline",
 }
 addon.RankManagementPage = RankManagementPage
 
@@ -134,6 +145,10 @@ end
 --           the player panel's buttons and dates
 --   requirements the Requirements tab's actions (see RequirementsEditor
 --           .Create)
+--   reach   function(playerId, key) -> { online (the online character to
+--           whisper or invite, nil while offline), main (the main's name),
+--           snoozeDays (how long a snooze lasts at their rank) }, for the
+--           row menu
 --   onTick  function(key, item, ticked, note) -> true, or false and why
 --           not: ticks or unticks officer check `item` for the player whose
 --           profile character is `key`, with `note` (a check's note, or an
@@ -542,9 +557,14 @@ function Page:buildRow(parent)
     local ui, owner = self.ui, self
     local row = ui:frame("Button", parent)
     ui:Round(row, Theme.RADIUS.card, "surface", "border")
-    row:RegisterForClicks("LeftButtonUp")
-    row:SetScript("OnClick", function()
-        if row.entry ~= nil and not owner:inGrid(row.entry) then
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetScript("OnClick", function(_, button)
+        if row.entry == nil then
+            return
+        end
+        if button == "RightButton" then
+            owner:playerMenu(row, row.entry)
+        elseif not owner:inGrid(row.entry) then
             owner:select(row.entry.playerId)
         end
     end)
@@ -570,9 +590,14 @@ function Page:buildRow(parent)
     row.nameButton = ui:frame("Button", row)
     row.nameButton:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
     row.nameButton:SetSize(RankManagementPage.NAME_WIDTH, RankManagementPage.ROW_HEIGHT)
-    row.nameButton:RegisterForClicks("LeftButtonUp")
-    row.nameButton:SetScript("OnClick", function()
-        if row.entry ~= nil and owner:inGrid(row.entry) then
+    row.nameButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row.nameButton:SetScript("OnClick", function(_, button)
+        if row.entry == nil then
+            return
+        end
+        if button == "RightButton" then
+            owner:playerMenu(row, row.entry)
+        elseif owner:inGrid(row.entry) then
             owner:openPlayer(row.entry.playerId)
         end
     end)
@@ -586,6 +611,61 @@ function Page:buildRow(parent)
     row.nameButton:Hide()
     row.cells = {}
     return row
+end
+
+-- What a row's status says in its menu's header: "Due → Member" on Due,
+-- or All players' status in words.
+local function statusWords(entry)
+    if entry.statusText ~= nil then
+        return entry.statusText
+    end
+    if entry.status == nil or entry.status == addon.RankUpViewModel.NONE then
+        return nil
+    end
+    return entry.status .. (entry.rankText and (" " .. entry.rankText) or "")
+end
+
+-- A row's right-click menu, under `anchor`: Whisper, Invite to group, and
+-- Snooze for a Due player, headed by the player, where they're online and
+-- their status.
+function Page:playerMenu(anchor, entry)
+    local options, owner = self.options, self
+    local reach = options.reach ~= nil and options.reach(entry.playerId, entry.key) or {}
+    local online = reach.online
+    local whisper = online or reach.main
+    local where = online and string.format(RankManagementPage.ONLINE_AS, online) or RankManagementPage.OFFLINE
+    local status = statusWords(entry)
+    local items = {
+        { label = RankManagementPage.WHISPER, disabled = whisper == nil, onClick = function()
+            if options.onWhisper ~= nil then
+                options.onWhisper(whisper)
+            end
+        end },
+        { label = RankManagementPage.INVITE, disabled = online == nil, onClick = function()
+            if options.onInvite ~= nil then
+                options.onInvite(online)
+            end
+        end },
+    }
+    if entry.status == addon.RankUpViewModel.DUE and entry.key ~= nil and options.onSnooze ~= nil then
+        local days = reach.snoozeDays
+        table.insert(items, { divider = true })
+        table.insert(items, { label = RankManagementPage.SNOOZE,
+            detail = type(days) == "number" and (days .. (days == 1 and " day" or " days")) or nil,
+            onClick = function()
+                owner:snooze(entry)
+            end })
+    end
+    self.menu:Open(anchor, items, entry.name, where .. (status and (" · " .. status) or ""))
+end
+
+-- The menu's Snooze: the same snooze as the panel's, then the list again.
+function Page:snooze(entry)
+    local ok, why = self.options.onSnooze(entry.key)
+    if ok == false and self.options.onError ~= nil then
+        self.options.onError(entry.name .. " wasn't snoozed: " .. tostring(why) .. ".")
+    end
+    self:Update()
 end
 
 -- Cell `index` of `row`, built the first time: a check box for an officer

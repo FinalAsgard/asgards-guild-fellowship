@@ -1421,6 +1421,9 @@ if clientProfile.supported then
                         onSnooze = function(key)
                             return promotions.snooze(key)
                         end,
+                        reach = function(playerId, key)
+                            return promotions.reach(playerId, key)
+                        end,
                         onTick = function(key, item, ticked, note)
                             return promotions.tick(key, item, ticked, note)
                         end,
@@ -3510,6 +3513,34 @@ if clientProfile.supported then
         }
     end
     promotions.inputs = promotionInputs
+    -- Rank management's row menu: player `playerId`'s online character
+    -- (the main first) to whisper or invite, their main's name, and how
+    -- long a snooze lasts at the rank of `key`, their profile character.
+    promotions.reach = function(playerId, key)
+        local guild, partition, normalizer = rosterController:QuietContext()
+        if guild == nil or playerId == nil then
+            return {}
+        end
+        local members = rosterController:LiveMembers(normalizer)
+        local player = partition:GetPlayer(playerId) or {}
+        local mainCharacter = player.main and partition:GetCharacter(player.main) or nil
+        local online
+        local keys = partition:CharactersOf(playerId)
+        local index
+        for index = 1, #keys do
+            local member = members[keys[index]]
+            if member ~= nil and member.online and partition:IsInGuild(keys[index])
+                and (online == nil or keys[index] == player.main)
+            then
+                online = member.name
+            end
+        end
+        local character = key and partition:GetCharacter(key) or nil
+        local requirements = requirementsOf()
+        local days = requirements ~= nil and character ~= nil and type(character.rank) == "number"
+            and requirements:SnoozeDays(character.rank) or nil
+        return { online = online, main = mainCharacter and mainCharacter.name or nil, snoozeDays = days }
+    end
     -- The Rank management page's Due list (RankUpViewModel.Due) for what's
     -- typed in its search, the rank picked to promote to (nil for any) and
     -- the Missing choice picked (nil for none), or nil for a member or
