@@ -56,6 +56,17 @@ local function setup(pinnedNames)
                     view.selected = selected
                 end
             end
+            if world.officers ~= nil then
+                view.officers = {}
+                for _, entry in ipairs(world.officers) do
+                    if find(entry.playerId) == nil then
+                        table.insert(view.officers, entry)
+                        if entry.playerId == selected then
+                            view.selected = selected
+                        end
+                    end
+                end
+            end
             view.default = view.friends[1] and view.friends[1].playerId or nil
             return view
         end,
@@ -665,4 +676,105 @@ test.test("friends page: the player panel has no ⋯ actions button", function()
     local world = setup({ "Anvil" })
 
     test.assertEqual(nil, rawget(world.page.detail, "actions"))
+end)
+
+test.test("friends page: the Officers section shows under Most grouped with while officers count, its cards selectable",
+    function()
+        local world = setup({ "Anvil" })
+        test.assertFalse(world.page.officersLabel.shown)
+        local short = world.page.list.height
+
+        world.officers = { world.players.Bolt, world.players.Cog }
+        world.page:Refresh()
+
+        test.assertTrue(world.page.officersLabel.shown)
+        test.assertEqual("OFFICERS · 2", world.page.officersLabel.text)
+        local card = world.page.officerCards[1]
+        test.assertEqual("Bolt", card.name.text)
+        test.assertTrue(card.dot.shown)
+        test.assertFalse(card.star.shown, "an officer isn't a starred Friend")
+        -- The column's list grows to hold them, and scrolls.
+        test.assertTrue(world.page.list.height > short)
+        test.assertTrue(world.page.column.scripts.OnMouseWheel ~= nil)
+
+        click(card)
+        test.assertEqual(world.players.Bolt.playerId, world.page:Selected())
+        test.assertEqual("Bolt", world.page.detail.name.text)
+        -- Right-clicked, it offers Add as friend, as Most grouped does.
+        click(world.page.officerCards[2], "RightButton")
+        test.assertEqual("Add as friend", world.page.menu.rows[3].label.text)
+        click(world.page.menu.rows[3])
+        test.assertEqual("add cog", world.calls[1])
+        test.assertEqual("Anvil, Cog", world.pinned[1].name .. ", " .. world.pinned[2].name)
+
+        -- Turned off again: the section goes.
+        world.officers = nil
+        world.page:Refresh()
+        test.assertFalse(world.page.officersLabel.shown)
+        test.assertFalse(world.page.officerCards[1].shown)
+        test.assertEqual(short, world.page.list.height)
+    end)
+
+-- "Count guild officers as friends", in the composed add-on ----------------
+
+local fixtures = require("tests.client_fixtures")
+
+-- Visitor logged in on Retail, with TheTool an officer only on their alt
+-- Hammer (the main Toolbox is a member rank).
+local function visitor()
+    local world = fixtures.newEnvironment("Retail", { playerName = "Visitor-Stormrage" })
+    world.guild.members[1].rank, world.guild.members[1].rankName = 3, "Member"
+    world.guild.members[2].rank, world.guild.members[2].rankName = 1, "Officer"
+    local addon = fixtures.loadAddon(world)
+    fixtures.fire(world, "ADDON_LOADED", world.addonName)
+    world.loggedIn = true
+    fixtures.fire(world, "PLAYER_LOGIN")
+    fixtures.fire(world, "PLAYER_ENTERING_WORLD")
+    fixtures.fire(world, "GUILD_ROSTER_UPDATE")
+    fixtures.runTimers(world)
+    return world, addon
+end
+
+test.test("friends: the gear popup's Count guild officers as friends is off by default, saved, and lists officers",
+    function()
+        local world, addon = visitor()
+        fakeFrames.install(world.environment)
+        test.assertTrue(addon.agfWindow:Open("friends"))
+        test.assertEqual(nil, addon.friendsPage.view.officers)
+        test.assertFalse(addon.settings:Get("friendsOfficers"))
+
+        addon.agfWindow:ToggleSettingsPopup()
+        local switch = addon.agfWindow:Switches("friendsOfficers")[1]
+        test.assertFalse(switch:IsOn())
+        switch.scripts.OnClick(switch)
+
+        test.assertTrue(world.database.friendsOfficers)
+        test.assertTrue(addon.rosterController:Store():FriendsCountOfficers())
+        -- The open page follows at once: TheTool is an officer by an alt.
+        local officers = addon.friendsPage.view.officers
+        test.assertEqual(1, #officers)
+        test.assertEqual("TheTool", officers[1].name)
+        test.assertTrue(addon.friendsPage.officersLabel.shown)
+
+        switch.scripts.OnClick(switch)
+        test.assertFalse(world.database.friendsOfficers)
+        test.assertEqual(nil, addon.friendsPage.view.officers)
+    end)
+
+test.test("friends: officers get Friends greetings and highlighting only while they count as friends", function()
+    local world, addon = visitor()
+    local hammer = "hammer-area52"
+    local toolbox = "toolbox-area52"
+    test.assertEqual(nil, addon.guildGreet:FriendTier(toolbox))
+
+    test.assertTrue(addon.settings:Set("friendsOfficers", true))
+    -- Either character of the officer's player.
+    test.assertEqual(addon.GroupFriends.FRIEND, addon.guildGreet:FriendTier(toolbox))
+    test.assertEqual(addon.GroupFriends.FRIEND, addon.guildGreet:FriendTier(hammer))
+    -- A member who isn't an officer stays as they were.
+    test.assertEqual(nil, addon.guildGreet:FriendTier("visitor-stormrage"))
+
+    test.assertTrue(addon.settings:Set("friendsOfficers", false))
+    test.assertEqual(nil, addon.guildGreet:FriendTier(toolbox))
+    test.assertTrue(world.database.friendsOfficers == false)
 end)

@@ -917,6 +917,25 @@ if clientProfile.supported then
             mapPins:Refresh()
         end
     end)
+    settings:AddSection("friends", "Friends")
+    -- Account-wide: officers get an Officers section on the Friends page and
+    -- count as Friends for greetings.
+    settings:Add("friends", {
+        id = "friendsOfficers",
+        kind = "toggle",
+        label = "Count guild officers as friends",
+        get = function()
+            local store = rosterController:Store()
+            return store ~= nil and store:FriendsCountOfficers()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil or not store:SetFriendsCountOfficers(enabled) then
+                return nil, "saved data is unavailable"
+            end
+            return true
+        end,
+    })
     settings:AddSection("recruitment", "Recruitment")
     -- Says why the settings below are greyed out, only when they are.
     settings:Add("recruitment", {
@@ -1184,6 +1203,11 @@ if clientProfile.supported then
                     end
                 end },
             { id = "friends", label = "Friends", title = "Friends",
+                settingsRows = {
+                    { id = "friendsOfficers", label = "Count guild officers as friends",
+                        info = "Officers get an Officers section and your Friends greetings, and leave Most "
+                            .. "grouped with." },
+                },
                 draw = function(content, ui)
                     friendsUi.draw(content, ui)
                 end,
@@ -5069,6 +5093,25 @@ if clientProfile.supported then
     -- history. Worked out again when the history changes or saved data does
     -- (a scan linking an alt to its main changes who counts as whom).
     local groupFriends
+    -- Whether officers count as Friends, and whether player `playerId` is
+    -- an officer: any of their characters in the guild in an officer rank.
+    local function officersCount()
+        return settings:Get("friendsOfficers") == true
+    end
+    local function isOfficerPlayer(playerId)
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil or officerAuthority == nil then
+            return false
+        end
+        local keys = partition:CharactersOf(playerId)
+        local index
+        for index = 1, #keys do
+            if officerAuthority:IsOfficer(keys[index]) then
+                return true
+            end
+        end
+        return false
+    end
     local function currentFriends()
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
@@ -5087,6 +5130,8 @@ if clientProfile.supported then
                 friends = function()
                     return groupFriends.partition:GetFriends()
                 end,
+                officersOn = officersCount,
+                isOfficer = isOfficerPlayer,
             })
         end
         groupFriends.partition = partition
@@ -5254,7 +5299,9 @@ if clientProfile.supported then
             end,
             model = function(selected)
                 local friends = currentFriends()
-                local fields = inputs({ selected = selected, mostGrouped = friends and friends:MostGrouped() or {} })
+                local fields = inputs({ selected = selected, mostGrouped = friends and friends:MostGrouped() or {},
+                    officersOn = officersCount(), isOfficer = isOfficerPlayer,
+                    selfKey = rosterController:SelfKey() })
                 return fields and addon.FriendsViewModel.Build(fields) or nil
             end,
             picker = function(query)
@@ -5755,6 +5802,13 @@ if clientProfile.supported then
             guildGreet:OnZoneChanged()
         elseif id == "greetHighlightFriends" or id == "greetFor" then
             guildGreet:Refresh()
+        elseif id == "friendsOfficers" then
+            -- Officers join or leave Friends greetings, and the page's
+            -- Officers section shows or goes.
+            guildGreet:Refresh()
+            if friendsUi.page ~= nil and agfWindow:IsOpen() and agfWindow:Page() == "friends" then
+                friendsUi.page:Refresh()
+            end
         elseif entry ~= nil and entry.category ~= nil then
             guildGreet:OnCategoryChanged(entry.category, value)
         end

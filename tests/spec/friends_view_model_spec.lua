@@ -247,3 +247,67 @@ test.test("friends view model: Most grouped cards come in the given order with c
     test.assertEqual(world.playerOf("Elm"), world.build({ mostGrouped = { { player = world.playerOf("Cog"),
         count = 12 } } }).default)
 end)
+
+-- The inputs that count the players named `officers` as officers, with
+-- "Count guild officers as friends" `on`.
+local function officerInputs(world, on, officers, extra)
+    local set = {}
+    local _, name
+    for _, name in ipairs(officers) do
+        set[world.playerOf(name)] = true
+    end
+    local fields = { officersOn = on, isOfficer = function(playerId)
+        return set[playerId] == true
+    end }
+    local key, value
+    for key, value in pairs(extra or {}) do
+        fields[key] = value
+    end
+    return fields
+end
+
+test.test("friends view model: with officers counted, an Officers section lists them and Most grouped leaves them out",
+    function()
+        local world = setup({ Elm = true })
+        local mostGrouped = {
+            { player = world.playerOf("Cog"), count = 12 },
+            { player = world.playerOf("Bolt"), count = 3 },
+        }
+
+        local view = world.build(officerInputs(world, true, { "Cog", "Elm", "Dirk" }, { mostGrouped = mostGrouped }))
+
+        test.assertEqual("Bolt", names(view.mostGrouped))
+        -- Online first, then by name.
+        test.assertEqual("Elm, Cog, Dirk", names(view.officers))
+        test.assertTrue(view.officers[1].online)
+        test.assertEqual(world.playerOf("Cog"),
+            world.build(officerInputs(world, true, { "Cog" }, { selected = world.playerOf("Cog") })).selected,
+            "an officer's card keeps the selection")
+    end)
+
+test.test("friends view model: with officers not counted, there's no Officers section and they stay in Most grouped",
+    function()
+        local world = setup()
+        local mostGrouped = { { player = world.playerOf("Cog"), count = 12 } }
+
+        local view = world.build(officerInputs(world, false, { "Cog" }, { mostGrouped = mostGrouped }))
+
+        test.assertEqual(nil, view.officers)
+        test.assertEqual("Cog", names(view.mostGrouped))
+    end)
+
+test.test("friends view model: a starred officer stays in Friends only, and the user and leavers aren't listed",
+    function()
+        local world = setup()
+        world.partition:AddFriend(world.keys.Cog)
+        world.partition:MarkDeparted(world.keys.Dirk, 1790000000)
+
+        local view = world.build(officerInputs(world, true, { "Cog", "Dirk", "Zed", "Hammer" }))
+
+        test.assertEqual("Cog", names(view.friends))
+        test.assertEqual("TheTool", names(view.officers))
+        -- With no Friends or Most grouped, the first officer opens.
+        world.partition:RemoveFriend(world.playerOf("Cog"))
+        view = world.build(officerInputs(world, true, { "Cog" }))
+        test.assertEqual(world.playerOf("Cog"), view.default)
+    end)

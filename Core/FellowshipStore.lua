@@ -546,6 +546,25 @@ function Store:SetChatTagsEnabled(enabled)
     return true
 end
 
+-- Whether guild officers count as Friends (the Friends page's Officers
+-- section, Friends greetings); off unless turned on. Account-wide.
+function Store:FriendsCountOfficers()
+    return type(self.database) == "table" and self.database.friendsOfficers == true
+end
+
+-- Turns counting officers as Friends on or off. An unusable existing value
+-- is left alone.
+function Store:SetFriendsCountOfficers(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.friendsOfficers ~= nil and type(self.database.friendsOfficers) ~= "boolean" then
+        return false
+    end
+    self.database.friendsOfficers = enabled
+    return true
+end
+
 -- Whether a chat line announces each new Guild LFG Board group the
 -- character could join; off unless turned on. Account-wide.
 function Store:LfgChatLine()

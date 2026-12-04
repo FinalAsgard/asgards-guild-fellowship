@@ -7,8 +7,11 @@ local _, addon = ...
 -- Remove friend. Under them, Most grouped with shows the players grouped
 -- with most who aren't Friends, each with its online dot and its party
 -- count on hover; right-clicking one offers Whisper, Invite and Add as
--- friend, greyed out while every slot is taken. Whisper and Invite are
--- greyed out while none of the player's characters is online.
+-- friend, greyed out while every slot is taken. With "Count guild
+-- officers as friends" on, an Officers section follows, its cards working
+-- as Most grouped with's do. Whisper and Invite are greyed out while none
+-- of the player's characters is online. The column scrolls with the mouse
+-- wheel when it's taller than the page.
 --
 -- The right side shows the selected player in the shared player detail
 -- panel (PlayerDetailPanel), or how to add friends when there are none. + Add a friend (or Replace...) swaps it for Choose a
@@ -34,6 +37,9 @@ local FriendsPage = {
     EMPTY = "Pin up to 5 guildmates as Friends with + Add a friend. Friends get the star in greet prompts"
         .. " and on the LFG page.",
     NO_HISTORY = "The guildmates you group with most will show here.",
+    -- Room for the No history line, two lines of text.
+    NO_HISTORY_HEIGHT = 36,
+    OFFICERS = "Officers",
 }
 addon.FriendsPage = FriendsPage
 
@@ -112,18 +118,28 @@ end
 function Page:build()
     local ui, content = self.ui, self.content
     local owner = self
-    local column = ui:frame("Frame", content)
+    local column = ui:frame("ScrollFrame", content)
     column:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
     column:SetPoint("BOTTOMLEFT", content, "BOTTOMLEFT", 0, 0)
     column:SetWidth(FriendsPage.COLUMN_WIDTH)
-    self.column = column
-    self.friendsLabel = ui:SectionLabel(column, "Friends")
-    self.friendsLabel:SetPoint("TOPLEFT", column, "TOPLEFT", 0, 0)
+    local list = ui:frame("Frame", column)
+    list:SetSize(FriendsPage.COLUMN_WIDTH, 1)
+    column:SetScrollChild(list)
+    column:EnableMouseWheel(true)
+    column:SetScript("OnMouseWheel", function(self, delta)
+        local most = self:GetVerticalScrollRange() or 0
+        local scroll = (self:GetVerticalScroll() or 0) - delta * FriendsPage.SCROLL_STEP
+        self:SetVerticalScroll(math.max(0, math.min(most, scroll)))
+    end)
+    self.column, self.list = column, list
+    self.friendsLabel = ui:SectionLabel(list, "Friends")
+    self.friendsLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, 0)
     local slots = addon.FellowshipStore.FRIEND_SLOTS
     local step = addon.PlayerCards.SMALL_HEIGHT + Theme.SPACING.xs
+    self.step = step
     local index
     for index = 1, slots do
-        local card = addon.PlayerCards.Small(ui, column, {
+        local card = addon.PlayerCards.Small(ui, list, {
             onClick = function(clicked)
                 owner:clickCard(clicked)
             end,
@@ -134,22 +150,23 @@ function Page:build()
                 owner:remove(clicked.playerId)
             end,
         })
-        card:SetPoint("TOPLEFT", column, "TOPLEFT", 0, -20 - (index - 1) * step)
-        card:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+        card:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -20 - (index - 1) * step)
+        card:SetPoint("RIGHT", list, "RIGHT", 0, 0)
         card:Hide()
         self.cards[index] = card
     end
     local mostTop = 20 + slots * step + Theme.SPACING.s
-    self.mostLabel = ui:SectionLabel(column, "Most grouped with")
-    self.mostLabel:SetPoint("TOPLEFT", column, "TOPLEFT", 0, -mostTop)
-    self.noHistory = ui:Text(column, FriendsPage.NO_HISTORY, "regular", "body", "muted")
-    self.noHistory:SetPoint("TOPLEFT", column, "TOPLEFT", 0, -mostTop - 20)
-    self.noHistory:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+    self.mostTop = mostTop
+    self.mostLabel = ui:SectionLabel(list, "Most grouped with")
+    self.mostLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -mostTop)
+    self.noHistory = ui:Text(list, FriendsPage.NO_HISTORY, "regular", "body", "muted")
+    self.noHistory:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -mostTop - 20)
+    self.noHistory:SetPoint("RIGHT", list, "RIGHT", 0, 0)
     self.noHistory:SetJustifyH("LEFT")
     self.noHistory:SetWordWrap(true)
     self.mostCards = {}
     for index = 1, addon.GroupFriends.TOP_SIZE do
-        local card = addon.PlayerCards.Small(ui, column, {
+        local card = addon.PlayerCards.Small(ui, list, {
             onClick = function(clicked)
                 owner:clickCard(clicked)
             end,
@@ -157,13 +174,18 @@ function Page:build()
                 owner:mostGroupedMenu(clicked)
             end,
         })
-        card:SetPoint("TOPLEFT", column, "TOPLEFT", 0, -mostTop - 20 - (index - 1) * step)
-        card:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+        card:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -mostTop - 20 - (index - 1) * step)
+        card:SetPoint("RIGHT", list, "RIGHT", 0, 0)
         -- How often they grouped, on hover.
         ui:Hint(card, nil)
         card:Hide()
         self.mostCards[index] = card
     end
+    -- The Officers section: its label, and a card per officer, made as
+    -- they're needed and placed on every refresh.
+    self.officersLabel = ui:SectionLabel(list, FriendsPage.OFFICERS)
+    self.officersLabel:Hide()
+    self.officerCards = {}
     self.menu = ui:ContextMenu(content)
 
     local side = ui:Panel(content)
@@ -172,6 +194,67 @@ function Page:build()
     self.side = side
     self:buildDetail(side)
     self:buildPicker(side)
+end
+
+-- Officer card `index`, made the first time it's needed.
+function Page:officerCard(index)
+    if self.officerCards[index] == nil then
+        local owner = self
+        local card = addon.PlayerCards.Small(self.ui, self.list, {
+            onClick = function(clicked)
+                owner:clickCard(clicked)
+            end,
+            onRightClick = function(clicked)
+                owner:mostGroupedMenu(clicked)
+            end,
+        })
+        card:SetPoint("RIGHT", self.list, "RIGHT", 0, 0)
+        card:Hide()
+        self.officerCards[index] = card
+    end
+    return self.officerCards[index]
+end
+
+-- Shows the Officers section under Most grouped with (hidden while
+-- `officers` is nil) and sizes the scrolling list to everything shown.
+function Page:showOfficers(officers)
+    local step = self.step
+    local mostShown = #self.view.mostGrouped
+    local top = self.mostTop + 20
+        + (mostShown > 0 and mostShown * step or FriendsPage.NO_HISTORY_HEIGHT) + Theme.SPACING.s
+    setShown(self.officersLabel, officers ~= nil)
+    local count = officers and #officers or 0
+    if officers ~= nil then
+        self.officersLabel:SetText(Theme.Label(FriendsPage.OFFICERS .. DOT .. count))
+        self.officersLabel:ClearAllPoints()
+        self.officersLabel:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, -top)
+    end
+    local index
+    for index = 1, math.max(count, #self.officerCards) do
+        local entry = officers and officers[index] or nil
+        if entry ~= nil then
+            local card = self:officerCard(index)
+            card:ClearAllPoints()
+            card:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, -top - 20 - (index - 1) * step)
+            card:SetPoint("RIGHT", self.list, "RIGHT", 0, 0)
+            card.playerId = entry.playerId
+            card.friend = entry
+            card:ShowPlayer({
+                name = entry.name,
+                sub = subLine(entry),
+                color = entry.color,
+                online = entry.online,
+                greyed = entry.left,
+            })
+            card:SetSelected(entry.playerId == self.selected)
+        else
+            local card = self.officerCards[index]
+            card.playerId, card.friend = nil, nil
+            card:Hide()
+        end
+    end
+    local bottom = officers ~= nil and top + 20 + count * step or top
+    self.list:SetHeight(bottom)
 end
 
 -- The right side: the selected player's detail panel, or how to add
@@ -345,6 +428,7 @@ function Page:Refresh(focus)
         end
     end
     setShown(self.noHistory, self.view.mostGrouped[1] == nil)
+    self:showOfficers(self.view.officers)
     self:showPicker(false)
     self:showDetail()
 end
@@ -353,7 +437,7 @@ end
 -- player's), or nil.
 function Page:selectedFriend()
     local _, list
-    for _, list in ipairs({ self.view.friends, self.view.mostGrouped }) do
+    for _, list in ipairs({ self.view.friends, self.view.mostGrouped, self.view.officers or {} }) do
         local index
         for index = 1, #list do
             if list[index].playerId == self.selected then
@@ -516,7 +600,7 @@ function Page:clickCard(card)
     end
     self.selected = card.playerId
     local _, cards
-    for _, cards in ipairs({ self.cards, self.mostCards }) do
+    for _, cards in ipairs({ self.cards, self.mostCards, self.officerCards }) do
         local index
         for index = 1, #cards do
             local other = cards[index]

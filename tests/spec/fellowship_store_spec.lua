@@ -701,3 +701,20 @@ test.test("friend slots: a pinned character who left and was purged keeps its sl
     -- Removed by its own key, the player it no longer has.
     test.assertTrue(partition:RemoveFriend("anvil"))
 end)
+
+test.test("counting officers as friends is off by default, saved account-wide, and an unusable value is kept", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertFalse(store:FriendsCountOfficers())
+    test.assertTrue(store:SetFriendsCountOfficers(true))
+    test.assertTrue(newStore(database):FriendsCountOfficers(), "kept across a reload")
+    test.assertTrue(store:SetFriendsCountOfficers(false))
+    test.assertFalse(newStore(database):FriendsCountOfficers())
+    test.assertFalse(store:SetFriendsCountOfficers("yes"))
+
+    database.friendsOfficers = "corrupt"
+    test.assertFalse(store:FriendsCountOfficers())
+    test.assertFalse(store:SetFriendsCountOfficers(true))
+    test.assertEqual("corrupt", database.friendsOfficers)
+end)

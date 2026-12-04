@@ -251,7 +251,7 @@ test.test("the composed add-on's sections, one per feature, in order", function(
         table.insert(ids, sections[index].id)
     end
 
-    test.assertEqual("general,chatTags,guildGreet,groupFinder,guildMap,recruitment", table.concat(ids, ","))
+    test.assertEqual("general,chatTags,guildGreet,groupFinder,guildMap,friends,recruitment", table.concat(ids, ","))
     test.assertEqual("minimap", sections[1].entries[1].id)
 end)
 
