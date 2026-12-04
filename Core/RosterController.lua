@@ -576,9 +576,23 @@ function Controller:Detach(key)
     return self:Organize("Detach", key)
 end
 
+-- The other player that already has Discord username `text` (see
+-- PlayerService:DiscordOwner), as { id, label }, or nil.
+function Controller:DiscordOwner(key, text)
+    local guild, partition, normalizer = self:QuietContext()
+    if guild == nil then
+        return nil
+    end
+    local service = addon.PlayerService.Create(partition, { normalizer = normalizer })
+    local id = service:DiscordOwner(key, text)
+    return id ~= nil and { id = id, label = service:PlayerName(id) } or nil
+end
+
 -- "Set Discord…" from the player panel:
 -- sets the Discord username of `key`'s player to `text` ("" clears it), the
 -- user's own player's or, as an officer, anyone's, and redraws. The add-on's window needn't have been opened.
+-- A Discord username belongs to one player: one another player already has
+-- isn't saved, and a warning says whose it is.
 function Controller:SetDiscord(key, text)
     if self.onDiscordChanged == nil or (self.current == nil and self:QuietContext() == nil) then
         return false
@@ -587,12 +601,46 @@ function Controller:SetDiscord(key, text)
         self:Print("That Discord username wasn't saved: " .. NOT_OWN_PLAYER .. ".")
         return false
     end
+    local other = self:DiscordOwner(key, text)
+    if other ~= nil then
+        self:Print("That Discord username wasn't saved: it's already on " .. tostring(other.label)
+            .. "'s player, and a Discord username can only be on one player.")
+        return false
+    end
     if self.onDiscordChanged(key, text) == nil then
         self:Print("That Discord username wasn't saved: the server time isn't known yet.")
         return false
     end
     self:Refresh()
     return true
+end
+
+-- An officer merges `key`'s whole player into the player `playerId`: its
+-- alts move first, then its main, each as "Link as alt of…" would. True
+-- when every character moved.
+function Controller:MergeInto(key, playerId)
+    if self.current == nil then
+        return false
+    end
+    if not self:IsOfficerUser() then
+        self:Print("That change wasn't made: only officers can merge players.")
+        return false
+    end
+    local partition = self.current.partition
+    local character = partition:GetCharacter(key)
+    local player = character and partition:GetPlayer(character.player)
+    if player == nil or partition:GetPlayer(playerId) == nil then
+        return false
+    end
+    local main = player.main
+    local keys = partition:CharactersOf(character.player)
+    local index
+    for index = 1, #keys do
+        if keys[index] ~= main and not self:Organize("SetMainPlayer", keys[index], playerId) then
+            return false
+        end
+    end
+    return self:Organize("SetMainPlayer", main, playerId)
 end
 
 -- The Bio tab's Edit: sets the location or bio (`kind`) of `key`'s player

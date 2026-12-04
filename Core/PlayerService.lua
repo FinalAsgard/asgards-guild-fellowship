@@ -142,6 +142,28 @@ function Service:SetMainPlayer(key, playerId)
     return true
 end
 
+-- The player other than `key`'s own whose Discord username is `text`
+-- (ignoring case and spaces at either end), or nil when none is, or `text`
+-- is blank. A Discord username belongs to one player.
+function Service:DiscordOwner(key, text)
+    local wanted = type(text) == "string" and string.lower(string.match(text, "^%s*(.-)%s*$")) or ""
+    if wanted == "" then
+        return nil
+    end
+    local character = self.partition:GetCharacter(key)
+    local own = character and character.player
+    local found
+    self.partition:EachPlayer(function(id)
+        if found == nil and id ~= own then
+            local discord = self.partition:PlayerProfileText(id, "discord")
+            if discord ~= nil and string.lower(string.match(discord, "^%s*(.-)%s*$")) == wanted then
+                found = id
+            end
+        end
+    end)
+    return found
+end
+
 -- "Set alias…": sets the player's alias, or clears it when `alias` is
 -- empty. Multi-word aliases are allowed here (notes only take one word).
 function Service:SetAlias(key, alias)
@@ -272,13 +294,16 @@ function Service:ChatTag(key)
     return tag
 end
 
--- Players matching `query` by alias or any in-guild character's name,
--- case-insensitively, for the "Link as alt of…" picker. An empty query lists
--- everyone. Each result: { id, label, matched, alias, main, mainName, count,
--- aliasMatched } where `matched` names the character that matched, when it
--- wasn't the alias, `alias` is the player's alias, `main` its main's key
--- and `mainName` its name, `count` how many of its characters are in the
--- guild, and `aliasMatched` says a search matched the alias. Sorted by label.
+-- Players matching `query` by alias, any in-guild character's name or
+-- Discord username, case-insensitively, for the "Link as alt of…" and
+-- "Merge into player…" pickers. An empty query lists everyone. Each result:
+-- { id, label, matched, alias, main, mainName, count, aliasMatched,
+-- discord, discordMatched } where `matched` names the character that
+-- matched, when it wasn't the alias, `alias` is the player's alias, `main`
+-- its main's key and `mainName` its name, `count` how many of its
+-- characters are in the guild, `aliasMatched` says a search matched the
+-- alias, and `discordMatched` that it matched only the player's Discord
+-- username (`discord`). Sorted by label.
 function Service:SearchPlayers(query, limit)
     local needle = string.lower(type(query) == "string" and query or "")
     needle = string.gsub(needle, "^%s*(.-)%s*$", "%1")
@@ -299,7 +324,10 @@ function Service:SearchPlayers(query, limit)
                 end
             end
         end
-        if inGuild and (aliasMatches or matched ~= nil) then
+        local discord = self.partition:PlayerProfileText(id, "discord")
+        local discordMatched = not aliasMatches and matched == nil and discord ~= nil
+            and string.find(string.lower(discord), needle, 1, true) ~= nil
+        if inGuild and (aliasMatches or matched ~= nil or discordMatched) then
             table.insert(results, {
                 id = id,
                 label = self:PlayerName(id),
@@ -308,7 +336,9 @@ function Service:SearchPlayers(query, limit)
                 main = player.main,
                 mainName = self:CharacterName(player.main) or player.main,
                 count = count,
-                aliasMatched = needle ~= "" and matched == nil,
+                aliasMatched = needle ~= "" and matched == nil and not discordMatched,
+                discord = discord,
+                discordMatched = discordMatched,
             })
         end
     end)

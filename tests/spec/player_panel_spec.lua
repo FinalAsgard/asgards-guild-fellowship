@@ -422,6 +422,72 @@ for _, profile in ipairs({ "Forever", "Retail" }) do
     end)
 end
 
+test.test("set discord: a Discord username another player has isn't saved, for a member or an officer", function()
+    local other = fixtures.GUILDS.Retail.members[3].name
+    for _, officer in ipairs({ false, true }) do
+        local edits = 0
+        local controller, _, client = controllerSetup(nil, { officer = officer,
+            onDiscordChanged = function()
+                edits = edits + 1
+                return { {} }
+            end })
+        local printed
+        client.Print = function(_, message) printed = message end
+        local _, partition, normalizer = controller:QuietContext()
+        local otherKey = normalizer:Key(other)
+        partition:SetProfileText(otherKey, "discord", "Visi#1", 100, otherKey)
+        local otherPlayer = partition:GetCharacter(otherKey).player
+
+        -- Ignoring case and spaces at either end.
+        test.assertEqual(otherPlayer, controller:DiscordOwner("toolbox-area52", " visi#1 ").id)
+        test.assertFalse(controller:SetDiscord("toolbox-area52", "VISI#1"))
+        test.assertEqual(0, edits)
+        test.assertContains(printed, "wasn't saved: it's already on")
+        test.assertContains(printed, "can only be on one player")
+        -- The player that has it may set it again, and anyone may set another.
+        test.assertEqual(nil, controller:DiscordOwner(otherKey, "visi#1"))
+        test.assertEqual(nil, controller:DiscordOwner("toolbox-area52", ""))
+        test.assertTrue(controller:SetDiscord("toolbox-area52", "tool#1"))
+        test.assertEqual(1, edits)
+    end
+end)
+
+test.test("search players: the pickers match a player's Discord username", function()
+    local controller = controllerSetup(nil, { officer = true })
+    local _, partition, normalizer = controller:QuietContext()
+    local otherKey = normalizer:Key(fixtures.GUILDS.Retail.members[3].name)
+    partition:SetProfileText(otherKey, "discord", "Visi#1", 100, otherKey)
+
+    local found = controller:SearchPlayers("toolbox-area52", "visi#")
+    test.assertEqual(1, #found)
+    test.assertEqual(partition:GetCharacter(otherKey).player, found[1].id)
+    test.assertTrue(found[1].discordMatched)
+    test.assertEqual("Visi#1", found[1].discord)
+    test.assertFalse(found[1].aliasMatched)
+end)
+
+test.test("merge into: an officer moves a whole player, alts first; a member can't", function()
+    local controller = controllerSetup(nil, { officer = true })
+    local _, partition, normalizer = controller:QuietContext()
+    local altKey = normalizer:Key(fixtures.GUILDS.Retail.members[2].name)
+    local otherKey = normalizer:Key(fixtures.GUILDS.Retail.members[3].name)
+    local otherPlayer = partition:GetCharacter(otherKey).player
+    test.assertEqual(partition:GetCharacter("toolbox-area52").player, partition:GetCharacter(altKey).player)
+
+    test.assertTrue(controller:MergeInto("toolbox-area52", otherPlayer))
+    test.assertEqual(otherPlayer, partition:GetCharacter("toolbox-area52").player)
+    test.assertEqual(otherPlayer, partition:GetCharacter(altKey).player)
+    test.assertEqual(otherKey, partition:GetPlayer(otherPlayer).main)
+
+    local member, _, memberClient = controllerSetup(nil, {})
+    local printed
+    memberClient.Print = function(_, message) printed = message end
+    local _, memberPartition, memberNormalizer = member:QuietContext()
+    local memberOther = memberPartition:GetCharacter(memberNormalizer:Key(fixtures.GUILDS.Retail.members[3].name)).player
+    test.assertFalse(member:MergeInto("toolbox-area52", memberOther))
+    test.assertContains(printed, "only officers can merge players")
+end)
+
 test.test("set discord: an edit that couldn't be saved is reported", function()
     local controller, _, client = controllerSetup(nil, {
         onDiscordChanged = function() return nil end,

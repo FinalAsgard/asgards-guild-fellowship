@@ -165,6 +165,9 @@ local function setup(count, online)
         end,
         searchPlayers = function(key, query)
             table.insert(world.calls, "search " .. key .. " " .. query)
+            if world.searchResults ~= nil then
+                return world.searchResults
+            end
             return { { id = 2, label = "Twos (Player002)", alias = "Twos", mainName = "Player002", color = "ffc69b6d",
                 count = 3, matched = "Alty" } }
         end,
@@ -189,6 +192,19 @@ local function setup(count, online)
         end,
         onSetMain = function(key, playerId)
             table.insert(world.calls, "link " .. key .. " " .. playerId)
+        end,
+        -- `world.discordTaken` is the Discord username player 2 has.
+        discordOwner = function(_, text)
+            if world.discordTaken ~= nil and string.lower(text) == world.discordTaken then
+                return { id = 2, label = "Twos" }
+            end
+            return nil
+        end,
+        onSetDiscord = function(key, text)
+            table.insert(world.calls, "discord " .. key .. " " .. text)
+        end,
+        onMergeInto = function(key, playerId)
+            table.insert(world.calls, "merge " .. key .. " " .. playerId)
         end,
         onDetach = function(key)
             table.insert(world.calls, "detach " .. key)
@@ -517,7 +533,7 @@ test.test("roster page: a character card's Link as alt of... picks the player fr
     test.assertEqual("Link as alt of", world.page.picker.title.text)
     test.assertEqual("Link Player001 as an alt of:", world.page.picker.prompt.text)
     test.assertEqual("PLAYERS · 1", world.page.picker.label.text)
-    test.assertEqual("Matches aliases and every character's name.", world.page.picker.footnote.text)
+    test.assertEqual("Matches aliases, every character's name and Discord usernames.", world.page.picker.footnote.text)
     test.assertEqual("search key1 ", world.calls[1])
     local row = world.page.picker.rows[1]
     -- The alias, the main in class color with the count, and the alt the
@@ -727,6 +743,67 @@ test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set D
     click(world.page.picker.rows[1])
     test.assertEqual("link key1 2", world.calls[#world.calls])
     test.assertFalse(world.page:PickerOpen())
+end)
+
+test.test("roster page: Merge into player... finds players by Discord username too", function()
+    local world = setup(3, 1)
+    world.searchResults = { { id = 2, label = "Twos", alias = "Twos", mainName = "Player002", count = 1,
+        discord = "twosie", discordMatched = true } }
+    click(world.page.detail.actions)
+    click(world.page.menu.rows[5])
+
+    test.assertEqual("Search by alias, character or Discord", world.page.picker.search.placeholder.text)
+    test.assertContains(world.page.picker.footnote.text, "Discord usernames")
+    test.assertEqual("Discord: twosie", world.page.picker.rows[1].seen.text)
+end)
+
+test.test("roster page: an officer setting a Discord another player has is asked to merge instead", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.discordTaken = "twosie"
+    local function setDiscord(text)
+        click(world.page.detail.actions)
+        click(world.page.menu.rows[4])
+        world.page.prompt.single:SetValue(text)
+        world.page.prompt:Save()
+    end
+
+    setDiscord("Twosie")
+    local confirm = world.page.confirm
+    test.assertTrue(confirm:IsOpen())
+    test.assertEqual("This Discord is associated with another player", confirm.title.text)
+    test.assertEqual("Twosie is on Twos's player. Merge Player001 with that player?", confirm.text.text)
+    test.assertEqual("Yes", confirm.action.labelText)
+    test.assertEqual("No", confirm.cancel.labelText)
+    -- No: nothing is saved, not even the Discord username.
+    local calls = #world.calls
+    click(confirm.cancel)
+    test.assertEqual(calls, #world.calls)
+
+    -- Yes: the player merges into the one with that Discord.
+    setDiscord("Twosie")
+    click(world.page.confirm.action)
+    test.assertEqual("merge key1 2", world.calls[#world.calls])
+
+    -- A Discord nobody else has is saved at once.
+    setDiscord("toolbox")
+    test.assertFalse(world.page.confirm:IsOpen())
+    test.assertEqual("discord key1 toolbox", world.calls[#world.calls])
+end)
+
+test.test("roster page: a member setting a Discord another player has gets no merge question", function()
+    local world = setup(3, 1)
+    world.member = true
+    world.discordTaken = "twosie"
+    world.page:Refresh(1)
+    click(world.page.detail.actions)
+    click(world.page.menu.rows[4])
+    world.page.prompt.single:SetValue("twosie")
+    world.page.prompt:Save()
+
+    -- The save goes on, and is refused with a warning (RosterController:SetDiscord).
+    test.assertFalse(world.page.confirm:IsOpen())
+    test.assertEqual("discord key1 twosie", world.calls[#world.calls])
 end)
 
 test.test("roster page: the ⋯ menu offers Declare as main until the main is declared", function()

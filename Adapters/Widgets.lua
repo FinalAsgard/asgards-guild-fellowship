@@ -1379,6 +1379,7 @@ end
 --   title     the question ("Delete this party?")
 --   text      what happens, in grey under it
 --   action    the button's words ("Delete")
+--   cancel    Cancel's words, when not "Cancel" ("No")
 --   onConfirm function(): the button was pressed
 -- A click outside it or Cancel closes it and does nothing. (It takes no
 -- keys, so it never swallows the player's keybinds.) Close(), IsOpen() and
@@ -1436,6 +1437,7 @@ function UI:ConfirmPrompt(parent)
         prompt.title:SetText(options.title or "")
         prompt.text:SetText(options.text or "")
         prompt.action:SetLabel(options.action or "OK")
+        prompt.cancel:SetLabel(options.cancel or "Cancel")
         local ok, height = pcall(prompt.text.GetStringHeight, prompt.text)
         local textHeight = math.max(Widgets.CONFIRM_TEXT_HEIGHT, ok and type(height) == "number" and height or 0)
         prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)

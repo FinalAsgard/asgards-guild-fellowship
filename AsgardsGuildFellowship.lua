@@ -5609,6 +5609,12 @@ if clientProfile.supported then
             onSetDiscord = function(key, text)
                 organize("SetDiscord", key, text)
             end,
+            discordOwner = function(key, text)
+                return organize("DiscordOwner", key, text)
+            end,
+            onMergeInto = function(key, playerId)
+                organize("MergeInto", key, playerId)
+            end,
             onSetMain = function(key, playerId)
                 organize("SetMainPlayer", key, playerId)
             end,
