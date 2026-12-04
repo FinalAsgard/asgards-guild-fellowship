@@ -262,6 +262,18 @@ test.test("lfg button: the drawer's newest group, none, and the party", function
     test.assertEqual("oxxxo", table.concat(filled))
     test.assertFalse(drawer.anyTiles[1].shown)
 
+    -- A member whose role isn't known yet: a person tile each, both filled.
+    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
+        kind = "other", size = 2, maxSize = 5, members = { { role = "dps" }, {} },
+    } } })
+    test.assertFalse(drawer.roleTiles[1].shown)
+    filled = {}
+    for index = 1, 5 do
+        test.assertTrue(drawer.anyTiles[index].shown)
+        filled[index] = drawer.anyTiles[index].filled and "x" or "o"
+    end
+    test.assertEqual("xxooo", table.concat(filled))
+
     -- Questing: person tiles, the first `size` filled; a raid: one tile.
     button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
         kind = "questing", label = "Questing in Duskwood", size = 2, maxSize = 5,

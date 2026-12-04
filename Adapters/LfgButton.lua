@@ -486,19 +486,21 @@ local function setShown(frame, shown)
 end
 
 -- Whether `members` (each { role }) fit the role row's one tank, one healer
--- and three DPS. Five DPS don't, and are shown as plain person tiles so
--- every member still fills one.
+-- and three DPS. Five DPS don't, and neither does a member whose role isn't
+-- known yet: they're shown as plain person tiles so every member still
+-- fills one.
 local function fitsRoleRow(members)
     local limits = { tank = 1, healer = 1, dps = 3 }
     local counts = {}
     local index
     for index = 1, #members do
         local role = members[index].role
-        if role ~= nil then
-            counts[role] = (counts[role] or 0) + 1
-            if counts[role] > (limits[role] or 0) then
-                return false
-            end
+        if role == nil then
+            return false
+        end
+        counts[role] = (counts[role] or 0) + 1
+        if counts[role] > (limits[role] or 0) then
+            return false
         end
     end
     return true
