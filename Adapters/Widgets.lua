@@ -29,8 +29,9 @@ local Widgets = {
     SCROLLBAR_MIN_THUMB = 24,
     -- A text prompt, and its multiline field.
     PROMPT_WIDTH = 360,
-    -- The least room a ConfirmPrompt gives its line: two lines of body text.
-    CONFIRM_TEXT_HEIGHT = 36,
+    -- The least room a ConfirmPrompt gives its text: three lines of body
+    -- text, in case the client can't measure it yet.
+    CONFIRM_TEXT_HEIGHT = 54,
     PROMPT_MULTILINE_HEIGHT = 96,
     DOT_SIZE = 6,
     INFO_SIZE = 16,
@@ -1416,11 +1417,17 @@ function UI:ConfirmPrompt(parent)
     prompt.title:SetPoint("TOPLEFT", prompt, "TOPLEFT", pad, -pad)
     prompt.title:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
     prompt.title:SetJustifyH("LEFT")
+    -- A set width and only a top-left point, so it wraps onto as many
+    -- lines as it needs (a right-edge point would also pin its middle).
     prompt.text = self:Text(prompt, "", "regular", "body", "muted")
     prompt.text:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.s)
-    prompt.text:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
+    prompt.text:SetWidth(width - 2 * pad)
     prompt.text:SetJustifyH("LEFT")
+    prompt.text:SetJustifyV("TOP")
     prompt.text:SetWordWrap(true)
+    if type(prompt.text.SetNonSpaceWrap) == "function" then
+        prompt.text:SetNonSpaceWrap(true)
+    end
     prompt.action = self:Button(prompt, "", "danger", function()
         prompt:Confirm()
     end)
@@ -1440,6 +1447,7 @@ function UI:ConfirmPrompt(parent)
         prompt.cancel:SetLabel(options.cancel or "Cancel")
         local ok, height = pcall(prompt.text.GetStringHeight, prompt.text)
         local textHeight = math.max(Widgets.CONFIRM_TEXT_HEIGHT, ok and type(height) == "number" and height or 0)
+        prompt.text:SetHeight(textHeight)
         prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
         prompt.open = true
         catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)

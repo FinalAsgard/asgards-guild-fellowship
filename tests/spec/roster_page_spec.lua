@@ -771,8 +771,15 @@ test.test("roster page: an officer setting a Discord another player has is asked
     setDiscord("Twosie")
     local confirm = world.page.confirm
     test.assertTrue(confirm:IsOpen())
-    test.assertEqual("This Discord is associated with another player", confirm.title.text)
-    test.assertEqual("Twosie is on Twos's player. Merge Player001 with that player?", confirm.text.text)
+    test.assertEqual("Discord Name Already Used", confirm.title.text)
+    test.assertContains(confirm.text.text, "Twosie is already on Twos's player")
+    test.assertContains(confirm.text.text, "Merge Player001 with that player?")
+    test.assertContains(confirm.text.text, "Yes: Player001 and all its characters join Twos's player.")
+    test.assertContains(confirm.text.text, "No: nothing changes, and the Discord name isn't saved.")
+    -- It wraps across the dialog, its height set for every line.
+    test.assertTrue(confirm.text.wordWrap)
+    test.assertEqual(1, confirm.text.anchors, "only its top left, so its height isn't pinned")
+    test.assertEqual(world.addon.Widgets.PROMPT_WIDTH - 2 * world.addon.Theme.SPACING.l, confirm.text.width)
     test.assertEqual("Yes", confirm.action.labelText)
     test.assertEqual("No", confirm.cancel.labelText)
     -- No: nothing is saved, not even the Discord username.

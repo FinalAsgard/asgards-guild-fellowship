@@ -61,7 +61,7 @@ local RosterPage = {
     DIMMED_ALPHA = 0.45,
     PICKER_SEARCH = "Search by alias, character or Discord",
     -- An officer setting a Discord username another player already has.
-    DISCORD_TAKEN = "This Discord is associated with another player",
+    DISCORD_TAKEN = "Discord Name Already Used",
     NO_MATCHES = "No players match.",
     -- The picker's modes: its title, prompt (given the name it's
     -- for), search placeholder, the list's label, what it says when
@@ -1148,8 +1148,10 @@ function Page:setDiscord(key, text, title)
     if other ~= nil and self:call("isOfficer") == true then
         self.confirm:Open({
             title = RosterPage.DISCORD_TAKEN,
-            text = tostring(text) .. " is on " .. tostring(other.label) .. "'s player. Merge "
-                .. tostring(title) .. " with that player?",
+            text = tostring(text) .. " is already on " .. tostring(other.label) .. "'s player, and a Discord "
+                .. "name can only be on one player. Merge " .. tostring(title) .. " with that player?\n\n"
+                .. "Yes: " .. tostring(title) .. " and all its characters join " .. tostring(other.label)
+                .. "'s player.\nNo: nothing changes, and the Discord name isn't saved.",
             action = "Yes",
             cancel = "No",
             onConfirm = function()
