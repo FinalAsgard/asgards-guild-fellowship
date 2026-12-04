@@ -289,9 +289,17 @@ function UI:Button(parent, label, kind, onClick)
     -- the game skips an unchanged SetText, and a label set before its
     -- button had a place in game can stay blank until it changes.
     function button.SetLabel(_, text)
+        button.labelText = text or ""
         button.label:SetText("")
-        button.label:SetText(text or "")
+        button.label:SetText(button.labelText)
     end
+    button.labelText = label or ""
+    -- Each time the button shows (or a window or drawer holding it does),
+    -- its words are drawn again, so they never stay blank.
+    button:HookScript("OnShow", function()
+        button.label:SetText("")
+        button.label:SetText(button.labelText)
+    end)
     function button.SetActive(_, active)
         button.active = active == true
         button.label:SetTextColor(Theme.Color(button.active and colors.text or "disabled"))

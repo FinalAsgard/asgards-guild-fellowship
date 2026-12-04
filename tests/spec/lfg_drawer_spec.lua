@@ -399,6 +399,33 @@ test.test("lfg button: every button over the party's tiles is placed and its wor
         end
     end)
 
+test.test("lfg button: New for you's Ask to join and Start a group draw their words again each time they show",
+    function()
+        local button = newButton()
+        button:OpenDrawer()
+        local _, target
+        for _, target in ipairs({ button.askButton, button.startButton }) do
+            local words = target.labelText
+            test.assertTrue(words ~= "", "the button has words")
+            -- Blank in game, as Jedi saw them.
+            local calls = {}
+            rawset(target.label, "SetText", function(self, text)
+                rawset(self, "text", text)
+                table.insert(calls, text)
+            end)
+            target.label:SetText("")
+
+            target.hooks.OnShow(target)
+
+            test.assertEqual(words, target.label.text)
+            test.assertEqual("", calls[#calls - 1], "cleared first, so the game redraws them")
+        end
+        -- A relabeled button keeps its new words when it shows again.
+        button.askButton:SetLabel("Whisper Tool")
+        button.askButton.hooks.OnShow(button.askButton)
+        test.assertEqual("Whisper Tool", button.askButton.label.text)
+    end)
+
 -- The composed add-on ----------------------------------------------------------------
 
 local function guild()
