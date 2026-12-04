@@ -1114,8 +1114,8 @@ test.test("officer gaps and pause: only officers see them, and gaps under the mi
     test.assertEqual(10, officer.addon.settings:Get("recruitTradeGap"))
     test.assertEqual(nil, officer.addon.settings:Set("recruitGeneralGap", 14))
     test.assertEqual(nil, officer.addon.settings:Set("recruitTradeGap", 4))
-    -- Gaps go in 5-minute steps, up to 4 hours.
-    test.assertEqual(nil, officer.addon.settings:Set("recruitTradeGap", 7))
+    -- Gaps go in whole minutes, up to 4 hours.
+    test.assertTrue(officer.addon.settings:Set("recruitTradeGap", 7))
     test.assertEqual(nil, officer.addon.settings:Set("recruitTradeGap", 245))
     test.assertTrue(officer.addon.settings:Set("recruitTradeGap", 5))
     test.assertTrue(officer.addon.settings:Set("recruitGeneralGap", 240))

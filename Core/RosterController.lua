@@ -871,7 +871,7 @@ function Controller:PosterLabel(poster, partition, normalizer)
     return name and normalizer:Display(name) or nil
 end
 
--- The Recent ads page's rows, for every member: the channels this client
+-- The Advertised Zones tab's rows, for every member: the channels this client
 -- knows were advertised in lately, newest first, with who posted, how long
 -- ago, and when the next guild ad is welcome there. It starts with a
 -- heading row ({ kind = "heading", label, by, recent, next }: its column
@@ -904,7 +904,7 @@ function Controller:RecentAdsView()
         })
     end
     if ads[1] == nil then
-        table.insert(rows, { kind = "empty", label = "No recent ads known." })
+        table.insert(rows, { kind = "empty", label = "No advertised zones known." })
     end
     local okZones, zones = pcall(self.offZones or function() return {} end)
     zones = okZones and type(zones) == "table" and zones or {}
@@ -924,7 +924,7 @@ function Controller:RecentAdsView()
     return rows
 end
 
--- "Turn back on" on the Recent ads tab: prompts in the zone `zoneKey`
+-- "Turn back on" on the Advertised Zones tab: prompts in the zone `zoneKey`
 -- may show again.
 function Controller:TurnBackOn(zoneKey)
     if self.turnBackOn ~= nil then

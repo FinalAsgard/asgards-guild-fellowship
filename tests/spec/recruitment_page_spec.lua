@@ -11,7 +11,7 @@ local MEMBER = "Visitor-Stormrage"
 -- scanned. `options.before(world)` runs before the add-on loads.
 local function login(playerName, options)
     options = options or {}
-    local world = fixtures.newEnvironment("Retail", { playerName = playerName })
+    local world = fixtures.newEnvironment("Retail", { playerName = playerName, addonName = options.addonName })
     if options.before ~= nil then
         options.before(world)
     end
@@ -106,9 +106,9 @@ test.test("recruitment page: My ad and Guild ad are matching cards, each with it
     test.assertEqual(page.myAd.height, page.guildAd.height)
     test.assertTrue(page.myAd.switch:IsOn())
     test.assertTrue(page.guildAd.switch:IsOn())
-    test.assertEqual("ADS YOU POST · EACH PROMPT PICKS ONE THAT'S ON, AT RANDOM", string.upper(page.heading.text))
-    test.assertContains(page.explain.text, "With both on, each prompt picks one of them at random")
-    test.assertContains(page.explain.text, "With one on, it's always that one")
+    test.assertEqual("ADS YOU POST · EACH PROMPT PICKS ONE THAT'S ENABLED, AT RANDOM", string.upper(page.heading.text))
+    test.assertContains(page.explain.text, "With both enabled, each prompt picks one of them at random")
+    test.assertContains(page.explain.text, "With one enabled, it's always that one")
 
     -- The guild ad reads in full, and only officers change it.
     test.assertEqual("Knights recruit! Whisper for an invite.", page.guildAd.text.text)
@@ -168,9 +168,14 @@ test.test("recruitment page: each timer slider shows its value and the guild's m
     test.assertEqual(world.addon.RecruitmentPage.HatchWidth(45, 5, 240, general.trackWidth), general.hatch.width)
     test.assertEqual(world.addon.RecruitmentPage.HatchWidth(10, 5, 240, trade.trackWidth), trade.hatch.width)
 
-    -- Dragging saves the timer.
-    general.slider.slider.scripts.OnValueChanged(general.slider.slider, 120, true)
-    test.assertEqual(120, world.addon.rosterController:Store():RecruitMyGap("general"))
+    -- Dragging saves nothing until the slider is let go, so no chat line per
+    -- minute it passes; any whole minute is taken.
+    local lines = #world.messages
+    general.slider.slider.scripts.OnValueChanged(general.slider.slider, 121, true)
+    test.assertEqual(60, world.addon.rosterController:Store():RecruitMyGap("general"))
+    general.slider.slider.scripts.OnMouseUp(general.slider.slider)
+    test.assertEqual(121, world.addon.rosterController:Store():RecruitMyGap("general"))
+    test.assertEqual(lines, #world.messages)
 end)
 
 test.test("recruitment page: the hatched floor's width is its share of the track", function()
@@ -320,7 +325,7 @@ test.test("recent ads: with no recent ads known, the tab says so", function()
     test.assertEqual(0, #recentRows(page, "ad"))
     local empty = recentRows(page, "empty")
     test.assertEqual(1, #empty)
-    test.assertContains(empty[1].channel.text, "No recent ads known.")
+    test.assertContains(empty[1].channel.text, "No advertised zones known.")
 end)
 
 test.test("recent ads: zones turned off with Off here list with their date and a Turn back on button", function()
@@ -340,6 +345,43 @@ test.test("recent ads: zones turned off with Off here list with their date and a
     click(off[1].action)
     test.assertEqual(nil, store:RecruitOffZones()["map:2339"])
     test.assertEqual(0, #recentRows(page, "off"))
+end)
+
+test.test("recent ads: /agfdev adstest fills the tab with stand-ins on this screen alone", function()
+    local world = login(MEMBER, { addonName = "AsgardsGuildFellowshipDev" })
+    local store = world.addon.rosterController:Store()
+    local page = open(world)
+    test.assertEqual(0, #recentRows(page, "ad"))
+
+    fixtures.slash(world, "adstest")
+
+    test.assertContains(table.concat(world.messages, "\n"),
+        "Stand-in ads are on the Recruitment window's Advertised Zones")
+    test.assertEqual("recent", page:Tab())
+    local ads = recentRows(page, "ad")
+    test.assertEqual(4, #ads)
+    test.assertEqual("Trade", ads[1].channel.text)
+    test.assertEqual("3 min ago", ads[1].recent.text)
+    -- Only the spacer above the off zones; no "none known" line.
+    test.assertEqual(1, #recentRows(page, "empty"))
+    -- Turn back on drops the stand-in zone, and nothing was ever saved.
+    local off = recentRows(page, "off")
+    test.assertEqual(1, #off)
+    test.assertEqual("Desolace (General and Trade)", off[1].channel.text)
+    click(off[1].action)
+    test.assertEqual(0, #recentRows(page, "off"))
+    test.assertEqual(nil, next(store:RecruitOffZones()))
+    local _, partition = world.addon.rosterController:QuietContext()
+    test.assertEqual(nil, next(partition:GetRecruitLedger()))
+end)
+
+test.test("recent ads: /agfdev adstest is only in the Dev build", function()
+    local world = login(MEMBER)
+    open(world)
+
+    fixtures.slash(world, "adstest")
+
+    test.assertFalse(string.find(table.concat(world.messages, "\n"), "Stand-in ads", 1, true) ~= nil)
 end)
 
 test.test("recent ads: the times refresh on a timer while the tab shows, and stop once it's hidden", function()
@@ -501,11 +543,11 @@ test.test("officer settings: an officer's changes save as officer settings and s
 
     -- A floor saves when the slider is let go, and My ads' track follows.
     local general = page.officerSliders.recruitGeneralGap
-    general.slider.slider.scripts.OnValueChanged(general.slider.slider, 60, true)
+    general.slider.slider.scripts.OnValueChanged(general.slider.slider, 61, true)
     test.assertEqual(30, config():Get("generalGapMinutes"))
     general.slider.slider.scripts.OnMouseUp(general.slider.slider)
-    test.assertEqual(60, config():Get("generalGapMinutes"))
-    test.assertEqual("Guild floor: 1 h", page.sliders.recruitMyGeneralGap.floor.text)
+    test.assertEqual(61, config():Get("generalGapMinutes"))
+    test.assertEqual("Guild floor: 1 h 1 min", page.sliders.recruitMyGeneralGap.floor.text)
 end)
 
 test.test("officer settings: switches stay usable on an officer that can't invite", function()

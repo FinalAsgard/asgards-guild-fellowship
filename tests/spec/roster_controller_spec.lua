@@ -236,12 +236,12 @@ test.test("the Recruiters leaderboard and recent ads are for everyone, with the 
     test.assertEqual("heading", ads[1].kind)
     test.assertEqual("Posted by", ads[1].by)
     test.assertEqual("empty", ads[2].kind)
-    test.assertEqual("No recent ads known.", ads[2].label)
+    test.assertEqual("No advertised zones known.", ads[2].label)
 
     -- A member who isn't an officer gets the same leaderboard.
     officer = false
     test.assertEqual("TheTool", setup.controller:RecruitersView()[2].label)
-    test.assertEqual("No recent ads known.", setup.controller:RecentAdsView()[2].label)
+    test.assertEqual("No advertised zones known.", setup.controller:RecentAdsView()[2].label)
 end)
 
 test.test("a scan that found nothing isn't reported, and one that found something is", function()

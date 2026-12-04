@@ -13,7 +13,7 @@ local _, addon = ...
 -- why. While the officers have paused recruitment, a banner says so; the
 -- settings stay editable.
 --
--- The Recent ads tab lists each channel advertised in lately: who posted
+-- The Advertised Zones tab lists each channel advertised in lately: who posted
 -- (their name a Button in class color that opens them on the Roster, their
 -- alias in grey), how long ago, and when the next guild ad is welcome
 -- there. Under it, the zones turned off with Off here, each with a Turn
@@ -28,8 +28,9 @@ local _, addon = ...
 -- the whole guild, the guild ad with its counter, and the guild's minimum
 -- waits in General and Trade as sliders. They save through the officer
 -- settings, which sync to every add-on, and My ads follows them at once.
--- The guild ad saves when its box is left, and a slider when it's let go,
--- so typing or dragging sends one change, not one per step.
+-- The guild ad saves when its box is left, and every slider (here and on
+-- My ads) when it's let go, so typing or dragging sends one change, not one
+-- per minute it passes.
 --
 -- Every switch, the ad and the timers are SettingsModel entries, so they
 -- always agree with the slash commands.
@@ -38,7 +39,7 @@ local RecruitmentPage = {
     RECENT = "recent",
     RECRUITERS = "recruiters",
     OFFICER = "officer",
-    -- The Recent ads tab: its rows, its columns' left edges, and how often
+    -- The Advertised Zones tab: its rows, its columns' left edges, and how often
     -- its times refresh while it shows.
     RECENT_ROW_HEIGHT = 30,
     RECENT_COLUMNS = { channel = 0, by = 260, recent = 480, next = 620 },
@@ -57,11 +58,15 @@ local RecruitmentPage = {
     QUIET = "858c8a",
     CARD_HEIGHT = 150,
     ROW_HEIGHT = 52,
+    -- A My ads timer: its label on one line, the slider centered under it,
+    -- and the guild floor under that.
+    TIMER_HEIGHT = 80,
+    TIMER_SLIDER_TOP = 34,
     BANNER_HEIGHT = 36,
     AD_WIDTH = 380,
     SLIDER_WIDTH = 420,
-    HEADING = "Ads you post · each prompt picks one that's on, at random",
-    EXPLAIN = "With both on, each prompt picks one of them at random. With one on, it's always that one.",
+    HEADING = "Ads you post · each prompt picks one that's enabled, at random",
+    EXPLAIN = "With both enabled, each prompt picks one of them at random. With one enabled, it's always that one.",
     TIMERS = "Your timers",
     OFFICERS_ONLY = "Only officers can change it.",
     NO_GUILD_AD = "The officers haven't set a guild ad yet.",
@@ -175,7 +180,7 @@ function Page:build()
     local page = self
     self.tabRow = ui:Tabs(content, {
         { id = RecruitmentPage.MY_ADS, label = "My ads" },
-        { id = RecruitmentPage.RECENT, label = "Recent ads" },
+        { id = RecruitmentPage.RECENT, label = "Advertised Zones" },
         { id = RecruitmentPage.RECRUITERS, label = "Recruiters" },
         { id = RecruitmentPage.OFFICER, label = "Officer Settings" },
     }, function(id)
@@ -216,7 +221,7 @@ local function colored(text, hex)
     return "|cff" .. hex .. text .. "|r"
 end
 
--- The `index`th row frame of the Recent ads list, made on first use: the
+-- The `index`th row frame of the Advertised Zones list, made on first use: the
 -- channel, the poster (a name Button and a grey alias, or grey text), when,
 -- the next ad, and a Turn back on button.
 function Page:recentRow(index)
@@ -308,7 +313,7 @@ function Page:fillRecentRow(row, data)
     row:Show()
 end
 
--- Draws the Recent ads tab again from RecentAdsView.
+-- Draws the Advertised Zones tab again from RecentAdsView.
 function Page:RefreshRecent()
     local rows = self:call("recentAds") or {}
     local index
@@ -322,7 +327,7 @@ function Page:RefreshRecent()
     self.recentList:SetHeight(math.max(#rows * RecruitmentPage.RECENT_ROW_HEIGHT, 1))
 end
 
--- The Recent ads row frames showing, top to bottom.
+-- The Advertised Zones row frames showing, top to bottom.
 function Page:RecentRows()
     local shown = {}
     local index
@@ -332,12 +337,12 @@ function Page:RecentRows()
     return shown
 end
 
--- Whether the Recent ads tab is what the window shows.
+-- Whether the Advertised Zones tab is what the window shows.
 function Page:recentShowing()
     return self.tab == RecruitmentPage.RECENT and self:call("shown") == true
 end
 
--- Refreshes the Recent ads tab every RECENT_TICK_SECONDS while it shows;
+-- Refreshes the Advertised Zones tab every RECENT_TICK_SECONDS while it shows;
 -- the first tick after it's hidden stops. Starting again drops any earlier
 -- timer.
 function Page:tickRecent()
@@ -660,8 +665,9 @@ function Page:buildMyAds(tab)
     end
 end
 
--- One timer: its label, the slider with the guild's minimum hatched on the
--- track, and "Guild floor: N" under it, on a card under `above`.
+-- One timer: its label, the slider centered under it with the guild's
+-- minimum hatched on the track, and "Guild floor: N" under that, on a card
+-- under `above`. The timer saves when the slider is let go.
 function Page:buildTimer(parent, row, above)
     local ui = self.ui
     local Theme = addon.Theme
@@ -669,7 +675,7 @@ function Page:buildTimer(parent, row, above)
     local settings = self.options.settings
     local entry = settings:Entry(row.id) or {}
     local panel = ui:Panel(parent, { fill = "surface" })
-    panel:SetHeight(RecruitmentPage.ROW_HEIGHT + 12)
+    panel:SetHeight(RecruitmentPage.TIMER_HEIGHT)
     panel:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     panel:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
     panel.label = ui:Text(panel, row.label, "semibold", "body", "text")
@@ -678,11 +684,15 @@ function Page:buildTimer(parent, row, above)
         min = entry.min,
         max = entry.max,
         format = entry.format,
-        onChange = function(value)
-            page:set(row.id, value)
-        end,
     })
-    panel.slider:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -Theme.SPACING.l, -Theme.SPACING.m)
+    panel.slider:SetPoint("TOP", panel, "TOP", 0, -RecruitmentPage.TIMER_SLIDER_TOP)
+    panel.slider.slider:SetScript("OnMouseUp", function()
+        local value = panel.slider:GetValue()
+        if value ~= settings:Get(row.id) then
+            page:set(row.id, value)
+        end
+        page:Refresh()
+    end)
     -- The track runs the slider's width less the room for its value.
     panel.trackWidth = RecruitmentPage.SLIDER_WIDTH - 70
     local hatch = panel.slider.track:CreateTexture(nil, "ARTWORK")

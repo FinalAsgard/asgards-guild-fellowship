@@ -892,13 +892,13 @@ end
 
 -- The user pressed Off here on the prompt for `key`: no more prompts in that
 -- prompt's zone (its General, and Trade while there), on any character,
--- until it's turned back on from the Recent ads page.
+-- until it's turned back on from the Advertised Zones tab.
 function Recruit:OffHere(key)
     local prompt = self:Prompt(key)
     local store, now = self.store(), self.now()
     if prompt ~= nil and prompt.zoneKey ~= nil and store ~= nil and type(now) == "number" then
         if store:SetRecruitOffZone(prompt.zoneKey, prompt.zoneName or prompt.zoneKey, now) then
-            -- The Recent ads page lists it.
+            -- The Advertised Zones tab lists it.
             pcall(self.onStatsChanged)
         end
     end

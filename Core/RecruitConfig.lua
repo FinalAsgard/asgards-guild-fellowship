@@ -16,9 +16,8 @@ local RecruitConfig = {
     -- The longest guild ad: one chat message.
     AD_MAX = 255,
     -- The longest gap anyone can set, in minutes: four hours. Gaps go in
-    -- steps of GAP_STEP_MINUTES.
+    -- whole minutes.
     GAP_MAX_MINUTES = 4 * 60,
-    GAP_STEP_MINUTES = 5,
 }
 addon.RecruitConfig = RecruitConfig
 

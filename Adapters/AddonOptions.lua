@@ -3,7 +3,7 @@ local _, addon = ...
 -- The add-on's page in the game's AddOns options (Esc -> Options ->
 -- AddOns). It draws no settings: every setting lives in the AGF window, so
 -- the page shows the add-on's name, its version, a line saying so, and an
--- "Open Guild Fellowship" button that opens the window. Clients with the
+-- "Open Guild Fellowship" button that opens the window on Settings. Clients with the
 -- newer Settings API get a canvas category; older ones get an Interface
 -- Options panel. Like the other adapters, everything is optional and
 -- protected: a client with neither API, or a frame call that fails, just
@@ -26,7 +26,7 @@ Options.__index = Options
 
 -- `client` is the WoW adapter. options:
 --   version  the add-on's version text
---   open     function() that opens the AGF window
+--   open     function() that opens the AGF window on Settings
 function AddonOptions.Create(client, options)
     return setmetatable({
         client = client,

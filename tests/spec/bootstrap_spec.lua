@@ -95,6 +95,7 @@ local MANIFEST_FILES = {
     "Core/LfgNearby.lua",
     "Core/LfgFillCandidates.lua",
     "Core/LfgStandIns.lua",
+    "Core/RecruitStandIns.lua",
     "Core/GroupHistory.lua",
     "Core/GroupFriends.lua",
     "Core/GuildLog.lua",

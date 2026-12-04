@@ -272,6 +272,10 @@ if clientProfile.supported then
         end
         return roleCatalog:PreferencesOf(partition, key)
     end
+    -- /agfdev adstest's stand-in Advertised Zones rows, while they show (the
+    -- Dev build only, until a reload): when they started, who posted them,
+    -- and the stand-in zones not yet turned back on.
+    local recruitStandIns
     rosterController = addon.RosterController.Create({
         client = client,
         nameRules = clientProfile.nameRules,
@@ -360,6 +364,10 @@ if clientProfile.supported then
             return guildRecruit:RecordFor(keys)
         end,
         recentAds = function()
+            if recruitStandIns ~= nil then
+                return addon.RecruitStandIns.Ads(recruitStandIns.started, client:Timestamp() or 0,
+                    recruitStandIns.posters, guildRecruit:Config())
+            end
             return guildRecruit:KnownAds()
         end,
         guildLog = function()
@@ -370,9 +378,21 @@ if clientProfile.supported then
             return names and names[index + 1] or nil
         end,
         offZones = function()
+            if recruitStandIns ~= nil then
+                return recruitStandIns.zones
+            end
             return guildRecruit:OffZones()
         end,
         turnBackOn = function(zoneKey)
+            if recruitStandIns ~= nil and addon.RecruitStandIns.IsStandIn(zoneKey) then
+                local index
+                for index = #recruitStandIns.zones, 1, -1 do
+                    if recruitStandIns.zones[index].key == zoneKey then
+                        table.remove(recruitStandIns.zones, index)
+                    end
+                end
+                return
+            end
             guildRecruit:TurnBackOn(zoneKey)
         end,
         isOfficer = function()
@@ -1075,7 +1095,6 @@ if clientProfile.supported then
             label = label,
             min = addon.FellowshipStore.RECRUIT_MY_GAP_MIN,
             max = addon.FellowshipStore.RECRUIT_MY_GAP_MAX,
-            step = addon.RecruitConfig.GAP_STEP_MINUTES,
             format = addon.GuildRecruit.FormatMinutes,
             enabled = recruitAvailable,
             get = function()
@@ -1130,7 +1149,6 @@ if clientProfile.supported then
             label = label,
             min = addon.RecruitConfig.SETTINGS[setting].min,
             max = addon.RecruitConfig.GAP_MAX_MINUTES,
-            step = addon.RecruitConfig.GAP_STEP_MINUTES,
             format = addon.GuildRecruit.FormatMinutes,
             shown = isOfficer,
             enabled = officerOnly,
@@ -1160,11 +1178,14 @@ if clientProfile.supported then
         end,
     })
     -- The game's AddOns options draw no settings: only a button that opens
-    -- the AGF window, where every setting lives.
+    -- the AGF window on Settings, where every setting lives.
     addonOptions = addon.AddonOptions.Create(client, {
         version = version,
         open = function()
-            friendsUi.showRoster(false)
+            local opened, failure = agfWindow:Open("settings")
+            if not opened then
+                rosterController:Print("Settings can't open on this client: " .. tostring(failure))
+            end
         end,
     })
     router:Register("options", "open the add-on's settings", function()
@@ -5863,6 +5884,40 @@ if clientProfile.supported then
         end,
         view = recruitPrompts,
     })
+    -- Dev build only: the Advertised Zones tab with stand-in ads and a
+    -- stand-in zone turned off, for a guild that isn't advertising. They show
+    -- on this player's screen alone until a reload; nothing is saved or sent.
+    if addon.Identity.isDev then
+        router:Register("adstest", "fill the Recruitment window's Advertised Zones tab with stand-in ads" ..
+            " until you reload; nothing is saved or sent", function()
+            local guild, partition = rosterController:QuietContext()
+            if guild == nil then
+                rosterController:Print("Ads test needs a guild.")
+                return
+            end
+            -- Up to three guildmates as who posted, the same ones each time.
+            local keys = {}
+            partition:EachCharacter(function(key, character)
+                if character.departed == nil and partition:IsInGuild(key) then
+                    table.insert(keys, key)
+                end
+            end)
+            table.sort(keys)
+            local posters = {}
+            local index
+            for index = 1, math.min(3, #keys) do
+                table.insert(posters, { k = keys[index], n = partition:GetCharacter(keys[index]).name })
+            end
+            local now = client:Timestamp() or 0
+            recruitStandIns = { started = now, posters = posters, zones = addon.RecruitStandIns.OffZones(now) }
+            rosterController:Print("Stand-in ads are on the Recruitment window's Advertised Zones tab until you" ..
+                " reload.")
+            agfWindow:Open("recruitment")
+            if friendsUi.recruitmentPage ~= nil then
+                friendsUi.recruitmentPage:ShowTab(addon.RecruitmentPage.RECENT)
+            end
+        end)
+    end
     settings:OnChange(function(id, value)
         local entry = settings:Entry(id)
         if id == "recruitOptIn" or id == "recruitAd" or id == "recruitUseOfficerAd" or id == "recruitUseOwnAd"

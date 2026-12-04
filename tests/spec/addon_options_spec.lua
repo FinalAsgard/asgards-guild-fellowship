@@ -79,14 +79,14 @@ local function registerProfileTests(profile)
             test.assertEqual(5, #texts)
         end)
 
-    test.test(profile .. " AddOns options: Open Guild Fellowship opens the AGF window on the Guild Roster", function()
+    test.test(profile .. " AddOns options: Open Guild Fellowship opens the AGF window on Settings", function()
         local _, addon = withOptions(profile)
         local button = addon.addonOptions.button
 
         button.scripts.OnClick(button)
 
         test.assertTrue(addon.agfWindow:IsOpen())
-        test.assertEqual("roster", addon.agfWindow:Page())
+        test.assertEqual("settings", addon.agfWindow:Page())
         -- Pressed again, it stays open.
         button.scripts.OnClick(button)
         test.assertTrue(addon.agfWindow:IsOpen())
