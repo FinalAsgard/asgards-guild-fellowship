@@ -1,9 +1,8 @@
 local _, addon = ...
 
--- The add-on's new window, drawn with the Theme and Widgets rather than the
--- Details! Framework. Features move into it one at a time, each as a module
--- with a button in the sidebar: the Roster, Friends, the Guild LFG Board and
--- Greetings.
+-- The add-on's window, drawn with the Theme and Widgets. Each feature is a
+-- module with a button in the sidebar: the Roster, Friends, the Guild LFG
+-- Board, Greetings, Recruitment, and the officers' pages.
 --
 -- One fixed size (1100x680), movable, with its position saved per character.
 -- The left sidebar card holds the tree and the add-on's name, a button per

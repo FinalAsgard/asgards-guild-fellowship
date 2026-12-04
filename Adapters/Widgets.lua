@@ -1,7 +1,7 @@
 local _, addon = ...
 
--- The new UI's building blocks, drawn from the Theme with plain game frames
--- (no Details! Framework): rounded panels and cards, buttons, a segmented
+-- The new UI's building blocks, drawn from the Theme with plain game frames:
+-- rounded panels and cards, buttons, a segmented
 -- control, tabs, a toggle switch, a search box, a text input with a
 -- character counter, a count badge, a glow, a role tile and a context menu.
 -- Later features moved into the new window reuse them.

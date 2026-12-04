@@ -738,7 +738,7 @@ The rest of this page is for people working on the add-on. To work on it in game
 
 ## Libraries
 
-The add-on uses LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0, LibSharedMedia-3.0, the Details! Framework, AceSerializer-3.0, AceComm-3.0 (which brings ChatThrottleLib), and HereBeDragons-2.0 with HereBeDragons-Pins-2.0 (for the [guild map](#guild-map)). They are not committed. [`tools/libraries.txt`](tools/libraries.txt) pins each one to a tag, and both release packages (`.pkgmeta` externals) and development checkouts use those pins. To fetch them into the git-ignored `Libs/` folder, run this in PowerShell (Windows PowerShell or `pwsh`):
+The add-on uses LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0, LibSharedMedia-3.0, AceSerializer-3.0, AceComm-3.0 (which brings ChatThrottleLib), and HereBeDragons-2.0 with HereBeDragons-Pins-2.0 (for the [guild map](#guild-map)). They are not committed. [`tools/libraries.txt`](tools/libraries.txt) pins each one to a tag, and both release packages (`.pkgmeta` externals) and development checkouts use those pins. To fetch them into the git-ignored `Libs/` folder, run this in PowerShell (Windows PowerShell or `pwsh`):
 
 ```powershell
 ./tools/Fetch-Libraries.ps1

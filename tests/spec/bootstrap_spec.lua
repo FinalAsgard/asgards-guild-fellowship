@@ -227,7 +227,7 @@ local function registerBootstrapTest(variant)
             world.messages[helpLines - 1],
             "Version " .. variant.version .. " on " .. variant.clientLabel .. "."
         )
-        test.assertContains(world.messages[helpLines], "Libraries: all 10 present.")
+        test.assertContains(world.messages[helpLines], "Libraries: all 9 present.")
 
         -- A bare slash command opens the Guild Roster. The fixtures' stand-in
         -- frames can't build windows, so it reports that instead of raising

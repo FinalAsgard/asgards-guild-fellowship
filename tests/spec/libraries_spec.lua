@@ -29,7 +29,6 @@ test.test("library list pins the required libraries in load order", function()
         "LibDataBroker-1.1",
         "LibDBIcon-1.0",
         "LibSharedMedia-3.0",
-        "DetailsFramework-1.0",
         "AceSerializer-3.0",
         "AceComm-3.0",
         "HereBeDragons-2.0",
@@ -56,7 +55,7 @@ test.test("library consistency check reports every kind of drift", function()
     local entries = listEntries()
     local pkgmeta = copyPkgmeta(assert(LibraryList.ParsePkgmeta()))
 
-    pkgmeta.externals["Libs/DetailsFramework"].tag = "v1.0.0"
+    pkgmeta.externals["Libs/HereBeDragons"].tag = "v1.0.0"
     pkgmeta.externals["Libs/LibStub"].url = "https://example.invalid/libstub"
     pkgmeta.externals["Libs/LibDBIcon-1.0"].type = nil
     pkgmeta.externals["Libs/LibDataBroker-1.1"] = nil
@@ -65,7 +64,7 @@ test.test("library consistency check reports every kind of drift", function()
 
     local problems = table.concat(LibraryList.Compare(entries, pkgmeta), "\n")
 
-    test.assertContains(problems, "Libs/DetailsFramework tag is v1.0.0")
+    test.assertContains(problems, "Libs/HereBeDragons tag is v1.0.0")
     test.assertContains(problems, "Libs/LibStub url is https://example.invalid/libstub")
     test.assertContains(problems, "Libs/LibDBIcon-1.0 type is git in .pkgmeta but svn")
     test.assertContains(problems, "Libs/LibDataBroker-1.1 is pinned in the list but missing from .pkgmeta")
@@ -175,7 +174,7 @@ local function registerProfileTests(profile)
 
         test.assertEqual(0, #world.messages)
         fixtures.slash(world, "help")
-        test.assertContains(world.messages[#world.messages], "Libraries: all 10 present.")
+        test.assertContains(world.messages[#world.messages], "Libraries: all 9 present.")
     end)
 
     test.test(profile .. " names missing libraries once and keeps help working", function()
@@ -188,18 +187,11 @@ local function registerProfileTests(profile)
 
         fixtures.slash(world, "help")
         local summary = world.messages[#world.messages]
-        test.assertContains(summary, "Libraries present: LibStub, CallbackHandler-1.0, LibSharedMedia-3.0, Details! Framework, " ..
+        test.assertContains(summary, "Libraries present: LibStub, CallbackHandler-1.0, LibSharedMedia-3.0, " ..
             "AceSerializer-3.0, AceComm-3.0, HereBeDragons-2.0, HereBeDragons-Pins-2.0.")
         test.assertContains(summary, "Missing: LibDataBroker-1.1, LibDBIcon-1.0.")
         -- Saved data is unaffected by missing libraries.
         test.assertEqual(4, world.database.schemaVersion)
-    end)
-
-    test.test(profile .. " reports a half-loaded Details! Framework as missing", function()
-        local world = start(profile, { frameworkFailed = true })
-
-        test.assertEqual(1, #world.messages)
-        test.assertContains(world.messages[1], "Missing libraries: Details! Framework.")
     end)
 
     test.test(profile .. " without LibStub reports every library missing without errors", function()
@@ -209,7 +201,7 @@ local function registerProfileTests(profile)
         test.assertContains(
             world.messages[1],
             "Missing libraries: LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0, " ..
-                "LibSharedMedia-3.0, Details! Framework, AceSerializer-3.0, AceComm-3.0, HereBeDragons-2.0, " ..
+                "LibSharedMedia-3.0, AceSerializer-3.0, AceComm-3.0, HereBeDragons-2.0, " ..
                 "HereBeDragons-Pins-2.0."
         )
         fixtures.slash(world, "help")
@@ -237,5 +229,5 @@ test.test("a LibStub that raises is treated as missing libraries", function()
 
     test.assertEqual(1, #present)
     test.assertEqual("LibStub", present[1])
-    test.assertEqual(9, #missing)
+    test.assertEqual(8, #missing)
 end)
