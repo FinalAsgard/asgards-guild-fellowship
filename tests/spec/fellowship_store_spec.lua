@@ -209,20 +209,6 @@ test.test("the store reports unavailable saved data and guild identity", functio
     test.assertContains(reason, "guild identity is unavailable")
 end)
 
-test.test("master frame geometry is saved account-wide and an unusable value is kept", function()
-    local database = foundationRoot()
-    local store = newStore(database)
-
-    test.assertEqual(nil, store:GetFrameState())
-    test.assertTrue(store:SetFrameState({ point = "CENTER", x = 1, y = 2, width = 800, height = 600 }))
-    test.assertEqual(800, store:GetFrameState().width)
-
-    database.frame = "corrupt"
-    test.assertEqual(nil, store:GetFrameState())
-    test.assertFalse(store:SetFrameState({ width = 1 }))
-    test.assertEqual("corrupt", database.frame)
-end)
-
 test.test("the player panel's position is saved account-wide and an unusable value is kept", function()
     local database = foundationRoot()
     local store = newStore(database)
@@ -244,25 +230,6 @@ test.test("the player panel's position is saved account-wide and an unusable val
     test.assertEqual(nil, store:GetPlayerPanelPosition())
     test.assertFalse(store:SetPlayerPanelPosition({ point = "CENTER", relativePoint = "CENTER", x = 0, y = 0 }))
     test.assertEqual("corrupt", database.playerPanel)
-end)
-
-test.test("the master frame starts where the roster window was saved, at its own size", function()
-    local database = foundationRoot()
-    database.window = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 40, y = -60, width = 640, height = 440 }
-    local store = newStore(database)
-
-    local state = store:GetFrameState()
-
-    test.assertEqual("TOPLEFT", state.point)
-    test.assertEqual("TOPLEFT", state.relativePoint)
-    test.assertEqual(40, state.x)
-    test.assertEqual(-60, state.y)
-    test.assertEqual(nil, state.width)
-    test.assertEqual(nil, state.height)
-
-    -- Once the frame saves its own geometry, that wins.
-    store:SetFrameState({ point = "CENTER", relativePoint = "CENTER", x = 0, y = 0, width = 760, height = 560 })
-    test.assertEqual("CENTER", store:GetFrameState().point)
 end)
 
 test.test("chat tags are on by default and the choice is saved account-wide", function()
@@ -534,6 +501,21 @@ test.test("guild recruit: posting the officer ad is on by default and saved acco
     test.assertFalse(store:SetRecruitUseOfficerAd("no"))
 end)
 
+test.test("guild recruit: posting the user's own ad is on by default and saved account-wide", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertTrue(store:RecruitUseOwnAd())
+    test.assertTrue(store:SetRecruitUseOwnAd(false))
+    test.assertFalse(newStore(database):RecruitUseOwnAd())
+    test.assertTrue(store:SetRecruitUseOwnAd(true))
+    test.assertTrue(newStore(database):RecruitUseOwnAd())
+    test.assertFalse(store:SetRecruitUseOwnAd("no"))
+    -- An unusable saved value counts as on.
+    database.recruit.useOwnAd = "maybe"
+    test.assertTrue(newStore(database):RecruitUseOwnAd())
+end)
+
 test.test("guild recruit: the user's own timers default to 60 minutes and save account-wide", function()
     local database = foundationRoot()
     local store = newStore(database)
@@ -718,4 +700,37 @@ test.test("friend slots: a pinned character who left and was purged keeps its sl
     test.assertEqual("anvil", partition:GetFriends()[1])
     -- Removed by its own key, the player it no longer has.
     test.assertTrue(partition:RemoveFriend("anvil"))
+end)
+
+test.test("counting officers as friends is off by default, saved account-wide, and an unusable value is kept", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertFalse(store:FriendsCountOfficers())
+    test.assertTrue(store:SetFriendsCountOfficers(true))
+    test.assertTrue(newStore(database):FriendsCountOfficers(), "kept across a reload")
+    test.assertTrue(store:SetFriendsCountOfficers(false))
+    test.assertFalse(newStore(database):FriendsCountOfficers())
+    test.assertFalse(store:SetFriendsCountOfficers("yes"))
+
+    database.friendsOfficers = "corrupt"
+    test.assertFalse(store:FriendsCountOfficers())
+    test.assertFalse(store:SetFriendsCountOfficers(true))
+    test.assertEqual("corrupt", database.friendsOfficers)
+end)
+
+test.test("the Ask to join sound is on by default, saved account-wide, and an unusable value is kept", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertTrue(store:LfgAskSound())
+    test.assertTrue(store:SetLfgAskSound(false))
+    test.assertFalse(newStore(database):LfgAskSound(), "kept across a reload")
+    test.assertTrue(store:SetLfgAskSound(true))
+    test.assertTrue(newStore(database):LfgAskSound())
+
+    database.lfgAskSound = "corrupt"
+    test.assertTrue(store:LfgAskSound())
+    test.assertFalse(store:SetLfgAskSound(false))
+    test.assertEqual("corrupt", database.lfgAskSound)
 end)

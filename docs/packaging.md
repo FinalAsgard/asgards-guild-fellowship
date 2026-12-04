@@ -43,8 +43,8 @@ a pin in both files together.
   with **svn**, so building needs an svn client. AceComm-3.0 and
   AceSerializer-3.0 carry guild sync's messages, and AceComm-3.0 brings
   ChatThrottleLib inside its folder.
-- LibDataBroker-1.1 and the Details! Framework come from GitHub, pinned by
-  git tag.
+- LibDataBroker-1.1 and HereBeDragons (both HereBeDragons-2.0 and
+  HereBeDragons-Pins-2.0) come from GitHub, pinned by git tag.
 
 Each library keeps its own license file inside its folder (for example,
 LibSharedMedia-3.0 is LGPL). The add-on's own code is MIT, in `LICENSE`.

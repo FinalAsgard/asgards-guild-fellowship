@@ -25,7 +25,7 @@ if missingLibraries ~= nil then
     client:Print(missingLibraries)
 end
 
-local persistence, rosterController, entryPoints, chatAnnotator, comm, settings, settingsPanel, pages
+local persistence, rosterController, entryPoints, chatAnnotator, comm, settings, addonOptions
 -- Guild sync v2: the roster's cards, sent and heard live (set up with guild
 -- sync below), and the current guild's roster on cards; withdrawRequest
 -- takes back one of the user's waiting requests (see Requests:Withdraw).
@@ -68,7 +68,6 @@ local adoptOrphans = function() end
 -- could change it do.
 local noteView = function() end
 local noteVersion = 0
-local frameSettings
 -- The officers' guild log for the current guild, or nil for everyone else
 -- (set up with guild sync below).
 local guildLogOf = function()
@@ -243,12 +242,6 @@ if clientProfile.supported then
     })
     comm = addon.Comm.Create(client, addon.Identity.commPrefix, addon.Identity.liveCommPrefix,
         addon.Identity.lfgCommPrefix)
-    -- The master frame's tabs, in order. The first is where the general
-    -- entry points open it.
-    pages = addon.PageNavigator.Create()
-    pages:Add("recruitment", "Recruitment", addon.MasterFrame.ICONS.recruitment)
-    pages:Add("ads", "Recent Guild Advertisements", addon.MasterFrame.ICONS.ads)
-    pages:Add("settings", "Settings", addon.MasterFrame.ICONS.settings)
     -- This install has logged in on this character: your own player on the
     -- Roster can offer it as an alt. Recorded once per session
     -- as soon as the roster knows the character (on a roster update or after
@@ -279,8 +272,11 @@ if clientProfile.supported then
         end
         return roleCatalog:PreferencesOf(partition, key)
     end
+    -- /agfdev adstest's stand-in Advertised Zones rows, while they show (the
+    -- Dev build only, until a reload): when they started, who posted them,
+    -- and the stand-in zones not yet turned back on.
+    local recruitStandIns
     rosterController = addon.RosterController.Create({
-        pages = pages,
         client = client,
         nameRules = clientProfile.nameRules,
         -- This user's own roster edits are logged to the players they
@@ -336,9 +332,6 @@ if clientProfile.supported then
             promotions.changed()
             -- Every add-on follows the guild's Slow mode setting, so each
             -- asks the officers' add-ons for it once ranks are known.
-            -- A scan that saw a promotion or demotion shows or hides the
-            -- officers' tabs.
-            rosterController:RefreshPages()
             -- Characters new to the guild may be due a welcome mail.
             if guildWelcome ~= nil and type(result) == "table" then
                 guildWelcome:OnScan(result.newKeys)
@@ -356,6 +349,14 @@ if clientProfile.supported then
                 if friendsUi.roster ~= nil and agfWindow:Page() == "roster" then
                     friendsUi.roster:Update()
                 end
+                -- Recruiters name players by alias or main, which a
+                -- change here may have changed.
+                local recruitment = friendsUi.recruitmentPage
+                if recruitment ~= nil and agfWindow:Page() == "recruitment"
+                    and recruitment:Tab() == addon.RecruitmentPage.RECRUITERS
+                then
+                    recruitment:RefreshRecruiters()
+                end
                 friendsUi.followRank()
             end
         end,
@@ -363,6 +364,10 @@ if clientProfile.supported then
             return guildRecruit:RecordFor(keys)
         end,
         recentAds = function()
+            if recruitStandIns ~= nil then
+                return addon.RecruitStandIns.Ads(recruitStandIns.started, client:Timestamp() or 0,
+                    recruitStandIns.posters, guildRecruit:Config())
+            end
             return guildRecruit:KnownAds()
         end,
         guildLog = function()
@@ -373,9 +378,21 @@ if clientProfile.supported then
             return names and names[index + 1] or nil
         end,
         offZones = function()
+            if recruitStandIns ~= nil then
+                return recruitStandIns.zones
+            end
             return guildRecruit:OffZones()
         end,
         turnBackOn = function(zoneKey)
+            if recruitStandIns ~= nil and addon.RecruitStandIns.IsStandIn(zoneKey) then
+                local index
+                for index = #recruitStandIns.zones, 1, -1 do
+                    if recruitStandIns.zones[index].key == zoneKey then
+                        table.remove(recruitStandIns.zones, index)
+                    end
+                end
+                return
+            end
             guildRecruit:TurnBackOn(zoneKey)
         end,
         isOfficer = function()
@@ -384,46 +401,6 @@ if clientProfile.supported then
         getDatabase = function()
             return persistence:GetDatabase()
         end,
-        createWindow = function()
-            return addon.RosterWindow.Create(client, {
-                navigator = pages,
-                drawPages = {
-                    -- Below the frame's title bar.
-                    settings = function(content)
-                        frameSettings:Draw(content, settings:SectionsOn("settings"), 28)
-                        frameSettings:Refresh()
-                    end,
-                    -- The Recruitment settings, with room below them for the
-                    -- officers' leaderboard (drawn by the roster window).
-                    recruitment = function(content)
-                        local _, below = frameSettings:Draw(content, settings:SectionsOn("recruitment"), 28,
-                            addon.RosterWindow.LEADERBOARD_HEIGHT)
-                        frameSettings:Refresh()
-                        return below
-                    end,
-                },
-                -- Modes that last only while the frame is open end with it.
-                onHide = function()
-                    settings:Closed()
-                end,
-                onRecentAdsShown = function()
-                    rosterController:RefreshRecruiters()
-                end,
-                onTurnBackOn = function(zoneKey)
-                    rosterController:TurnBackOn(zoneKey)
-                end,
-                loadGeometry = function()
-                    local store = rosterController:Store()
-                    return store and store:GetFrameState()
-                end,
-                saveGeometry = function(state)
-                    local store = rosterController:Store()
-                    if store ~= nil then
-                        store:SetFrameState(state)
-                    end
-                end,
-            })
-        end,
     })
     router:Register("roster", "show or hide the Guild Roster", function()
         friendsUi.showRoster(true)
@@ -431,27 +408,9 @@ if clientProfile.supported then
     router:Register("rescan", "rescan the guild roster now", function()
         rosterController:Rescan()
     end)
-    -- Every setting, one section per feature. The panel and the slash
+    -- Every setting, one section per feature. The AGF window and the slash
     -- commands both go through it.
     settings = addon.SettingsModel.Create()
-    -- The add-on's own page in the AddOns options; each feature's section
-    -- gets a sub-page under it.
-    settings:AddSection("about", addon.Identity.displayName, { home = true })
-    settings:Add("about", {
-        id = "openWindow",
-        kind = "action",
-        label = "Open window",
-        run = function()
-            friendsUi.showRoster(false)
-        end,
-    })
-    settings:Add("about", {
-        id = "aboutVersion",
-        kind = "text",
-        get = function()
-            return "Version " .. version .. " on " .. clientProfile.label .. "."
-        end,
-    })
     settings:AddSection("general", "General")
     settings:Add("general", {
         id = "minimap",
@@ -487,6 +446,23 @@ if clientProfile.supported then
     })
     -- A chat line for each new Guild LFG Board group the character could
     -- join, account-wide, off unless turned on.
+    -- Account-wide: a new Ask to join request plays the ready-check sound.
+    settings:Add("general", {
+        id = "lfgAskSound",
+        kind = "toggle",
+        label = "Play a sound for Ask to join requests",
+        get = function()
+            local store = rosterController:Store()
+            return store == nil or store:LfgAskSound()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil or not store:SetLfgAskSound(enabled) then
+                return nil, "saved data is unavailable"
+            end
+            return true
+        end,
+    })
     settings:Add("general", {
         id = "lfgChatLine",
         kind = "toggle",
@@ -563,13 +539,6 @@ if clientProfile.supported then
             return true
         end,
     })
-    settings:Add("general", {
-        id = "version",
-        kind = "text",
-        get = function()
-            return "Version " .. version .. " on " .. clientProfile.label .. "."
-        end,
-    })
     settings:AddSection("chatTags", "Chat Tags")
     settings:Add("chatTags", {
         id = "chatTags",
@@ -617,7 +586,7 @@ if clientProfile.supported then
     end
     tagColor("alias", "Alias tag color", "[TheTool]")
     tagColor("main", "Main's name tag color", "[Hammer]")
-    settings:AddSection("guildGreet", "Guild Greet", { page = "greetings" })
+    settings:AddSection("guildGreet", "Guild Greet")
     settings:Add("guildGreet", {
         id = "guildGreet",
         kind = "toggle",
@@ -636,11 +605,6 @@ if clientProfile.supported then
             end
             return true
         end,
-    })
-    settings:Add("guildGreet", {
-        id = "greetPromptOptionsHeading",
-        kind = "heading",
-        label = "Prompts",
     })
     -- The character that's logged in; the set of characters it's off on is
     -- account-wide.
@@ -749,8 +713,8 @@ if clientProfile.supported then
             return true
         end,
     })
-    -- Not saved, and only while the master frame or the options are open:
-    -- closing either, or a reload, locks the prompts again.
+    -- Not saved, and only while the AGF window is open: closing it, or a
+    -- reload, locks the prompts again.
     settings:Add("guildGreet", {
         id = "greetMove",
         kind = "action",
@@ -763,11 +727,6 @@ if clientProfile.supported then
         run = function()
             return greetPrompts:SetUnlocked(not greetPrompts:IsUnlocked())
         end,
-    })
-    settings:Add("guildGreet", {
-        id = "greetPromptsHeading",
-        kind = "heading",
-        label = "Which arrivals to prompt for",
     })
     local categoryIndex
     for categoryIndex = 1, #addon.GreetingLibrary.CATEGORIES do
@@ -817,17 +776,7 @@ if clientProfile.supported then
             end,
         })
     end
-    settings:Add("guildGreet", {
-        id = "greetTimingHeading",
-        kind = "heading",
-        label = "Timing",
-    })
     greetNumber("welcomeBackMinutes", "Minutes away before coming back is a welcome back")
-    settings:Add("guildGreet", {
-        id = "greetCloseHeading",
-        kind = "heading",
-        label = "Close my prompt after",
-    })
     settings:Add("guildGreet", {
         id = "greetCap",
         kind = "number",
@@ -850,8 +799,8 @@ if clientProfile.supported then
         end,
     })
     greetNumber("welcomeCap", "Guild join welcomes")
-    -- The greetings are edited on the AGF window's Greetings page; the
-    -- AddOns options get a button to go there, as /agf greet does.
+    -- The greetings are edited on the AGF window's Greetings page, as /agf
+    -- greet opens it.
     local function openGreetings()
         local opened, failure = agfWindow:Open("greetings")
         if not opened then
@@ -859,24 +808,11 @@ if clientProfile.supported then
         end
         return true
     end
-    settings:Add("guildGreet", {
-        id = "editGreetings",
-        kind = "action",
-        host = "options",
-        label = "Edit Greetings",
-        run = openGreetings,
-    })
     -- Officers set Slow mode for the whole guild; everyone else sees the
     -- guild's value but can't change it.
     local function slowModeOfficer()
         return slowModeConfig ~= nil and slowModeConfig:IsOfficer()
     end
-    settings:Add("guildGreet", {
-        id = "greetOfficerHeading",
-        kind = "heading",
-        style = "officer",
-        label = "Officer settings (officer only): these apply to everyone in the guild",
-    })
     local slowMode = addon.SlowModeConfig.SETTINGS.slowModeMinutes
     settings:Add("guildGreet", {
         id = "greetSlowMode",
@@ -905,17 +841,6 @@ if clientProfile.supported then
                 return nil, "saved data is unavailable"
             end
             return slowModeConfig:SetMinutes(minutes)
-        end,
-    })
-    -- Says why the slider is greyed out, only when it is.
-    settings:Add("guildGreet", {
-        id = "greetSlowModeReadOnly",
-        kind = "text",
-        shown = function()
-            return not slowModeOfficer()
-        end,
-        get = function()
-            return "Only officers can change it."
         end,
     })
     -- Guild Recruit's settings only change for a character that can invite
@@ -1037,16 +962,26 @@ if clientProfile.supported then
             mapPins:Refresh()
         end
     end)
-    settings:AddSection("recruitment", "Recruitment", { page = "recruitment" })
-    -- The user's own ad count, across all their characters.
-    settings:Add("recruitment", {
-        id = "recruitMyCount",
-        kind = "text",
+    settings:AddSection("friends", "Friends")
+    -- Account-wide: officers get an Officers section on the Friends page and
+    -- count as Friends for greetings.
+    settings:Add("friends", {
+        id = "friendsOfficers",
+        kind = "toggle",
+        label = "Count guild officers as friends",
         get = function()
             local store = rosterController:Store()
-            return addon.RecruitStats.OwnSummary(store and store:RecruitOwnStats(), client:Timestamp())
+            return store ~= nil and store:FriendsCountOfficers()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil or not store:SetFriendsCountOfficers(enabled) then
+                return nil, "saved data is unavailable"
+            end
+            return true
         end,
     })
+    settings:AddSection("recruitment", "Recruitment")
     -- Says why the settings below are greyed out, only when they are.
     settings:Add("recruitment", {
         id = "recruitCantInvite",
@@ -1130,6 +1065,26 @@ if clientProfile.supported then
             return true
         end,
     })
+    -- The My ad card's switch: whether the user's own ad is one of the ads
+    -- a prompt picks from.
+    settings:Add("recruitment", {
+        id = "recruitUseOwnAd",
+        kind = "toggle",
+        label = "Post my own ad",
+        enabled = recruitAvailable,
+        get = function()
+            local store = rosterController:Store()
+            return store == nil or store:RecruitUseOwnAd()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil then
+                return nil, "saved data is unavailable"
+            end
+            store:SetRecruitUseOwnAd(enabled)
+            return true
+        end,
+    })
     -- The member's own timers: how long a channel goes without an ad before
     -- they're asked. The guild's gaps are a floor under them.
     local function myGap(id, channel, label)
@@ -1140,7 +1095,6 @@ if clientProfile.supported then
             label = label,
             min = addon.FellowshipStore.RECRUIT_MY_GAP_MIN,
             max = addon.FellowshipStore.RECRUIT_MY_GAP_MAX,
-            step = addon.RecruitConfig.GAP_STEP_MINUTES,
             format = addon.GuildRecruit.FormatMinutes,
             enabled = recruitAvailable,
             get = function()
@@ -1162,17 +1116,6 @@ if clientProfile.supported then
     end
     myGap("recruitMyGeneralGap", "general", "Ask me to post in a zone's General after it's gone this long without a guild ad")
     myGap("recruitMyTradeGap", "trade", "Ask me to post in Trade after it's gone this long without a guild ad")
-    settings:Add("recruitment", {
-        id = "recruitGuildFloor",
-        kind = "text",
-        get = function()
-            local config = guildRecruit:Config()
-            return "The guild asks for at least " ..
-                addon.GuildRecruit.FormatMinutes(config:Get("generalGapMinutes")) .. " in General and " ..
-                addon.GuildRecruit.FormatMinutes(config:Get("tradeGapMinutes")) ..
-                " in Trade; a shorter timer of yours waits that long."
-        end,
-    })
     -- Officers only: the guild ad, saved per guild and sent to every
     -- add-on user.
     local function isOfficer()
@@ -1185,16 +1128,9 @@ if clientProfile.supported then
         return true
     end
     settings:Add("recruitment", {
-        id = "recruitOfficerHeading",
-        kind = "heading",
-        label = "Officer settings: these apply to everyone in the guild",
-        shown = isOfficer,
-    })
-    settings:Add("recruitment", {
         id = "recruitGuildAd",
         kind = "input",
         label = "Guild ad, for every member",
-        lines = 3,
         maxLength = addon.RecruitConfig.AD_MAX,
         shown = isOfficer,
         enabled = officerOnly,
@@ -1213,7 +1149,6 @@ if clientProfile.supported then
             label = label,
             min = addon.RecruitConfig.SETTINGS[setting].min,
             max = addon.RecruitConfig.GAP_MAX_MINUTES,
-            step = addon.RecruitConfig.GAP_STEP_MINUTES,
             format = addon.GuildRecruit.FormatMinutes,
             shown = isOfficer,
             enabled = officerOnly,
@@ -1242,17 +1177,29 @@ if clientProfile.supported then
             return guildRecruit:SetOfficerSetting("paused", paused)
         end,
     })
-    -- The same settings, drawn twice: in the game's AddOns options and on
-    -- the master frame's pages. Each refreshes on every change.
-    settingsPanel = addon.SettingsPanel.Create(client, settings)
-    frameSettings = addon.SettingsPanel.Create(client, settings, "frame")
-    frameSettings:Watch()
+    -- The game's AddOns options draw no settings: only a button that opens
+    -- the AGF window on Settings, where every setting lives.
+    addonOptions = addon.AddonOptions.Create(client, {
+        version = version,
+        open = function()
+            local opened, failure = agfWindow:Open("settings")
+            if not opened then
+                rosterController:Print("Settings can't open on this client: " .. tostring(failure))
+            end
+        end,
+    })
     router:Register("options", "open the add-on's settings", function()
-        rosterController:Open("settings")
+        local opened, failure = agfWindow:Open("settings")
+        if not opened then
+            rosterController:Print("Settings can't open on this client: " .. tostring(failure))
+        end
     end)
     router:Register("greet", "edit your Guild Greet greetings", openGreetings)
     router:Register("recruit", "open your Guild Recruit settings", function()
-        rosterController:Open("recruitment")
+        local opened, failure = agfWindow:Open("recruitment")
+        if not opened then
+            rosterController:Print("Recruitment can't open on this client: " .. tostring(failure))
+        end
     end)
     router:Register("minimap", "show or hide the minimap button", function()
         local shown, reason = settings:Toggle("minimap")
@@ -1302,6 +1249,11 @@ if clientProfile.supported then
                     end
                 end },
             { id = "friends", label = "Friends", title = "Friends",
+                settingsRows = {
+                    { id = "friendsOfficers", label = "Count guild officers as friends",
+                        info = "Officers get an Officers section and your Friends greetings, and leave Most "
+                            .. "grouped with." },
+                },
                 draw = function(content, ui)
                     friendsUi.draw(content, ui)
                 end,
@@ -1318,6 +1270,8 @@ if clientProfile.supported then
                     { id = "lfgShareParty", label = "Show my party on the guild's board", info = true },
                     { id = "lfgChatLine", label = "Chat line for new groups",
                         info = "A line in chat for each new group you could join." },
+                    { id = "lfgAskSound", label = "Play a sound for Ask to join requests",
+                        info = "The ready-check sound, when a guildmate asks to join your group." },
                     -- The same account-wide setting as /agf dnd.
                     { id = "dnd", label = "Do Not Disturb", divider = true,
                         description = "No group requests reach you, on every character." },
@@ -1334,7 +1288,7 @@ if clientProfile.supported then
             { id = "greetings", label = "Greetings", title = "Greetings",
                 headerSwitch = { id = "guildGreet", label = "Greet prompts", on = "Greet prompts on",
                     off = "Greet prompts off" },
-                -- The same entries as the AddOns options' Guild Greet settings.
+                -- The Guild Greet settings' entries.
                 settingsRows = {
                     { id = "greetCharacter", info = true },
                     { id = "greetInInstances", label = "Greet in dungeons and raids", info = true },
@@ -1403,6 +1357,56 @@ if clientProfile.supported then
                         greetingsUi.page:Refresh()
                     end
                 end },
+            -- Guild Recruit's settings, for every member.
+            { id = "recruitment", label = "Recruitment", title = "Recruitment",
+                draw = function(content, ui)
+                    friendsUi.recruitmentPage = addon.RecruitmentPage.Create(content, ui, {
+                        settings = settings,
+                        summary = function()
+                            local store = rosterController:Store()
+                            return addon.RecruitStats.OwnSummary(store and store:RecruitOwnStats(), client:Timestamp())
+                        end,
+                        guildAd = function()
+                            return guildRecruit:Config():Get("guildAd")
+                        end,
+                        floors = function()
+                            local config = guildRecruit:Config()
+                            return { general = config:Get("generalGapMinutes"), trade = config:Get("tradeGapMinutes") }
+                        end,
+                        paused = function()
+                            return guildRecruit:Config():Get("paused") == true
+                        end,
+                        format = addon.GuildRecruit.FormatMinutes,
+                        onError = function(text)
+                            client:Print(text)
+                        end,
+                        recentAds = function()
+                            return rosterController:RecentAdsView()
+                        end,
+                        recruiters = function()
+                            return rosterController:RecruitersView()
+                        end,
+                        onTurnBackOn = function(zoneKey)
+                            rosterController:TurnBackOn(zoneKey)
+                        end,
+                        onOpenPlayer = function(playerId)
+                            agfWindow:Open("roster", playerId)
+                        end,
+                        after = function(seconds, callback)
+                            return client:After(seconds, callback)
+                        end,
+                        shown = function()
+                            return agfWindow:IsOpen() and agfWindow:Page() == "recruitment"
+                        end,
+                    })
+                    -- Drawn on the window's first open; specs reach it here.
+                    addon.recruitmentPage = friendsUi.recruitmentPage
+                end,
+                onShow = function()
+                    if friendsUi.recruitmentPage ~= nil then
+                        friendsUi.recruitmentPage:Refresh()
+                    end
+                end },
             -- Officers only, once the guild is on cards: guild notes whose
             -- requests were handled and need clearing.
             { id = "notes", label = "Note requests", title = "Note requests", group = "Officer",
@@ -1444,6 +1448,12 @@ if clientProfile.supported then
                 end,
                 draw = function(content, ui)
                     friendsUi.rankPage = addon.RankManagementPage.Create(content, ui, {
+                    onRenameParty = function(entry, name)
+                        friendsUi.renameParty(entry, name)
+                    end,
+                    onDeleteParty = function(entry)
+                        friendsUi.deleteParty(entry)
+                    end,
                         model = function(search, rank, missing, sortBy, sortAscending)
                             return promotions.due(search, rank, missing, sortBy, sortAscending)
                         end,
@@ -1464,6 +1474,9 @@ if clientProfile.supported then
                         end,
                         onSnooze = function(key)
                             return promotions.snooze(key)
+                        end,
+                        reach = function(playerId, key)
+                            return promotions.reach(playerId, key)
                         end,
                         onTick = function(key, item, ticked, note)
                             return promotions.tick(key, item, ticked, note)
@@ -1573,6 +1586,15 @@ if clientProfile.supported then
         },
         settings = settings,
         settingsTabs = {
+            -- The minimap button, also /agf minimap.
+            {
+                id = "general",
+                label = "General",
+                rows = {
+                    { id = "minimap", label = "Minimap button",
+                        info = "Show the add-on's button on the minimap. /agf minimap does the same." },
+                },
+            },
             {
                 id = "chat",
                 label = "Chat",
@@ -1759,7 +1781,7 @@ if clientProfile.supported then
             end
         end,
     })
-    -- However it's switched (the gear popup, the old window, the menu), the
+    -- However it's switched (the gear popup, the menu, a slash command), the
     -- button follows.
     settings:OnChange(function(id)
         if id == "lfgButton" then
@@ -2248,6 +2270,16 @@ if clientProfile.supported then
             local index
             for index = 1, #fields.mb do
                 party.members[index] = { role = fields.mb[index].r }
+            end
+        end
+        -- An unlisted party (Playing): who's in it and their roles, for
+        -- the drawer's role tiles.
+        if fields == nil and grouped and not raid then
+            local members = lfgMembers()
+            party.members = {}
+            local index
+            for index = 1, #members do
+                party.members[index] = { role = members[index].role }
             end
         end
         -- A leader's unlisted party: Find guildmates, greyed out.
@@ -3017,6 +3049,11 @@ if clientProfile.supported then
             -- Looked at again when it would expire.
             client:After(addon.LfgRequests.EXPIRE_SECONDS, lfgRefresh)
             lfgRefresh()
+            -- A new request (not one asked again) is heard, unless the
+            -- player turned the sound off.
+            if added and settings:Get("lfgAskSound") ~= false then
+                client:PlayReadyCheckSound()
+            end
             if added and lfgButton ~= nil and lfgButton:IsShowing() and not lfgButton:DrawerOpen() then
                 lfgButton:OpenDrawer()
             end
@@ -3545,6 +3582,34 @@ if clientProfile.supported then
         }
     end
     promotions.inputs = promotionInputs
+    -- Rank management's row menu: player `playerId`'s online character
+    -- (the main first) to whisper or invite, their main's name, and how
+    -- long a snooze lasts at the rank of `key`, their profile character.
+    promotions.reach = function(playerId, key)
+        local guild, partition, normalizer = rosterController:QuietContext()
+        if guild == nil or playerId == nil then
+            return {}
+        end
+        local members = rosterController:LiveMembers(normalizer)
+        local player = partition:GetPlayer(playerId) or {}
+        local mainCharacter = player.main and partition:GetCharacter(player.main) or nil
+        local online
+        local keys = partition:CharactersOf(playerId)
+        local index
+        for index = 1, #keys do
+            local member = members[keys[index]]
+            if member ~= nil and member.online and partition:IsInGuild(keys[index])
+                and (online == nil or keys[index] == player.main)
+            then
+                online = member.name
+            end
+        end
+        local character = key and partition:GetCharacter(key) or nil
+        local requirements = requirementsOf()
+        local days = requirements ~= nil and character ~= nil and type(character.rank) == "number"
+            and requirements:SnoozeDays(character.rank) or nil
+        return { online = online, main = mainCharacter and mainCharacter.name or nil, snoozeDays = days }
+    end
     -- The Rank management page's Due list (RankUpViewModel.Due) for what's
     -- typed in its search, the rank picked to promote to (nil for any) and
     -- the Missing choice picked (nil for none), or nil for a member or
@@ -4963,8 +5028,6 @@ if clientProfile.supported then
             shareOfficerCard(addon.RecruitConfig.CardFor(addon.SlowModeConfig.SCOPE, name, entry))
         end,
         onChange = function()
-            settingsPanel:Refresh()
-            frameSettings:Refresh()
             -- The prompts' Slow mode notice follows the new value.
             guildGreet:Refresh()
         end,
@@ -5130,6 +5193,25 @@ if clientProfile.supported then
     -- history. Worked out again when the history changes or saved data does
     -- (a scan linking an alt to its main changes who counts as whom).
     local groupFriends
+    -- Whether officers count as Friends, and whether player `playerId` is
+    -- an officer: any of their characters in the guild in an officer rank.
+    local function officersCount()
+        return settings:Get("friendsOfficers") == true
+    end
+    local function isOfficerPlayer(playerId)
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil or officerAuthority == nil then
+            return false
+        end
+        local keys = partition:CharactersOf(playerId)
+        local index
+        for index = 1, #keys do
+            if officerAuthority:IsOfficer(keys[index]) then
+                return true
+            end
+        end
+        return false
+    end
     local function currentFriends()
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
@@ -5148,6 +5230,8 @@ if clientProfile.supported then
                 friends = function()
                     return groupFriends.partition:GetFriends()
                 end,
+                officersOn = officersCount,
+                isOfficer = isOfficerPlayer,
             })
         end
         groupFriends.partition = partition
@@ -5223,6 +5307,20 @@ if clientProfile.supported then
     end
     -- Player `playerId` as the shared player detail panel shows them
     -- (PlayerDetailViewModel), with `groupedShown` Grouped parties, or nil.
+    -- A Grouped party's right-click menu: renaming or deleting one of the
+    -- player's own parties (local only, like the history itself).
+    friendsUi.renameParty = function(entry, name)
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil or not partition:RenameGroupHistory(entry, name) then
+            rosterController:Print("That party couldn't be renamed.")
+        end
+    end
+    friendsUi.deleteParty = function(entry)
+        local guild, partition = rosterController:QuietContext()
+        if guild == nil or not partition:RemoveGroupHistory(entry) then
+            rosterController:Print("That party couldn't be deleted.")
+        end
+    end
     friendsUi.detail = function(playerId, groupedShown)
         local friends = currentFriends()
         local fields = friendsUi.inputs({
@@ -5307,6 +5405,12 @@ if clientProfile.supported then
     friendsUi.draw = function(content, ui)
         local inputs, change, pinnable = friendsUi.inputs, friendsUi.change, friendsUi.pinnable
         friendsUi.page = addon.FriendsPage.Create(content, ui, {
+            onRenameParty = function(entry, name)
+                friendsUi.renameParty(entry, name)
+            end,
+            onDeleteParty = function(entry)
+                friendsUi.deleteParty(entry)
+            end,
             onRankTick = function(key, item, ticked, note)
                 return promotions.tick(key, item, ticked, note)
             end,
@@ -5315,7 +5419,9 @@ if clientProfile.supported then
             end,
             model = function(selected)
                 local friends = currentFriends()
-                local fields = inputs({ selected = selected, mostGrouped = friends and friends:MostGrouped() or {} })
+                local fields = inputs({ selected = selected, mostGrouped = friends and friends:MostGrouped() or {},
+                    officersOn = officersCount(), isOfficer = isOfficerPlayer,
+                    selfKey = rosterController:SelfKey() })
                 return fields and addon.FriendsViewModel.Build(fields) or nil
             end,
             picker = function(query)
@@ -5367,8 +5473,8 @@ if clientProfile.supported then
     -- panel, built from saved data and the live roster when it's shown and
     -- whenever the roster changes while it is.
     friendsUi.drawRoster = function(content, ui)
-        -- Runs RosterController method `method` for the current guild, which
-        -- the old window may never have opened; nil without a guild.
+        -- Runs RosterController method `method` for the current guild; nil
+        -- without a guild.
         local function organize(method, ...)
             if not rosterController:UseCurrentGuild() then
                 return nil
@@ -5376,6 +5482,12 @@ if clientProfile.supported then
             return rosterController[method](rosterController, ...)
         end
         friendsUi.roster = addon.RosterPage.Create(content, ui, {
+            onRenameParty = function(entry, name)
+                friendsUi.renameParty(entry, name)
+            end,
+            onDeleteParty = function(entry)
+                friendsUi.deleteParty(entry)
+            end,
             onRankTick = function(key, item, ticked, note)
                 return promotions.tick(key, item, ticked, note)
             end,
@@ -5496,6 +5608,12 @@ if clientProfile.supported then
             end,
             onSetDiscord = function(key, text)
                 organize("SetDiscord", key, text)
+            end,
+            discordOwner = function(key, text)
+                return organize("DiscordOwner", key, text)
+            end,
+            onMergeInto = function(key, playerId)
+                organize("MergeInto", key, playerId)
             end,
             onSetMain = function(key, playerId)
                 organize("SetMainPlayer", key, playerId)
@@ -5786,9 +5904,9 @@ if clientProfile.supported then
         -- The open leaderboard, recent ads, and the user's own count show
         -- new counts and ad times at once.
         onStatsChanged = function()
-            rosterController:RefreshRecruiters()
-            frameSettings:Refresh()
-            settingsPanel:Refresh()
+            if friendsUi.recruitmentPage ~= nil and agfWindow:IsOpen() and agfWindow:Page() == "recruitment" then
+                friendsUi.recruitmentPage:Refresh()
+            end
         end,
         isOwn = function(sender)
             local guild, _, normalizer = rosterController:QuietContext()
@@ -5804,9 +5922,43 @@ if clientProfile.supported then
         end,
         view = recruitPrompts,
     })
+    -- Dev build only: the Advertised Zones tab with stand-in ads and a
+    -- stand-in zone turned off, for a guild that isn't advertising. They show
+    -- on this player's screen alone until a reload; nothing is saved or sent.
+    if addon.Identity.isDev then
+        router:Register("adstest", "fill the Recruitment window's Advertised Zones tab with stand-in ads" ..
+            " until you reload; nothing is saved or sent", function()
+            local guild, partition = rosterController:QuietContext()
+            if guild == nil then
+                rosterController:Print("Ads test needs a guild.")
+                return
+            end
+            -- Up to three guildmates as who posted, the same ones each time.
+            local keys = {}
+            partition:EachCharacter(function(key, character)
+                if character.departed == nil and partition:IsInGuild(key) then
+                    table.insert(keys, key)
+                end
+            end)
+            table.sort(keys)
+            local posters = {}
+            local index
+            for index = 1, math.min(3, #keys) do
+                table.insert(posters, { k = keys[index], n = partition:GetCharacter(keys[index]).name })
+            end
+            local now = client:Timestamp() or 0
+            recruitStandIns = { started = now, posters = posters, zones = addon.RecruitStandIns.OffZones(now) }
+            rosterController:Print("Stand-in ads are on the Recruitment window's Advertised Zones tab until you" ..
+                " reload.")
+            agfWindow:Open("recruitment")
+            if friendsUi.recruitmentPage ~= nil then
+                friendsUi.recruitmentPage:ShowTab(addon.RecruitmentPage.RECENT)
+            end
+        end)
+    end
     settings:OnChange(function(id, value)
         local entry = settings:Entry(id)
-        if id == "recruitOptIn" or id == "recruitAd" or id == "recruitUseOfficerAd"
+        if id == "recruitOptIn" or id == "recruitAd" or id == "recruitUseOfficerAd" or id == "recruitUseOwnAd"
             or id == "recruitMyGeneralGap" or id == "recruitMyTradeGap"
         then
             guildRecruit:Refresh()
@@ -5816,6 +5968,13 @@ if clientProfile.supported then
             guildGreet:OnZoneChanged()
         elseif id == "greetHighlightFriends" or id == "greetFor" then
             guildGreet:Refresh()
+        elseif id == "friendsOfficers" then
+            -- Officers join or leave Friends greetings, and the page's
+            -- Officers section shows or goes.
+            guildGreet:Refresh()
+            if friendsUi.page ~= nil and agfWindow:IsOpen() and agfWindow:Page() == "friends" then
+                friendsUi.page:Refresh()
+            end
         elseif entry ~= nil and entry.category ~= nil then
             guildGreet:OnCategoryChanged(entry.category, value)
         end
@@ -5835,9 +5994,7 @@ if clientProfile.supported then
     local function afterRosterUpdates()
         addon.PerfCounters.Bump("rosterRefreshes")
         recordOwnCharacter()
-        -- A promotion or demotion shows or hides the officers' tabs, and an
-        -- officer's add-on keeps the guild log up to date.
-        rosterController:RefreshPages()
+        -- An officer's add-on keeps the guild log up to date.
         requestGuildLog()
         -- The roster's zones count on the world map, and guildmates it shows
         -- offline or gone leave the board.
@@ -5848,8 +6005,6 @@ if clientProfile.supported then
         -- The first loaded roster runs Guild Recruit's login check; a rank
         -- change later can grant or take away invite permission.
         guildRecruit:OnRosterUpdate()
-        settingsPanel:Refresh()
-        frameSettings:Refresh()
     end
     -- Roster updates come in bursts (logins, the game's own guild window,
     -- other add-ons asking). The scan and the roster window hear each at
@@ -6399,10 +6554,6 @@ if clientProfile.supported then
         toggle = function()
             friendsUi.showRoster(true)
         end,
-        -- The old window, the only way to it now the roster has moved.
-        minimapToggle = function()
-            rosterController:ToggleWindow("recruitment")
-        end,
         minimapState = function()
             local store = rosterController:Store()
             return store and store:GetMinimapState()
@@ -6485,8 +6636,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     -- The minimap button needs saved data for its position.
     entryPoints:Start()
     guildNoteOverlay:Start()
-    -- Settings show saved values, so the panel waits for saved data too.
-    settingsPanel:Register()
+    -- The AddOns options' page with its Open Guild Fellowship button.
+    addonOptions:Register()
     -- Without the system message event, Guild Greet simply never prompts.
     client:ObserveGuildEventLog(function()
         readGuildLog()
@@ -6612,7 +6763,6 @@ addon.libraryCheck = libraryCheck
 addon.lifecycle = lifecycle
 addon.persistence = persistence
 addon.rosterController = rosterController
-addon.pages = pages
 addon.entryPoints = entryPoints
 addon.guildNoteOverlay = guildNoteOverlay
 addon.locationBoard = locationBoard
@@ -6622,8 +6772,7 @@ addon.comm = comm
 addon.settings = settings
 addon.agfWindow = agfWindow
 addon.lfgButton = lfgButton
-addon.settingsPanel = settingsPanel
-addon.frameSettings = frameSettings
+addon.addonOptions = addonOptions
 addon.guildGreet = guildGreet
 addon.guildRecruit = guildRecruit
 addon.guildWelcome = guildWelcome

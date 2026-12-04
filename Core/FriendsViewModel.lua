@@ -8,7 +8,11 @@ local _, addon = ...
 -- player show one card. A Friend with no character left in the guild keeps
 -- their card, as "Left the guild". Under them, Most grouped with holds the
 -- players grouped with most who aren't Friends (GroupFriends' Top 5), in
--- that order, each with their party count.
+-- that order, each with their party count. With "Count guild officers as
+-- friends" on, an Officers section follows: every officer still in the
+-- guild who isn't a pinned Friend or the user, online first, then by name;
+-- officers then leave Most grouped with. A player is an officer when any
+-- of their characters is.
 --
 -- The picker (Choose a friend) lists every player with a character in the
 -- guild, except the user and the pinned Friends, sorted by how often the
@@ -136,6 +140,42 @@ local function pinned(inputs)
     return cards
 end
 
+-- Whether player `playerId` counts as an officer (a failing check: no).
+local function isOfficer(inputs, playerId)
+    return inputs.officersOn == true and ask(inputs.isOfficer, playerId) == true
+end
+
+-- The Officers section's cards: every officer with a character in the
+-- guild, except pinned Friends and the user. Nil while officers don't
+-- count as Friends.
+local function officers(inputs, friends)
+    if inputs.officersOn ~= true then
+        return nil
+    end
+    local partition = inputs.partition
+    local excluded = {}
+    local index
+    for index = 1, #friends do
+        excluded[friends[index].playerId] = true
+    end
+    local selfPlayer = inputs.selfKey and playerOf(partition, inputs.selfKey) or nil
+    if selfPlayer ~= nil then
+        excluded[selfPlayer] = true
+    end
+    local cards = {}
+    partition:EachPlayer(function(playerId)
+        if excluded[playerId] or not isOfficer(inputs, playerId) then
+            return
+        end
+        local card = describe(inputs, playerId, partition:GetPlayer(playerId).main)
+        if not card.left then
+            table.insert(cards, card)
+        end
+    end)
+    table.sort(cards, byOnlineThenName)
+    return cards
+end
+
 -- inputs:
 --   partition    the guild partition
 --   friendKeys   the pinned character keys (FellowshipStore:GetFriends)
@@ -145,11 +185,17 @@ end
 --   className    function(classToken) -> the class as the game names it
 --   mostGrouped  GroupFriends:MostGrouped(): { { player, count } } in order
 --   selected     the player id the page has selected, or nil
+--   officersOn   true while guild officers count as Friends
+--   isOfficer    function(playerId) -> true when any of the player's
+--                characters is in an officer rank
+--   selfKey      the user's own character key, whose player is never
+--                listed under Officers
 -- Returns { friends = { card }, empty (open slots), full, mostGrouped =
 -- { card with count and countText ("Grouped together 12 times", shown on
--- hover) }, selected (the selected player
--- id when it has a card, else nil), default (the player to select when the
--- page opens: the first Friend, else the first Most grouped, else nil) }.
+-- hover) }, officers ({ card }, or nil while officers don't count),
+-- selected (the selected player id when it has a card, else nil), default
+-- (the player to select when the page opens: the first Friend, else the
+-- first Most grouped, else the first officer, else nil) }.
 function FriendsViewModel.Build(inputs)
     local partition = inputs.partition
     local friends = pinned(inputs)
@@ -160,27 +206,31 @@ function FriendsViewModel.Build(inputs)
     for index = 1, #entries do
         local player = entries[index].player
         local record = player ~= nil and partition:GetPlayer(player) or nil
-        local card = record and describe(inputs, player, record.main) or describe(inputs, nil, player)
-        card.count = entries[index].count or 0
-        card.countText = "Grouped together " .. card.count .. (card.count == 1 and " time" or " times")
-        table.insert(mostGrouped, card)
+        if not (record and isOfficer(inputs, player)) then
+            local card = record and describe(inputs, player, record.main) or describe(inputs, nil, player)
+            card.count = entries[index].count or 0
+            card.countText = "Grouped together " .. card.count .. (card.count == 1 and " time" or " times")
+            table.insert(mostGrouped, card)
+        end
     end
+    local officerCards = officers(inputs, friends)
     local slots = addon.FellowshipStore.FRIEND_SLOTS
     local selected
     local _, list
-    for _, list in ipairs({ friends, mostGrouped }) do
+    for _, list in ipairs({ friends, mostGrouped, officerCards or {} }) do
         for index = 1, #list do
             if list[index].playerId == inputs.selected then
                 selected = inputs.selected
             end
         end
     end
-    local first = friends[1] or mostGrouped[1]
+    local first = friends[1] or mostGrouped[1] or (officerCards and officerCards[1])
     return {
         friends = friends,
         empty = math.max(0, slots - #friends),
         full = #friends >= slots,
         mostGrouped = mostGrouped,
+        officers = officerCards,
         selected = selected,
         default = first and first.playerId or nil,
     }

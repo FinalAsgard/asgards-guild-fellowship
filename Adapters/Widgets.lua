@@ -1,7 +1,7 @@
 local _, addon = ...
 
--- The new UI's building blocks, drawn from the Theme with plain game frames
--- (no Details! Framework): rounded panels and cards, buttons, a segmented
+-- The new UI's building blocks, drawn from the Theme with plain game frames:
+-- rounded panels and cards, buttons, a segmented
 -- control, tabs, a toggle switch, a search box, a text input with a
 -- character counter, a count badge, a glow, a role tile and a context menu.
 -- Later features moved into the new window reuse them.
@@ -29,6 +29,11 @@ local Widgets = {
     SCROLLBAR_MIN_THUMB = 24,
     -- A text prompt, and its multiline field.
     PROMPT_WIDTH = 360,
+    -- A TextPrompt's note under its title: one line of small text.
+    PROMPT_NOTE_HEIGHT = 14,
+    -- The least room a ConfirmPrompt gives its text: three lines of body
+    -- text, in case the client can't measure it yet.
+    CONFIRM_TEXT_HEIGHT = 54,
     PROMPT_MULTILINE_HEIGHT = 96,
     DOT_SIZE = 6,
     INFO_SIZE = 16,
@@ -285,9 +290,21 @@ function UI:Button(parent, label, kind, onClick)
             onClick(self)
         end
     end)
+    -- Cleared first, so setting the same words again still redraws them:
+    -- the game skips an unchanged SetText, and a label set before its
+    -- button had a place in game can stay blank until it changes.
     function button.SetLabel(_, text)
-        button.label:SetText(text or "")
+        button.labelText = text or ""
+        button.label:SetText("")
+        button.label:SetText(button.labelText)
     end
+    button.labelText = label or ""
+    -- Each time the button shows (or a window or drawer holding it does),
+    -- its words are drawn again, so they never stay blank.
+    button:HookScript("OnShow", function()
+        button.label:SetText("")
+        button.label:SetText(button.labelText)
+    end)
     function button.SetActive(_, active)
         button.active = active == true
         button.label:SetTextColor(Theme.Color(button.active and colors.text or "disabled"))
@@ -570,13 +587,16 @@ end
 -- A horizontal slider `width` wide from options.min to options.max in
 -- whole steps, its value shown beside it through options.format(value)
 -- (the number itself without one). onChange(value) runs when the player
--- drags it. SetValue(value) moves it without onChange.
+-- drags it. SetValue(value) moves it without onChange. `track` is its
+-- track, 6 high and `width` - 70 wide.
 function UI:Slider(parent, width, options)
     local holder = self:frame("Frame", parent)
     holder:SetSize(width, Widgets.SLIDER_HEIGHT)
     local track = self:Panel(holder, { radius = Theme.RADIUS.small, fill = "surface" })
     track:SetPoint("LEFT", holder, "LEFT", 0, 0)
     track:SetSize(width - 70, 6)
+    -- Kept, so a page can mark a region of it (a hatched minimum).
+    holder.track = track
     local slider = self:frame("Slider", holder)
     slider:SetOrientation("HORIZONTAL")
     slider:SetPoint("LEFT", holder, "LEFT", 0, 0)
@@ -1237,6 +1257,8 @@ end
 -- A small dialog over everything that asks for one piece of text: a title,
 -- a field, and Save and Cancel. Open(options) shows it:
 --   title      what's asked ("Alias for Toolbox")
+--   note       a small grey line under the title ("Leave empty to clear."),
+--              or nil for none
 --   text       what the field starts with
 --   maxLetters the most characters it holds
 --   maxBytes   the most bytes, for a multiline field (an accented letter
@@ -1277,6 +1299,11 @@ function UI:TextPrompt(parent)
     prompt.title:SetPoint("TOPLEFT", prompt, "TOPLEFT", pad, -pad)
     prompt.title:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
     prompt.title:SetJustifyH("LEFT")
+    prompt.note = self:Text(prompt, "", "regular", "small", "muted")
+    prompt.note:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    prompt.note:SetWidth(width - 2 * pad)
+    prompt.note:SetJustifyH("LEFT")
+    prompt.note:Hide()
     prompt.single = self:field(prompt, width - 2 * pad)
     prompt.multi = self:field(prompt, width - 2 * pad)
     prompt.multi:SetHeight(Widgets.PROMPT_MULTILINE_HEIGHT)
@@ -1286,7 +1313,6 @@ function UI:TextPrompt(parent)
     prompt.multi.box:SetPoint("BOTTOMRIGHT", prompt.multi, "BOTTOMRIGHT", -Theme.SPACING.s, 5)
     local _, field
     for _, field in ipairs({ prompt.single, prompt.multi }) do
-        field:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.m)
         field.box:SetScript("OnEscapePressed", function()
             prompt:Close()
         end)
@@ -1312,6 +1338,19 @@ function UI:TextPrompt(parent)
         local hidden = options.multiline and prompt.single or prompt.multi
         hidden:Hide()
         shown:Show()
+        -- The field goes under the note when there is one, else the title.
+        local hasNote = type(options.note) == "string" and options.note ~= ""
+        prompt.note:SetText(hasNote and options.note or "")
+        shown:ClearAllPoints()
+        if hasNote then
+            prompt.note:Show()
+            shown:SetPoint("TOPLEFT", prompt.note, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+        else
+            prompt.note:Hide()
+            shown:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+        end
+        local noteHeight = hasNote and (Theme.SPACING.xs + Widgets.PROMPT_NOTE_HEIGHT - Theme.SPACING.m
+            + Theme.SPACING.s) or 0
         prompt.field = shown
         shown.box:SetMaxLetters(options.maxLetters or 0)
         if options.maxBytes ~= nil then
@@ -1320,7 +1359,8 @@ function UI:TextPrompt(parent)
         end
         shown:SetValue(options.text or "")
         local fieldHeight = options.multiline and Widgets.PROMPT_MULTILINE_HEIGHT or Widgets.INPUT_HEIGHT
-        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.m + fieldHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
+        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.m + noteHeight + fieldHeight + Theme.SPACING.l
+            + Widgets.BUTTON_HEIGHT)
         prompt.open = true
         catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)
         prompt:SetFrameLevel(Widgets.MENU_LEVEL)
@@ -1343,6 +1383,112 @@ function UI:TextPrompt(parent)
         prompt:Close()
         if options ~= nil and field ~= nil and options.onSave ~= nil then
             options.onSave(field:GetValue())
+        end
+    end
+    function prompt.Close()
+        prompt.open = false
+        catcher:Hide()
+        prompt:Hide()
+    end
+    function prompt.IsOpen()
+        return prompt.open == true
+    end
+    return prompt
+end
+
+-- A small dialog over everything that asks the player to confirm an
+-- action: a title, a line about what happens, and the action's button
+-- (red) with Cancel. Open(options) shows it:
+--   title     the question ("Delete this party?")
+--   text      what happens, in grey under it
+--   action    the button's words ("Delete")
+--   cancel    Cancel's words, when not "Cancel" ("No")
+--   onConfirm function(): the button was pressed
+-- A click outside it or Cancel closes it and does nothing. (It takes no
+-- keys, so it never swallows the player's keybinds.) Close(), IsOpen() and
+-- Confirm() (as the button does) are there for its owner.
+function UI:ConfirmPrompt(parent)
+    local screen = self.environment.UIParent or parent
+    local pad = Theme.SPACING.l
+    local width = Widgets.PROMPT_WIDTH
+    local prompt = self:Panel(screen, { fill = "raised" })
+    prompt:SetFrameStrata("FULLSCREEN_DIALOG")
+    prompt:SetWidth(width)
+    prompt:SetPoint("CENTER", screen, "CENTER", 0, 80)
+    prompt:EnableMouse(true)
+    prompt:Hide()
+    local catcher = self:frame("Button", screen)
+    catcher:SetAllPoints(screen)
+    catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+    catcher:RegisterForClicks("AnyDown")
+    catcher:SetScript("OnClick", function()
+        prompt:Close()
+    end)
+    catcher:Hide()
+    prompt.catcher = catcher
+    prompt:SetScript("OnHide", function()
+        prompt.open = false
+        catcher:Hide()
+    end)
+    if parent ~= screen and type(parent.HookScript) == "function" then
+        parent:HookScript("OnHide", function()
+            prompt:Hide()
+        end)
+    end
+    prompt.title = self:Text(prompt, "", "semibold", "title", "text")
+    prompt.title:SetPoint("TOPLEFT", prompt, "TOPLEFT", pad, -pad)
+    prompt.title:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
+    prompt.title:SetJustifyH("LEFT")
+    -- A set width and only a top-left point, so it wraps onto as many
+    -- lines as it needs (a right-edge point would also pin its middle).
+    prompt.text = self:Text(prompt, "", "regular", "body", "muted")
+    prompt.text:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    prompt.text:SetWidth(width - 2 * pad)
+    prompt.text:SetJustifyH("LEFT")
+    prompt.text:SetJustifyV("TOP")
+    prompt.text:SetWordWrap(true)
+    if type(prompt.text.SetNonSpaceWrap) == "function" then
+        prompt.text:SetNonSpaceWrap(true)
+    end
+    prompt.action = self:Button(prompt, "", "danger", function()
+        prompt:Confirm()
+    end)
+    prompt.action:SetWidth(90)
+    prompt.action:SetPoint("BOTTOMRIGHT", prompt, "BOTTOMRIGHT", -pad, pad)
+    prompt.cancel = self:Button(prompt, "Cancel", "secondary", function()
+        prompt:Close()
+    end)
+    prompt.cancel:SetWidth(90)
+    prompt.cancel:SetPoint("RIGHT", prompt.action, "LEFT", -Theme.SPACING.s, 0)
+
+    function prompt.Open(_, options)
+        prompt.options = options
+        prompt.title:SetText(options.title or "")
+        prompt.text:SetText(options.text or "")
+        prompt.action:SetLabel(options.action or "OK")
+        prompt.cancel:SetLabel(options.cancel or "Cancel")
+        local ok, height = pcall(prompt.text.GetStringHeight, prompt.text)
+        local textHeight = math.max(Widgets.CONFIRM_TEXT_HEIGHT, ok and type(height) == "number" and height or 0)
+        prompt.text:SetHeight(textHeight)
+        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
+        prompt.open = true
+        catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)
+        prompt:SetFrameLevel(Widgets.MENU_LEVEL)
+        catcher:Show()
+        prompt:Show()
+        if type(prompt.Raise) == "function" then
+            prompt:Raise()
+        end
+    end
+    function prompt.Confirm()
+        -- A closed prompt (cancelled, or already confirmed) does nothing.
+        if not prompt.open then
+            return
+        end
+        local options = prompt.options
+        prompt:Close()
+        if options ~= nil and options.onConfirm ~= nil then
+            options.onConfirm()
         end
     end
     function prompt.Close()
@@ -1513,10 +1659,12 @@ function Widgets.ShowRoles(tiles, members, openRoles)
     end
 end
 
--- A small menu of text items. Open(anchor, items, title?) shows it under
--- `anchor` with one row per item ({ label, onClick, disabled? }); picking
--- one closes it and runs its onClick, and a click anywhere outside it
--- closes it. A disabled item is greyed out and does nothing.
+-- A small menu of text items. Open(anchor, items, title?, subtitle?) shows
+-- it under `anchor` with one row per item ({ label, onClick, disabled?,
+-- detail? }, `detail` a grey note on the row's right; or { divider = true }
+-- for a line between groups); picking one closes it and runs its onClick,
+-- and a click anywhere outside it closes it. A disabled item is greyed out
+-- and does nothing. `subtitle` is a grey line under the title.
 -- Close() hides it.
 function UI:ContextMenu(parent)
     -- It lives on the screen itself, over everything, rather than inside
@@ -1532,12 +1680,17 @@ function UI:ContextMenu(parent)
     menu.title = self:Text(menu, "", "semibold", "body", "text")
     menu.title:SetPoint("TOPLEFT", menu, "TOPLEFT", 4 + Theme.SPACING.s, -4)
     menu.title:SetHeight(22)
+    menu.subtitle = self:Text(menu, "", "regular", "small", "muted")
+    menu.subtitle:SetPoint("TOPLEFT", menu.title, "BOTTOMLEFT", 0, 0)
+    menu.subtitle:SetHeight(16)
+    menu.subtitle:Hide()
     menu.divider = menu:CreateTexture(nil, "ARTWORK")
     menu.divider:SetTexture(Theme.TEXTURES.white)
     menu.divider:SetVertexColor(Theme.Color("border"))
     menu.divider:SetHeight(1)
-    menu.divider:SetPoint("TOPLEFT", menu, "TOPLEFT", Theme.SPACING.s, -4 - 22 - 2)
     menu.divider:SetPoint("RIGHT", menu, "RIGHT", -Theme.SPACING.s, 0)
+    -- The lines between an item group and the next, made as they're needed.
+    menu.lines = {}
     -- A click anywhere outside the open menu closes it: a catcher covering
     -- the screen sits just under it.
     local host = screen
@@ -1565,11 +1718,14 @@ function UI:ContextMenu(parent)
     -- The width it was made, read on first open.
     local baseWidth
     -- Opens under `anchor` with `items`; `title` (text, may carry color
-    -- codes) heads them when given. It widens to fit its longest line.
-    function menu.Open(_, anchor, items, title)
+    -- codes) heads them when given, with `subtitle` under it. It widens to
+    -- fit its longest line.
+    function menu.Open(_, anchor, items, title, subtitle)
         local hasTitle = title ~= nil and title ~= ""
+        local hasSubtitle = hasTitle and subtitle ~= nil and subtitle ~= ""
         menu.titleText = hasTitle and title or nil
         menu.title:SetText(hasTitle and title or "")
+        menu.subtitle:SetText(hasSubtitle and subtitle or "")
         if hasTitle then
             menu.title:Show()
             menu.divider:Show()
@@ -1577,7 +1733,19 @@ function UI:ContextMenu(parent)
             menu.title:Hide()
             menu.divider:Hide()
         end
-        local first = hasTitle and (22 + 5) or 0
+        if hasSubtitle then
+            menu.subtitle:Show()
+        else
+            menu.subtitle:Hide()
+        end
+        local head = hasTitle and (22 + (hasSubtitle and 16 or 0)) or 0
+        menu.divider:ClearAllPoints()
+        menu.divider:SetPoint("TOPLEFT", menu, "TOPLEFT", Theme.SPACING.s, -4 - head - 2)
+        menu.divider:SetPoint("RIGHT", menu, "RIGHT", -Theme.SPACING.s, 0)
+        local first = hasTitle and (head + 5) or 0
+        -- Where each row goes: items 22 high, divider lines 9.
+        local y = 4 + first
+        local lineIndex = 0
         local index
         for index = 1, math.max(#items, #menu.rows) do
             local item = items[index]
@@ -1588,6 +1756,8 @@ function UI:ContextMenu(parent)
                 round(row, Theme.RADIUS.small, "raised", false)
                 row.label = ui:Text(row, "", "regular", "body", "text")
                 row.label:SetPoint("LEFT", row, "LEFT", Theme.SPACING.s, 0)
+                row.detail = ui:Text(row, "", "regular", "small", "muted")
+                row.detail:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.s, 0)
                 row:SetScript("OnEnter", function(self)
                     if not self.disabled then
                         self:SetFill("hover")
@@ -1609,18 +1779,39 @@ function UI:ContextMenu(parent)
             end
             if row ~= nil then
                 row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -4 - first - (index - 1) * 22)
+                row:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -y)
                 row:SetPoint("RIGHT", menu, "RIGHT", -4, 0)
-                if item ~= nil then
+                if item ~= nil and item.divider then
+                    row:Hide()
+                    lineIndex = lineIndex + 1
+                    local line = menu.lines[lineIndex]
+                    if line == nil then
+                        line = menu:CreateTexture(nil, "ARTWORK")
+                        line:SetTexture(Theme.TEXTURES.white)
+                        line:SetVertexColor(Theme.Color("border"))
+                        line:SetHeight(1)
+                        menu.lines[lineIndex] = line
+                    end
+                    line:ClearAllPoints()
+                    line:SetPoint("TOPLEFT", menu, "TOPLEFT", Theme.SPACING.s, -y - 4)
+                    line:SetPoint("RIGHT", menu, "RIGHT", -Theme.SPACING.s, 0)
+                    line:Show()
+                    y = y + 9
+                elseif item ~= nil then
                     row.label:SetText(item.label)
+                    row.detail:SetText(item.detail or "")
                     row.onClick = item.onClick
                     row.disabled = item.disabled == true
                     row.label:SetTextColor(Theme.Color(row.disabled and "disabled" or "text"))
                     row:Show()
+                    y = y + 22
                 else
                     row:Hide()
                 end
             end
+        end
+        for index = lineIndex + 1, #menu.lines do
+            menu.lines[index]:Hide()
         end
         menu.items = items
         menu.anchor = anchor
@@ -1633,11 +1824,19 @@ function UI:ContextMenu(parent)
             baseWidth = number(menu:GetWidth()) or 180
         end
         local widest = hasTitle and (number(menu.title:GetStringWidth()) or 0) or 0
+        if hasSubtitle then
+            widest = math.max(widest, number(menu.subtitle:GetStringWidth()) or 0)
+        end
         for index = 1, #items do
-            widest = math.max(widest, number(menu.rows[index].label:GetStringWidth()) or 0)
+            if not items[index].divider then
+                local row = menu.rows[index]
+                local detail = items[index].detail ~= nil
+                    and (number(row.detail:GetStringWidth()) or 0) + Theme.SPACING.l or 0
+                widest = math.max(widest, (number(row.label:GetStringWidth()) or 0) + detail)
+            end
         end
         menu:SetWidth(math.max(baseWidth, math.ceil(widest) + 2 * (4 + Theme.SPACING.s)))
-        menu:SetHeight(8 + first + #items * 22)
+        menu:SetHeight(y + 4)
         menu:ClearAllPoints()
         menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
         menu.open = true

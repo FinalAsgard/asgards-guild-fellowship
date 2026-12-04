@@ -123,3 +123,36 @@ test.test("adapter reports the mailbox closed when its window hides, even withou
     })
     test.assertTrue(plain:ObserveMail(function() end))
 end)
+
+test.test("adapter plays the ready-check sound by its sound kit, its old id, or its file", function()
+    local played = {}
+    local environment = {
+        SOUNDKIT = { READY_CHECK = 1234 },
+        PlaySound = function(kit, channel)
+            table.insert(played, tostring(kit) .. "@" .. channel)
+            return true
+        end,
+    }
+    test.assertTrue(newClient(environment):PlayReadyCheckSound())
+    test.assertEqual("1234@Master", played[1])
+
+    -- No SOUNDKIT (WoW Forever): the ready check's long-standing id.
+    environment.SOUNDKIT = nil
+    newClient(environment):PlayReadyCheckSound()
+    test.assertEqual("8960@Master", played[2])
+
+    -- The kit won't play, or there's no PlaySound: the sound's file.
+    environment.PlaySound = function() return false end
+    environment.PlaySoundFile = function(file, channel)
+        table.insert(played, file .. "@" .. channel)
+        return true
+    end
+    test.assertTrue(newClient(environment):PlayReadyCheckSound())
+    test.assertEqual("Sound\\Interface\\ReadyCheck.ogg@Master", played[3])
+    environment.PlaySound = raises
+    test.assertTrue(newClient(environment):PlayReadyCheckSound())
+    test.assertEqual(4, #played)
+
+    -- Neither: nothing plays, and nothing raises.
+    test.assertFalse(newClient({}):PlayReadyCheckSound())
+end)

@@ -114,6 +114,31 @@ test.test("recruit config: PickAd picks between the usable ads, or none", functi
     }))
 end)
 
+test.test("recruit config: PickAd respects the own-ad switch as well as the guild-ad one", function()
+    local addon = setup()
+    local function pick(useOfficer, useOwn, officerAd, ownAd)
+        return addon.RecruitConfig.PickAd({
+            officerAd = officerAd, useOfficer = useOfficer,
+            ownAd = ownAd, useOwn = useOwn,
+            random = function(low, high)
+                return high
+            end,
+        })
+    end
+
+    -- Both on: the pick is between them.
+    test.assertEqual("Mine", pick(true, true, "Guild", "Mine"))
+    -- Only one on: always that one.
+    test.assertEqual("Guild", pick(true, false, "Guild", "Mine"))
+    test.assertEqual("Mine", pick(false, true, "Guild", "Mine"))
+    -- An own ad left unset (nil) counts as on, as before the switch.
+    test.assertEqual("Mine", pick(false, nil, "Guild", "Mine"))
+    -- Both off, or the ones on are empty: nothing to post.
+    test.assertEqual(nil, pick(false, false, "Guild", "Mine"))
+    test.assertEqual(nil, pick(true, false, "", "Mine"))
+    test.assertEqual(nil, pick(false, true, "Guild", "  "))
+end)
+
 test.test("recruit config: the guild's floors default to 30 and 10 minutes, never below 15 and 5, up to 4 hours", function()
     local _, config = setup()
 

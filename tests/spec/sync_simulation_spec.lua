@@ -23,28 +23,6 @@ local function guild(realm)
     }
 end
 
-local function newWindow()
-    local window = { shown = false }
-    function window:IsShown()
-        return self.shown
-    end
-    function window:Show()
-        self.shown = true
-    end
-    function window:Hide()
-        self.shown = false
-    end
-    function window:SetTitle() end
-    function window:ShowReview(model)
-        self.review = model
-        return true
-    end
-    function window:HideReview()
-        self.review = nil
-    end
-    return window
-end
-
 -- Logs `playerName` in on a fresh install (or `options.database`), lets the
 -- first scan finish, and
 -- opens the roster window so organizing works.
@@ -79,11 +57,8 @@ local function login(channel, playerName, options)
     end
     world.sentMessages = kept
     local controller = world.addon.rosterController
-    controller.createWindow = function()
-        return newWindow()
-    end
     if options.openRoster ~= false then
-        test.assertTrue(controller:Toggle(), playerName .. " opens the roster")
+        test.assertTrue(controller:UseCurrentGuild(), playerName .. " opens the roster")
     end
     return world
 end

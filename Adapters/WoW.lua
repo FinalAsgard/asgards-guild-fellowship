@@ -588,6 +588,29 @@ function Client:OpenGuildChat(text)
     return (callFunction(self.environment.ChatFrame_OpenChat, line))
 end
 
+-- The ready-check sound: its sound kit id where the client names it
+-- (SOUNDKIT.READY_CHECK), else the id it has had for years, and failing
+-- that its file. Played on the Master channel, so it's heard with game
+-- sounds turned down.
+local READY_CHECK_KIT = 8960
+local READY_CHECK_FILE = "Sound\\Interface\\ReadyCheck.ogg"
+
+-- Plays the ready-check sound. Returns true when the client said it would
+-- play.
+function Client:PlayReadyCheckSound()
+    local environment = self.environment
+    local kit = type(environment.SOUNDKIT) == "table" and environment.SOUNDKIT.READY_CHECK or nil
+    if type(kit) ~= "number" then
+        kit = READY_CHECK_KIT
+    end
+    local ok, willPlay = callFunction(environment.PlaySound, kit, "Master")
+    if ok and willPlay ~= false then
+        return true
+    end
+    ok, willPlay = callFunction(environment.PlaySoundFile, READY_CHECK_FILE, "Master")
+    return ok and willPlay ~= false
+end
+
 -- Opens the game's chat box on a whisper to the character `name`, for the
 -- player to type and send. The game's own "send tell" call is used where
 -- there is one (it copes with names that have spaces); otherwise the chat

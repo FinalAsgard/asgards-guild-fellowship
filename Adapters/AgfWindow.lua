@@ -1,9 +1,8 @@
 local _, addon = ...
 
--- The add-on's new window, drawn with the Theme and Widgets rather than the
--- Details! Framework. Features move into it one at a time, each as a module
--- with a button in the sidebar: the Roster, Friends, the Guild LFG Board and
--- Greetings.
+-- The add-on's window, drawn with the Theme and Widgets. Each feature is a
+-- module with a button in the sidebar: the Roster, Friends, the Guild LFG
+-- Board, Greetings, Recruitment, and the officers' pages.
 --
 -- One fixed size (1100x680), movable, with its position saved per character.
 -- The left sidebar card holds the tree and the add-on's name, a button per
@@ -14,8 +13,8 @@ local _, addon = ...
 -- main setting. A click anywhere else in the window closes the popup,
 -- and switching modules keeps it open, retitled. The Settings page holds
 -- settings that belong to no module, in tabs across the top; each switch
--- there is a SettingsModel toggle, so it always agrees with the old window
--- and the slash commands.
+-- there is a SettingsModel toggle, so it always agrees with the slash
+-- commands.
 --
 -- The window is made on first open. Like the other adapters, a frame call
 -- that fails is reported back rather than raised.

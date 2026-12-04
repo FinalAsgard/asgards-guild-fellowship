@@ -1,8 +1,7 @@
 local _, addon = ...
 
 -- Connects the guild roster, the store and the scan scheduler, for the AGF
--- window's Guild Roster and `/agf rescan`, and draws the old window's
--- pages (Recruitment, Recent ads, Settings).
+-- window's pages and `/agf rescan`.
 --
 -- Opening the window never scans: it only reads live roster facts for
 -- display. Scans are the ScanScheduler's job (daily at login, new members
@@ -24,9 +23,6 @@ Controller.__index = Controller
 --   client        the compatibility adapter
 --   nameRules     the client profile's name rules
 --   getDatabase   function() -> the SavedVariables root, or nil
---   createWindow  function() -> window or nil, reason
---   pages         optional PageNavigator: the window's pages, chosen by
---                 the entry point that opens it
 --   onMainLinksChanged  optional function(keys, before): after a manual
 --                 change to main links, with the set of every character
 --                 key whose player was involved, and each one's main before
@@ -55,9 +51,9 @@ Controller.__index = Controller
 --   onChanged     optional function(): after anything the roster shows
 --                 changed (a scan, sync, manual change, or roster update)
 --   recruitRecord optional function(keys) -> a player's ad record (see
---                 RecruitStats), for the officers' Recruiters leaderboard
+--                 RecruitStats), for the Recruiters leaderboard
 --   isOfficer     optional function() -> true when the logged-in character
---                 is an officer; only officers get the Recruiters leaderboard
+--                 is an officer
 --   recentAds     optional function() -> the channels advertised in lately,
 --                 newest first, as { label, ago } (see GuildRecruit:KnownAds)
 --   offZones      optional function() -> the zones turned off with Off
@@ -87,8 +83,6 @@ function RosterController.Create(options)
         onOrganized = options.onOrganized,
         onScanFinished = options.onScanFinished,
         onChanged = options.onChanged,
-        createWindow = options.createWindow,
-        pages = options.pages,
         getDatabase = options.getDatabase,
         nameRules = options.nameRules or {},
     }, Controller)
@@ -353,8 +347,7 @@ function Controller:Service()
 end
 
 -- Makes the current guild the one menus and organizing changes apply to,
--- for the new window's Roster, which works without the old window having
--- opened. False without a guild.
+-- for the AGF window's Roster. False without a guild.
 function Controller:UseCurrentGuild()
     local guild, partition = self:QuietContext()
     if guild == nil then
@@ -583,9 +576,23 @@ function Controller:Detach(key)
     return self:Organize("Detach", key)
 end
 
+-- The other player that already has Discord username `text` (see
+-- PlayerService:DiscordOwner), as { id, label }, or nil.
+function Controller:DiscordOwner(key, text)
+    local guild, partition, normalizer = self:QuietContext()
+    if guild == nil then
+        return nil
+    end
+    local service = addon.PlayerService.Create(partition, { normalizer = normalizer })
+    local id = service:DiscordOwner(key, text)
+    return id ~= nil and { id = id, label = service:PlayerName(id) } or nil
+end
+
 -- "Set Discord…" from the player panel:
 -- sets the Discord username of `key`'s player to `text` ("" clears it), the
 -- user's own player's or, as an officer, anyone's, and redraws. The add-on's window needn't have been opened.
+-- A Discord username belongs to one player: one another player already has
+-- isn't saved, and a warning says whose it is.
 function Controller:SetDiscord(key, text)
     if self.onDiscordChanged == nil or (self.current == nil and self:QuietContext() == nil) then
         return false
@@ -594,12 +601,46 @@ function Controller:SetDiscord(key, text)
         self:Print("That Discord username wasn't saved: " .. NOT_OWN_PLAYER .. ".")
         return false
     end
+    local other = self:DiscordOwner(key, text)
+    if other ~= nil then
+        self:Print("That Discord username wasn't saved: it's already on " .. tostring(other.label)
+            .. "'s player, and a Discord username can only be on one player.")
+        return false
+    end
     if self.onDiscordChanged(key, text) == nil then
         self:Print("That Discord username wasn't saved: the server time isn't known yet.")
         return false
     end
     self:Refresh()
     return true
+end
+
+-- An officer merges `key`'s whole player into the player `playerId`: its
+-- alts move first, then its main, each as "Link as alt of…" would. True
+-- when every character moved.
+function Controller:MergeInto(key, playerId)
+    if self.current == nil then
+        return false
+    end
+    if not self:IsOfficerUser() then
+        self:Print("That change wasn't made: only officers can merge players.")
+        return false
+    end
+    local partition = self.current.partition
+    local character = partition:GetCharacter(key)
+    local player = character and partition:GetPlayer(character.player)
+    if player == nil or partition:GetPlayer(playerId) == nil then
+        return false
+    end
+    local main = player.main
+    local keys = partition:CharactersOf(character.player)
+    local index
+    for index = 1, #keys do
+        if keys[index] ~= main and not self:Organize("SetMainPlayer", keys[index], playerId) then
+            return false
+        end
+    end
+    return self:Organize("SetMainPlayer", main, playerId)
 end
 
 -- The Bio tab's Edit: sets the location or bio (`kind`) of `key`'s player
@@ -782,11 +823,9 @@ function Controller:LiveMembers(normalizer)
 end
 
 -- Something the roster shows changed (saved data, live facts, or a view
--- setting): bump the revision and redraw.
+-- setting): bump the revision and tell whoever shows it.
 function Controller:Refresh()
-    self.revision = (self.revision or 0) + 1
     self.dataRevision = (self.dataRevision or 0) + 1
-    self:Redraw()
     self:NotifyChanged()
 end
 
@@ -796,40 +835,21 @@ function Controller:NotifyChanged()
     end
 end
 
--- Data changed: a shown window redraws now; a hidden one when it next
--- opens. `fromRoster` when it's only the live roster that may have changed
--- (a roster update), not saved data.
+-- Data changed: whoever shows the roster draws it again. `fromRoster` when
+-- it's only the live roster that may have changed (a roster update), not
+-- saved data.
 function Controller:Invalidate(fromRoster)
-    self.revision = (self.revision or 0) + 1
     if not fromRoster then
         self.dataRevision = (self.dataRevision or 0) + 1
-    end
-    if self.window ~= nil and self.window:IsShown() then
-        self:Redraw()
     end
     self:NotifyChanged()
 end
 
--- Titles the old window for the current guild, only when the revision or
--- guild changed since the last draw.
-function Controller:Redraw()
-    if self.window == nil or self.current == nil then
-        return
-    end
-    local stamp = self.current.partition.key .. "#" .. tostring(self.revision or 0)
-    if self.drawnStamp ~= stamp then
-        self.drawnStamp = stamp
-        self.window:SetTitle(addon.Identity.displayName .. " - " .. self.current.guild.name)
-    end
-    self:RefreshRecruiters()
-end
-
--- The officers' Recruiters rows (see RecruitStats.Recruiters) for the
--- current guild, or nil for anyone who isn't an officer.
+-- The Recruiters rows (see RecruitStats.Recruiters) for the current
+-- guild, for every member; nil without a guild or a source of records.
 function Controller:Recruiters()
-    local ok, officer = pcall(self.isOfficer)
     local guild, partition, normalizer = self:QuietContext()
-    if not ok or officer ~= true or guild == nil or self.recruitRecord == nil then
+    if guild == nil or self.recruitRecord == nil then
         return nil
     end
     return addon.RecruitStats.Recruiters({
@@ -840,21 +860,38 @@ function Controller:Recruiters()
     })
 end
 
--- The Recruiters leaderboard's rows for an officer, or nil for anyone else.
--- It starts with a heading row ({ kind = "heading", label, recent, total }:
--- its column titles), and says so when nobody has advertised.
---   { kind = "recruiter", label, recent, total }
+-- The Recruiters leaderboard's rows, for every member, or nil without a
+-- guild. It starts with a heading row ({ kind = "heading", label, recent,
+-- total }: its column titles), and says so when nobody has advertised.
+--   { kind = "recruiter", label, recent, total, place, playerId, player, own }
+--       place: 1 for the top; player: the player's main as the roster knows
+--       them ({ name, color, alias, playerId }, see GuildLogCharacter), or
+--       nil; own: the logged-in character's player
 --   { kind = "empty", label }
 function Controller:RecruitersView()
     local recruiters = self:Recruiters()
     if recruiters == nil then
         return nil
     end
+    local _, partition, normalizer = self:QuietContext()
+    local selfKey = self:SelfKey()
+    local own = selfKey ~= nil and partition:GetCharacter(selfKey) or nil
+    local ownId = own and own.player or nil
     local rows = { { kind = "heading", label = "Player", recent = "Last 30 days", total = "All time" } }
     local index
     for index = 1, #recruiters do
         local row = recruiters[index]
-        table.insert(rows, { kind = "recruiter", label = row.label, recent = row.recent, total = row.total })
+        local player = row.playerId ~= nil and partition:GetPlayer(row.playerId) or nil
+        table.insert(rows, {
+            kind = "recruiter",
+            label = row.label,
+            recent = row.recent,
+            total = row.total,
+            place = index,
+            playerId = row.playerId,
+            player = player ~= nil and self:GuildLogCharacter(player.main, partition, normalizer) or nil,
+            own = ownId ~= nil and row.playerId == ownId,
+        })
     end
     if recruiters[1] == nil then
         table.insert(rows, { kind = "empty", label = "Nobody has advertised yet." })
@@ -882,32 +919,40 @@ function Controller:PosterLabel(poster, partition, normalizer)
     return name and normalizer:Display(name) or nil
 end
 
--- The Recent ads page's rows, for every member: the channels this client
--- knows were advertised in lately, newest first, with who posted and how
--- long ago. It starts with a heading row ({ kind = "heading", label, by,
--- recent }: its column titles), and says so when there are none. Then,
--- when any zone was turned off with Off here, a heading and a row for each,
--- with when it was turned off and a button (`action`) to turn it back on.
---   { kind = "ad", label, by, recent }    -- recent: how long ago
+-- The Advertised Zones tab's rows, for every member: the channels this client
+-- knows were advertised in lately, newest first, with who posted, how long
+-- ago, and when the next guild ad is welcome there. It starts with a
+-- heading row ({ kind = "heading", label, by, recent, next }: its column
+-- titles), and says so when there are none. Then, when any zone was turned
+-- off with Off here, a heading and a row for each, with when it was turned
+-- off and a button (`action`) to turn it back on.
+--   { kind = "ad", label, by, recent, next, poster }
+--       recent: how long ago; next: "Due" or "In N min"; poster: the
+--       character who posted, as the roster knows them ({ name, color,
+--       alias, playerId }, see GuildLogCharacter), or nil
 --   { kind = "empty", label }
 --   { kind = "off", label, by, action, zoneKey }
 function Controller:RecentAdsView()
-    local rows = { { kind = "heading", label = "Channel", by = "Posted by", recent = "When" } }
+    local rows = { { kind = "heading", label = "Channel", by = "Posted by", recent = "When", next = "Next ad" } }
     local guild, partition, normalizer = self:QuietContext()
     local ok, ads = pcall(self.recentAds or function() return {} end)
     ads = ok and type(ads) == "table" and ads or {}
     local index
     for index = 1, #ads do
         local by = guild ~= nil and self:PosterLabel(ads[index].poster, partition, normalizer) or nil
+        local poster = ads[index].poster
         table.insert(rows, {
             kind = "ad",
             label = ads[index].label,
             by = by or "|cff9d9d9dnot known|r",
             recent = ads[index].ago,
+            next = ads[index].next,
+            poster = guild ~= nil and type(poster) == "table" and type(poster.k) == "string"
+                and self:GuildLogCharacter(poster.k, partition, normalizer) or nil,
         })
     end
     if ads[1] == nil then
-        table.insert(rows, { kind = "empty", label = "No recent ads known." })
+        table.insert(rows, { kind = "empty", label = "No advertised zones known." })
     end
     local okZones, zones = pcall(self.offZones or function() return {} end)
     zones = okZones and type(zones) == "table" and zones or {}
@@ -927,27 +972,11 @@ function Controller:RecentAdsView()
     return rows
 end
 
--- "Turn back on" on the Recent ads page: prompts in the zone `zoneKey`
--- may show again, and the page redraws.
+-- "Turn back on" on the Advertised Zones tab: prompts in the zone `zoneKey`
+-- may show again.
 function Controller:TurnBackOn(zoneKey)
     if self.turnBackOn ~= nil then
         pcall(self.turnBackOn, zoneKey)
-    end
-    self:RefreshRecruiters()
-end
-
--- Redraws the Recruiters leaderboard on the Recruitment page, and the
--- Recent ads page, when the window is open: officers get their leaderboard
--- rows, everyone else no leaderboard; everyone gets the recent ads.
-function Controller:RefreshRecruiters()
-    if self.window == nil or not self.window:IsShown() then
-        return
-    end
-    if type(self.window.SetRecruiters) == "function" then
-        self.window:SetRecruiters(self:RecruitersView())
-    end
-    if type(self.window.SetRecentAds) == "function" then
-        self.window:SetRecentAds(self:RecentAdsView())
     end
 end
 
@@ -1121,83 +1150,4 @@ function Controller:RefreshGuildLog()
     if self.onGuildLogChanged ~= nil then
         self.onGuildLogChanged()
     end
-end
-
--- Shows or hides the tabs whose pages follow the character's rank (see
--- PageNavigator), falling back to the home page when the page showing is
--- hidden now. Run when the roster changes, so a promotion or demotion
--- needs no reload.
-function Controller:RefreshPages()
-    if self.window ~= nil and type(self.window.ShowPage) == "function" then
-        self.window:ShowPage(nil)
-    end
-end
-
--- Selects the page `entry` opens (see PageNavigator:PageFor) and shows it
--- in the window.
-function Controller:ShowPage(entry)
-    if self.pages == nil or self.window == nil then
-        return
-    end
-    self.pages:Select(self.pages:PageFor(entry))
-    if type(self.window.ShowPage) == "function" then
-        self.window:ShowPage(self.pages:Current())
-    end
-end
-
--- The minimap button: closes the old window whatever page it shows, else
--- opens it as Toggle does on `entry`'s page.
-function Controller:ToggleWindow(entry)
-    if self.window ~= nil and self.window:IsShown() then
-        self.window:Hide()
-        return true
-    end
-    return self:Toggle(entry)
-end
-
--- The minimap button and the like: opens the old window on the page
--- `entry` opens (its first page unless it names another), whatever page
--- showed last. When the window is already showing that page, it closes instead.
--- Never scans.
-function Controller:Toggle(entry)
-    if self.window ~= nil and self.window:IsShown() then
-        if self.pages ~= nil and self.pages:Current() ~= self.pages:PageFor(entry) then
-            self:ShowPage(entry)
-            return true
-        end
-        self.window:Hide()
-        return true
-    end
-
-    local guild, partition = self:Context()
-    if guild == nil then
-        return false
-    end
-    if self.window == nil then
-        local window, reason = self.createWindow()
-        if window == nil then
-            self:Print("The roster window can't open: " .. tostring(reason) ..
-                ". Reinstall the add-on, or in a development checkout run tools/Fetch-Libraries.ps1.")
-            return false
-        end
-        self.window = window
-    end
-
-    -- Reopening with nothing changed reuses the last build.
-    self.current = { guild = guild, partition = partition }
-    self:Redraw()
-    self:ShowPage(entry)
-    self.window:Show()
-    self:RefreshRecruiters()
-    return true
-end
-
--- The AddOns options' Open window button: shows the window on the page
--- `entry` opens, leaving it open when it already is.
-function Controller:Open(entry)
-    if self.window ~= nil and self.window:IsShown() then
-        self:ShowPage(entry)
-        return true
-    end
-    return self:Toggle(entry)
 end

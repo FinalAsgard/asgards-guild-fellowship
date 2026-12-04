@@ -315,6 +315,8 @@ test.test("Forever with Auto-list off, forming a party lists nothing and asks no
     local tool, addon = login(channel, "Tool Box")
     local zap = login(channel, "Zap Arcane")
     test.assertFalse(addon.settings:Get("lfgAutoList"))
+    setGameRole(tool, "Hammer", "HEALER")
+    setGameRole(tool, "Tool", "TANK")
 
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     fixtures.deliver(channel)
@@ -323,10 +325,46 @@ test.test("Forever with Auto-list off, forming a party lists nothing and asks no
     test.assertFalse(addon.lfgTrigger:Asking())
     test.assertFalse(addon.lfgListing:IsActive())
     test.assertEqual(nil, zap.addon.lfgBoard:Listings(zap.time)[1])
-    -- The drawer just shows the party, unlisted.
+    -- The drawer just shows the party, unlisted, with each member's role
+    -- on the tiles.
     addon.lfgButton:OpenDrawer()
-    test.assertEqual("YOUR PARTY", addon.lfgButton.drawer.heading.text)
-    test.assertEqual("Playing", addon.lfgButton.drawer.party.text)
+    local drawer = addon.lfgButton.drawer
+    test.assertEqual("YOUR PARTY", drawer.heading.text)
+    test.assertEqual("Playing", drawer.party.text)
+    test.assertFalse(drawer.anyTiles[1].shown, "not the plain person tiles")
+    local filled = {}
+    local index
+    for index = 1, 5 do
+        test.assertTrue(drawer.roleTiles[index].shown)
+        test.assertTrue(drawer.roleTiles[index].icon.shown)
+        filled[index] = drawer.roleTiles[index].filled and "x" or "o"
+    end
+    -- Tank and Healer taken, the three DPS open.
+    test.assertEqual("xxooo", table.concat(filled))
+end)
+
+test.test("Forever an unlisted party whose roles don't fit the role row shows a person tile per member", function()
+    local channel = fixtures.newChannel()
+    local tool, addon = login(channel, "Tool Box")
+    setGameRole(tool, "Hammer", "TANK")
+    setGameRole(tool, "Tool", "TANK")
+
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    fixtures.deliver(channel)
+
+    addon.lfgButton:OpenDrawer()
+    local drawer = addon.lfgButton.drawer
+    test.assertEqual("Playing", drawer.party.text)
+    -- Two tanks would fill only one Tank tile, so every member gets a
+    -- plain tile of their own instead.
+    test.assertFalse(drawer.roleTiles[1].shown, "not the role row")
+    local filled = {}
+    local index
+    for index = 1, 5 do
+        test.assertTrue(drawer.anyTiles[index].shown)
+        filled[index] = drawer.anyTiles[index].filled and "x" or "o"
+    end
+    test.assertEqual("xxooo", table.concat(filled))
 end)
 
 test.test("Forever with Auto-list on, forming a party lists it at once for what it looks like it's for", function()
@@ -1137,6 +1175,63 @@ test.test("Forever a leader with the LFG button hidden is whispered instead, and
     addon.lfgPage.options.onAsk(card.listing, "healer")
     fixtures.deliver(channel)
     test.assertFalse(toolAddon.lfgButton:DrawerOpen())
+end)
+
+-- Records each sound `world`'s client is asked to play.
+local function listenForSounds(world)
+    world.sounds = {}
+    world.environment.PlaySound = function(kit, channel)
+        table.insert(world.sounds, tostring(kit) .. "@" .. tostring(channel))
+        return world.soundMissing ~= true
+    end
+    world.environment.PlaySoundFile = function(file, channel)
+        table.insert(world.sounds, file .. "@" .. tostring(channel))
+        return true
+    end
+end
+
+test.test("Forever a new Ask to join plays the ready-check sound, over every window, and asked again is quiet",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon, hammer, addon = listedStrat(channel)
+        listenForSounds(tool)
+        test.assertTrue(toolAddon.settings:Get("lfgAskSound"))
+        local card = addon.lfgPage.largeCards[1]
+        click(card.ask)
+        click(addon.lfgPage.roleMenu.rows[1])
+        fixtures.deliver(channel)
+
+        -- Forever's client names no SOUNDKIT: the ready check's own id.
+        test.assertEqual("8960@Master", table.concat(tool.sounds, ","))
+        local toast = toolAddon.lfgButton.toasts[1]
+        test.assertTrue(toast.shown)
+        test.assertEqual("DIALOG", toast.strata, "above the AGF window's HIGH")
+
+        -- The same asker asking again replaces their request, without a sound.
+        addon.lfgPage.options.onAsk(card.listing, "healer")
+        fixtures.deliver(channel)
+        test.assertEqual(1, #tool.sounds)
+    end)
+
+test.test("Forever with the sound switched off in the LFG gear popup, a new Ask to join is silent", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon = listedStrat(channel)
+    listenForSounds(tool)
+    toolAddon.agfWindow:Open("lfg")
+    toolAddon.agfWindow:ToggleSettingsPopup()
+    local switch = toolAddon.agfWindow:Switches("lfgAskSound")[1]
+    test.assertTrue(switch:IsOn())
+    switch.scripts.OnClick(switch)
+    test.assertFalse(toolAddon.settings:Get("lfgAskSound"))
+    test.assertEqual(false, tool.database.lfgAskSound, "saved, so it survives a reload")
+
+    local card = addon.lfgPage.largeCards[1]
+    click(card.ask)
+    click(addon.lfgPage.roleMenu.rows[1])
+    fixtures.deliver(channel)
+
+    test.assertTrue(toolAddon.lfgButton.toasts[1].shown)
+    test.assertEqual(0, #tool.sounds)
 end)
 
 test.test("Forever an unanswered request expires after two minutes, and the asker hears so", function()

@@ -11,7 +11,6 @@ Libs/CallbackHandler-1.0/CallbackHandler-1.0.xml
 Libs/LibDataBroker-1.1/LibDataBroker-1.1.lua
 Libs/LibDBIcon-1.0/lib.xml
 Libs/LibSharedMedia-3.0/lib.xml
-Libs/DetailsFramework/load.xml
 Libs/AceSerializer-3.0/AceSerializer-3.0.xml
 Libs/AceComm-3.0/AceComm-3.0.xml
 Libs/HereBeDragons/HereBeDragons-2.0.lua
@@ -21,7 +20,6 @@ Core/Identity.lua
 Core/PerfCounters.lua
 Adapters/ClientProfile.lua
 Adapters/WoW.lua
-Adapters/MasterFrame.lua
 Adapters/Theme.lua
 Adapters/Widgets.lua
 Adapters/AgfWindow.lua
@@ -36,13 +34,13 @@ Adapters/NoteRequestsPage.lua
 Adapters/AdoptPrompt.lua
 Adapters/GameMenu.lua
 Adapters/AgfGreetingsPage.lua
+Adapters/RecruitmentPage.lua
 Adapters/LfgButton.lua
 Adapters/LfgBoardPage.lua
-Adapters/RosterWindow.lua
 Adapters/EntryPoints.lua
 Adapters/GuildNoteOverlay.lua
 Adapters/Comm.lua
-Adapters/SettingsPanel.lua
+Adapters/AddonOptions.lua
 Adapters/GreetPrompts.lua
 Adapters/RecruitPrompts.lua
 Adapters/MapPins.lua
@@ -79,11 +77,9 @@ Core/RosterCards.lua
 Core/CardSync.lua
 Core/Migration.lua
 Core/ScanScheduler.lua
-Core/PageNavigator.lua
 Core/RosterController.lua
 Core/LibraryCheck.lua
 Core/CommandRouter.lua
-Core/SettingsLayout.lua
 Core/SettingsModel.lua
 Core/GreetPolicy.lua
 Core/GreetingLibrary.lua
@@ -113,6 +109,7 @@ Core/RoleCatalog.lua
 Core/LfgNearby.lua
 Core/LfgFillCandidates.lua
 Core/LfgStandIns.lua
+Core/RecruitStandIns.lua
 Core/GroupHistory.lua
 Core/GroupFriends.lua
 Core/GuildLog.lua

@@ -12,11 +12,13 @@ local _, addon = ...
 --             wins over Frequent.
 --   Friend    a player the user pinned in a Friend slot (any of their
 --             characters), grouped with or not; never Top 5 or Frequent.
+--             With "Count guild officers as friends" on, every officer is a
+--             Friend too, and the Top 5 skips them.
 -- Frequent, Top 5 and Friend get Guild Greet's perks (HasPerks).
 --
 -- The tiers are worked out once and kept until the history changes (a new
--- party, or characters added to the current one), the Friend slots do, or
--- `version` does, so a prompt never rescans the whole history. History is
+-- party, or characters added to the current one), the Friend slots do,
+-- officers start or stop counting, or `version` does, so a prompt never rescans the whole history. History is
 -- never pruned for it.
 --
 -- Pure: the partition and the way to find a character's player are handed
@@ -42,12 +44,18 @@ Friends.__index = Friends
 --              player may have. Optional.
 --   friends    function() -> the character keys pinned in the Friend slots.
 --              Optional; without it nobody is a Friend.
+--   officersOn function() -> true while guild officers count as Friends.
+--              Optional; without it they don't.
+--   isOfficer  function(player) -> true when the player (what playerOf
+--              gives) is a guild officer. Optional.
 function GroupFriends.Create(options)
     return setmetatable({
         partition = options.partition,
         playerOf = options.playerOf,
         version = options.version,
         friends = options.friends,
+        officersOn = options.officersOn,
+        isOfficer = options.isOfficer,
     }, Friends)
 end
 
@@ -85,18 +93,38 @@ function Friends:pinned()
     return pinned
 end
 
+-- Whether guild officers count as Friends now (a failing check: no).
+function Friends:countsOfficers()
+    if self.officersOn == nil or self.isOfficer == nil then
+        return false
+    end
+    local ok, on = pcall(self.officersOn)
+    return ok and on == true
+end
+
+-- Whether `player` counts as a Friend for being an officer.
+function Friends:officerFriend(player)
+    if not self:countsOfficers() then
+        return false
+    end
+    local ok, officer = pcall(self.isOfficer, player)
+    return ok and officer == true
+end
+
 -- Whether the tiers worked out last are still current.
 function Friends:current()
     local count, last, characters = self.partition:GroupHistoryMark()
     local version = self.version and self.version() or nil
     local pinned = table.concat(self:pinned(), "\n")
+    local officers = self:countsOfficers()
     local mark = self.mark
     if mark ~= nil and mark.count == count and mark.last == last and mark.characters == characters
-        and mark.version == version and mark.pinned == pinned
+        and mark.version == version and mark.pinned == pinned and mark.officers == officers
     then
         return true
     end
-    self.mark = { count = count, last = last, characters = characters, version = version, pinned = pinned }
+    self.mark = { count = count, last = last, characters = characters, version = version, pinned = pinned,
+        officers = officers }
     return false
 end
 
@@ -125,7 +153,8 @@ function Friends:rank()
             end
         end
     end
-    -- Pinned Friends are FRIEND, and the ranking for Top 5 skips them.
+    -- Pinned Friends are FRIEND, and the ranking for Top 5 skips them, and
+    -- officers while they count as Friends.
     local tiers = {}
     local pinned = self:pinned()
     for index = 1, #pinned do
@@ -134,6 +163,9 @@ function Friends:rank()
     local ranked = {}
     local _, stat
     for _, stat in pairs(stats) do
+        if tiers[stat.player] == nil and self:officerFriend(stat.player) then
+            tiers[stat.player] = GroupFriends.FRIEND
+        end
         if tiers[stat.player] == nil then
             table.insert(ranked, stat)
         end
@@ -172,18 +204,24 @@ function Friends:refresh()
 end
 
 -- The tier of the player character `key` belongs to: GROUPED, FREQUENT,
--- TOP, FRIEND, or nil when the user never grouped with them and didn't pin
--- them.
+-- TOP, FRIEND, or nil when the user never grouped with them, didn't pin
+-- them, and they don't count as a Friend for being an officer.
 function Friends:TierOf(key)
     if key == nil then
         return nil
     end
     self:refresh()
-    return self.tiers[self:player(key)]
+    local player = self:player(key)
+    local tier = self.tiers[player]
+    if tier == nil and self:officerFriend(player) then
+        return GroupFriends.FRIEND
+    end
+    return tier
 end
 
 -- The Top 5 in order (Most grouped with on the Friends page): { { player,
--- count, last } }, the players grouped with most who aren't pinned Friends.
+-- count, last } }, the players grouped with most who aren't Friends (pinned,
+-- or officers while they count).
 -- `player` is what playerOf gives (or the key, for a character with no
 -- player).
 function Friends:MostGrouped()

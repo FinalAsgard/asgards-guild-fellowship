@@ -256,6 +256,7 @@ function Recruit:pickAd(random)
         officerAd = config:Get("guildAd"),
         useOfficer = store == nil or store:RecruitUseOfficerAd(),
         ownAd = store and store:RecruitAd() or "",
+        useOwn = store == nil or store:RecruitUseOwnAd(),
         random = random,
     })
 end
@@ -891,13 +892,13 @@ end
 
 -- The user pressed Off here on the prompt for `key`: no more prompts in that
 -- prompt's zone (its General, and Trade while there), on any character,
--- until it's turned back on from the Recent ads page.
+-- until it's turned back on from the Advertised Zones tab.
 function Recruit:OffHere(key)
     local prompt = self:Prompt(key)
     local store, now = self.store(), self.now()
     if prompt ~= nil and prompt.zoneKey ~= nil and store ~= nil and type(now) == "number" then
         if store:SetRecruitOffZone(prompt.zoneKey, prompt.zoneName or prompt.zoneKey, now) then
-            -- The Recent ads page lists it.
+            -- The Advertised Zones tab lists it.
             pcall(self.onStatsChanged)
         end
     end
@@ -972,8 +973,21 @@ function Recruit:ChannelLabel(key)
     return (zone or key) .. " General"
 end
 
+-- When the next guild ad is welcome in channel `key`, last advertised at
+-- `at`: "Due" once the guild's minimum wait for its channel type (General or
+-- Trade, from the RecruitConfig `config`) has passed, else "In N min" with
+-- the minutes left rounded up.
+function GuildRecruit.NextAd(key, at, now, config)
+    local left = at + GuildRecruit.GuildGapOf(key, config) - now
+    if left <= 0 then
+        return "Due"
+    end
+    return "In " .. GuildRecruit.FormatMinutes(math.ceil(left / 60))
+end
+
 -- The channels this add-on knows were advertised in lately, newest first,
--- as { key, label, at, ago, poster }: `ago` reads like "12 min ago", and
+-- as { key, label, at, ago, next, poster }: `ago` reads like "12 min ago",
+-- `next` when the next guild ad is welcome there (see NextAd), and
 -- `poster` is who posted it ({ k, n }, see PosterOf), or nil when only the
 -- time was heard. Times are kept for KEEP_SECONDS, across reloads and
 -- logouts; a poster is forgotten with its time.
@@ -1001,6 +1015,7 @@ function Recruit:KnownAds()
             posters[gone[index]] = nil
         end
     end
+    local config = self:Config()
     local key, at
     for key, at in pairs(times) do
         if type(key) == "string" and type(at) == "number" then
@@ -1010,6 +1025,7 @@ function Recruit:KnownAds()
                 label = self:ChannelLabel(key),
                 at = at,
                 ago = minutes == 0 and "just now" or (GuildRecruit.FormatMinutes(minutes) .. " ago"),
+                next = GuildRecruit.NextAd(key, at, now, config),
                 poster = self:PosterOf(key, at),
             })
         end

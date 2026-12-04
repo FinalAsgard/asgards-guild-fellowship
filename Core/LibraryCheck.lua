@@ -10,16 +10,6 @@ local LibraryCheck = {
         { name = "LibDataBroker-1.1", major = "LibDataBroker-1.1" },
         { name = "LibDBIcon-1.0", major = "LibDBIcon-1.0" },
         { name = "LibSharedMedia-3.0", major = "LibSharedMedia-3.0" },
-        -- The framework registers with LibStub and sets its global first, then
-        -- loads the rest of its core file. `FrameWorkVersion` is set late in
-        -- that file, so it shows the framework loaded rather than failed
-        -- partway (as it may on WoW Forever).
-        {
-            name = "Details! Framework",
-            major = "DetailsFramework-1.0",
-            global = "DetailsFramework",
-            loadedField = "FrameWorkVersion",
-        },
         { name = "AceSerializer-3.0", major = "AceSerializer-3.0" },
         { name = "AceComm-3.0", major = "AceComm-3.0" },
         { name = "HereBeDragons-2.0", major = "HereBeDragons-2.0" },
@@ -36,21 +26,7 @@ local function isPresent(client, library)
         return client:HasLibStub()
     end
 
-    if client:GetLibrary(library.major) == nil then
-        return false
-    end
-
-    if library.global ~= nil then
-        local value = client:GetGlobal(library.global)
-        if type(value) ~= "table" then
-            return false
-        end
-        if library.loadedField ~= nil and value[library.loadedField] == nil then
-            return false
-        end
-    end
-
-    return true
+    return client:GetLibrary(library.major) ~= nil
 end
 
 function LibraryCheck.Create(client)

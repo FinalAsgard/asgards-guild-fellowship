@@ -59,20 +59,23 @@ local RosterPage = {
     DECLARE = "Declare as main",
     -- The player panel behind an open picker.
     DIMMED_ALPHA = 0.45,
-    PICKER_SEARCH = "Search by alias or character name",
+    PICKER_SEARCH = "Search by alias, character or Discord",
+    -- An officer setting a Discord username another player already has.
+    DISCORD_TAKEN = "Discord Name Already Used",
     NO_MATCHES = "No players match.",
     -- The picker's modes: its title, prompt (given the name it's
     -- for), search placeholder, the list's label, what it says when
     -- nothing matches, and its footnote.
     PICKER_MODES = {
-        link = { title = "Link as alt of", search = "Search by alias or character name", label = "Players",
-            empty = "No players match.", footnote = "Matches aliases and every character's name.",
+        link = { title = "Link as alt of", search = "Search by alias, character or Discord", label = "Players",
+            empty = "No players match.", footnote = "Matches aliases, every character's name and Discord usernames.",
             prompt = function(name)
                 return "Link " .. name .. " as an alt of:"
             end },
-        merge = { title = "Merge into player", search = "Search by alias or character name", label = "Players",
+        merge = { title = "Merge into player", search = "Search by alias, character or Discord", label = "Players",
             empty = "No players match.",
-            footnote = "Matches aliases and every character's name. The whole player joins the one you pick.",
+            footnote = "Matches aliases, every character's name and Discord usernames. The whole player joins the "
+                .. "one you pick.",
             prompt = function(name)
                 return "Merge " .. name .. " into player:"
             end },
@@ -85,6 +88,8 @@ local RosterPage = {
             end },
     },
     ALIAS_LETTERS = 48,
+    -- Under the title of the boxes for an alias, Discord, location or bio.
+    EMPTY_CLEARS = "Leave empty to clear.",
     TABS = {
         { id = "members", label = "Members" },
         { id = "departed", label = "Departed" },
@@ -109,6 +114,8 @@ Page.__index = Page
 --             .Build's view (showing `groupedShown` Grouped parties, nil for
 --             the first page), or nil when the player is gone
 --   formatDate function(at) -> text, for the Grouped tab
+--   onRenameParty function(entry, name), onDeleteParty function(entry):
+--             a Grouped party's right-click menu (see PlayerDetailPanel)
 --   onWhisper function(target): whispers that character
 --   onInvite  function(target): invites that character
 --   onToggleFriend function(view) -> true, or false and why not: the star
@@ -135,6 +142,10 @@ Page.__index = Page
 --   aliasOf   function(key) -> the alias to start Set alias... with
 --   searchPlayers function(key, query) -> { { id, label, matched } }: the
 --             players `key` may be linked to
+--   discordOwner function(key, text) -> { id, label } of the other player
+--             that already has Discord username `text`, or nil
+--   onMergeInto function(key, playerId): merges `key`'s whole player into
+--             `playerId` (officers)
 --   onSetAlias, onSetDiscord, onSetMain(key, playerId), onMakeMain(key),
 --   onDetach(key), onSetProfileText(key, field, text), onDeclare(key)
 function RosterPage.Create(content, ui, options)
@@ -202,6 +213,7 @@ function Page:build()
     self.list:SetPoint("BOTTOMRIGHT", column, "BOTTOMRIGHT", 0, 0)
     self.menu = ui:ContextMenu(content)
     self.prompt = ui:TextPrompt(content)
+    self.confirm = ui:ConfirmPrompt(content)
 
     local side = ui:Panel(content)
     side:SetPoint("TOPLEFT", column, "TOPRIGHT", Theme.SPACING.l, 0)
@@ -255,6 +267,14 @@ function Page:build()
         onAdoptOwn = function(key, view)
             owner:call("onSetMain", key, view.playerId)
             owner:changed()
+        end,
+        onRenameParty = function(entry, name)
+            owner:call("onRenameParty", entry, name)
+            owner:showDetail()
+        end,
+        onDeleteParty = function(entry)
+            owner:call("onDeleteParty", entry)
+            owner:showDetail()
         end,
         onDismissOwn = function(key)
             owner:call("onDismissOwn", key)
@@ -715,6 +735,8 @@ function Page:showPickerRows(query)
                 local hit = ""
                 if entry.aliasMatched then
                     hit = "alias"
+                elseif entry.discordMatched then
+                    hit = "Discord: " .. tostring(entry.discord)
                 elseif entry.matched ~= nil and entry.matched ~= mainName then
                     hit = "alt: " .. entry.matched
                 end
@@ -1098,7 +1120,8 @@ function Page:run(entry, title)
         self:changed()
     elseif action == "alias" then
         self.prompt:Open({
-            title = "Alias for " .. tostring(title) .. " (leave empty to clear)",
+            title = "Alias for " .. tostring(title),
+            note = RosterPage.EMPTY_CLEARS,
             text = self:call("aliasOf", key) or "",
             maxLetters = RosterPage.ALIAS_LETTERS,
             onSave = function(text)
@@ -1108,15 +1131,42 @@ function Page:run(entry, title)
         })
     elseif action == "discord" then
         self.prompt:Open({
-            title = "Discord username for " .. tostring(title) .. " (leave empty to clear)",
+            title = "Discord username for " .. tostring(title),
+            note = RosterPage.EMPTY_CLEARS,
             text = entry.current or "",
             maxLetters = addon.FellowshipStore.PROFILE_FIELDS.discord,
             onSave = function(text)
-                owner:call("onSetDiscord", key, text)
-                owner:changed()
+                owner:setDiscord(key, text, title)
             end,
         })
     end
+end
+
+-- Saves Discord username `text` for `key`'s player (named `title`). A
+-- Discord username belongs to one player: when another player already has
+-- it, an officer is asked whether to merge this player into that one (No
+-- saves nothing), and anyone else gets a warning in chat and nothing saved.
+function Page:setDiscord(key, text, title)
+    local owner = self
+    local other = self:call("discordOwner", key, text)
+    if other ~= nil and self:call("isOfficer") == true then
+        self.confirm:Open({
+            title = RosterPage.DISCORD_TAKEN,
+            text = tostring(text) .. " is already on " .. tostring(other.label) .. "'s player, and a Discord "
+                .. "name can only be on one player. Merge " .. tostring(title) .. " with that player?\n\n"
+                .. "Yes: " .. tostring(title) .. " and all its characters join " .. tostring(other.label)
+                .. "'s player.\nNo: nothing changes, and the Discord name isn't saved.",
+            action = "Yes",
+            cancel = "No",
+            onConfirm = function()
+                owner:call("onMergeInto", key, other.id)
+                owner:changed()
+            end,
+        })
+        return
+    end
+    self:call("onSetDiscord", key, text)
+    self:changed()
 end
 
 -- The Bio tab's Edit: asks for the player's new location or bio.
@@ -1125,8 +1175,8 @@ function Page:editProfile(field, view)
     local owner, key = self, panel.main
     local limit = addon.FellowshipStore.PROFILE_FIELDS[field]
     self.prompt:Open({
-        title = (field == "bio" and "Bio" or "Location") .. " for " .. tostring(view.header and view.header.name)
-            .. " (leave empty to clear)",
+        title = (field == "bio" and "Bio" or "Location") .. " for " .. tostring(view.header and view.header.name),
+        note = RosterPage.EMPTY_CLEARS,
         text = panel[field] or "",
         maxLetters = limit,
         maxBytes = field == "bio" and limit or nil,

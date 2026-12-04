@@ -253,13 +253,12 @@ local function controllerSetup(options)
         client = client,
         nameRules = client:GetClientProfile().nameRules,
         getDatabase = function() return database end,
-        createWindow = function() return window end,
         isOfficer = function() return options.officer == true end,
     })
     controller:OnSavedDataReady()
     controller:OnRosterUpdate()
     fixtures.runTimers(world)
-    controller:Toggle()
+    controller:UseCurrentGuild()
     return controller, window, world, addon
 end
 

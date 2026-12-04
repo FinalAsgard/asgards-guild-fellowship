@@ -1,6 +1,6 @@
 local _, addon = ...
 
--- The ways to open the roster besides `/agf`:
+-- The ways to open the AGF window besides `/agf`:
 --   * a minimap button (LibDataBroker launcher shown by LibDBIcon); its
 --     position and hidden state live in SavedVariables
 --   * an add-on compartment entry on clients that have the compartment
@@ -22,15 +22,12 @@ Points.__index = Points
 
 -- options:
 --   client          the compatibility adapter
---   toggle          function() that shows or hides the roster
---   minimapToggle   function() for the minimap button (the old window, until
---                   everything has moved to the new one); `toggle` when nil
+--   toggle          function() that shows or hides the AGF window
 --   minimapState    function() -> the saved LibDBIcon table, or nil
 function EntryPoints.Create(options)
     return setmetatable({
         client = options.client,
         toggle = options.toggle,
-        minimapToggle = options.minimapToggle or options.toggle,
         minimapState = options.minimapState or function()
             return nil
         end,
@@ -53,7 +50,7 @@ end
 function Points:TooltipLines()
     return {
         addon.Identity.displayName,
-        "Click to open or close the add-on's old window.",
+        "Click to open or close the Guild Fellowship window.",
     }
 end
 
@@ -74,7 +71,7 @@ function Points:StartMinimap()
             label = addon.Identity.displayName,
             icon = EntryPoints.ICON,
             OnClick = function()
-                self.minimapToggle()
+                self.toggle()
             end,
             OnTooltipShow = function(tooltip)
                 local lines = self:TooltipLines()

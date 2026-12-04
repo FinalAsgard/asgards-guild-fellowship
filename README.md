@@ -14,9 +14,9 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 |---|---|
 | `/agf` or `/agf roster` | Opens the add-on's window on the **Guild Roster**, or closes it. |
 | `/agf rescan` | Scans the guild's notes right away. |
-| `/agf recruit` | Opens the old window on the **Recruitment** tab. |
-| `/agf greet` | Opens the add-on's new window on **Greetings**, where you edit your Guild Greet greetings and settings (see [Editing greetings](#editing-greetings)). |
-| `/agf options` | Opens the old window on the **Settings** tab. |
+| `/agf recruit` | Opens the add-on's window on **Recruitment** (see [The Recruitment page](#the-recruitment-page)). |
+| `/agf greet` | Opens the add-on's window on **Greetings**, where you edit your Guild Greet greetings and settings (see [Editing greetings](#editing-greetings)). |
+| `/agf options` | Opens the add-on's window on **Settings** (see [Settings](#settings)). |
 | `/agf minimap` | Hides the minimap button, or brings it back. |
 | `/agf tags` | Turns chat tags off, or back on. |
 | `/agf lfg` | Shows the LFG button if it's hidden, and opens the [Guild LFG Board](#guild-lfg-board). |
@@ -38,39 +38,31 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 
 ## The add-on's window
 
-The add-on has two windows while its pages move over.
-
-**The window**, which `/agf`, the add-on compartment, the guild window's **Guild Fellowship** button and the AddOns options' **Open window** open on the **Guild Roster**. Its sidebar has:
+Everything the add-on shows is in one window. `/agf`, the minimap button, the add-on compartment, and the guild window's **Guild Fellowship** button open it on the **Guild Roster**. Its sidebar has:
 
 - **Roster**: the guild's players, mains and alts (see [Using the roster](#using-the-roster)).
-- **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)) and **Greetings** (see [Editing greetings](#editing-greetings)).
+- **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)), **Greetings** (see [Editing greetings](#editing-greetings)) and **Recruitment** (see [The Recruitment page](#the-recruitment-page)).
+- **Note requests** (officers only, under **Officer**, once the guild has an official roster): guild notes whose requests were handled and need clearing (see [Guild notes as requests](#guild-notes-as-requests)).
 - **Rank management** (officers only, under **Officer**): who's due a promotion, every player's standing, and each rank's requirements (see [Promotions](#promotions)). Its sidebar button counts the players due.
 - **Guild Log** (officers only, under **Officer**): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
-- **Settings** at the bottom.
+- **Settings** at the bottom (see [Settings](#settings)).
 - **Your character's name** under Settings: click it to open your own player on the Roster, at the **Characters** tab, even when a search or filter would hide your card. Your player's panel shows a **You** badge. Until the roster knows your character (after the first scan), the click does nothing and its tooltip says why.
 
-`/agf` closes the window when it's showing the Roster, and switches to the Roster from any other page. It remembers where you left it.
+`/agf` and the minimap button work alike: they open the window on the Roster, close it when it's already showing the Roster, and switch to the Roster from any other page. The window remembers where you left it.
 
-**The old window**, with picture tabs down its right edge. Hover a tab to see its name, and click it to show its page. The minimap button opens it on Recruitment, and `/agf recruit` and `/agf options` open it on their tabs:
-
-- **Recruitment**: your [Guild Recruit](#guild-recruit) settings, and for officers the guild's settings and the **Recruiters** leaderboard (see [Ad counts](#ad-counts)).
-- **Recent Guild Advertisements**: where the guild advertised lately, who posted, and how long ago (see [Ad counts](#ad-counts)).
-- **Settings**: everything else (General, Chat Tags, Guild Map, and Do Not Disturb), and the version you're running.
-
-Every page scrolls when it's taller than the window. Escape or the close button closes it. It remembers its size and position, and you can resize it down to a minimum.
+Up to v0.17 the add-on also had an older window with picture tabs, for Recruitment, Recent Guild Advertisements and Settings. Those pages now live in this window, and the old window is gone. Its saved size and position stay in your saved variables, unused.
 
 ## Settings
 
-The settings are in two places that always agree: the window's tabs, and **Esc → Options → AddOns → Asgard's Guild Fellowship**. In the AddOns options, the add-on's own page has an **Open window** button and the version, and each feature has a sub-page of its own under it:
+Every setting lives in the add-on's window, and nowhere else:
 
-- **General**: show or hide the minimap button, **Auto-list my parties** and **Show my party on the guild's board** (see [Listing your party](#listing-your-party)), and the version you're running.
-- **Chat Tags**: turn chat tags on or off, and choose the colors of the alias tag and the main's-name tag (see [Chat tags](#chat-tags)).
-- **Do Not Disturb**: the same switch as in the LFG Board's settings popup and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
-- **Guild Map**: **Share my location with the guild** and **Show guildmates on the map and minimap**, both on unless you turn them off (see [Guild map](#guild-map)).
-- **Guild Greet**: first, **Show greet prompts** turns Guild Greet on or off on every character; under **Prompts**, turn it off on just the character you're playing, choose whether to greet during dungeons and raids, turn **Highlight group friends** on or off, choose **Greet prompts for: Everyone / Grouped with / My Friends** (see [Group friends](#group-friends)), and press **Move greeting pop-ups** to move the prompts; under **Which arrivals to prompt for**, turn each category's prompts on or off, and **Use friend greetings for starred friends**; under **Timing**, set the welcome-back minutes; under **Close my prompt after**, set how many greetings close your prompt for a login or welcome back, and how many welcomes close it for someone who just joined. Last comes a tinted **Officer settings (officer only)** area with the guild's **Slow mode** slider, from 0 (off, the default) to 15 minutes between each greeter's greetings. It applies to everyone in the guild: officers change it, and the newest officer change reaches every add-on user. Everyone else sees the guild's value greyed out, with a line saying only officers can change it. In the AddOns options it also has an **Edit Greetings** button that opens the new window on Greetings, where the same settings are (see [Editing greetings](#editing-greetings)).
-- **Recruitment**: how many guild ads you've posted (all your characters together, and in the last 30 days), then turn [Guild Recruit](#guild-recruit) prompts on or off on the character you're playing, write your own ad, choose whether you also post the officers' guild ad (hover the info icon beside it to read the guild ad), and set your own timers (sliders) for how long General and Trade go without a guild ad before you're asked. On a character that can't invite to the guild these are greyed out, with a line saying why. Officers also get the guild ad, the guild's floor under everyone's timers for General and for Trade, and a pause for the whole guild, under their own **Officer settings** heading because they apply to everyone in the guild. Regular members don't see the officer settings.
+- **Settings** at the bottom of the sidebar has three tabs. **General** shows or hides the minimap button (the same as `/agf minimap`). **Chat** has the chat tags switch and the colors of the alias tag and the main's-name tag (see [Chat tags](#chat-tags)). **Map** has **Share my location with the guild** and **Show guildmates on the map and minimap** (see [Guild map](#guild-map)).
+- A page's own settings sit behind the **gear** at its top right: the Friends page's **Count guild officers as friends** (see [Friends](#friends)), the LFG page's board settings and **Do Not Disturb** (see [The window](#the-window)), and the Greetings page's prompt settings (see [Editing greetings](#editing-greetings)).
+- Greetings and Recruitment have settings tabs of their own (see [Editing greetings](#editing-greetings) and [The Recruitment page](#the-recruitment-page)).
 
-A change made in the window, the AddOns options or a slash command shows up in the other places at once. Settings are saved for every character on this game install. The development build's options are labeled "(Dev)".
+`/agf options` opens the window on Settings. **Esc → Options → AddOns → Asgard's Guild Fellowship** no longer has settings: it shows the add-on's name and version, says where the settings are, and has one **Open Guild Fellowship** button that opens the window on Settings.
+
+A change made in the window or a slash command shows up everywhere at once. Settings are saved for every character on this game install, except the few that say they're per character. The development build's options are labeled "(Dev)".
 
 ## Using the roster
 
@@ -79,7 +71,7 @@ A change made in the window, the AddOns options or a slash command shows up in t
 The roster is the **Guild Roster**, the **Roster** page of [the add-on's window](#the-add-ons-window).
 
 - `/agf` (or `/agf roster`) opens the window on the Guild Roster. If it's already showing it, it closes the window; on another page, it switches to the Roster. The development build uses `/agfdev`.
-- The minimap button opens the old window instead, or closes it, until everything has moved to the new one. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
+- The minimap button works like `/agf`: it opens the window on the Roster, closes it from the Roster, and switches to the Roster from another page. Drag it to move it; its position is saved. `/agf minimap` hides it, and running it again brings it back.
 - On Retail, the add-on compartment has an entry for it as well.
 - **Open in Guild Fellowship**, in the game's right-click menu on a guildmate's name (in chat, for example), opens the Guild Roster on that player.
 - The guild window gets a **Guild Fellowship** button left of **Invite Member**. If the add-on can't find that button, it skips this one quietly.
@@ -139,7 +131,7 @@ While the Guild Roster is open, selecting a member in the game's guild roster se
 
 A player card marks a **declared main** (a player who said "this is my main" on purpose), so confirmed players stand apart from characters nobody has organized yet. Players declare their main with **Declare as main** in their player's **⋯** menu (see [Your profile](#your-profile)), or by starting the character's note with `^` (see [Guild notes as requests](#guild-notes-as-requests)). Like the other organizing changes, an officer's declaration is official at once and a member's is a [request](#requests).
 
-Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. Under the **Characters** tab's cards, **Add alt...** (on your own player, and for officers on anyone's) adds a character that isn't part of a player yet: pick it from the list, which shows each one's level, class, rank and when it was last seen. To move an alt between players, use **Link as alt of…** instead. On your own player, the tab also lists **Your other characters on this computer**: characters in the guild that you've logged in on with this install, not yet on your player. **Add as alt** links one to your player, and **Dismiss** stops suggesting it, for good. The section is hidden when there's nothing to suggest. Below it, **Waiting for an officer** lists your requests that no officer's add-on has applied yet, each with what it does and how long ago you sent it; **Undo** takes one back. It's hidden when nothing is waiting, and on everyone else's player. **Add alt...**, **Link as alt of…** and **Merge into player…** open a picker in a popup over the page, which dims behind it, with a search box, **Cancel** and an **X** (a click anywhere else on the page closes it too); **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name, saved at once for your own player or by an officer for anyone.
+Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. Under the **Characters** tab's cards, **Add alt...** (on your own player, and for officers on anyone's) adds a character that isn't part of a player yet: pick it from the list, which shows each one's level, class, rank and when it was last seen. To move an alt between players, use **Link as alt of…** instead. On your own player, the tab also lists **Your other characters on this computer**: characters in the guild that you've logged in on with this install, not yet on your player. **Add as alt** links one to your player, and **Dismiss** stops suggesting it, for good. The section is hidden when there's nothing to suggest. Below it, **Waiting for an officer** lists your requests that no officer's add-on has applied yet, each with what it does and how long ago you sent it; **Undo** takes one back. It's hidden when nothing is waiting, and on everyone else's player. **Add alt...**, **Link as alt of…** and **Merge into player…** open a picker in a popup over the page, which dims behind it, with a search box, **Cancel** and an **X** (a click anywhere else on the page closes it too). **Link as alt of…** and **Merge into player…** search aliases, every character's name and Discord usernames, and say when a player matched by Discord; **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name, saved at once for your own player or by an officer for anyone. A Discord name belongs to one player only. When an officer enters one another player already has, a **Discord Name Already Used** popup says whose it is and asks whether to merge this player with that one, spelling out what each button does: **Yes** merges the whole player into the one with that Discord (its alts, then its main), and **No** changes nothing and doesn't save the Discord name. When a member enters one, a warning in chat says whose it is, and nothing is saved.
 
 Members can change only their own player: on anyone else's player, the menus offer only what they may do (**View player…**, **Whisper**, **Invite**). A member can link a character only if the add-on knows it's theirs (it's on their player, or they've logged in on it with this install), and only to a player the add-on knows is theirs: **Link as alt of…** and **Add alt...** list nobody else. The link is applied once both characters have logged in with the add-on on the same WoW account (see [Account mates](#account-mates)). Officers can change anyone's. **Merge into player…** links the player's main as an alt of another player, the same as **Link as alt of…** on the main. A main that still has alts can't be moved: move its alts or split them off first.
 
@@ -151,7 +143,7 @@ The player panel, on the Guild Roster and the [Friends](#friends) page, shows th
 
 - **Characters**: their characters in the guild, main first, each with its role preferences. The one they're on glows soft green.
 - **Bio**: their **Location** and **Bio** (see [About me](#about-me)), each "Not set" until it is. On your own player, or anyone's if you're an officer, each has an **Edit** button. Empty either and save to clear it. Your own player's Location and Bio go to the guild at once with no officer approval, and an officer's edit of anyone's does too; the Bio's count is in bytes, since an accented letter takes two.
-- **Grouped**: your parties together, newest first, with **Show more**.
+- **Grouped**: your parties together, newest first, with **Show more**. Right-click a party to **Rename...** it, for example to say what you did together when it only reads "Party"; the name shows in place of its dungeon, here and on the Guild LFG Board's History. Leave the name blank to go back to the dungeon. **Delete...** removes the party from your history once you confirm, and it no longer counts toward how often you grouped or your group friends. A party's date and who was in it can't be changed. Your history is only on your computer, so renaming or deleting never touches anyone else's.
 - **Log**: the player's ad count (see [Ad counts](#ad-counts)), when you last grouped, and each character's join and rank dates (officers only), then **Changes** (each change to the player's alias, main, characters, Discord, location or bio, newest first, with when, who made it, and whether it was made here or arrived through guild sync), then **History**: characters that left the player (left the guild, split off, or moved to another player).
 - **Rank** (officers on anyone, members on their own player only): see [The player panel's Rank tab](#the-player-panels-rank-tab).
 
@@ -240,11 +232,12 @@ On Retail, the game hides chat from add-ons during encounters and keystone runs.
 
 ## Friends
 
-The **Friends** page of the add-on's new window is the people you play with. Pin up to 5 guildmates as your **Friends**: they get the star in greet prompts, on the LFG page and in **Find guildmates**, and can have [friend greetings](#editing-greetings) of their own. Friends are kept on this game install, per guild, and aren't shared with anyone.
+The **Friends** page of the add-on's window is the people you play with. Pin up to 5 guildmates as your **Friends**: they get the star in greet prompts, on the LFG page and in **Find guildmates**, and can have [friend greetings](#editing-greetings) of their own. Friends are kept on this game install, per guild, and aren't shared with anyone.
 
 - **Your Friends** are on the left as small player cards, then **+ Add a friend** for each open slot. Hover a Friend for an **X** that removes them, or right-click one for **Replace...** and **Remove friend**.
 - **+ Add a friend** (or **Replace...**) opens **Choose a friend**: search by alias or any character's name, and pick from the list. When the search matched only an alt, the row says which (**Alt: ...**). **Cancel** goes back.
 - **Most grouped with**, under your Friends, lists the guildmates you've grouped with most who aren't Friends, with their party count. Right-click one for **Add as friend** (greyed out while all 5 slots are taken).
+- **Count guild officers as friends**, in the page's gear menu, is off by default. Turned on, an **Officers · N** section follows Most grouped with: every officer still in the guild, online first, then by name. A player counts as an officer when any of their characters is in an officer rank, so officers on alts count too. Officers then leave Most grouped with, and an officer you pinned stays under Your Friends only, so nobody shows twice. Guild Greet treats officers as Friends too: they get the star and your friend greetings. Turned off, the section goes and officers are back in Most grouped with when they qualify. The column scrolls when it's taller than the page.
 - Click a player to see them on the right: their name with a gold **Friend** or **Most grouped** badge, their main's level, class and rank, where they are and when they were last online, the star (click it to pin or unpin them), **Whisper** and **Invite**, and tiles for their Discord, how often and when you last grouped, and when they joined the guild. Under them, the **Characters**, **Bio**, **Grouped** (your parties together, with **Show more**) and **Log** tabs, and the **Rank** tab for officers (and on your own player), as on the Guild Roster (see [The player panel](#the-player-panel)).
 
 The page is built when you open it, and doesn't change while it's open.
@@ -260,7 +253,7 @@ When someone joins the guild or a guild member comes online, a small prompt appe
 - People who were already online when you logged in, your own characters, and friends outside the guild never get a prompt.
 - Greet works per player, so switching from a main to an alt is the same person, not a new arrival.
 - A prompt shows 5 to 10 seconds (at random) after someone arrives, so your greeting doesn't reach them while their game is still loading. It disappears 90 seconds after it shows, or as soon as that person goes offline, leaves the guild or is removed from it (even before it shows); the **X** closes one without greeting.
-- To move the prompts, press **Move greeting pop-ups** (in the Greetings gear menu, or the Guild Greet settings) and drag the gold bar that appears. The button then reads **Done moving**; press it to lock the prompts where they are. The place is saved for every character. The bar stays while the add-on's window is open, on any tab. Closing the window or the AddOns options also locks them, as does a reload.
+- To move the prompts, press **Move greeting pop-ups** (in the Greetings gear menu) and drag the gold bar that appears. The button then reads **Done moving**; press it to lock the prompts where they are. The place is saved for every character. The bar stays while the add-on's window is open, on any tab. Closing the window also locks them, as does a reload.
 - In combat or a boss encounter, prompts wait. When it's over, any that are still under 90 seconds old appear.
 - On Retail, the game hides some system messages from add-ons during encounters and keystone runs. Logins it hides get no prompt; nothing breaks.
 
@@ -282,7 +275,7 @@ The add-on counts greetings by reading guild chat. While your prompt for someone
 
 Once a player has had enough greetings, your prompt for them quietly closes, and you aren't prompted for them again until the welcome-back time (60 minutes unless you changed it) has passed since the last greeting. Each person's greeting counts once, whichever of their characters sent it, and the person's own lines never count. If two people press Greet at the same moment, an extra greeting can slip through. Pressing a greeting button also sends a short add-on message, for guildmates on v0.9.4 or earlier, whose add-on counts greetings only that way; it's heard from them too. It's counted once with the same person's line in guild chat, and goes away in a later release once everyone has updated. Typing a greeting by hand sends nothing extra.
 
-How many is enough is set on the Greetings page's **Settings** tab (or under **Close my prompt after** in the Guild Greet settings), each from 1 to 10: greetings (2 by default) for a login or welcome back, and welcomes (3 by default) for someone who just joined the guild.
+How many is enough is set on the Greetings page's **Settings** tab, each from 1 to 10: greetings (2 by default) for a login or welcome back, and welcomes (3 by default) for someone who just joined the guild.
 
 After each greeting, Greet is locked for a moment so nobody floods guild chat: 2 seconds after your first greeting in a row, 4 after the second, 6 after the third, and so on. While it's locked, the greeting buttons are greyed out and count down, as **Welcome Back (3)**. Press again once they unlock; the game only lets an add-on post to chat when you press a button, so nothing is sent for you later. A prompt whose player gets enough greetings from others in the meantime closes as usual. Once a lock runs out with no prompts showing, the next one starts at 2 seconds again.
 
@@ -305,13 +298,13 @@ Frequent and Top 5 friends get two perks:
 
 The tiers follow your history as it grows: someone you group with for the first time is marked from then on, without a reload. **Highlight group friends** (on by default) turns the marks and the perks on or off together.
 
-**Greet prompts for** (in the Greetings gear menu and the Guild Greet settings) chooses who you're prompted for, of every kind, join welcomes included: **Everyone** (the default), **Grouped with** (players you've grouped with at least once, and your Friends), or **My Friends** (only your 5 Friends and your Top 5). Changing it closes any prompts waiting for players who no longer fit. It works whether or not **Highlight group friends** is on, and doesn't change the caps, marks or Slow mode for the players you're still prompted for.
+**Greet prompts for** (in the Greetings gear menu) chooses who you're prompted for, of every kind, join welcomes included: **Everyone** (the default), **Grouped with** (players you've grouped with at least once, and your Friends), or **My Friends** (only your 5 Friends and your Top 5). Changing it closes any prompts waiting for players who no longer fit. It works whether or not **Highlight group friends** is on, and doesn't change the caps, marks or Slow mode for the players you're still prompted for.
 
 Greeting messages, recruitment ad times, and the officer channel probe travel apart from guild sync's traffic, so a busy sync (a big guild logging in at once) doesn't hold them up.
 
 ### Editing greetings
 
-Greetings are edited on the **Greetings** page of the add-on's new window: `/agf greet`, **Edit Greetings** in the AddOns options, or **Greetings** in the window's sidebar. Beside the gear at the top right, **Greet prompts on** / **off** is the same switch as **Show greet prompts**; while it's off the page is dimmed but still works. The page has two tabs, **Greetings** and **Settings**.
+Greetings are edited on the **Greetings** page of the add-on's window: `/agf greet`, or **Greetings** in the window's sidebar. Beside the gear at the top right, **Greet prompts on** / **off** is the same switch as **Show greet prompts**; while it's off the page is dimmed but still works. The page has two tabs, **Greetings** and **Settings**.
 
 **Greetings tab.** Pick a category at the top: **Join · Login · Welcome back · Friends**. A grey dot marks a category that's switched off or has no greetings. Under it, a line says when that category is used, beside its own switch (**Prompt me**, or **Use for friends** for Friends, which only changes the words, never whether you're prompted). A switched-off category keeps its greetings, dimmed under a short note. Then come its greetings, two lines each at most, with the whole greeting on mouseover:
 
@@ -325,7 +318,7 @@ Greetings are edited on the **Greetings** page of the add-on's new window: `/agf
 
 **Gear menu.** The gear opens the **Greetings** menu: **Greet from this character** and **Greet in dungeons and raids** (hover their info icons for what they do), **Highlight group friends**, **Greet prompts for: Everyone / Grouped with / My Friends**, and **Move greeting pop-ups**, which reads **Done moving** while you place them and locks them when the window closes.
 
-Everything on the page is the same setting as in the AddOns options and the slash commands, so they always agree. Long absence greetings from older versions are deleted when you update, since that category is gone: a first login after a long time away is a Login.
+Everything on the page is the same setting as the slash commands use, so they always agree. Long absence greetings from older versions are deleted when you update, since that category is gone: a first login after a long time away is a Login.
 
 ## Guild Recruit
 
@@ -333,20 +326,20 @@ Guild Recruit spreads the guild's recruitment ads out: every zone sees the guild
 
 ### Who gets prompts
 
-- Only characters whose guild rank can invite to the guild. Without that permission there are no prompts, and the Recruitment settings are greyed out.
-- The first time you log in on such a character, Guild Recruit asks **Help with guild recruitment?**. **Yes** turns prompts on and **No** turns them off; closing the question asks again next login. Each character has its own answer, and you can change it any time in the **Recruitment** settings.
+- Only characters whose guild rank can invite to the guild. Without that permission there are no prompts, and the Recruitment page's **My ads** tab is greyed out, with one line saying why.
+- The first time you log in on such a character, Guild Recruit asks **Help with guild recruitment?**. **Yes** turns prompts on and **No** turns them off; closing the question asks again next login. Each character has its own answer, and you can change it any time with the switch on the Recruitment page's **My ads** tab.
 - If a character loses invite permission, its prompts stop at once, and its answer goes back to undecided at the next login, so you're asked again if it's promoted later.
-- You need an ad to post: your own, the officers' guild ad, or both. When both are usable, each post picks one at random. Uncheck **Also post the officers' guild ad** to post only yours. With no usable ad, there are no prompts.
+- You need an ad to post. **My ad** and **Guild ad** each have a switch on the **My ads** tab: each prompt picks one of the ads that are on (and not empty), at random. With both on, it's either; with one on, it's always that one. With no usable ad, there are no prompts.
 
 ### Channels and timing
 
 - **General**: each zone has its own timer. You're asked to post in a zone's General once it has gone 60 minutes (by default) without a guild ad there.
 - **Trade**: one channel in every city, so an ad in one city counts for all of them. You're asked once it has gone 60 minutes (by default) without one. You're only prompted for Trade where the game has you in the Trade channel and can post there. General and Trade are found by their English names, so on a client in another language there are no prompts.
-- **Your timers**: set your own General and Trade timers in the **Recruitment** settings, from 5 minutes to 4 hours, to be asked more or less often.
-- **The guild's floor**: officers set the shortest time the guild allows between ads, 30 minutes for General and 10 for Trade by default (never below 15 and 5, at most 4 hours). Nobody's timer goes below it, so officers decide how often the guild can advertise. The Recruitment page shows the current floor.
+- **Your timers**: set your own General and Trade timers with the sliders on the **My ads** tab, from 5 minutes to 4 hours in whole minutes, to be asked more or less often. A timer saves when you let its slider go.
+- **The guild's floor**: officers set the shortest time the guild allows between ads, 30 minutes for General and 10 for Trade by default (never below 15 and 5, at most 4 hours). Nobody's timer goes below it, so officers decide how often the guild can advertise. Each slider shows the guild's floor hatched on its track, with **Guild floor: N** under it; a shorter timer waits for the floor.
 - Officers can also pause recruitment for the whole guild, and turn the guild ad off by clearing it.
 - Staying in one place, you're prompted again when a timer runs out.
-- **Not now** hides that channel's prompt for 10 minutes. **Off here** stops prompts in the current zone (its General, and Trade while you're there), on every character, until you turn it back on: the zone is listed on the **Recent Guild Advertisements** page with a **Turn back on** button.
+- **Not now** hides that channel's prompt for 10 minutes. **Off here** stops prompts in the current zone (its General, and Trade while you're there), on every character, until you turn it back on: the zone is listed on the Recruitment page's **Advertised Zones** tab with a **Turn back on** button.
 - Prompts wait during combat, boss encounters, dungeons, raids, battlegrounds, arenas, and keystone runs, and close when you leave the zone or city they're for.
 - **Advertise on demand**: `/agf advertise` posts your ad to General where you are, and `/agf advertise trade` posts it to Trade. Put either in a macro on your action bar. It works without a prompt, after **Not now** or **Off here**, and in places with no map where you're never prompted (the Deeprun Tram). It counts like any other ad. To prevent spam, it won't post while the guild's last ad in that channel is newer than your timer, and it tells you how long to wait. It also won't post during combat or in an instance, without an ad or invite permission, or while officers have paused recruitment.
 - Ads are posted exactly as written, up to 255 characters. A send the game refuses doesn't count as an ad.
@@ -365,9 +358,18 @@ Add-on users tell each other when and where they advertised, so nobody double-po
 
 Every post counts toward the player who made it, on all their characters together. The player panel's Log tab shows **Advertised: N (M in last 30 days)**. The 30-day number falls as ads get older, even if they don't post again. Only ads posted through the add-on are counted.
 
-Officers also get the **Recruiters** leaderboard on the window's **Recruitment** tab (`/agf recruit`), below the settings. It lists every player who has advertised, by alias or main, ranked by ads in the last 30 days and then all time. Regular members don't see the leaderboard.
+Everyone gets the **Recruiters** tab of the Recruitment page (see [The Recruitment page](#the-recruitment-page)): every player who has advertised, by name with their alias, ranked by ads in the last 30 days and then all time.
 
-Everyone gets the window's **Recent Guild Advertisements** tab. It lists each channel your add-on knows was advertised in lately (for example "Elwynn Forest General" or "Trade"), who posted (by alias or main, like the leaderboard), and how long ago, newest first. When your add-on only heard the time from someone running an older version, the poster shows as "not known". Ad times and posters are kept for 4 hours, across reloads and logouts, so a relog never forgets where the guild just advertised. The list updates as new ads arrive.
+Everyone also gets the **Advertised Zones** tab. It lists each channel your add-on knows was advertised in lately (for example "Elwynn Forest General" or "Trade"), who posted, how long ago, newest first, and when the next guild ad is welcome there. When your add-on only heard the time from someone running an older version, the poster shows as "not known". Ad times and posters are kept for 4 hours, across reloads and logouts, so a relog never forgets where the guild just advertised. The list updates as new ads arrive.
+
+### The Recruitment page
+
+**Recruitment** in the add-on's window sidebar (after Greetings, or `/agf recruit`) holds Guild Recruit. It opens on **My ads**, and has up to four tabs:
+
+- **My ads**: "You've posted N guild ads (M in the last 30 days)", then **Offer to post my recruitment ad where the guild hasn't advertised lately** for the character you're on. Under **Ads you post** are two matching cards, **My ad** and **Guild ad**, each with its own switch, under the heading "Each prompt picks one that's enabled, at random". Write your ad in place, with a counter out of 255. The guild ad is shown in full, and its card says only officers can change it (or that they haven't set one yet). Last come your **General** and **Trade** timers: each one's label, with its slider centered under it and the guild's floor hatched on the track. On a character that can't invite, the tab is greyed with one line saying why. While officers have paused recruitment, a banner says so; your ad and timers are kept, and you can still change them.
+- **Advertised Zones**: each channel advertised in lately, with who posted (their name in class color, their alias in grey; click the name to open them on the Roster), how long ago, and **Next ad**: **Due** when the guild's floor for that channel has passed, else **In N min**. The times stay current while the tab is open. Under it are the zones you turned off with **Off here**, each with **Turn back on**. With no advertised zones known, it says so.
+- **Recruiters**: every player who has advertised, ranked by ads in the last 30 days and then all time, with both counts. Your own row is highlighted. Click a name to open that player on the Roster. With nobody advertised yet, it says so.
+- **Officer Settings** (officers only): **Pause recruitment for the whole guild** first, then the guild ad (with a counter out of 255), and the shortest wait between guild ads in a zone's General (at least 15 minutes) and in Trade (at least 5), up to 4 hours, in whole minutes. The guild ad saves when you leave its box, and a slider when you let it go. They reach every add-on user through guild sync.
 
 ## Guild Mail
 
@@ -456,22 +458,32 @@ Ready comes first, then Match, then Due. The search box finds players by alias o
 
 The list is a column on the left. The selected player shows on the right in the [player panel](#the-player-panel), opened on its [Rank tab](#the-player-panels-rank-tab): their standing, the characters to promote, and every requirement with its detail. Click a row to show that player. Until you do, the first row's player shows. Tick checks, override, and **Snooze** right there, without leaving the page. The All players tab has the same panel.
 
-**Snooze** is on a Due player's panel, not on the list, so you snooze only after seeing their checklist. It puts them off for their rank's snooze length (see [Requirements](#requirements)), counted from the click, in one click. While snoozed they leave Due, and the All players tab says **Snoozed until <date> by <officer>**. Ready isn't affected: tick what was missing, and once every requirement is met they're Ready at once. When the snooze ends they're Due again if they still aren't Ready. There's no unsnooze. Snoozes are shared with every officer, including those who log in later, and only taken from officers. When two officers snooze the same character, the newest wins. A rank change clears the snooze.
+**Snooze** is on a Due player's panel, and in their right-click menu (see [Right-click a player](#right-click-a-player)). It puts them off for their rank's snooze length (see [Requirements](#requirements)), counted from the click, in one click. While snoozed they leave Due, and the All players tab says **Snoozed until <date> by <officer>**. Ready isn't affected: tick what was missing, and once every requirement is met they're Ready at once. When the snooze ends they're Due again if they still aren't Ready. There's no unsnooze. Snoozes are shared with every officer, including those who log in later, and only taken from officers. When two officers snooze the same character, the newest wins. A rank change clears the snooze.
 
 ### Promotions for, and the grid
 
-**Promotions for** picks one rank by the rank promoted to ("Promotions for: Member"), or **All ranks**. Hover it for a reminder. The list narrows to the players up for that rank and becomes a grid across the page, with a column per requirement of the rank (the player panel makes way for it until you pick All ranks again):
+**Promotions for** picks one rank by the rank promoted to ("Promotions for: Member"), or **All ranks**. Hover it for a reminder. The list narrows to the players up for that rank and becomes a grid across the page, with a column per requirement of the rank (the player panel makes way for it until you pick All ranks again, or click a name):
 
 - An automated cell is green when it's met and red when it isn't, with the add-on's detail ("44 d", "≈12 d" for an approximate date, "level 66", "not seen", "seen 3 d ago", "not set").
 - An officer check is a check box, ticked or unticked at once with no confirm. A check that needs a note asks for it first (**Save** ticks it, **Cancel** leaves it unticked). A ticked check shows its note, or who ticked it.
 - Right-click a red cell for **Override as met…**, with an optional reason: the cell turns gold and reads "met by override". Right-click a gold cell for **Remove override**.
 - Click a column's header to put the players who meet that requirement first: its label turns green. Ready players stay at the top, since they meet everything. Click it again for the usual order (Ready, then Due). A requirement with a number (days in the guild or at the rank, or the level) sorts by that number instead: highest first, click again for lowest first, and once more for the usual order; players whose number isn't known go last. Picking another rank goes back to the usual order.
 
+Click a player's name in the grid to open them: the page narrows to the Due tab's list and panel, with the same rank still picked. The **X** at the panel's top right brings the full grid back. Changing the rank, the tab or pressing Refresh does too.
+
 **Missing** picks one requirement of the picked rank (or of every rank, for All ranks) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Has a Discord name set".
 
 ### All players
 
 The **All players (N)** tab lists every player in the guild with their standing in words: **Ready**, **Match**, **Due**, **Snoozed until <date> by <officer>**, **Not yet: N days** (counting down to the last time requirement still open), or **No requirements**. The soonest come first. **All**, **Snoozed** and **Not yet** filter it.
+
+### Right-click a player
+
+Right-click any player in Rank management (on Due, All players, or the grid) for a menu headed with their name, where they're online, and their standing:
+
+- **Whisper** goes to the character they're online on, else their main.
+- **Invite to group** invites the character they're online on. It's greyed out while they're offline.
+- **Snooze**, for Due players only, under a divider, with the rank's snooze length beside it ("14 days"). It's the same snooze as the panel's.
 
 ### Requirements
 
@@ -572,14 +584,14 @@ A small rounded button with a tree sits wherever you drag it (saved per characte
 Click the button to slide a small drawer out to its left; click again, or its **X**, to close it. Click anywhere in it other than a button to open the full board.
 
 - **Not in a party:** the newest group you could join, with **Ask to join**, and **Start a group** under it (or "No groups for you right now").
-- **In a party:** your party's purpose, size, the roles it needs, and its note, with its slots as on your listing's card: a dungeon's Tank, Healer and DPS tiles with their icons (open ones in color, filled ones grey), a person tile per player otherwise.
+- **In a party:** your party's purpose, size, the roles it needs, and its note, with its slots as on your listing's card: a dungeon's Tank, Healer and DPS tiles with their icons (open ones in color, filled ones grey), a person tile per player otherwise. A Playing party (not open to the guild) shows each member's role on its tiles.
 - **While you're being asked something** (what your party is for, whether to list a party with players outside the guild, or whether to fill an empty slot), the question and its answers. A questing listing stays in its zone when you move; **Edit** it to change the zone.
 
 Long names wrap onto more lines at the spaces between words, and the drawer grows to fit.
 
 ### The window
 
-`/agf lfg` and **Open Guild LFG Board** open the add-on's new window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Rank management** and the **Guild Log** (see [Guild Log](#guild-log)) for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, the chat line for new groups, and at the bottom **Do Not Disturb**, the same account-wide setting as `/agf dnd`); the **X** closes the window. The Settings page has a **Chat** tab with the chat tags switch, the same setting as `/agf tags`, and the **Alias tag color** and **Main's name tag color**: click a swatch, or **Custom...** for any color from the game's color picker, and the sample shows the tag in that color. They're the same colors as in the old window's options. Its **Map** tab has the two [Guild Map](#guild-map) switches, **Share my location with the guild** and **Show guildmates on the map and minimap**, the same account-wide settings as in the old window.
+`/agf lfg` and **Open Guild LFG Board** open the add-on's window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Recruitment**, **Rank management** and the **Guild Log** (see [Guild Log](#guild-log)) for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, the chat line for new groups, **Play a sound for Ask to join requests**, and at the bottom **Do Not Disturb**, the same account-wide setting as `/agf dnd`); the **X** closes the window. Chat tags and Guild Map have their own tabs on the Settings page (see [Settings](#settings)).
 
 ### The board
 
@@ -603,7 +615,7 @@ A dungeon is relevant when your level fits and a role you play (by your [role pr
 
 ### Listing your party
 
-- **Auto-list my parties** (in the LFG gear menu and the AddOns options) is **off by default**. Off, a party you form or come to lead isn't listed and you aren't asked anything: list it from the board's **Open to guild** when you want to (**Start a group** when you're solo). A party filling up never lists it either.
+- **Auto-list my parties** (in the LFG gear menu) is **off by default**. Off, a party you form or come to lead isn't listed and you aren't asked anything: list it from the board's **Open to guild** when you want to (**Start a group** when you're solo). A party filling up never lists it either.
 - **With Auto-list on**, becoming a party's leader (inviting someone, or being promoted in an unlisted party) lists it straight away for what it looks like it's for: the dungeon you're in, else questing in your zone, updated when you enter a dungeon (a purpose you set yourself is left alone). When the add-on can't tell, the drawer asks what it's for; ignoring the question means **Not looking**, which keeps it from being opened to the guild, and there's a "don't ask for 30 minutes" choice for quick trading parties. **Not looking** or **Stop looking** keeps that party from being listed for good. It can still show as [Playing](#playing-parties); turn off **Show my party on the guild's board** to keep it off the board entirely.
 - **A party with players outside the guild** (with Auto-list on) asks first whether to list it at all. If the leader isn't in the guild, the first guildmate to answer becomes the listing's contact.
 - With your LFG button hidden, nothing is listed; with Auto-list on, a chat line says your party wasn't listed and how to list it.
@@ -614,7 +626,7 @@ A dungeon is relevant when your level fits and a role you play (by your [role pr
 
 A party you lead with a guildmate in it shows on the guild's boards as **Playing** while it isn't open to the guild, so everyone can see what the guild is up to: where it is (the dungeon, else the zone), how many are in it, and its leader. Nobody can ask to join a Playing party. Open it to the guild and it's an open listing instead; **Stop looking** and it's Playing again. It goes when the party breaks up, or after 5 minutes without word from it.
 
-**Show my party on the guild's board** (in the LFG gear menu and the AddOns options) is **on by default**. Turn it off to keep your party to yourselves until you open it; it leaves guildmates' boards at once. Only the party's leader's add-on shares it, and older versions of the add-on don't show Playing parties.
+**Show my party on the guild's board** (in the LFG gear menu) is **on by default**. Turn it off to keep your party to yourselves until you open it; it leaves guildmates' boards at once. Only the party's leader's add-on shares it, and older versions of the add-on don't show Playing parties.
 
 ### Someone leaves
 
@@ -625,6 +637,8 @@ When someone leaves your full party, your button glows orange and the drawer ask
 **Ask to join** is for the character you're on. For a dungeon you pick the open role you'd fill; to bring an alt, whisper the leader. The button then shows **pending**, **accepted**, **declined** or **expired**. When the leader's add-on can't take requests (a leader outside the guild, or one who hid the button), you get **Whisper** instead.
 
 The leader's drawer opens and the request slides out under it, such as **Hammer — Healer, 24**, with **Invite** (the game's party invite) and **Decline**. Requests stack, expire after 2 minutes, and are declined with "role filled" when their role fills, or all of them when the party fills. Requests to a leader in Do Not Disturb are declined automatically.
+
+The request shows above the add-on's window and every other window, and a new one plays the ready-check sound (on the Master channel, so you hear it with game sounds turned down). A guildmate asking again replaces their request quietly. Turn the sound off with **Play a sound for Ask to join requests** in the LFG gear menu; it's on by default, for every character.
 
 ### Ask in guild
 
@@ -672,7 +686,7 @@ A dot disappears when the guildmate:
 
 Nothing is sent during combat, a boss encounter or a keystone run. Location messages from outside the guild, or from add-on versions yours doesn't understand, are ignored.
 
-Two settings, on the new window's **Settings › Map** tab, the old window's **Settings** tab and the **Guild Map** page of the AddOns options, apply to every character on this game install:
+Two settings, on the window's **Settings › Map** tab, apply to every character on this game install:
 
 - **Share my location with the guild** (on by default). Turning it off removes your dot from everyone's maps at once, and nothing more is sent until you turn it back on.
 - **Show guildmates on the map and minimap** (on by default). Turning it off clears every guildmate dot and marker from your maps.
@@ -724,7 +738,7 @@ The rest of this page is for people working on the add-on. To work on it in game
 
 ## Libraries
 
-The add-on uses LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0, LibSharedMedia-3.0, the Details! Framework, AceSerializer-3.0, AceComm-3.0 (which brings ChatThrottleLib), and HereBeDragons-2.0 with HereBeDragons-Pins-2.0 (for the [guild map](#guild-map)). They are not committed. [`tools/libraries.txt`](tools/libraries.txt) pins each one to a tag, and both release packages (`.pkgmeta` externals) and development checkouts use those pins. To fetch them into the git-ignored `Libs/` folder, run this in PowerShell (Windows PowerShell or `pwsh`):
+The add-on uses LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0, LibSharedMedia-3.0, AceSerializer-3.0, AceComm-3.0 (which brings ChatThrottleLib), and HereBeDragons-2.0 with HereBeDragons-Pins-2.0 (for the [guild map](#guild-map)). They are not committed. [`tools/libraries.txt`](tools/libraries.txt) pins each one to a tag, and both release packages (`.pkgmeta` externals) and development checkouts use those pins. To fetch them into the git-ignored `Libs/` folder, run this in PowerShell (Windows PowerShell or `pwsh`):
 
 ```powershell
 ./tools/Fetch-Libraries.ps1
@@ -780,6 +794,7 @@ The development build also has testing commands the production build leaves out:
 
 - `/agfdev greettest` shows a greet prompt right away in each look: never grouped with, Grouped, Frequent and Top 5, so you can see them without waiting for a friend to log in. Each tier shows a guildmate really in it when your party history has one, and otherwise another guildmate drawn in that tier's look (chat marks them "stand-in"). **Greet** on a test prompt posts nothing to guild chat and just closes it. `/agfdev greettest hold` shows the Frequent and Top 5 prompts held as in Slow mode, counting down 30 seconds.
 - `/agfdev lfgtest` fills your Guild LFG Board with stand-in listings for every look: relevant ones (one with a note, and a raid), one only an alt of yours fits (when you have an alt far enough from your level), one nothing of yours fits, and a full one. It also glows the LFG button orange with a stand-in **Someone left — fill the empty slot?**, slides out a stand-in Ask to join request, and adds stand-in guildmates (one an alt) to **Find guildmates**. Nothing about the stand-ins is ever sent: asking to join one, **Invite**, **Decline**, **Yes** and **No** only print a line in chat. The stand-in listings leave the board after 5 minutes.
+- `/agfdev adstest` fills the Recruitment page's **Advertised Zones** tab with stand-in ads (Trade and three zones' General, posted by up to three guildmates, one by someone not known, some **Due** and some not) and a stand-in zone turned off with **Off here**, so you can check the tab while your guild isn't advertising. They show on your screen alone until you reload; nothing is saved or sent, and **Turn back on** just drops the stand-in zone.
 - To test with your production party history, quit WoW, copy `AsgardsGuildFellowship.lua` in `WTF/Account/<ACCOUNT>/SavedVariables/` to `AsgardsGuildFellowshipDev.lua`, and change its first line to `AsgardsGuildFellowshipDevDB = {`.
 
 ## Running the tests

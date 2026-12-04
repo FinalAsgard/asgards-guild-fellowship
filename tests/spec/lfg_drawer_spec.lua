@@ -250,6 +250,30 @@ test.test("lfg button: the drawer's newest group, none, and the party", function
     test.assertFalse(drawer.anyTiles[1].shown)
     test.assertFalse(button.startButton.shown)
 
+    -- An unlisted party (Playing) shows its members' roles.
+    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
+        kind = "other", size = 3, maxSize = 5, members = { { role = "dps" }, { role = "healer" }, { role = "dps" } },
+    } } })
+    filled = {}
+    for index = 1, 5 do
+        test.assertTrue(drawer.roleTiles[index].shown)
+        filled[index] = drawer.roleTiles[index].filled and "x" or "o"
+    end
+    test.assertEqual("oxxxo", table.concat(filled))
+    test.assertFalse(drawer.anyTiles[1].shown)
+
+    -- A member whose role isn't known yet: a person tile each, both filled.
+    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
+        kind = "other", size = 2, maxSize = 5, members = { { role = "dps" }, {} },
+    } } })
+    test.assertFalse(drawer.roleTiles[1].shown)
+    filled = {}
+    for index = 1, 5 do
+        test.assertTrue(drawer.anyTiles[index].shown)
+        filled[index] = drawer.anyTiles[index].filled and "x" or "o"
+    end
+    test.assertEqual("xxooo", table.concat(filled))
+
     -- Questing: person tiles, the first `size` filled; a raid: one tile.
     button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
         kind = "questing", label = "Questing in Duskwood", size = 2, maxSize = 5,
@@ -362,6 +386,70 @@ test.test("lfg button: the party drawer sits its buttons under the text it measu
     test.assertEqual(60 + 12 + 3 * 26 + 2 * 4 + 8 + 22 + 12, drawer.height)
 end)
 
+test.test("lfg button: every button over the party's tiles is placed and its words redrawn each time it shows",
+    function()
+        local button = newButton()
+        button.options.onAskInGuild = function() end
+        button.options.onFindGuildmates = function() end
+        button:OpenDrawer()
+        -- What each label is told, in order.
+        local said = {}
+        local _, name
+        for _, name in ipairs({ "editListingButton", "endListingButton", "findButton", "askGuildButton" }) do
+            local label = button[name].label
+            said[name] = {}
+            rawset(label, "SetText", function(self, text)
+                rawset(self, "text", text)
+                table.insert(said[name], text)
+            end)
+            button[name]:ClearAllPoints()
+        end
+
+        button:Update({ count = 0, fresh = {}, top = { kind = "party", party = { kind = "questing",
+            label = "Questing in Westfall", size = 1, maxSize = 5, own = true, find = {},
+            guildLine = "LF4M questing in Westfall" } } })
+
+        local expected = { editListingButton = "Edit", endListingButton = "Stop looking",
+            findButton = "Find guildmates", askGuildButton = "Ask in guild" }
+        local field, words
+        for field, words in pairs(expected) do
+            local target = button[field]
+            test.assertTrue(target.shown, field)
+            test.assertEqual(words, target.label.text, field)
+            -- Cleared first, so the game redraws the same words.
+            local calls = said[field]
+            test.assertEqual("", calls[#calls - 1], field)
+            test.assertTrue((rawget(target, "anchors") or 0) > 0, field .. " is placed")
+        end
+    end)
+
+test.test("lfg button: New for you's Ask to join and Start a group draw their words again each time they show",
+    function()
+        local button = newButton()
+        button:OpenDrawer()
+        local _, target
+        for _, target in ipairs({ button.askButton, button.startButton }) do
+            local words = target.labelText
+            test.assertTrue(words ~= "", "the button has words")
+            -- Blank in game, as Jedi saw them.
+            local calls = {}
+            rawset(target.label, "SetText", function(self, text)
+                rawset(self, "text", text)
+                table.insert(calls, text)
+            end)
+            target.label:SetText("")
+
+            target.hooks.OnShow(target)
+
+            test.assertEqual(words, target.label.text)
+            test.assertEqual("", calls[#calls - 1], "cleared first, so the game redraws them")
+        end
+        -- A relabeled button keeps its new words when it shows again.
+        button.askButton:SetLabel("Whisper Tool")
+        button.askButton.hooks.OnShow(button.askButton)
+        test.assertEqual("Whisper Tool", button.askButton.label.text)
+    end)
+
 -- The composed add-on ----------------------------------------------------------------
 
 local function guild()
@@ -467,11 +555,10 @@ test.test("lfg auto-list setting: off by default, saved, and unusable saved data
     test.assertEqual("corrupt", database.lfgAutoList)
 end)
 
-test.test("Forever Auto-list my parties is off by default, in the LFG popup and the AddOns options", function()
+test.test("Forever Auto-list my parties is off by default, in the LFG popup", function()
     local channel = fixtures.newChannel()
     local hammer, addon = login(channel, "Hammer Smith")
     test.assertFalse(addon.settings:Get("lfgAutoList"))
-    test.assertTrue(addon.settings:InHost("lfgAutoList", "options"))
     addon.agfWindow:Open("lfg")
     addon.agfWindow:ToggleSettingsPopup()
     local switch = addon.agfWindow:Switches("lfgAutoList")[1]

@@ -388,38 +388,6 @@ function Store:Partition(guild)
     return partition
 end
 
--- The master frame's saved geometry, shared by every guild, or nil when
--- absent or unusable. Until the frame saves its own, the old roster
--- window's saved position is its starting point; that window's size is
--- left behind, so the frame opens at its larger default size.
-function Store:GetFrameState()
-    if type(self.database) ~= "table" then
-        return nil
-    end
-    local frame = self.database.frame
-    if type(frame) == "table" then
-        return frame
-    end
-    local window = self.database.window
-    if frame ~= nil or type(window) ~= "table" then
-        return nil
-    end
-    return { point = window.point, relativePoint = window.relativePoint, x = window.x, y = window.y }
-end
-
--- Replaces the master frame's saved geometry. An unusable existing value is
--- left alone.
-function Store:SetFrameState(state)
-    if type(self.database) ~= "table" or type(state) ~= "table" then
-        return false
-    end
-    if self.database.frame ~= nil and type(self.database.frame) ~= "table" then
-        return false
-    end
-    self.database.frame = state
-    return true
-end
-
 -- Where the player panel was last left on screen ({ point, relativePoint,
 -- x, y }), shared by every character, or nil when it was never moved or an
 -- unusable value is stored.
@@ -575,6 +543,44 @@ function Store:SetChatTagsEnabled(enabled)
         return false
     end
     self.database.chatTags = enabled
+    return true
+end
+
+-- Whether guild officers count as Friends (the Friends page's Officers
+-- section, Friends greetings); off unless turned on. Account-wide.
+function Store:FriendsCountOfficers()
+    return type(self.database) == "table" and self.database.friendsOfficers == true
+end
+
+-- Turns counting officers as Friends on or off. An unusable existing value
+-- is left alone.
+function Store:SetFriendsCountOfficers(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.friendsOfficers ~= nil and type(self.database.friendsOfficers) ~= "boolean" then
+        return false
+    end
+    self.database.friendsOfficers = enabled
+    return true
+end
+
+-- Whether a new Ask to join request plays the ready-check sound; on
+-- unless turned off. Account-wide.
+function Store:LfgAskSound()
+    return type(self.database) ~= "table" or self.database.lfgAskSound ~= false
+end
+
+-- Turns the Ask to join sound on or off. An unusable existing value is left
+-- alone.
+function Store:SetLfgAskSound(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.lfgAskSound ~= nil and type(self.database.lfgAskSound) ~= "boolean" then
+        return false
+    end
+    self.database.lfgAskSound = enabled
     return true
 end
 
@@ -1327,6 +1333,27 @@ function Store:SetRecruitUseOfficerAd(enabled)
     return true
 end
 
+-- Whether the user posts their own ad. On unless turned off; an unusable
+-- saved value counts as on.
+function Store:RecruitUseOwnAd()
+    local state = type(self.database) == "table" and self.database.recruit or nil
+    return type(state) ~= "table" or state.useOwnAd ~= false
+end
+
+-- Turns posting the user's own ad on or off, for every character on the
+-- account.
+function Store:SetRecruitUseOwnAd(enabled)
+    if type(enabled) ~= "boolean" then
+        return false
+    end
+    local state = self:GetRecruitState()
+    if state == nil then
+        return false
+    end
+    state.useOwnAd = enabled
+    return true
+end
+
 -- The zones the user turned off with Off here, shared by every character on
 -- the account: zone key -> { name, at } (when it was turned off). Unusable
 -- entries are left out.
@@ -1695,7 +1722,7 @@ end
 
 local function isHistoryEntry(entry)
     if type(entry) ~= "table" or not isWholeNumber(entry.at) or type(entry.characters) ~= "table"
-        or (entry.dungeon ~= nil and not isText(entry.dungeon))
+        or (entry.dungeon ~= nil and not isText(entry.dungeon)) or (entry.name ~= nil and not isText(entry.name))
     then
         return false
     end
@@ -1776,11 +1803,48 @@ function Partition:AddGroupHistory(entry)
     return true
 end
 
+-- The longest name the player can give a party.
+FellowshipStore.PARTY_NAME_MAX = 60
+
+-- The player names group history entry `entry` (one GetGroupHistory gave)
+-- `name`, shown in place of its dungeon or "Party". Blank clears the name.
+-- Its time and characters never change. Returns true when it was renamed.
+function Partition:RenameGroupHistory(entry, name)
+    if type(name) ~= "string" or string.len(name) > FellowshipStore.PARTY_NAME_MAX then
+        return false
+    end
+    local stored = self.data.groupHistory or {}
+    local index
+    for index = 1, #stored do
+        if stored[index] == entry then
+            name = string.match(name, "^%s*(.-)%s*$")
+            entry.name = name ~= "" and name or nil
+            return true
+        end
+    end
+    return false
+end
+
+-- The player deletes group history entry `entry` (one GetGroupHistory
+-- gave). Returns true when it was there to delete.
+function Partition:RemoveGroupHistory(entry)
+    local stored = self.data.groupHistory or {}
+    local index
+    for index = 1, #stored do
+        if stored[index] == entry then
+            table.remove(stored, index)
+            return true
+        end
+    end
+    return false
+end
+
 -- Cheap marks of the group history's state, without reading it all: how
 -- many entries are stored, the last readable one, and how many characters
--- it holds. Entries are only ever added, and only the last readable one
--- (the one GetGroupHistory ends with) gains characters, so any change to
--- the history changes one of these. Only an unreadable tail is stepped
+-- it holds. Entries are added or deleted (changing the count), and only
+-- the last readable one (the one GetGroupHistory ends with) gains
+-- characters, so any change to who was grouped with changes one of these
+-- (a rename changes none of it). Only an unreadable tail is stepped
 -- over to find it.
 function Partition:GroupHistoryMark()
     local stored = self.data.groupHistory

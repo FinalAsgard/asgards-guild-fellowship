@@ -21,6 +21,12 @@ local function newFriends(players)
         friends = function()
             return world.pinned or {}
         end,
+        officersOn = function()
+            return world.officersOn == true
+        end,
+        isOfficer = function(player)
+            return (world.officers or {})[player] == true
+        end,
     })
     return world, addon.GroupFriends
 end
@@ -303,4 +309,34 @@ test.test("group friends: Most grouped is the Top 5 in order with counts, and re
     test.assertEqual(1, most[5].count)
     -- No history, no list.
     test.assertEqual(0, #newFriends().friends:MostGrouped())
+end)
+
+test.test("group friends: with officers counted, every officer is a Friend and the Top 5 skips them", function()
+    local world, GroupFriends = newFriends({ ["hammer"] = "tool" })
+    fillTop(world)
+    party(world, { "frank" }, 2)
+    -- Officer by an alt's player; never grouped with: still a Friend.
+    world.officers = { tool = true, ace = true }
+
+    test.assertEqual(GroupFriends.TOP, world.friends:TierOf("ace"))
+    test.assertEqual(nil, world.friends:TierOf("hammer"))
+
+    world.officersOn = true
+    test.assertEqual(GroupFriends.FRIEND, world.friends:TierOf("ace"))
+    test.assertEqual(GroupFriends.FRIEND, world.friends:TierOf("hammer"))
+    test.assertTrue(GroupFriends.HasPerks(world.friends:TierOf("hammer")))
+    -- Frank moves up into the Top 5 in Ace's place.
+    test.assertEqual(GroupFriends.TOP, world.friends:TierOf("frank"))
+    local most = world.friends:MostGrouped()
+    test.assertEqual(5, #most)
+    local _, entry
+    for _, entry in ipairs(most) do
+        test.assertTrue(entry.player ~= "ace", "an officer leaves Most grouped with")
+    end
+
+    -- Turned off again, the tiers go back.
+    world.officersOn = false
+    test.assertEqual(GroupFriends.TOP, world.friends:TierOf("ace"))
+    test.assertEqual(nil, world.friends:TierOf("hammer"))
+    test.assertEqual(GroupFriends.GROUPED, world.friends:TierOf("frank"))
 end)

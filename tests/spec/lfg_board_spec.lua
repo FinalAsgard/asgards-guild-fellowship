@@ -850,11 +850,17 @@ test.test("Forever Find guildmates lists online guildmates who fit, marking thos
     test.assertContains(alt.details.text, "alt of ")
     test.assertContains(alt.details.text, ", online as Hammer Smith")
     test.assertFalse(alt.invite.shown)
-    local opened
+    -- Typed into the chat box for the player to change, never sent.
+    local opened, sent
     tool.environment.ChatFrame_OpenChat = function(line) opened = line end
+    tool.environment.SendChatMessage = function(_, chatType) sent = chatType end
+    if type(tool.environment.C_ChatInfo) == "table" then
+        tool.environment.C_ChatInfo.SendChatMessage = function(_, chatType) sent = chatType end
+    end
     click(alt.whisper)
+    test.assertEqual(nil, sent)
     test.assertContains(opened, "/w Hammer")
-    test.assertContains(opened, "Could you log over to Bolt Smith? We have a spot for them in Stratholme.")
+    test.assertContains(opened, "Hi! Would you like to log over to Bolt Smith? There's a spot in Stratholme if you're up for it, no worries if not.")
     click(page.backButton)
 
     -- Hammer lists his own group: still there, marked In a group.
@@ -1467,7 +1473,7 @@ test.test("greetings: the module sits after LFG, with the Greet prompts switch a
     for index = 1, #window.moduleButtons do
         order[index] = window.moduleButtons[index].id
     end
-    test.assertEqual("roster,friends,lfg,greetings,notes,rank,guildlog,settings", table.concat(order, ","))
+    test.assertEqual("roster,friends,lfg,greetings,recruitment,notes,rank,guildlog,settings", table.concat(order, ","))
     test.assertEqual("Greetings", window.pages.greetings.title.text)
     test.assertTrue(window.gear.shown)
 

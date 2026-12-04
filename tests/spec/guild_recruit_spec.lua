@@ -1,5 +1,6 @@
 local test = require("tests.test_helper")
 local fixtures = require("tests.client_fixtures")
+local fakeFrames = require("tests.fake_frames")
 
 local HOUR = 60 * 60
 local AD = "Knights of Camelot is recruiting! Whisper me for an invite."
@@ -258,13 +259,11 @@ test.test("recruitment settings: a fresh install has opt-in off and no ad", func
     end
 
     test.assertEqual("Recruitment", section.label)
-    -- After the user's own count, and the line explaining greyed-out
-    -- settings to a character that can't invite.
-    test.assertEqual("recruitMyCount", section.entries[1].id)
-    test.assertEqual("recruitCantInvite", section.entries[2].id)
-    test.assertEqual("recruitOptIn", section.entries[3].id)
-    test.assertEqual("recruitAd", section.entries[4].id)
-    test.assertEqual("You haven't posted a guild ad yet.", world.addon.settings:Get("recruitMyCount"))
+    -- After the line explaining greyed-out settings to a character that
+    -- can't invite.
+    test.assertEqual("recruitCantInvite", section.entries[1].id)
+    test.assertEqual("recruitOptIn", section.entries[2].id)
+    test.assertEqual("recruitAd", section.entries[3].id)
     test.assertFalse(world.addon.settings:Get("recruitOptIn"))
     test.assertEqual("", world.addon.settings:Get("recruitAd"))
 end)
@@ -1063,6 +1062,23 @@ test.test("officer guild ad: unchecking use officer ad, or the guild ad being cl
     test.assertEqual("My own ad", world.chat[1].text)
 end)
 
+test.test("officer guild ad: turning off my own ad posts only the guild ad, and both off offers no prompts", function()
+    local world = login("Retail", { playerName = OFFICER })
+    world.addon.settings:Set("recruitGuildAd", "Knights recruit!")
+    world.addon.settings:Set("recruitAd", "My own ad")
+    world.addon.settings:Set("recruitOptIn", true)
+    test.assertTrue(world.addon.settings:Get("recruitUseOwnAd"))
+
+    test.assertTrue(world.addon.settings:Set("recruitUseOwnAd", false))
+    test.assertFalse(world.database.recruit.useOwnAd)
+    world.handlers.post(world.shown[1].key)
+    test.assertEqual("Knights recruit!", world.chat[1].text)
+
+    world.addon.settings:Set("recruitUseOfficerAd", false)
+    -- No ad that's on: no prompts.
+    test.assertEqual(0, #world.shown)
+end)
+
 test.test("officer guild ad: with no officer around, the user's own ad posts, and no ask-config is sent", function()
     local world = login("Retail", { playerName = MEMBER })
     optIn(world, "My own ad")
@@ -1098,8 +1114,8 @@ test.test("officer gaps and pause: only officers see them, and gaps under the mi
     test.assertEqual(10, officer.addon.settings:Get("recruitTradeGap"))
     test.assertEqual(nil, officer.addon.settings:Set("recruitGeneralGap", 14))
     test.assertEqual(nil, officer.addon.settings:Set("recruitTradeGap", 4))
-    -- Gaps go in 5-minute steps, up to 4 hours.
-    test.assertEqual(nil, officer.addon.settings:Set("recruitTradeGap", 7))
+    -- Gaps go in whole minutes, up to 4 hours.
+    test.assertTrue(officer.addon.settings:Set("recruitTradeGap", 7))
     test.assertEqual(nil, officer.addon.settings:Set("recruitTradeGap", 245))
     test.assertTrue(officer.addon.settings:Set("recruitTradeGap", 5))
     test.assertTrue(officer.addon.settings:Set("recruitGeneralGap", 240))
@@ -1180,12 +1196,6 @@ test.test("guild recruit: timers read as minutes and hours", function()
     test.assertEqual("", recruit.FormatMinutes(nil))
 end)
 
-test.test("recruitment settings: the page says what floor the guild sets", function()
-    local world = login("Retail")
-    test.assertEqual("The guild asks for at least 30 min in General and 10 min in Trade; a shorter timer of yours"
-        .. " waits that long.", world.addon.settings:Get("recruitGuildFloor"))
-end)
-
 test.test("officer gaps and pause: pausing closes everyone's prompts, and lifting it brings due ones back", function()
     local officer = login("Retail", { playerName = OFFICER })
     optIn(officer)
@@ -1255,21 +1265,20 @@ test.test("ad stats: a player who has never advertised shows no line", function(
     test.assertEqual(nil, world.addon.guildRecruit:StatsLine({ selfKey }))
 end)
 
--- A roster window that records what it was last told about Recruiters and
--- Recent ads.
+-- The Recruiters and Recent ads views as the Recruitment page reads them,
+-- read afresh on each look: `rows` the leaderboard's, `ads` Recent ads'.
 local function recruitersWindow(world)
-    local window = {}
-    function window:IsShown()
-        return true
-    end
-    function window:SetRecruiters(rows)
-        self.rows = rows
-    end
-    function window:SetRecentAds(rows)
-        self.ads = rows
-    end
-    world.addon.rosterController.window = window
-    return window
+    local controller = world.addon.rosterController
+    return setmetatable({}, {
+        __index = function(_, field)
+            if field == "rows" then
+                return controller:RecruitersView()
+            elseif field == "ads" then
+                return controller:RecentAdsView()
+            end
+            return nil
+        end,
+    })
 end
 
 -- The Recruiters view's rows of `kind`, in order.
@@ -1317,8 +1326,8 @@ test.test("recent ads: every member sees the channels advertised in lately, newe
     recruit:OnMessage({ v = 1, t = "advertised", k = "general:zone:Somewhere", n = "Somewhere General",
         a = world.time }, "Wanderer-Stormrage")
 
-    -- A member gets no leaderboard, but does get the recent ads.
-    test.assertEqual(nil, window.rows)
+    -- A member gets the leaderboard and the recent ads.
+    test.assertEqual("Player", window.rows[1].label)
     test.assertEqual("Channel", window.ads[1].label)
     test.assertEqual("Posted by", window.ads[1].by)
     test.assertEqual("When", window.ads[1].recent)
@@ -1387,75 +1396,19 @@ test.test("recent ads: a newer time heard without a poster never shows the older
     test.assertContains(rowsOfKind(window.ads, "ad")[1].by, "not known")
 end)
 
--- Gives the add-on a master frame that records the pages it shows and the
--- leaderboard rows it's given, then opens it with `/agf recruit`.
-local function openRecruitment(world)
-    local frame = { shown = false, pages = {}, given = 0 }
-    function frame:IsShown() return self.shown end
-    function frame:Show() self.shown = true end
-    function frame:Hide() self.shown = false end
-    function frame:SetTitle() end
-    function frame:ShowPage(id) table.insert(self.pages, id) end
-    function frame:SetRecruiters(rows)
-        self.given = self.given + 1
-        self.rows = rows
-        return true
-    end
-    world.addon.RosterWindow.Create = function(_, options)
-        frame.options = options
-        return frame
-    end
-    fixtures.slash(world, "recruit")
-    return frame
-end
-
-test.test("recruitment tab: /agf recruit opens the frame on the Recruitment tab and is listed in help", function()
-    local world = login("Forever")
-    fixtures.slash(world, "help")
-    test.assertContains(table.concat(world.messages, "\n"), "/agf recruit - open your Guild Recruit settings")
-
-    local frame = openRecruitment(world)
-
-    test.assertTrue(frame.shown)
-    test.assertEqual("recruitment", frame.pages[#frame.pages])
-    test.assertTrue(type(frame.options.drawPages.recruitment) == "function")
-end)
-
-test.test("recruitment tab: an officer gets the leaderboard there, and it redraws as counts arrive", function()
-    local world = login("Retail", { playerName = OFFICER })
-    local frame = openRecruitment(world)
-
-    test.assertEqual("Player", frame.rows[1].label)
-    test.assertEqual(0, #rowsOfKind(frame.rows, "recruiter"))
-    local given = frame.given
-
-    world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = "trade", n = "Trade", a = world.time,
-        r = { n = 3, t = { world.time, world.time, world.time } } }, MEMBER)
-
-    test.assertTrue(frame.given > given)
-    local recruiters = rowsOfKind(frame.rows, "recruiter")
-    test.assertEqual(1, #recruiters)
-    test.assertEqual(3, recruiters[1].recent)
-end)
-
-test.test("recruitment tab: a regular member gets no leaderboard", function()
-    local world = login("Retail", { playerName = MEMBER })
-    local frame = openRecruitment(world)
-
-    test.assertEqual("recruitment", frame.pages[#frame.pages])
-    test.assertEqual(nil, frame.rows)
-    world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = "trade", n = "Trade", a = world.time,
-        r = { n = 1, t = { world.time } } }, OFFICER)
-    test.assertEqual(nil, frame.rows)
-end)
-
-test.test("recruiters: a regular member can't open the view", function()
+test.test("recruiters: a regular member gets rows, and someone else's row isn't flagged as theirs", function()
     local world = login("Retail", { playerName = MEMBER })
     local window = recruitersWindow(world)
 
-    test.assertEqual(nil, world.addon.rosterController:Recruiters())
-    world.addon.rosterController:RefreshRecruiters()
-    test.assertEqual(nil, window.rows)
+    world.addon.guildRecruit:OnMessage({ v = 1, t = "advertised", k = "trade", n = "Trade", a = world.time,
+        r = { n = 2, t = { world.time, world.time } } }, OFFICER)
+
+    local recruiters = rowsOfKind(window.rows, "recruiter")
+    test.assertEqual(1, #recruiters)
+    test.assertEqual(1, recruiters[1].place)
+    test.assertEqual(2, recruiters[1].recent)
+    test.assertFalse(recruiters[1].own)
+    test.assertTrue(recruiters[1].playerId ~= nil)
 end)
 
 for index = 1, #fixtures.PROFILES do
@@ -1647,20 +1600,44 @@ test.test("officer guild ad: an officer's add-on no longer asks for the settings
     test.assertEqual(0, #sentOfType(member, "ask-config"))
 end)
 
-test.test("recruitment settings: the user's own count goes up with each post, and the pages refresh", function()
+test.test("recruitment settings: the user's own count goes up with each post, and the open page follows", function()
     local world = login("Retail")
     optIn(world)
-    local refreshes = 0
-    local refresh = world.addon.frameSettings.Refresh
-    world.addon.frameSettings.Refresh = function(panel)
-        refreshes = refreshes + 1
-        return refresh(panel)
-    end
+    fakeFrames.install(world.environment)
+    fixtures.slash(world, "recruit")
+    local page = world.addon.recruitmentPage
+    test.assertEqual("You haven't posted a guild ad yet.", page.summary.text)
 
     world.handlers.post(world.shown[1].key)
 
-    test.assertEqual("You've posted 1 guild ad (1 in the last 30 days).", world.addon.settings:Get("recruitMyCount"))
-    test.assertTrue(refreshes > 0)
+    test.assertEqual("You've posted 1 guild ad (1 in the last 30 days).", page.summary.text)
+end)
+
+test.test("recruiters: the open tab follows an alias change at once", function()
+    local world = login("Retail", { playerName = OFFICER })
+    optIn(world)
+    world.handlers.post(world.shown[1].key)
+    fakeFrames.install(world.environment)
+    fixtures.slash(world, "recruit")
+    local page = world.addon.recruitmentPage
+    page:ShowTab("recruiters")
+    local function ownAlias()
+        local rows = page:RecruiterRows()
+        local index
+        for index = 1, #rows do
+            if rows[index].own then
+                return rows[index].alias.text
+            end
+        end
+        return nil
+    end
+    test.assertContains(ownAlias(), "(TheTool)")
+
+    local controller = world.addon.rosterController
+    controller:UseCurrentGuild()
+    test.assertTrue(controller:SetAlias(controller:SelfKey(), "Tools"))
+
+    test.assertContains(ownAlias(), "(Tools)")
 end)
 
 test.test("recent ads: zones turned off with Off here are listed, each with a button to turn it back on", function()

@@ -6,7 +6,6 @@ local MANIFEST_FILES = {
     "Core/PerfCounters.lua",
     "Adapters/ClientProfile.lua",
     "Adapters/WoW.lua",
-    "Adapters/MasterFrame.lua",
     "Adapters/Theme.lua",
     "Adapters/Widgets.lua",
     "Adapters/AgfWindow.lua",
@@ -21,13 +20,13 @@ local MANIFEST_FILES = {
     "Adapters/AdoptPrompt.lua",
     "Adapters/GameMenu.lua",
     "Adapters/AgfGreetingsPage.lua",
+    "Adapters/RecruitmentPage.lua",
     "Adapters/LfgButton.lua",
     "Adapters/LfgBoardPage.lua",
-    "Adapters/RosterWindow.lua",
     "Adapters/EntryPoints.lua",
     "Adapters/GuildNoteOverlay.lua",
     "Adapters/Comm.lua",
-    "Adapters/SettingsPanel.lua",
+    "Adapters/AddonOptions.lua",
     "Adapters/GreetPrompts.lua",
     "Adapters/RecruitPrompts.lua",
     "Adapters/MapPins.lua",
@@ -64,11 +63,9 @@ local MANIFEST_FILES = {
     "Core/CardSync.lua",
     "Core/Migration.lua",
     "Core/ScanScheduler.lua",
-    "Core/PageNavigator.lua",
     "Core/RosterController.lua",
     "Core/LibraryCheck.lua",
     "Core/CommandRouter.lua",
-    "Core/SettingsLayout.lua",
     "Core/SettingsModel.lua",
     "Core/GreetPolicy.lua",
     "Core/GreetingLibrary.lua",
@@ -98,6 +95,7 @@ local MANIFEST_FILES = {
     "Core/LfgNearby.lua",
     "Core/LfgFillCandidates.lua",
     "Core/LfgStandIns.lua",
+    "Core/RecruitStandIns.lua",
     "Core/GroupHistory.lua",
     "Core/GroupFriends.lua",
     "Core/GuildLog.lua",
@@ -230,7 +228,7 @@ local function registerBootstrapTest(variant)
             world.messages[helpLines - 1],
             "Version " .. variant.version .. " on " .. variant.clientLabel .. "."
         )
-        test.assertContains(world.messages[helpLines], "Libraries: all 10 present.")
+        test.assertContains(world.messages[helpLines], "Libraries: all 9 present.")
 
         -- A bare slash command opens the Guild Roster. The fixtures' stand-in
         -- frames can't build windows, so it reports that instead of raising

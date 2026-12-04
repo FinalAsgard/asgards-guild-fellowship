@@ -365,18 +365,6 @@ local function registerProfileTests(profile)
             local world = fixtures.newEnvironment(profile)
             local detail = installGuildRoster(world.environment)
             fixtures.loadAddon(world)
-            -- The add-on's old window, never shown here.
-            local window = { shown = false }
-            function window:IsShown() return self.shown end
-            function window:Show() self.shown = true end
-            function window:Hide() self.shown = false end
-            function window:ShowPage(id) self.page = id end
-            function window:SetTitle() end
-            function window:SetRecruiters() return true end
-            function window:SetRecentAds() return true end
-            world.addon.RosterWindow.Create = function()
-                return window
-            end
             fixtures.fire(world, "ADDON_LOADED", world.addonName)
             world.loggedIn = true
             fixtures.fire(world, "PLAYER_LOGIN")
@@ -388,7 +376,7 @@ local function registerProfileTests(profile)
             detail:DisplayMember(1, { name = officerName })
             test.assertFalse(detail.panel.shown, "the officer's own note reads correctly")
             -- Selecting a member opens no window of the add-on's.
-            test.assertFalse(window.shown)
+            test.assertFalse(world.addon.agfWindow:IsOpen())
 
             world.guild.members[1].note = "raid lead"
             fixtures.fire(world, "GUILD_ROSTER_UPDATE")

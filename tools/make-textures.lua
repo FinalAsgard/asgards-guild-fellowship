@@ -282,3 +282,10 @@ write("Trash.tga", 32, 32, function(x, y)
     local slit = y >= 14 and y <= 25 and (math.abs(x - 13.5) <= 0.9 or math.abs(x - 18.5) <= 0.9)
     return 1, 1, 1, inside(lid or handle or (can and not slit))
 end)
+
+-- White diagonal stripes that tile, for a hatched region (the guild's
+-- minimum wait on a timer's track).
+write("Hatch.tga", 16, 16, function(x, y)
+    local along = (x + y) % 8
+    return 1, 1, 1, inside(along < 3)
+end)

@@ -62,7 +62,6 @@ Fixtures.LIBRARY_MAJORS = {
     "LibDataBroker-1.1",
     "LibDBIcon-1.0",
     "LibSharedMedia-3.0",
-    "DetailsFramework-1.0",
     "AceSerializer-3.0",
     "AceComm-3.0",
     "HereBeDragons-2.0",
@@ -129,10 +128,8 @@ local function newComm(world)
     return comm
 end
 
--- A fake LibStub registry and Details! Framework global. `options.libStub =
--- false` omits LibStub, `options.missingLibraries` lists majors left
--- unregistered, and `options.frameworkFailed` leaves the framework half
--- loaded (registered, but its core file stopped before finishing).
+-- A fake LibStub registry. `options.libStub = false` omits LibStub, and
+-- `options.missingLibraries` lists majors left unregistered.
 local function installLibraries(world, environment, options)
     world.commHandlers = {}
     world.sentMessages = {}
@@ -167,14 +164,6 @@ local function installLibraries(world, environment, options)
         libStub.libs["AceComm-3.0"] = newComm(world)
     end
     environment.LibStub = libStub
-
-    local framework = libStub.libs["DetailsFramework-1.0"]
-    if framework ~= nil then
-        if not options.frameworkFailed then
-            framework.FrameWorkVersion = "746"
-        end
-        environment.DetailsFramework = framework
-    end
 end
 
 local function newFrame(world)

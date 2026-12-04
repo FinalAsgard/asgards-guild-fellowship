@@ -2,8 +2,8 @@ local _, addon = ...
 
 -- The Guild LFG Board's History tab: the player's own parties from
 -- GroupHistory, newest first, PAGE_SIZE at a time (Show more adds the
--- next PAGE_SIZE). Each party has its time, its dungeon or zone when
--- known, and its guildmates with their group-friend tier. Pure: the
+-- next PAGE_SIZE). Each party has its time, the name the player gave it
+-- or else its dungeon or zone when known, and its guildmates with their group-friend tier. Pure: the
 -- entries and the lookups are handed in.
 local LfgHistoryView = {
     PAGE_SIZE = 20,
@@ -27,10 +27,11 @@ function View:Reset()
     self.shown = LfgHistoryView.PAGE_SIZE
 end
 
--- What to show of `entries` (GroupHistory's { at, characters, dungeon? }).
+-- What to show of `entries` (GroupHistory's { at, characters, dungeon?,
+-- name? }; `entry` on each party is its entry, to rename or delete).
 -- `member(key)` gives a guildmate's { name, whisper, classToken? }, or nil
 -- for one no longer known (left out); `tierOf(key)` their GroupFriends
--- tier, or nil. Returns { parties = { { at, place?, members = { { key,
+-- tier, or nil. Returns { parties = { { at, place?, entry, members = { { key,
 -- name, whisper, classToken?, tier?, friend } } } }, more = whether older
 -- parties are left, total }.
 function View:Page(entries, member, tierOf)
@@ -63,7 +64,7 @@ function View:Page(entries, member, tierOf)
                     friend = tier ~= nil and addon.GroupFriends ~= nil and addon.GroupFriends.HasPerks(tier) })
             end
         end
-        parties[index] = { at = entry.at, place = entry.dungeon, members = members }
+        parties[index] = { at = entry.at, place = entry.name or entry.dungeon, entry = entry, members = members }
     end
     return { parties = parties, more = #order > self.shown, total = #order }
 end

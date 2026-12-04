@@ -144,8 +144,8 @@ function Stats:Best(keys)
     return best
 end
 
--- The officers' Recruiters view: every player with a record, as { label,
--- recent, total }, labelled by alias, else the main's name, and ranked by
+-- The Recruiters view: every player with a record, as { label, recent,
+-- total, playerId }, labelled by alias, else the main's name, and ranked by
 -- 30-day count, then lifetime total, highest first (then by label, so the
 -- order is stable).
 -- inputs: partition, normalizer (for display names), recordOf(keys) -> the
@@ -161,6 +161,7 @@ function RecruitStats.Recruiters(inputs)
                 label = player.alias or (inputs.normalizer and inputs.normalizer:Display(name)) or name,
                 recent = RecruitStats.Recent(record, inputs.now),
                 total = record.n,
+                playerId = id,
             })
         end
     end)

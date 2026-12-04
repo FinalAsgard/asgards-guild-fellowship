@@ -130,15 +130,15 @@ expect fail "Retail game versions differ" ":" "${addon}_Mainline.toc declares in
 
 # Library pins
 expect fail "library target folder missing" "rm -r $addon/Libs/LibSharedMedia-3.0" "library LibSharedMedia-3.0 is missing: no Libs/LibSharedMedia-3.0/ folder"
-expect fail "library load file missing beside other files" "rm $addon/Libs/DetailsFramework/load.xml && : > $addon/Libs/DetailsFramework/fw.lua" "library Details! Framework is missing its load file Libs/DetailsFramework/load.xml"
+expect fail "library load file missing beside other files" "rm $addon/Libs/HereBeDragons/HereBeDragons-2.0.lua && : > $addon/Libs/HereBeDragons/other.lua" "library HereBeDragons-2.0 is missing its load file Libs/HereBeDragons/HereBeDragons-2.0.lua"
 expect fail "git library fetched at another tag" "perl -pi -e 's/\"v1\\.1\\.4\"/\"v1.1.3\"/' \"\$log\"" "library LibDataBroker-1.1 was not fetched at its pin v1.1.4"
-expect fail "git library fetched from another source" "perl -pi -e 's{Tercioo/Details-Framework}{someone/Details-Framework}' \"\$log\"" "library Details! Framework was not fetched at its pin"
+expect fail "git library fetched from another source" "perl -pi -e 's{Nevcairiel/HereBeDragons}{someone/HereBeDragons}' \"\$log\"" "library HereBeDragons-2.0 was not fetched at its pin"
 expect fail "svn library fetched at another tag" "perl -pi -e 's{\"1\\.0\\.3\" from external (.*)/1\\.0\\.3}{\"1.0.2\" from external \$1/1.0.2}' \"\$log\"" "library LibStub was not fetched at its pin 1.0.3"
 expect fail "library never fetched" "perl -ni -e 'print unless /callbackhandler/' \"\$log\"" "library CallbackHandler-1.0 was not fetched at its pin"
 expect pass "packager log without CI group markers" "perl -pi -e 's/^##\\[(end)?group\\]//' \"\$log\"" ""
 # A real CI log and library tree are large. Searching them must not fail when
 # the search stops at the first match (a broken pipe under pipefail).
-expect pass "large packager log and many packaged files" "perl -e 'print \"changelog line \$_\\n\" for 1..50000' >> \"\$log\" && for i in \$(seq 1 3000); do : > $addon/Libs/DetailsFramework/f\$i.lua; done" ""
+expect pass "large packager log and many packaged files" "perl -e 'print \"changelog line \$_\\n\" for 1..50000' >> \"\$log\" && for i in \$(seq 1 3000); do : > $addon/Libs/HereBeDragons/f\$i.lua; done" ""
 
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

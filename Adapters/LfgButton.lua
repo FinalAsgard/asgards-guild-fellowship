@@ -33,6 +33,10 @@ local LfgButton = {
     TILE_SIZE = 22,
     NONE_TEXT = "No groups for you right now",
     ASK_GUILD_TEXT = "Ask in guild",
+    TOAST_STRATA = "DIALOG",
+    EDIT_TEXT = "Edit",
+    STOP_TEXT = "Stop looking",
+    FIND_TEXT = "Find guildmates",
     ASK_TEXT = "You're leading a party. List it on the Guild LFG Board?",
     GATE_TEXT = "Your party has players from outside the guild. List it on the Guild LFG Board?",
     SLOT_TEXT = "Someone left \226\128\148 fill the empty slot?",
@@ -300,14 +304,14 @@ function Button:buildDrawer()
     -- Edit and Stop looking (the board's word for it, with its tooltip),
     -- side by side, on the player's own listing.
     local half = (LfgButton.DRAWER_WIDTH - 2 * pad - Theme.SPACING.xs) / 2
-    self.editListingButton = ui:Button(drawer, "Edit", "secondary", function()
+    self.editListingButton = ui:Button(drawer, LfgButton.EDIT_TEXT, "secondary", function()
         owner:CloseDrawer()
         if owner.options.onEditListing ~= nil then
             owner.options.onEditListing()
         end
     end)
     self.editListingButton:SetWidth(half)
-    self.endListingButton = ui:Button(drawer, "Stop looking", "secondary", function()
+    self.endListingButton = ui:Button(drawer, LfgButton.STOP_TEXT, "secondary", function()
         owner:CloseDrawer()
         if owner.options.onEndListing ~= nil then
             owner.options.onEndListing()
@@ -315,12 +319,11 @@ function Button:buildDrawer()
     end)
     ui:Hint(self.endListingButton, "Your party stays together but shows as Playing.")
     self.endListingButton:SetWidth(half)
-    self.endListingButton:SetPoint("LEFT", self.editListingButton, "RIGHT", Theme.SPACING.xs, 0)
     self.editListingButton:Hide()
     self.endListingButton:Hide()
     -- Find guildmates, over Edit and End listing, as the board's party card
     -- has it; greyed out with why, in the tooltip, when it can't be used.
-    self.findButton = ui:Button(drawer, "Find guildmates", "secondary", function()
+    self.findButton = ui:Button(drawer, LfgButton.FIND_TEXT, "secondary", function()
         owner:CloseDrawer()
         if owner.options.onFindGuildmates ~= nil then
             owner.options.onFindGuildmates()
@@ -383,7 +386,9 @@ function Button:toast(index)
     end
     local ui, owner, pad = self.ui, self, Theme.SPACING.m
     toast = ui:Panel(self.environment.UIParent, { fill = "background", border = "gold" })
-    toast:SetFrameStrata("MEDIUM")
+    -- Above the AGF window (HIGH) and every other window, so a request is
+    -- never missed.
+    toast:SetFrameStrata(LfgButton.TOAST_STRATA)
     toast:SetSize(LfgButton.DRAWER_WIDTH, LfgButton.TOAST_HEIGHT)
     toast:EnableMouse(true)
     if index == 1 then
@@ -478,6 +483,27 @@ local function setShown(frame, shown)
     else
         frame:Hide()
     end
+end
+
+-- Whether `members` (each { role }) fit the role row's one tank, one healer
+-- and three DPS. Five DPS don't, and neither does a member whose role isn't
+-- known yet: they're shown as plain person tiles so every member still
+-- fills one.
+local function fitsRoleRow(members)
+    local limits = { tank = 1, healer = 1, dps = 3 }
+    local counts = {}
+    local index
+    for index = 1, #members do
+        local role = members[index].role
+        if role == nil then
+            return false
+        end
+        counts[role] = (counts[role] or 0) + 1
+        if counts[role] > (limits[role] or 0) then
+            return false
+        end
+    end
+    return true
 end
 
 -- "Healer, DPS" for a dungeon's open roles, or the players still wanted.
@@ -581,8 +607,9 @@ function Button:refreshDrawer()
     self.askGuildButton.line = guildLine
     local asksGuild = guildLine ~= nil and self.options.onAskInGuild ~= nil
     setShown(self.askGuildButton, asksGuild)
-    -- Placed, and its words set, each time it shows: placed only once, at
-    -- build, it showed with no text in game.
+    -- Each button over the tiles is placed, and its words set, each time
+    -- it shows: placed only once, at build, before the drawer had a size,
+    -- their words showed blank in game (see Widgets' SetLabel).
     local pad = Theme.SPACING.m
     if asksGuild then
         self.askGuildButton:ClearAllPoints()
@@ -600,6 +627,13 @@ function Button:refreshDrawer()
     end
     self.editListingButton:ClearAllPoints()
     self.editListingButton:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", pad, above)
+    if own then
+        local half = (LfgButton.DRAWER_WIDTH - 2 * pad - Theme.SPACING.xs) / 2
+        self.endListingButton:ClearAllPoints()
+        self.endListingButton:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", pad + half + Theme.SPACING.xs, above)
+        self.editListingButton:SetLabel(LfgButton.EDIT_TEXT)
+        self.endListingButton:SetLabel(LfgButton.STOP_TEXT)
+    end
     local find = party and top.party ~= nil and top.party.find or nil
     local finds = find ~= nil and self.options.onFindGuildmates ~= nil
     setShown(self.findButton, finds)
@@ -612,6 +646,7 @@ function Button:refreshDrawer()
         self.findButton:ClearAllPoints()
         self.findButton:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", pad, above)
         self.findButton:SetPoint("RIGHT", drawer, "RIGHT", -pad, 0)
+        self.findButton:SetLabel(LfgButton.FIND_TEXT)
     end
     local index
     for index = 1, 5 do
@@ -642,9 +677,10 @@ function Button:refreshDrawer()
         drawer.party:SetText(info.label or "Playing")
         drawer.partyDetails:SetText(join({ sizeText(info), needs(info) }))
         drawer.note:SetText(info.note or "")
-        if info.kind == "dungeon" then
+        if info.kind == "dungeon" or (info.kind == "other" and info.members ~= nil and fitsRoleRow(info.members)) then
             -- Without the roster (a party listed by someone else), only
-            -- the roles it asks for are open.
+            -- the roles it asks for are open. An unlisted party (Playing)
+            -- shows its members' roles, when they fit the role row.
             addon.Widgets.ShowRoles(drawer.roleTiles, info.members or {}, info.openRoles)
         elseif info.kind == "raid" then
             drawer.raidTile:SetFilled((info.size or 0) >= (info.maxSize or 0))

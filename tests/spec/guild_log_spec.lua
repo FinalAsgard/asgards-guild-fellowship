@@ -543,38 +543,6 @@ for profileIndex = 1, #fixtures.PROFILES do
     end)
 end
 
--- Page visibility ------------------------------------------------------------------
-
-test.test("a page with a visibility rule has no tab while hidden, and the home page takes over", function()
-    local addon = test.newAddon("Core/PageNavigator.lua")
-    local pages = addon.PageNavigator.Create()
-    local officer = true
-    pages:Add("roster", "Roster")
-    pages:Add("guildlog", "Guild Log", nil, function()
-        return officer
-    end)
-    pages:Add("settings", "Settings")
-
-    test.assertEqual(3, #pages:Tabs())
-    test.assertTrue(pages:Select("guildlog"))
-    test.assertEqual("guildlog", pages:Current())
-
-    officer = false
-    local tabs = pages:Tabs()
-    test.assertEqual(2, #tabs)
-    test.assertEqual("settings", tabs[2].id)
-    test.assertEqual("roster", pages:Current())
-    test.assertFalse(pages:Select("guildlog"))
-    test.assertEqual("roster", pages:PageFor("guildlog"))
-    test.assertEqual(3, #pages:Pages())
-
-    -- A rule that fails hides its page.
-    pages:Add("broken", "Broken", nil, function()
-        error("no")
-    end)
-    test.assertFalse(pages:IsVisible("broken"))
-end)
-
 -- In the composed add-on -------------------------------------------------------
 
 local function loggedIn(profile, options)
@@ -584,47 +552,18 @@ local function loggedIn(profile, options)
         options.setup(world)
     end
     local addon = fixtures.loadAddon(world)
-    local frame = { shown = false }
-    function frame:IsShown() return self.shown end
-    function frame:Show() self.shown = true end
-    function frame:Hide() self.shown = false end
-    function frame:ShowPage(id)
-        if id ~= nil then
-            addon.pages:Select(id)
-        end
-        self.page = addon.pages:Current()
-        return true
-    end
-    function frame:SetTitle() end
-    function frame:SetRecruiters() return true end
-    function frame:SetRecentAds() return true end
-    addon.RosterWindow.Create = function()
-        return frame
-    end
     fixtures.fire(world, "ADDON_LOADED", world.addonName)
     world.loggedIn = true
     fixtures.fire(world, "PLAYER_LOGIN")
     fixtures.fire(world, "PLAYER_ENTERING_WORLD")
     fixtures.fire(world, "GUILD_ROSTER_UPDATE")
     fixtures.runTimers(world)
-    world.frame = frame
     return world, addon
 end
 
 local function storedLog(addon)
     local _, partition = addon.rosterController:QuietContext()
     return partition.data.guildLog
-end
-
-local function hasTab(addon, id)
-    local tabs = addon.pages:Tabs()
-    local index
-    for index = 1, #tabs do
-        if tabs[index].id == id then
-            return true
-        end
-    end
-    return false
 end
 
 local MEMBERS = { Forever = "Hammer Smith", Retail = "Hammer-Area52" }
@@ -696,8 +635,6 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(feed.rows[#feed.rows].fromLog, "the game's log gives only a rough date")
         test.assertEqual("day", feed.rows[1].kind)
 
-        -- The old window has no Guild Log tab any more.
-        test.assertFalse(hasTab(addon, "guildlog"))
         local page = openLog(world, addon)
         test.assertEqual("Showing 4 of 4 entries", page.counts.text)
         test.assertTrue(addon.agfWindow:ModuleShown("guildlog"))
@@ -1020,7 +957,6 @@ for profileIndex = 1, #fixtures.PROFILES do
 
         test.assertEqual(nil, storedLog(addon))
         test.assertEqual(0, world.eventLogRequests)
-        test.assertFalse(hasTab(addon, "guildlog"))
         test.assertEqual(nil, addon.rosterController:GuildLogFeed())
         test.assertContains(world.messages[#world.messages], "Only officers")
         fakeFrames.install(world.environment)

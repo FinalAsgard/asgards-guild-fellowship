@@ -127,7 +127,7 @@ test.test("lfg fill: offline alts that fit, of players online on another charact
     test.assertEqual("Thunderer", alt.label)
     test.assertEqual(23, alt.level)
     test.assertEqual("Priest", alt.className)
-    test.assertEqual("Could you log over to Boltalt? We have a spot for them in The Deadmines.", alt.message)
+    test.assertEqual("Hi! Would you like to log over to Boltalt? There's a spot in The Deadmines if you're up for it, no worries if not.", alt.message)
 
     -- An alt whose player is online in a listed group goes last, marked.
     rows = list(listing, { bolt = true })

@@ -10,7 +10,7 @@ local function setup()
     local ui = addon.Widgets.Create(environment)
     local content = environment.CreateFrame("Frame")
     local world = { addon = addon, searches = {}, snoozed = {}, ranks = {}, ticks = {}, missings = {},
-        missingRanks = {}, filters = {}, edits = {}, details = {}, sorts = {} }
+        missingRanks = {}, filters = {}, edits = {}, details = {}, sorts = {}, whispers = {}, invites = {} }
     -- All players, soonest first.
     world.players = {
         { playerId = 1, key = "toolbox", name = "TheTool", status = "Ready", statusText = "Ready",
@@ -60,6 +60,17 @@ local function setup()
         end,
         onError = function(text)
             world.error = text
+        end,
+        -- The row menu: TheTool is online as their alt Hammer, the rest offline.
+        reach = function(playerId)
+            local mains = { "Toolbox", "Bolt", "Nap", "Fresh", "Boss" }
+            return { online = playerId == 1 and "Hammer" or nil, main = mains[playerId], snoozeDays = 7 }
+        end,
+        onWhisper = function(target)
+            table.insert(world.whispers, target)
+        end,
+        onInvite = function(target)
+            table.insert(world.invites, target)
         end,
         targets = function()
             return { { text = "All ranks" }, { rank = 3, text = "→ Member" }, { rank = 2, text = "→ Veteran" } }
@@ -963,4 +974,192 @@ test.test("rank management page: picking another rank drops the sort", function(
     click(world.page.header.labels[3].sorter)
     pick(world, 3)
     test.assertEqual("none", world.sorts[#world.sorts])
+end)
+
+-- A grid name opens the player ------------------------------------------------
+
+test.test("rank management page: in the grid, a name is a button; outside it, it isn't", function()
+    local world = setup()
+    local row = shown(world)[1]
+    test.assertFalse(row.nameButton.shown, "All ranks: rows select as before")
+
+    pick(world, 2)
+    row = shown(world)[1]
+    test.assertTrue(row.nameButton.shown)
+    test.assertTrue(row.nameButton.scripts.OnClick ~= nil)
+    -- A click elsewhere on a grid row still opens nothing.
+    click(row)
+    test.assertTrue(world.page.header.shown)
+    test.assertFalse(world.page.side.shown)
+end)
+
+test.test("rank management page: clicking a grid name shows the list and that player's panel, the rank kept", function()
+    local world = setup()
+    pick(world, 2)
+    local asked = #world.ranks
+
+    local entry = shown(world)[1].entry
+    click(shown(world)[1].nameButton)
+
+    test.assertEqual(3, world.ranks[#world.ranks], "the same rank is still picked")
+    test.assertTrue(#world.ranks > asked)
+    test.assertEqual("Promotions for: Member", world.page.picker.label.text)
+    test.assertFalse(world.page.header.shown)
+    test.assertTrue(world.page.side.shown)
+    test.assertEqual(entry.playerId, world.page:Selected())
+    test.assertEqual(entry.name, world.page.detail.name.text)
+    test.assertEqual("rank", world.page.detail.tabs:Selected())
+    test.assertTrue(world.page.detail.close.shown)
+    local row = shown(world)[1]
+    test.assertTrue(row.selected)
+    test.assertFalse(row.nameButton.shown)
+    local _, cell
+    for _, cell in ipairs(row.cells) do
+        test.assertFalse(cell.shown, "no grid cells beside the panel")
+    end
+end)
+
+test.test("rank management page: the panel's X brings back the full grid with every requirement column", function()
+    local world = setup()
+    pick(world, 2)
+    click(shown(world)[1].nameButton)
+
+    click(world.page.detail.close)
+
+    test.assertTrue(world.page.header.shown)
+    test.assertFalse(world.page.side.shown)
+    test.assertEqual("Promotions for: Member", world.page.picker.label.text)
+    local labels = world.page.header.labels
+    test.assertEqual("In the guild 7 days", labels[1].text)
+    test.assertEqual("Level 70", labels[2].text)
+    test.assertEqual("Read the rules", labels[3].text)
+    test.assertTrue(shown(world)[1].cells[1].shown)
+    test.assertTrue(shown(world)[1].nameButton.shown)
+    -- Outside the grid the panel has no X.
+    pick(world, 1)
+    test.assertTrue(world.page.side.shown)
+    test.assertFalse(world.page.detail.close.shown)
+end)
+
+test.test("rank management page: picking another rank while a grid player is open shows that rank's grid", function()
+    local world = setup()
+    pick(world, 2)
+    click(shown(world)[1].nameButton)
+
+    pick(world, 3)
+
+    test.assertTrue(world.page.header.shown)
+    test.assertFalse(world.page.side.shown)
+end)
+
+-- The row menu --------------------------------------------------------------------
+
+local function rightClick(button)
+    button.scripts.OnClick(button, "RightButton")
+end
+
+-- The open menu's item labels, with a divider as "-" and a detail after
+-- a colon.
+local function menuItems(world)
+    local labels = {}
+    local _, item
+    for _, item in ipairs(world.page.menu.items or {}) do
+        if item.divider then
+            table.insert(labels, "-")
+        else
+            table.insert(labels, item.label .. (item.detail and (": " .. item.detail) or "")
+                .. (item.disabled and " (greyed)" or ""))
+        end
+    end
+    return table.concat(labels, ", ")
+end
+
+-- The menu row labelled `label`.
+local function menuRow(world, label)
+    local index
+    for index = 1, #world.page.menu.rows do
+        local row = world.page.menu.rows[index]
+        if row.shown and row.label.text == label then
+            return row
+        end
+    end
+    return nil
+end
+
+test.test("rank management page: right-clicking a Ready player online shows Whisper and Invite, no Snooze", function()
+    local world = setup()
+    local row = shown(world)[1]
+
+    rightClick(row)
+
+    test.assertTrue(world.page.menu:IsOpen())
+    test.assertEqual("TheTool", world.page.menu.title.text)
+    test.assertEqual("Online as Hammer · Ready → Member", world.page.menu.subtitle.text)
+    test.assertEqual("Whisper, Invite to group", menuItems(world))
+    -- A right-click doesn't select the row.
+    test.assertEqual(1, world.page:Selected())
+
+    click(menuRow(world, "Whisper"))
+    test.assertEqual("Hammer", world.whispers[1])
+    rightClick(row)
+    click(menuRow(world, "Invite to group"))
+    test.assertEqual("Hammer", world.invites[1])
+end)
+
+test.test("rank management page: an offline Due player's menu whispers the main, greys Invite, and offers Snooze",
+    function()
+        local world = setup()
+        local row = shown(world)[2]
+
+        rightClick(row)
+
+        test.assertEqual("Bolt", world.page.menu.title.text)
+        test.assertEqual("Offline · Due → Veteran", world.page.menu.subtitle.text)
+        test.assertEqual("Whisper, Invite to group (greyed), -, Snooze: 7 days", menuItems(world))
+        test.assertEqual("7 days", menuRow(world, "Snooze").detail.text)
+        click(menuRow(world, "Invite to group"))
+        test.assertEqual(0, #world.invites)
+        click(menuRow(world, "Whisper"))
+        test.assertEqual("Bolt", world.whispers[1])
+        -- Selecting it is a left click: the panel still shows TheTool.
+        test.assertEqual(1, world.page:Selected())
+    end)
+
+test.test("rank management page: the menu's Snooze snoozes the Due player as the panel does, and the list follows",
+    function()
+        local world = setup()
+        rightClick(shown(world)[2])
+
+        click(menuRow(world, "Snooze"))
+
+        test.assertEqual("bolt", world.snoozed[1])
+        test.assertEqual(1, #shown(world))
+        -- Refused: it says why.
+        world.rows[2] = { playerId = 2, key = "bolt", name = "Bolt", status = "Due", rankText = "→ Veteran" }
+        world.refuse = "only officers can snooze a promotion check"
+        world.page:Update()
+        rightClick(shown(world)[2])
+        click(menuRow(world, "Snooze"))
+        test.assertEqual("Bolt wasn't snoozed: only officers can snooze a promotion check.", world.error)
+    end)
+
+test.test("rank management page: All players and grid rows open the menu too", function()
+    local world = setup()
+    allTab(world)
+    rightClick(shownInOrder(world)[2])
+    test.assertEqual("Nap", world.page.menu.title.text)
+    test.assertEqual("Offline · Snoozed until 2026-12-04 by Toolbox", world.page.menu.subtitle.text)
+    test.assertEqual("Whisper, Invite to group (greyed)", menuItems(world))
+
+    click(world.page.tabs.tabs[1])
+    pick(world, 2)
+    local row = shown(world)[1]
+    rightClick(row)
+    test.assertEqual("Bolt", world.page.menu.title.text)
+    test.assertEqual("Whisper, Invite to group (greyed), -, Snooze: 7 days", menuItems(world))
+    -- The name's button opens it too, rather than the player.
+    world.page.menu:Close()
+    rightClick(row.nameButton)
+    test.assertTrue(world.page.menu:IsOpen())
+    test.assertTrue(world.page.header.shown, "still the grid")
 end)
