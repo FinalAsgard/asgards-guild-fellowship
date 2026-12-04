@@ -362,6 +362,43 @@ test.test("lfg button: the party drawer sits its buttons under the text it measu
     test.assertEqual(60 + 12 + 3 * 26 + 2 * 4 + 8 + 22 + 12, drawer.height)
 end)
 
+test.test("lfg button: every button over the party's tiles is placed and its words redrawn each time it shows",
+    function()
+        local button = newButton()
+        button.options.onAskInGuild = function() end
+        button.options.onFindGuildmates = function() end
+        button:OpenDrawer()
+        -- What each label is told, in order.
+        local said = {}
+        local _, name
+        for _, name in ipairs({ "editListingButton", "endListingButton", "findButton", "askGuildButton" }) do
+            local label = button[name].label
+            said[name] = {}
+            rawset(label, "SetText", function(self, text)
+                rawset(self, "text", text)
+                table.insert(said[name], text)
+            end)
+            button[name]:ClearAllPoints()
+        end
+
+        button:Update({ count = 0, fresh = {}, top = { kind = "party", party = { kind = "questing",
+            label = "Questing in Westfall", size = 1, maxSize = 5, own = true, find = {},
+            guildLine = "LF4M questing in Westfall" } } })
+
+        local expected = { editListingButton = "Edit", endListingButton = "Stop looking",
+            findButton = "Find guildmates", askGuildButton = "Ask in guild" }
+        local field, words
+        for field, words in pairs(expected) do
+            local target = button[field]
+            test.assertTrue(target.shown, field)
+            test.assertEqual(words, target.label.text, field)
+            -- Cleared first, so the game redraws the same words.
+            local calls = said[field]
+            test.assertEqual("", calls[#calls - 1], field)
+            test.assertTrue((rawget(target, "anchors") or 0) > 0, field .. " is placed")
+        end
+    end)
+
 -- The composed add-on ----------------------------------------------------------------
 
 local function guild()

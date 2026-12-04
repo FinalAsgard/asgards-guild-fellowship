@@ -285,7 +285,11 @@ function UI:Button(parent, label, kind, onClick)
             onClick(self)
         end
     end)
+    -- Cleared first, so setting the same words again still redraws them:
+    -- the game skips an unchanged SetText, and a label set before its
+    -- button had a place in game can stay blank until it changes.
     function button.SetLabel(_, text)
+        button.label:SetText("")
         button.label:SetText(text or "")
     end
     function button.SetActive(_, active)

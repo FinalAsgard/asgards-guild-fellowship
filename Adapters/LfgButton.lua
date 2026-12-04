@@ -33,6 +33,9 @@ local LfgButton = {
     TILE_SIZE = 22,
     NONE_TEXT = "No groups for you right now",
     ASK_GUILD_TEXT = "Ask in guild",
+    EDIT_TEXT = "Edit",
+    STOP_TEXT = "Stop looking",
+    FIND_TEXT = "Find guildmates",
     ASK_TEXT = "You're leading a party. List it on the Guild LFG Board?",
     GATE_TEXT = "Your party has players from outside the guild. List it on the Guild LFG Board?",
     SLOT_TEXT = "Someone left \226\128\148 fill the empty slot?",
@@ -300,14 +303,14 @@ function Button:buildDrawer()
     -- Edit and Stop looking (the board's word for it, with its tooltip),
     -- side by side, on the player's own listing.
     local half = (LfgButton.DRAWER_WIDTH - 2 * pad - Theme.SPACING.xs) / 2
-    self.editListingButton = ui:Button(drawer, "Edit", "secondary", function()
+    self.editListingButton = ui:Button(drawer, LfgButton.EDIT_TEXT, "secondary", function()
         owner:CloseDrawer()
         if owner.options.onEditListing ~= nil then
             owner.options.onEditListing()
         end
     end)
     self.editListingButton:SetWidth(half)
-    self.endListingButton = ui:Button(drawer, "Stop looking", "secondary", function()
+    self.endListingButton = ui:Button(drawer, LfgButton.STOP_TEXT, "secondary", function()
         owner:CloseDrawer()
         if owner.options.onEndListing ~= nil then
             owner.options.onEndListing()
@@ -315,12 +318,11 @@ function Button:buildDrawer()
     end)
     ui:Hint(self.endListingButton, "Your party stays together but shows as Playing.")
     self.endListingButton:SetWidth(half)
-    self.endListingButton:SetPoint("LEFT", self.editListingButton, "RIGHT", Theme.SPACING.xs, 0)
     self.editListingButton:Hide()
     self.endListingButton:Hide()
     -- Find guildmates, over Edit and End listing, as the board's party card
     -- has it; greyed out with why, in the tooltip, when it can't be used.
-    self.findButton = ui:Button(drawer, "Find guildmates", "secondary", function()
+    self.findButton = ui:Button(drawer, LfgButton.FIND_TEXT, "secondary", function()
         owner:CloseDrawer()
         if owner.options.onFindGuildmates ~= nil then
             owner.options.onFindGuildmates()
@@ -581,8 +583,9 @@ function Button:refreshDrawer()
     self.askGuildButton.line = guildLine
     local asksGuild = guildLine ~= nil and self.options.onAskInGuild ~= nil
     setShown(self.askGuildButton, asksGuild)
-    -- Placed, and its words set, each time it shows: placed only once, at
-    -- build, it showed with no text in game.
+    -- Each button over the tiles is placed, and its words set, each time
+    -- it shows: placed only once, at build, before the drawer had a size,
+    -- their words showed blank in game (see Widgets' SetLabel).
     local pad = Theme.SPACING.m
     if asksGuild then
         self.askGuildButton:ClearAllPoints()
@@ -600,6 +603,13 @@ function Button:refreshDrawer()
     end
     self.editListingButton:ClearAllPoints()
     self.editListingButton:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", pad, above)
+    if own then
+        local half = (LfgButton.DRAWER_WIDTH - 2 * pad - Theme.SPACING.xs) / 2
+        self.endListingButton:ClearAllPoints()
+        self.endListingButton:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", pad + half + Theme.SPACING.xs, above)
+        self.editListingButton:SetLabel(LfgButton.EDIT_TEXT)
+        self.endListingButton:SetLabel(LfgButton.STOP_TEXT)
+    end
     local find = party and top.party ~= nil and top.party.find or nil
     local finds = find ~= nil and self.options.onFindGuildmates ~= nil
     setShown(self.findButton, finds)
@@ -612,6 +622,7 @@ function Button:refreshDrawer()
         self.findButton:ClearAllPoints()
         self.findButton:SetPoint("BOTTOMLEFT", drawer, "BOTTOMLEFT", pad, above)
         self.findButton:SetPoint("RIGHT", drawer, "RIGHT", -pad, 0)
+        self.findButton:SetLabel(LfgButton.FIND_TEXT)
     end
     local index
     for index = 1, 5 do
