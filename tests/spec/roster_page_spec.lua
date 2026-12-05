@@ -1459,15 +1459,12 @@ test.test("roster page: the panel's character cards show the game's class icon t
     test.assertTrue(card.initial.shown)
 end)
 
-test.test("roster page: a verified player's card has the Discord mark after the name, with its hover", function()
+test.test("roster page: a verified player's card has no Discord mark", function()
     local world = setup(3, 1)
     world.discord = { [2] = "Verified on Discord · since 2026-11-12" }
     world.page:Refresh()
 
-    local verified = cardNamed(world, "Player002")
-    test.assertTrue(verified.discord.shown)
-    test.assertEqual("Verified on Discord · since 2026-11-12", verified.discord.hint)
-    test.assertFalse(cardNamed(world, "Player003").discord.shown, "unverified players show nothing")
+    test.assertEqual(nil, rawget(cardNamed(world, "Player002"), "discord"), "the Roster's cards never draw one")
 end)
 
 test.test("roster page: the Review tab lists the Discord bridge's merge offers, and Different people or Merge "

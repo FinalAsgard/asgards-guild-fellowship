@@ -154,7 +154,8 @@ local function setup(pinnedNames)
                         },
                         shown = shown,
                         tiles = {
-                            { label = "Discord", value = "Not set", notSet = true },
+                            { label = "Discord", value = world.discordValue or "Not set",
+                                notSet = world.discordValue == nil, verified = world.discordVerified },
                             { label = "Grouped", value = "3 times", notSet = false },
                             { label = "Last grouped", value = "2026-11-01", notSet = false },
                             { label = "Last online", value = "Unknown", notSet = true },
@@ -830,4 +831,20 @@ test.test("friends: officers get Friends greetings and highlighting only while t
     test.assertTrue(addon.settings:Set("friendsOfficers", false))
     test.assertEqual(nil, addon.guildGreet:FriendTier(toolbox))
     test.assertTrue(world.database.friendsOfficers == false)
+end)
+
+test.test("friends page: a verified player's Discord tile ends with the Discord bubble, not a check mark", function()
+    local world = setup({ "Anvil", "Bolt" })
+    world.discordValue = "Zelwindran"
+    world.discordVerified = true
+    world.page:Refresh()
+
+    local value = world.page.detail.tiles[1].value.text
+    test.assertTrue(string.find(value, "Zelwindran |T", 1, true) == 1, "the bubble follows the Discord name")
+    test.assertTrue(string.find(value, "Textures\\Discord", 1, true) ~= nil, "the Discord bubble's texture")
+    test.assertTrue(string.find(value, "CheckBox", 1, true) == nil, "no check mark")
+
+    world.discordVerified = false
+    world.page:Refresh()
+    test.assertEqual("Zelwindran", world.page.detail.tiles[1].value.text, "nothing while unverified")
 end)

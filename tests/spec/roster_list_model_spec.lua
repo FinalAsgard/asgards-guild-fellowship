@@ -447,13 +447,11 @@ end)
 
 -- Review ------------------------------------------------------------------------
 
-test.test("roster list model: a player the Discord bridge verified carries the Discord mark's hover", function()
+test.test("roster list model: the Roster's cards never show who the Discord bridge verified", function()
     local world = setup()
-    local view = world.build({ discordMark = function(playerId)
-        return playerId == world.playerOf("Anvil") and "Verified on Discord · since day 5" or nil
+    local view = world.build({ discordMark = function()
+        return "Verified on Discord · since day 5"
     end })
 
-    test.assertEqual("Verified on Discord · since day 5", cardOf(view, "Anvil").discord)
-    test.assertEqual(nil, cardOf(view, "Bolt").discord, "unverified players show nothing")
-    test.assertEqual(nil, cardOf(world.build(), "Anvil").discord, "nor without the lookup")
+    test.assertEqual(nil, cardOf(view, "Anvil").discord, "only the player panel's Discord tile shows it")
 end)

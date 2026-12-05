@@ -5765,7 +5765,6 @@ if clientProfile.supported then
                 end
                 fields.lastSync = partition:GetLastSync()
                 fields.cardSync = cardSync:Status()
-                fields.discordMark = discordMarks()
                 return addon.RosterListModel.Build(fields)
             end,
             detail = friendsUi.detail,

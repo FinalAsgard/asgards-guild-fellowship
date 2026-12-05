@@ -100,7 +100,6 @@ function PlayerCards.Small(ui, parent, callbacks)
     card.sub:SetJustifyH("LEFT")
     card.sub:SetWordWrap(false)
 
-    card.discord = ui:DiscordMark(card)
     card.star = card:CreateTexture(nil, "ARTWORK")
     card.star:SetTexture(Theme.TEXTURES.star)
     card.star:SetVertexColor(Theme.Color("gold"))
@@ -206,22 +205,18 @@ function PlayerCards.Small(ui, parent, callbacks)
             card.star:Hide()
         end
         card.tag:SetText(fields.tag or "")
-        local marked = fields.discord ~= nil and not fields.greyed
         -- A long name is cut short before it crowds out the marks and tag.
         local cardWidth, nameWidth = card:GetWidth(), card.name:GetStringWidth()
         if type(cardWidth) == "number" and type(nameWidth) == "number" and cardWidth > 0 and nameWidth > 0 then
             local room = cardWidth - (2 * pad + 2 + PlayerCards.INITIAL_SIZE) - (pad + PlayerCards.DOT_SIZE + 6)
                 - (starred and PlayerCards.STAR_SIZE + 4 or 0) - ((fields.tag or "") ~= "" and PlayerCards.TAG_ROOM or 0)
-                - (marked and addon.Widgets.DISCORD_MARK_SIZE + Theme.SPACING.xs or 0)
             card.name:SetWidth(math.max(1, math.min(nameWidth, room)))
         end
-        -- The Discord mark, then the star, then the tag, after the name.
-        card.discord:Place(card.name, marked and fields.discord or nil)
-        local last = marked and card.discord or card.name
+        -- The star, then the tag, after the name.
         card.star:ClearAllPoints()
-        card.star:SetPoint("LEFT", last, "RIGHT", 4, 0)
+        card.star:SetPoint("LEFT", card.name, "RIGHT", 4, 0)
         card.tag:ClearAllPoints()
-        card.tag:SetPoint("LEFT", starred and card.star or last, "RIGHT", Theme.SPACING.xs + 2, 0)
+        card.tag:SetPoint("LEFT", starred and card.star or card.name, "RIGHT", Theme.SPACING.xs + 2, 0)
         -- Clear of the online dot; a long tag is cut short.
         card.tag:SetPoint("RIGHT", card, "RIGHT", -pad - PlayerCards.DOT_SIZE - 6, 0)
         card.dot:SetVertexColor(Theme.Color(fields.online and "green" or "disabled"))
