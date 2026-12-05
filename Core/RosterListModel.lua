@@ -172,6 +172,7 @@ local function card(inputs, playerId, player, friends)
         characters = #inGuild,
         star = friends[playerId] == true,
         sub = table.concat(parts, DOT),
+        discord = ask(inputs.discordMark, playerId),
         nameOf = nameOf,
     }
 end
@@ -294,12 +295,16 @@ end
 --               that character's player (GroupFriends:StatsOf)
 --   selfKey     the user's own character key; their own player has no
 --               party count
+--   discordMark optional function(playerId) -> the hover of the player's
+--               Discord mark ("Verified on Discord · since ..."), or nil
+--               when the Discord bridge hasn't verified them
 -- Returns {
 --   rows      the column's rows, in order: { kind = "section", text, count }
 --             then that section's cards, { kind = "player", playerId, key,
 --             keys, name, alias, mainName, classToken, className, color,
 --             online, away, lastOnline, rankIndex, rankName, grouped,
---             characters, star, sub, tag }
+--             characters, star, sub, tag, discord (the Discord mark's
+--             hover, nil for none) }
 --   cards     the cards alone, in the same order
 --   ranks     the Rank filter's choices: { index, name } for every rank a
 --             player has, highest first

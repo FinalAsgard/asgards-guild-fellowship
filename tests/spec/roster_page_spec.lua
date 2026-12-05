@@ -39,7 +39,9 @@ local function setup(count, online)
                     then
                         table.insert(cards, { kind = "player", playerId = player.playerId, name = player.name,
                             sub = "2 characters", online = player.online, star = world.friends[player.playerId],
-                            tag = world.tag, classToken = player.classToken })
+                            tag = world.tag, classToken = player.classToken,
+                            -- `world.discord`: the Discord mark's hover, by player.
+                            discord = world.discord and world.discord[player.playerId] or nil })
                     end
                 end
                 -- `world.reverse` sorts each section the other way.
@@ -1432,4 +1434,15 @@ test.test("roster page: the panel's character cards show the game's class icon t
     test.assertFalse(card.iconShown)
     test.assertFalse(card.icon.shown)
     test.assertTrue(card.initial.shown)
+end)
+
+test.test("roster page: a verified player's card has the Discord mark after the name, with its hover", function()
+    local world = setup(3, 1)
+    world.discord = { [2] = "Verified on Discord · since 2026-11-12" }
+    world.page:Refresh()
+
+    local verified = cardNamed(world, "Player002")
+    test.assertTrue(verified.discord.shown)
+    test.assertEqual("Verified on Discord · since 2026-11-12", verified.discord.hint)
+    test.assertFalse(cardNamed(world, "Player003").discord.shown, "unverified players show nothing")
 end)

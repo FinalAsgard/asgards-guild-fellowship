@@ -7,8 +7,8 @@ local _, addon = ...
 -- beside the window, one at a time:
 --   Preferences  the Send to choice (mains, most recently online character,
 --                or every character) and two check boxes to skip players
---                with a Discord name on file and characters not online in
---                30 days
+--                on Discord (verified, or with a Discord ID) and characters
+--                not online in 30 days
 --   Recipients   the list of who will get the mail, each with a check box
 --                to leave them out, and a warning on any whose mail is too
 --                long once the placeholders are filled in; a search box
@@ -33,6 +33,8 @@ local _, addon = ...
 -- The frames are made on first use and reused. Like the other adapters, a
 -- failing frame call leaves the window as it was rather than raising.
 local GuildMailWindow = {
+    -- Preferences' Discord skip: verified players, or any with a Discord ID.
+    SKIP_DISCORD = "Skip players on Discord (verified, or with a Discord ID)",
     WIDTH = 440,
     HEIGHT = 630,
     PADDING = 14,
@@ -389,7 +391,7 @@ function Window:preferencesPanel()
     end
     top = top - 18 - #addon.GuildMail.MODES * GuildMailWindow.MODE_ROW_HEIGHT - 8
 
-    self.skipDiscord = self:checkBox(panel, "Skip players with a Discord name on file", top, function(checked)
+    self.skipDiscord = self:checkBox(panel, GuildMailWindow.SKIP_DISCORD, top, function(checked)
         self.onSkipDiscord(checked)
     end)
     self.activeOnly = self:checkBox(panel, "Skip characters not online in the last " ..
@@ -565,7 +567,7 @@ function Window:Hide()
 end
 
 -- The line beside Preferences' Edit button: "Send to: Mains only · Skip
--- Discord names · Skip inactive".
+-- Discord · Skip inactive".
 function GuildMailWindow.PreferencesText(model)
     local parts = {}
     local index
@@ -575,7 +577,7 @@ function GuildMailWindow.PreferencesText(model)
         end
     end
     if model.skipDiscord then
-        table.insert(parts, "Skip Discord names")
+        table.insert(parts, "Skip Discord")
     end
     if model.activeOnly then
         table.insert(parts, "Skip inactive")

@@ -14,6 +14,8 @@ local _, addon = ...
 --   dates         the guild's MembershipDates (for the automated kinds)
 --   now           the server time now
 --   rankNames     the game's rank names, the guild master's first
+--   discord       optional function(playerId) -> the player's Discord
+--                 verification (DiscordSightings:Verification), or nil
 local PromotionPolicy = {
     DAY = 24 * 60 * 60,
 }
@@ -113,8 +115,8 @@ PromotionPolicy.STATUS = {
         local text = count == 0 and "seen today" or ("seen " .. count .. (count == 1 and " day ago" or " days ago"))
         return true, text, count == 0 and "seen today" or ("seen " .. count .. " d ago")
     end,
-    -- Player-wide: the player's Discord name (the newest any of its
-    -- characters set) isn't empty.
+    -- Player-wide: the player's Discord ID (the newest any of its
+    -- characters has) isn't empty.
     discord = function(inputs, key, item, character)
         local partition = inputs.partition
         local name
@@ -128,7 +130,26 @@ PromotionPolicy.STATUS = {
         end
         return true, name, name
     end,
+    -- Player-wide: the Discord bridge verified the player.
+    ["discord-verified"] = function(inputs, key, item, character)
+        local verification = PromotionPolicy.DiscordOf(inputs, character.player)
+        if verification == nil or not verification.verified then
+            return false, "not seen on Discord", "not seen"
+        end
+        local since = verification.first and verification.first.at
+        local text = since and ("verified " .. days(inputs, since) .. " days ago") or "verified"
+        return true, text, "verified"
+    end,
 }
+
+-- Player `playerId`'s Discord verification (see `inputs.discord`), or nil.
+function PromotionPolicy.DiscordOf(inputs, playerId)
+    if inputs.discord == nil or playerId == nil then
+        return nil
+    end
+    local ok, verification = pcall(inputs.discord, playerId)
+    return ok and type(verification) == "table" and verification or nil
+end
 PromotionPolicy.STATUS["check-note"] = PromotionPolicy.STATUS.check
 
 -- The highest rank (lowest index) among `playerId`'s characters in the

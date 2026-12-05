@@ -84,6 +84,13 @@ local heardFrom = function() end
 -- A guild chat line, for the Discord bridge (see DiscordSightings), set up
 -- with guild sync below.
 local observeDiscordLine = function() end
+-- A function(playerId) -> that player's Discord verification
+-- (DiscordSightings:Verification), for the guild's cards as they are now;
+-- nil before guild sync is set up.
+local discordVerification = function() end
+-- A function(playerId) -> the hover of that player's Discord mark, or nil
+-- (see DiscordSightings.MarkHint); nil before guild sync is set up.
+local discordMarks = function() end
 -- Promotions: the requirements (see RankRequirements), ticks and snoozes,
 -- set up with guild sync below; Rank management's pages read and edit them
 -- through it.
@@ -3588,6 +3595,8 @@ if clientProfile.supported then
             dates = datesOf(partition),
             now = client:Timestamp(),
             rankNames = client:GetGuildRankNames() or {},
+            discord = discordVerification(),
+            discordMark = discordMarks(),
         }
     end
     promotions.inputs = promotionInputs
@@ -4552,6 +4561,27 @@ if clientProfile.supported then
             end
         end
     end
+    discordVerification = function()
+        local roster = rosterCardsOf()
+        if roster == nil then
+            return nil
+        end
+        local sightings = addon.DiscordSightings.Create(roster)
+        return function(playerId)
+            return sightings:Verification(playerId)
+        end
+    end
+    discordMarks = function()
+        local verification = discordVerification()
+        if verification == nil then
+            return nil
+        end
+        return function(playerId)
+            return addon.DiscordSightings.MarkHint(verification(playerId), function(at)
+                return client:FormatDate(at)
+            end)
+        end
+    end
     -- A guild chat line the Discord bridge posted: a sighting of its player
     -- (DiscordSightings), sent at once; an officer's add-on applies the
     -- bridge request it may make right away.
@@ -5167,6 +5197,11 @@ if clientProfile.supported then
             local guild, _, normalizer = rosterController:QuietContext()
             return guild and rosterController:LiveMembers(normalizer) or nil
         end,
+        -- The Discord skip also leaves out players the bridge verified.
+        isVerified = function(playerId)
+            local verification = discordVerification()
+            return verification ~= nil and verification(playerId).verified == true
+        end,
         send = function(to, subject, body)
             return client:SendMail(to, subject, body)
         end,
@@ -5594,6 +5629,7 @@ if clientProfile.supported then
                 end
                 fields.lastSync = partition:GetLastSync()
                 fields.cardSync = cardSync:Status()
+                fields.discordMark = discordMarks()
                 return addon.RosterListModel.Build(fields)
             end,
             detail = friendsUi.detail,

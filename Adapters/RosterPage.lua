@@ -700,6 +700,7 @@ function Page:fillRow(frame, row)
         star = row.star,
         online = row.online,
         tag = row.tag,
+        discord = row.discord,
     })
     frame:SetSelected(row.playerId == self.selected)
 end

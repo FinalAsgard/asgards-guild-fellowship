@@ -192,6 +192,7 @@ function GuildMail.Create(options)
         live = options.live or function()
             return nil
         end,
+        isVerified = options.isVerified,
         sendMail = options.send or function()
             return false
         end,
@@ -1491,7 +1492,7 @@ function Mail:SetMode(mode)
     return true
 end
 
--- "Skip players with a Discord name on file".
+-- "Skip players on Discord (verified, or with a Discord ID)".
 function Mail:SetSkipDiscord(skip)
     skip = skip == true
     if skip == self.skipDiscord or not self:editable() then
@@ -1700,6 +1701,7 @@ function Mail:Recipients()
         live = ok and type(live) == "table" and live or nil,
         selfKey = self.selfKey(),
         skipDiscord = self.skipDiscord,
+        isVerified = self.isVerified,
         activeDays = self.activeOnly and GuildMail.ACTIVE_DAYS or nil,
     })
     local index

@@ -270,3 +270,15 @@ test.test("discord sightings: anyone's add-on may write a sighting, only an offi
     test.assertFalse(rules:Judge(card("dseen", BONNIE, string.rep("x", 65))))
     test.assertFalse(rules:Judge(card("dmember", OFFICER, "a|b")))
 end)
+
+test.test("discord sightings: the Discord mark's hover says since when the player is verified", function()
+    local addon = load()
+    local function date(at)
+        return "day " .. at
+    end
+
+    test.assertEqual("Verified on Discord · since day 5",
+        addon.DiscordSightings.MarkHint({ verified = true, first = { at = 5 } }, date))
+    test.assertEqual(nil, addon.DiscordSightings.MarkHint({ verified = false }, date))
+    test.assertEqual(nil, addon.DiscordSightings.MarkHint(nil, date))
+end)

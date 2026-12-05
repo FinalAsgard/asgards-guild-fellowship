@@ -39,6 +39,11 @@ local Widgets = {
     PROMPT_MULTILINE_HEIGHT = 96,
     DOT_SIZE = 6,
     INFO_SIZE = 16,
+    -- The Discord mark after a verified player's name.
+    DISCORD_MARK_SIZE = 13,
+    -- Room for the Discord mark inside a line of text (a 13 by 1 blank
+    -- texture), between a name and what follows it.
+    DISCORD_GAP = "|TInterface\\Buttons\\WHITE8X8:1:17:0:0:8:8:0:0:0:0|t",
     -- A stepper's buttons and number, and how holding a button repeats:
     -- the wait before the first repeat, then between repeats, in seconds.
     STEPPER_BUTTON = 24,
@@ -421,6 +426,42 @@ function UI:Hint(frame, text)
             tooltip:Hide()
         end
     end)
+end
+
+-- The Discord mark (board D7): a small Discord bubble after a verified
+-- player's name, its hover "Verified on Discord · since ...". Place(name,
+-- hint, width) puts it right after the text of font string `name` (or
+-- `width` into it, when more text follows the name there), or hides it for
+-- a nil hint. Widgets.DISCORD_GAP leaves it room inside such a text.
+function UI:DiscordMark(parent)
+    local mark = self:frame("Frame", parent)
+    mark:SetSize(Widgets.DISCORD_MARK_SIZE, Widgets.DISCORD_MARK_SIZE)
+    mark.icon = mark:CreateTexture(nil, "ARTWORK")
+    mark.icon:SetAllPoints(mark)
+    mark.icon:SetTexture(Theme.TEXTURES.discord)
+    mark:EnableMouse(true)
+    self:Hint(mark, nil)
+    mark:Hide()
+    function mark.Place(_, name, hint, at)
+        mark.hint = hint
+        if hint == nil then
+            mark:Hide()
+            return
+        end
+        local width = at
+        if width == nil then
+            local ok, measured = pcall(name.GetStringWidth, name)
+            width = ok and type(measured) == "number" and measured or 0
+        end
+        local boxOk, box = pcall(name.GetWidth, name)
+        if boxOk and type(box) == "number" and box > 0 then
+            width = math.min(width, box)
+        end
+        mark:ClearAllPoints()
+        mark:SetPoint("LEFT", name, "LEFT", width + Theme.SPACING.xs, 0)
+        mark:Show()
+    end
+    return mark
 end
 
 -- A small round "i" that shows `text()` (a function, read on each

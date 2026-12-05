@@ -158,6 +158,7 @@ The player panel, on the Guild Roster and the [Friends](#friends) page, shows th
 - **Rank** shows only players at one rank.
 - **Online only** hides players with no character online.
 - Cards for players online come first. A card stays where it is when someone logs on or off, until you sort, filter or search again.
+- A small Discord bubble after a player's name means the [Discord bridge](#discord-verification) verified them; hover it for "Verified on Discord · since <date>". Rank management's Due, All players and grid rows show it too. Players who aren't verified show nothing.
 
 ## Guild sync
 
@@ -397,11 +398,11 @@ Guild Mail lets an officer send one mail to many guild members at once: launch p
 ### Choosing who gets it
 
 - **Send to these ranks**: tick one or more ranks, in any combination.
-- The line below the ranks sums up the other choices, for example "Send to: Mains only · Skip Discord names · Skip inactive". **Edit** opens a panel beside the window to change them:
+- The line below the ranks sums up the other choices, for example "Send to: Mains only · Skip Discord · Skip inactive". **Edit** opens a panel beside the window to change them:
   - **Mains only**: one mail per player, to their main. A player with no main set gets it on the character the roster treats as their main. A player whose main isn't in a ticked rank gets nothing.
   - **Most recently online character**: one mail per player, to whichever of their characters in a ticked rank was online most recently.
   - **Every character**: one mail to each character in a ticked rank.
-  - **Skip players with a Discord name on file**: anyone whose player has a Discord name gets nothing. A player who is on Discord but never filled it in still gets the mail.
+  - **Skip players on Discord (verified, or with a Discord ID)**: anyone whose player the [Discord bridge](#discord-verification) verified, or who has a Discord ID on file, gets nothing. A player on Discord who was never seen there and has no Discord ID still gets the mail.
   - **Skip characters not online in the last 30 days**.
 - Your own characters are always left out, and so are characters who have left the guild.
 
@@ -466,7 +467,7 @@ The **Due** tab (Rank management opens on it) lists the players whose time requi
 
 - **Ready**: every requirement is met. The row lists the characters to promote.
 - **Match**: the player's alts are behind their highest rank (see [Promote to match](#promote-to-match)). The row lists them.
-- **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has a Discord name set · Interview").
+- **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has Discord ID · Interview").
 
 Ready comes first, then Match, then Due. The search box finds players by alias or character name, and the footer counts Ready, Match, Due and snoozed. The sidebar button counts the players due.
 
@@ -485,7 +486,7 @@ The list is a column on the left. The selected player shows on the right in the 
 
 Click a player's name in the grid to open them: the page narrows to the Due tab's list and panel, with the same rank still picked. The **X** at the panel's top right brings the full grid back. Changing the rank, the tab or pressing Refresh does too.
 
-**Missing** picks one requirement of the picked rank (or of every rank, for All ranks) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Has a Discord name set".
+**Missing** picks one requirement of the picked rank (or of every rank, for All ranks) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Discord linked to Battle.net".
 
 ### All players
 
@@ -509,7 +510,8 @@ The **Requirements** tab is the editor. Every rank starts with no requirements, 
   - **Days at rank**: the character has held its current rank at least N days.
   - **Character level**: the character is at least level N.
   - **Has the Guild Fellowship Addon**: any of the player's characters has been heard on the add-on.
-  - **Has a Discord name set**: the player has a Discord name on file, set on any of their characters.
+  - **Has Discord ID**: the player has a Discord ID on file (see [About me](#about-me)). Requirements made as "Has a Discord name set" show and check as this.
+  - **Discord linked to Battle.net**: the [Discord bridge](#discord-verification) verified the player: they were seen talking in the guild's Discord with Battle.net linked.
 - Switching a check off deletes it, along with any overrides on it.
 - **Officer checks** are the ones an officer ticks. **Add check** and **Add check needing a note** ask for the text (a note holds up to 100 characters, such as which event the member attended). Each has ▲ ▼ to reorder it, **Rename**, and **Delete**, which asks first: every tick and note on it is dropped too.
 - **Alts should match this rank** (see [Promote to match](#promote-to-match)), and the **Snooze length (days)**: 1 to 90, 7 by default. Changing it only affects new snoozes.

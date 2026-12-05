@@ -10,7 +10,7 @@ local _, addon = ...
 --          promote (every one of the player's characters in the guild below
 --          the rank promoted to)
 --   Due    the time is up but something else isn't; the row says what it's
---          waiting on ("Discord name · Interview"). A snoozed player isn't
+--          waiting on ("Has Discord ID · Interview"). A snoozed player isn't
 --          due until the snooze ends, and is counted in the footer
 --          instead; Ready ignores snoozes.
 --   Match  the player's alts below their highest rank, on a rank set to
@@ -32,6 +32,9 @@ local _, addon = ...
 -- The All players list (see All) has every player, each with its status in
 -- words: Ready, Due, Match, Snoozed until <date>, Not yet: N days, or No
 -- requirements, the soonest first.
+--
+-- A verified player's row carries `discord`, the hover of its Discord mark
+-- (`inputs.discordMark(playerId)`, "Verified on Discord · since ...").
 --
 -- Pure: PromotionPolicy's inputs are handed in, plus how names show.
 local RankUpViewModel = {
@@ -69,6 +72,15 @@ RankUpViewModel.NUMERIC_KINDS = {
 }
 
 local DOT = " · "
+
+-- The hover of player `playerId`'s Discord mark, or nil when it has none.
+local function discordMark(inputs, playerId)
+    if inputs.discordMark == nil then
+        return nil
+    end
+    local ok, text = pcall(inputs.discordMark, playerId)
+    return ok and type(text) == "string" and text or nil
+end
 
 local function lower(text)
     return string.lower(text or "")
@@ -132,9 +144,9 @@ end
 
 -- The Missing filter's choices: the picked rank's requirements, in the
 -- rank's order, or for Any rank every rank's, the newest members' first:
---   { { rank = 3, id, label, text = "Has a Discord name set" }, ... }
+--   { { rank = 3, id, label, text = "Has Discord ID" }, ... }
 -- where `rank` is the rank promoted to, and `text` names it too for Any
--- rank ("Has a Discord name set (→ Member)").
+-- rank ("Has Discord ID (→ Member)").
 function RankUpViewModel.MissingChoices(inputs)
     local choices = {}
     local function add(from, named)
@@ -231,7 +243,7 @@ end
 --   rows    { playerId, key (the profile character), name (the alias, else
 --           the main's name), status (READY, MATCH or DUE), rank, rankName
 --           (the rank promoted to), rankText ("→ Member"), waiting (the
---           unmet items' labels, for Due), waitingText ("Discord name ·
+--           unmet items' labels, for Due), waitingText ("Has Discord ID ·
 --           Interview"), promote (the characters to promote, for Ready and
 --           Match), promoteText ("Toolbox, Hammer") }, Ready first, then
 --           Match, then Due, each by name (after `sortBy`'s split)
@@ -247,7 +259,7 @@ end
 --   missing with the Missing filter, { count (the Due players missing it),
 --           of (everyone Ready or Due up for its rank) }, whatever the
 --           search; the footer then says "9 of 22 players due → Member are
---           missing: Has a Discord name set · Promotion happens ..."
+--           missing: Has Discord ID · Promotion happens ..."
 -- }
 function RankUpViewModel.Due(inputs)
     local partition = inputs.partition
@@ -376,6 +388,7 @@ function RankUpViewModel.Due(inputs)
             rank = status.nextRank,
             rankName = status.nextRankName,
             rankText = RankUpViewModel.ARROW .. status.nextRankName,
+            discord = discordMark(inputs, playerId),
         }
         if picked ~= nil then
             row.cells = {}
@@ -495,7 +508,7 @@ local function standing(inputs, playerId, matches, itemsOf)
         end
     end
     local snooze = inputs.checks:IsSnoozed(key, inputs.now) and inputs.checks:SnoozeOf(key) or nil
-    local row = { playerId = playerId, key = key, target = target }
+    local row = { playerId = playerId, key = key, target = target, discord = discordMark(inputs, playerId) }
     if status ~= nil and status.ready then
         row.status, row.statusText = RankUpViewModel.READY, RankUpViewModel.READY
     elseif snooze ~= nil then
