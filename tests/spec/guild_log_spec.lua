@@ -1083,3 +1083,37 @@ test.test("entries from another officer that aren't entries are dropped, and odd
     test.assertEqual("live", entry.source)
     test.assertEqual(0, (log:Merge("junk")))
 end)
+
+test.test("a Discord ID the bridge replaced is recorded, shared and read as a sentence", function()
+    local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/GuildLogView.lua")
+    local log = addon.GuildLog.Create({})
+    local event = { type = addon.GuildLog.DISCORD, character = "kitt-area52", name = "Kitt", actor = "toolbox-area52",
+        from = "zadethor", to = "Brightmane", at = NOW, tolerance = addon.GuildLog.LIVE_TOLERANCE,
+        source = addon.GuildLog.SOURCE_LIVE }
+
+    local added = log:RecordBatch({ event })
+    test.assertEqual(1, added)
+    -- Another change to the same player soon after is its own entry.
+    added = log:RecordBatch({ { type = "discord", character = "kitt-area52", from = "Brightmane", to = "Bright2",
+        at = NOW + 60, tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE } })
+    test.assertEqual(1, added)
+    test.assertEqual(0, (log:RecordBatch({ event })), "the same change read again is stored once")
+
+    local entry = log:Entries()[2]
+    local card = addon.GuildLog.CardFor(entry, "toolbox-area52", NOW)
+    local back = addon.GuildLog.EntryOf(card)
+    test.assertEqual("zadethor", back.from)
+    test.assertEqual("Brightmane", back.to)
+    test.assertEqual("Discord ID changed", addon.GuildLog.Describe(back))
+
+    local segments = addon.GuildLogView.Sentence(back, function(key)
+        return key == "kitt-area52" and { name = "Kitt", playerId = 1 } or nil
+    end)
+    local words = {}
+    local index
+    for index = 1, #segments do
+        table.insert(words, segments[index].text)
+    end
+    test.assertEqual("Kitt's Discord ID was changed by the Discord bridge from zadethor to Brightmane",
+        table.concat(words))
+end)

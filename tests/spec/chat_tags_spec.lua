@@ -624,6 +624,26 @@ test.test("a bridged line from a linked character in our data gets that player's
         bridgedInfo({ lastOnlineName = "Anvil-Area52" })), "no alias: the main's name, even from the main")
 end)
 
+test.test("a bridged line from a member anchored to a player gets that player's tag first", function()
+    local world = retail()
+    local anvil = world.partition:GetCharacter("anvil-area52").player
+    local annotator = world.addon.ChatAnnotator.Create({
+        context = function()
+            return world.partition, world.normalizer
+        end,
+        anchorOf = function(memberId)
+            return memberId == "0x02E1A" and anvil or nil
+        end,
+    })
+
+    -- Toolbox's alt was last online on the account, but the member is
+    -- Anvil's.
+    test.assertEqual(main("Anvil") .. "hi", annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ lastOnlineName = "Hammer-Area52" })))
+    test.assertEqual(alias("TheTool") .. "hi", annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ userID = "0xOTHER", lastOnlineName = "Hammer-Area52" })), "another member")
+end)
+
 test.test("a bridged line whose linked character is unknown is tagged by the matching Discord ID", function()
     local world = retail()
     world.partition:SetProfileText("tongs-area52", "discord", "finalasgard ", START, "tongs-area52")

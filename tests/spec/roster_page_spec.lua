@@ -93,7 +93,8 @@ local function setup(count, online)
                 -- `world.discordAlias` and `world.discordId`: player 1's.
                 panel = { main = "key" .. playerId, canMerge = true, declared = world.declared,
                     discordAlias = playerId == 1 and world.discordAlias or nil,
-                    discord = playerId == 1 and world.discordId or nil },
+                    discord = playerId == 1 and world.discordId or nil,
+                    discordLocked = playerId == 1 and world.discordLocked or nil },
                 -- `world.bioRows`: the Bio tab's rows.
                 bioRows = world.bioRows,
                 tiles = {},
@@ -834,6 +835,38 @@ test.test("roster page: an officer's Set Discord... has the alias and the Discor
     setDiscord("Zade", "Final Asgard")
     test.assertFalse(world.page.confirm:IsOpen())
     test.assertEqual("discord key1 Final Asgard", world.calls[#world.calls])
+end)
+
+test.test("roster page: a Discord ID the bridge locked is greyed out, and only the alias is saved", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.discordAlias = "Bright"
+    world.discordId = "Brightmane"
+    world.discordLocked = true
+    world.page:Refresh(1)
+    local prompt = world.page.prompt
+    click(world.page.detail.actions)
+    click(world.page.menu.rows[4])
+
+    test.assertTrue(prompt.second.shown)
+    test.assertTrue(prompt.second.locked)
+    test.assertEqual(world.addon.Widgets.LOCKED_ALPHA, prompt.second.alpha)
+    test.assertEqual("Brightmane", prompt.second:GetValue())
+    test.assertContains(prompt.secondNote.text, "Set by the Discord bridge")
+    -- Typing into it anyway changes nothing.
+    prompt.second:SetValue("")
+    prompt.single:SetValue("Bright Light")
+    prompt:Save()
+    test.assertEqual("discordAlias key1 Bright Light", world.calls[#world.calls])
+    test.assertEqual(1, #world.calls, "never the Discord ID")
+
+    -- Unlocked again, the box takes typing.
+    world.discordLocked = nil
+    world.page:Refresh(1)
+    click(world.page.detail.actions)
+    click(world.page.menu.rows[4])
+    test.assertFalse(prompt.second.locked)
+    test.assertEqual(1, prompt.second.alpha)
 end)
 
 test.test("roster page: a member's Set Discord... edits only their alias and shows the Discord ID", function()

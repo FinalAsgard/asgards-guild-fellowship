@@ -607,3 +607,51 @@ test.test("the Welcome mail and who was welcomed travel as officer cards, with n
     test.assertFalse(types["welcomed"] == true, "no welcomed message")
     test.assertTrue(types["cards"])
 end)
+
+test.test("discord: a bridged guild line verifies its player, the officer's add-on anchors and locks it, "
+    .. "and a new Discord name replaces it in the Guild Log", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    -- Caught up, with the official roster published.
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(world, name)
+        fixtures.fire(world, "CHAT_MSG_GUILD", "hi from Discord", name, "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = name, userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = "Hammer-Area52" })
+    end
+
+    -- A member's add-on sees it first; the officer's applies the anchor.
+    bridged(member, "FinalAsgard")
+    fixtures.deliver(channel)
+    fixtures.runTimers(officer, 5)
+    fixtures.deliver(channel)
+    local _, partition = officer.addon.rosterController:QuietContext()
+    local hammer = partition:GetCharacter("hammer-area52").player
+    test.assertEqual("FinalAsgard", (partition:PlayerProfileText(hammer, "discord")))
+    local memberPartition = partitionOf(member)
+    test.assertEqual("FinalAsgard",
+        (memberPartition:PlayerProfileText(memberPartition:GetCharacter("hammer-area52").player, "discord")),
+        "the member's add-on hears it back")
+    test.assertTrue(officer.addon.rosterController:SetDiscord("hammer-area52", "Typed") == false,
+        "the ID is locked")
+
+    -- The member changes their Discord name.
+    bridged(officer, "FinalAsgard2")
+    test.assertEqual("FinalAsgard2", (partition:PlayerProfileText(hammer, "discord")))
+    local log = officer.addon.rosterController:PlayerGuildLog(partition:GetCharacter("hammer-area52").player)
+    local found = false
+    local index
+    for index = 1, #(log and log.entries or {}) do
+        local entry = log.entries[index].entry
+        if entry.type == "discord" and entry.from == "FinalAsgard" and entry.to == "FinalAsgard2" then
+            found = true
+        end
+    end
+    test.assertTrue(found, "the Guild Log says so")
+end)

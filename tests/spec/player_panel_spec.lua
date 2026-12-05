@@ -308,6 +308,7 @@ local function controllerSetup(_, options)
         nameRules = client:GetClientProfile().nameRules,
         getDatabase = function() return database end,
         onDiscordChanged = options.onDiscordChanged,
+        isDiscordLocked = options.isDiscordLocked,
         onProfileTextChanged = options.onProfileTextChanged,
         isOfficer = function() return options.officer == true end,
     })
@@ -511,6 +512,26 @@ test.test("merge into: an officer moves a whole player, alts first; a member can
     local memberOther = memberPartition:GetCharacter(memberNormalizer:Key(fixtures.GUILDS.Retail.members[3].name)).player
     test.assertFalse(member:MergeInto("toolbox-area52", memberOther))
     test.assertContains(printed, "only officers can merge players")
+end)
+
+test.test("set discord: a Discord ID the bridge locked can't be typed over or cleared", function()
+    local edits = 0
+    local controller, _, client = controllerSetup(nil, { officer = true,
+        onDiscordChanged = function()
+            edits = edits + 1
+            return { {} }
+        end,
+        isDiscordLocked = function(key)
+            return key == "toolbox-area52"
+        end })
+    local printed
+    client.Print = function(_, message) printed = message end
+
+    test.assertFalse(controller:SetDiscord("toolbox-area52", "Typed"))
+    test.assertFalse(controller:SetDiscord("toolbox-area52", ""))
+    test.assertEqual(0, edits)
+    test.assertContains(printed, "it was set by the Discord bridge")
+    test.assertTrue(controller:SetDiscord("hammer-area52", "Hammer"), "another player's isn't locked")
 end)
 
 test.test("set discord: an edit that couldn't be saved is reported", function()
