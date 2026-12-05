@@ -2,9 +2,15 @@ local _, addon = ...
 
 -- Lines the game's Discord integration posts into guild chat. Each one is
 -- a CHAT_MSG_GUILD event whose 18th argument, `discordInfo`, has
--- `fromDiscord` set, with the person's Discord name (`globalName`, the
--- Discord ID), an opaque member ID (`userID`) and the character last online
--- on their linked Battle.net account (`lastOnlineGUID`, `lastOnlineName`).
+-- `fromDiscord` set, with the character last online on the person's linked
+-- Battle.net account (`lastOnlineGUID`, `lastOnlineName`). The sender (the
+-- event's second argument) is their Discord username: the Discord ID.
+--
+-- In game (#462) the client hides the rest from add-ons: the message text
+-- and `globalName` come as "?", and `userID` as the number 1 for everyone.
+-- So `globalName` is only used when the sender isn't usable, a text
+-- `userID` is the member ID, and otherwise the member ID is made from the
+-- Discord ID (MEMBER_PREFIX), so two people are never one member.
 --
 -- Fallback, only when a line has no `discordInfo` (missing, or an empty
 -- table): a guild line whose sender isn't on the guild roster counts as
@@ -22,16 +28,24 @@ local DiscordBridge = {
     PROBE_LINES = 5,
     -- discordInfo's fields, in the order the probe prints them first.
     INFO_FIELDS = { "fromDiscord", "globalName", "userID", "lastOnlineGUID", "lastOnlineName" },
+    -- A member ID made from the Discord ID, when the line has no usable
+    -- `userID`.
+    MEMBER_PREFIX = "name:",
 }
 addon.DiscordBridge = DiscordBridge
 
--- A text value of `info`'s, or nil when it's missing, secret or empty.
-local function textOf(info, field, isSecret)
-    local value = info[field]
-    if value == nil or isSecret(value) or type(value) ~= "string" or value == "" then
+-- `value` when it's usable text: nil when it's missing, secret, empty, or
+-- the "?" the client puts in place of hidden text.
+local function usable(value, isSecret)
+    if value == nil or isSecret(value) or type(value) ~= "string" or string.find(value, "^%?*$") ~= nil then
         return nil
     end
     return value
+end
+
+-- A text value of `info`'s (see usable).
+local function textOf(info, field, isSecret)
+    return usable(info[field], isSecret)
 end
 
 local function classify(message, sender, info, options)
@@ -53,13 +67,13 @@ local function classify(message, sender, info, options)
         if from == nil or isSecret(from) or from ~= true then
             return nil
         end
-        local discordId = textOf(info, "globalName", isSecret)
+        local discordId = usable(sender, isSecret) or textOf(info, "globalName", isSecret)
         if discordId == nil then
             return nil
         end
         return {
             discordId = discordId,
-            memberId = textOf(info, "userID", isSecret),
+            memberId = textOf(info, "userID", isSecret) or DiscordBridge.MEMBER_PREFIX .. string.lower(discordId),
             linkedGuid = textOf(info, "lastOnlineGUID", isSecret),
             linkedName = textOf(info, "lastOnlineName", isSecret),
             text = message,

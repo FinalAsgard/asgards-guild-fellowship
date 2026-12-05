@@ -48,8 +48,35 @@ test.test("discord bridge: normal guild lines are ignored", function()
     test.assertEqual(nil, DiscordBridge.Classify("hi", "Hammer-Area52", {}, options), "an empty one")
     test.assertEqual(nil, DiscordBridge.Classify("hi", "Stranger", { fromDiscord = false }, options),
         "discordInfo says it isn't bridged, whoever the sender is")
-    test.assertEqual(nil, DiscordBridge.Classify("hi", "Hammer-Area52", { fromDiscord = true }, options),
+    test.assertEqual(nil, DiscordBridge.Classify("hi", "", { fromDiscord = true }, options),
         "no Discord name to go by")
+    test.assertEqual(nil, DiscordBridge.Classify("hi", "?", { fromDiscord = true, globalName = "?" }, options),
+        "only hidden names")
+end)
+
+test.test("discord bridge: a line as the client sends it reads the Discord ID from its sender", function()
+    local DiscordBridge = load()
+    -- From /agf probe discord in game (#462): the text and globalName are
+    -- hidden as "?", and userID is 1 for everyone.
+    local info = {
+        fromDiscord = true,
+        globalName = "?",
+        userID = 1,
+        lastOnlineGUID = "Player-6925-01753F92",
+        lastOnlineName = "Stormblessed Zelwindran",
+    }
+
+    local bridged = DiscordBridge.Classify("?", "FinalAsgard", info, {})
+
+    test.assertEqual("FinalAsgard", bridged.discordId, "the sender, not the hidden globalName")
+    test.assertEqual("name:finalasgard", bridged.memberId, "made from the Discord ID, not userID 1")
+    test.assertEqual("Player-6925-01753F92", bridged.linkedGuid)
+    test.assertEqual("Stormblessed Zelwindran", bridged.linkedName)
+    test.assertEqual("name:thatone", DiscordBridge.Classify("?", "Thatone", info, {}).memberId,
+        "someone else is another member, though both say userID 1")
+    test.assertEqual("FinalAsgard", DiscordBridge.Classify("?", "?", {
+        fromDiscord = true, globalName = "FinalAsgard", userID = 1,
+    }, {}).discordId, "globalName when the sender is hidden")
 end)
 
 test.test("discord bridge: the fallback is only for lines without discordInfo from a sender off the roster", function()
@@ -93,8 +120,9 @@ test.test("discord bridge: secret or missing values mean not bridged, never an e
     test.assertEqual(nil, DiscordBridge.Classify("hi", "FinalAsgard", secret, { isSecret = isSecret }))
     test.assertEqual(nil, DiscordBridge.Classify("hi", "FinalAsgard", with("fromDiscord", secret),
         { isSecret = isSecret }))
-    test.assertEqual(nil, DiscordBridge.Classify("hi", "FinalAsgard", with("globalName", secret),
-        { isSecret = isSecret }))
+    test.assertEqual("FinalAsgard", DiscordBridge.Classify("hi", "FinalAsgard", with("globalName", secret),
+        { isSecret = isSecret }).discordId, "a secret globalName isn't needed")
+    test.assertEqual(nil, DiscordBridge.Classify("hi", "?", with("globalName", secret), { isSecret = isSecret }))
     test.assertEqual(nil, DiscordBridge.Classify(nil, "FinalAsgard", INFO, {}))
     test.assertEqual(nil, DiscordBridge.Classify("hi", nil, INFO, {}))
     test.assertEqual(nil, DiscordBridge.Classify("hi", "FinalAsgard", INFO, { isSecret = function()

@@ -697,7 +697,7 @@ test.test("a bridged line with secret values is left untouched, never with an er
     test.assertEqual(nil, annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil, secret))
     test.assertEqual(nil, annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
         bridgedInfo({ fromDiscord = secret, lastOnlineName = "Hammer-Area52" })))
-    test.assertEqual(nil, annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+    test.assertEqual(nil, annotator:Annotate("CHAT_MSG_GUILD", "hi", secret, nil,
         bridgedInfo({ globalName = secret, lastOnlineName = "Hammer-Area52" })))
 end)
 
