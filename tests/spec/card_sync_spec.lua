@@ -1200,13 +1200,13 @@ test.test("re-editing replaces a request, editing back drops it, and Undo withdr
     test.assertEqual(nil, member.requests:Withdraw(WRENCH, "alias", net.time), "nothing left to withdraw")
 end)
 
-test.test("requests about another player, taken aliases, and bad or taken Discord names are rejected", function()
+test.test("requests about another player, taken aliases, and too-long Discord aliases are rejected", function()
     local addon = load()
     local net = newNet()
     local node = join(net, addon, OFFICER)
     local store = node.store
     store:Write("alias", HAMMER, "Knight", OFFICER, NOW)
-    store:Write("discord", HAMMER, "hammer.time", HAMMER, NOW)
+    store:Write("discordAlias", HAMMER, "Hammer Time", HAMMER, NOW)
     local engine = addon.RequestEngine
     local function plan(requester, what, target, text)
         local request = { k = "request", s = engine.SubjectOf(requester, what), v = engine.ValueOf(target, text),
@@ -1218,12 +1218,13 @@ test.test("requests about another player, taken aliases, and bad or taken Discor
     test.assertEqual(engine.REASON_NOT_OWN, plan(WRENCH, "declared", BONNIE, BONNIE).reason)
     test.assertEqual(engine.REASON_ALIAS_TAKEN, plan(WRENCH, "alias", WRENCH, "KNIGHT").reason)
     test.assertEqual("applied", plan(HAMMER, "alias", HAMMER, "knight").status, "a player's own alias, recased")
-    test.assertEqual(engine.REASON_DISCORD_INVALID, plan(WRENCH, "discord", WRENCH, "no spaces allowed").reason)
-    test.assertEqual(engine.REASON_DISCORD_INVALID, plan(WRENCH, "discord", WRENCH, "a..b").reason)
-    test.assertEqual(engine.REASON_DISCORD_TAKEN, plan(WRENCH, "discord", WRENCH, "Hammer.Time").reason)
-    local ok = plan(WRENCH, "discord", WRENCH, " Wrench_42 ")
+    test.assertEqual(engine.REASON_DISCORD_LONG, plan(WRENCH, "discord", WRENCH, string.rep("w", 33)).reason)
+    -- A Discord request sets the alias: spaces and capitals kept, and
+    -- another player's alias is fine.
+    local ok = plan(WRENCH, "discord", WRENCH, " Hammer  Time ")
     test.assertEqual("applied", ok.status)
-    test.assertEqual("wrench_42", ok.card.v)
+    test.assertEqual("discordAlias", ok.card.k)
+    test.assertEqual("Hammer Time", ok.card.v)
     test.assertEqual("applied", plan(WRENCH, "alias", WRENCH, "Sparky").status)
     -- The same inputs always give the same outcome.
     test.assertEqual(plan(WRENCH, "alias", WRENCH, "KNIGHT").reason, plan(WRENCH, "alias", WRENCH, "KNIGHT").reason)

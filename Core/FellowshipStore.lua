@@ -28,10 +28,10 @@ local FellowshipStore = {
     -- Who Guild Greet prompts for (Store:GreetFor).
     GREET_FOR = { everyone = "everyone", grouped = "grouped", friends = "friends" },
 }
--- Player profile text fields (schema 4), each with its longest value. A
--- character's own: stored on the character that wrote it, as `<field>`,
--- `<field>At` and `<field>By`.
-FellowshipStore.PROFILE_FIELDS = { discord = 32, location = 40, bio = 500 }
+-- Player profile text fields (schema 4), each with its longest value: the
+-- Discord ID, Discord alias, location and bio. A character's own: stored
+-- on the character that wrote it, as `<field>`, `<field>At` and `<field>By`.
+FellowshipStore.PROFILE_FIELDS = { discord = 32, discordAlias = 32, location = 40, bio = 500 }
 addon.FellowshipStore = FellowshipStore
 
 local Store = {}
@@ -134,8 +134,8 @@ local function characterProblem(character)
     if character.declaredSource ~= nil and not isText(character.declaredSource) then
         return "character declared main source is invalid"
     end
-    -- Player profile text (schema 4): Discord, location and bio, each with
-    -- when and by whom it was set. An empty value was cleared.
+    -- Player profile text (schema 4): Discord ID and alias, location and
+    -- bio, each with when and by whom it was set. An empty value was cleared.
     local field, longest
     for field, longest in pairs(FellowshipStore.PROFILE_FIELDS) do
         local value = character[field]
@@ -2505,8 +2505,8 @@ function FellowshipStore.IsProfileText(field, text)
     return longest ~= nil and type(text) == "string" and #text <= longest
 end
 
--- `key`'s own value of profile field `field` ("discord", "location" or
--- "bio"): text, "" when it was cleared, or nil when never set.
+-- `key`'s own value of profile field `field` ("discord", "discordAlias",
+-- "location" or "bio"): text, "" when it was cleared, or nil when never set.
 function Partition:GetProfileText(key, field)
     local character = self.data.characters[key]
     if character == nil or FellowshipStore.PROFILE_FIELDS[field] == nil then

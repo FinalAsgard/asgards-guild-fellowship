@@ -10,7 +10,7 @@ local _, addon = ...
 --   value    target .. "=" .. text      ("" once withdrawn)
 -- `target` is the character the request is about, and `text` what it
 -- asks for: an alias ("" clears it), the character declared main ("" takes
--- it back), a Discord username ("" clears it), the character whose player
+-- it back), a Discord alias ("" clears it), the character whose player
 -- `target` joins (link), or nothing (split: `target` becomes its own
 -- player). Asking again replaces the request; there's one per requester
 -- and kind.
@@ -41,6 +41,8 @@ local RequestEngine = {
     STATUS_SKIPPED = "skipped",
     WHAT_ALIAS = "alias",
     WHAT_DECLARED = "declared",
+    -- The Discord alias. Named "discord" from when it set the Discord ID,
+    -- so a guild note's `Discord:` already answered stays answered.
     WHAT_DISCORD = "discord",
     WHAT_LINK = "link",
     WHAT_SPLIT = "split",
@@ -49,8 +51,11 @@ local RequestEngine = {
     REASON_ALIAS_TAKEN = "alias-taken",
     REASON_ALIAS_LONG = "alias-long",
     REASON_NOT_MAIN = "not-main",
+    -- Discord username rules and uniqueness, before v1.0: kept for the
+    -- receipts that carry them.
     REASON_DISCORD_INVALID = "discord-invalid",
     REASON_DISCORD_TAKEN = "discord-taken",
+    REASON_DISCORD_LONG = "discord-long",
     REASON_UNREADABLE = "unreadable",
     REASON_NOT_PROVEN = "not-proven",
     REASON_CLAIMED_TWICE = "claimed-twice",
@@ -72,16 +77,18 @@ RequestEngine.REASONS = {
     [RequestEngine.REASON_NOT_MAIN] = "only a player's main can be declared",
     [RequestEngine.REASON_DISCORD_INVALID] = "that isn't a Discord username",
     [RequestEngine.REASON_DISCORD_TAKEN] = "another player already has that Discord username",
+    [RequestEngine.REASON_DISCORD_LONG] = "Discord aliases can be at most 32 characters",
     [RequestEngine.REASON_UNREADABLE] = "the request couldn't be read",
     [RequestEngine.REASON_NOT_PROVEN] = "both characters need to have logged in with the add-on on the same "
         .. "WoW account",
     [RequestEngine.REASON_CLAIMED_TWICE] = "the character is listed by two WoW accounts, so an officer has to decide",
     [RequestEngine.REASON_NO_CHARACTER] = "no character in the guild has that name",
-    [RequestEngine.REASON_DISCORD_ID] = "Discord IDs aren't supported yet",
+    [RequestEngine.REASON_DISCORD_ID] = "Only officers can set a Discord ID. Ask one in Discord.",
 }
 addon.RequestEngine = RequestEngine
 
 local MAX_ALIAS_LENGTH = 48
+local MAX_DISCORD_ALIAS_LENGTH = 32
 
 -- The subject of `requester`'s request of `what`. Links and splits are one
 -- per character moved (`target`), the rest one per kind.
@@ -173,38 +180,8 @@ function RequestEngine.IsWaiting(store, request)
     return answered ~= request.v or (revision ~= nil and revision ~= request.t)
 end
 
--- A Discord username in its normalized form (lowercase, trimmed), or nil
--- when it doesn't fit Discord's rules: 2 to 32 of a-z, 0-9, "_" and ".",
--- with no two dots in a row.
-function RequestEngine.NormalizeDiscord(text)
-    if type(text) ~= "string" then
-        return nil
-    end
-    local name = string.lower((string.gsub(text, "^%s*(.-)%s*$", "%1")))
-    if #name < 2 or #name > 32 or string.find(name, "[^a-z0-9_%.]") ~= nil or string.find(name, "%.%.") ~= nil then
-        return nil
-    end
-    return name
-end
-
 local function trimmed(text)
     return (string.gsub(string.gsub(text, "^%s*(.-)%s*$", "%1"), "%s+", " "))
-end
-
--- The Discord username of each player in `projection`, by identity: the
--- newest card across its characters.
-local function discordOf(store, projection)
-    local byPlayer = {}
-    local newest = {}
-    local key, identity
-    for key, identity in pairs(projection.playerOf) do
-        local card = store:Get(addon.CardRules.KIND_DISCORD, key)
-        if card ~= nil and (newest[identity] == nil or addon.CardStore.IsNewer(card, newest[identity])) then
-            newest[identity] = card
-            byPlayer[identity] = card.v
-        end
-    end
-    return byPlayer
 end
 
 -- The characters `key`'s account-mates card lists, as a set (empty
@@ -342,22 +319,12 @@ function RequestEngine.Plan(store, projection, request, options)
         end
         return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_DECLARED, s = identity, v = text } }
     end
-    -- Discord: checked only when set, and only against other players, so
-    -- values already held are never touched.
-    local name = ""
-    if text ~= "" then
-        name = RequestEngine.NormalizeDiscord(text)
-        if name == nil then
-            return rejected(RequestEngine.REASON_DISCORD_INVALID)
-        end
-        local other, held
-        for other, held in pairs(discordOf(store, projection)) do
-            if other ~= identity and RequestEngine.NormalizeDiscord(held) == name then
-                return rejected(RequestEngine.REASON_DISCORD_TAKEN)
-            end
-        end
+    -- The Discord alias: any text that fits, which other players may share.
+    local alias = trimmed(text)
+    if #alias > MAX_DISCORD_ALIAS_LENGTH then
+        return rejected(RequestEngine.REASON_DISCORD_LONG)
     end
-    return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_DISCORD, s = target, v = name } }
+    return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_DISCORD_ALIAS, s = target, v = alias } }
 end
 
 -- A request in plain words, for Waiting for an officer and chat: "Alias: Michael
@@ -372,7 +339,7 @@ function RequestEngine.Describe(request, name)
         return text == "" and (name(target) .. " no longer declared main") or (name(text) .. " declared as main")
     end
     if what == RequestEngine.WHAT_DISCORD then
-        return text == "" and "No Discord" or ("Discord: " .. text)
+        return text == "" and "No Discord alias" or ("Discord alias: " .. text)
     end
     if what == RequestEngine.WHAT_LINK then
         return name(target) .. " as an alt of " .. name(text)

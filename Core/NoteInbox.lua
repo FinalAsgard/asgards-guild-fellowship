@@ -6,9 +6,9 @@ local _, addon = ...
 -- officer which notes to clear and what each should read after.
 --
 -- Each request in `key`'s note is a request by `key` about its own player:
---   Alias:    its alias          Discord:   its Discord username
+--   Alias:    its alias          Discord:   its Discord alias
 --   ^         declared its main  Alt:/Main: a link to the named main
---   DiscordId: unreadable for now (Discord IDs come later)
+--   DiscordId: rejected (only officers set a Discord ID)
 -- An `Alt:` applies only when the named main's own note holds `Confirm:`
 -- naming this very character in the same read; until then it waits, with
 -- no marker. A `Confirm:` is cleared once its alt's link was handled.
@@ -26,6 +26,7 @@ local _, addon = ...
 -- it then names the main of the one player holding that alias.
 local NoteInbox = {
     -- What each kind of note request asks for (RequestEngine's whats).
+    -- `Discord:` asks for the Discord alias.
     WHATS = {
         alias = "alias",
         discord = "discord",
@@ -268,7 +269,7 @@ function NoteInbox.Describe(entry, name)
     for index = 1, #entry.items do
         local item = entry.items[index]
         local said = item.kind == addon.NoteRequests.KIND_SELF_MAIN and "^ (main)"
-            or (item.kind .. ": " .. item.text)
+            or ((NoteInbox.SAID[item.kind] or item.kind) .. ": " .. item.text)
         local line
         if item.status == engine.STATUS_APPLIED then
             line = said .. " - saved to the guild"
@@ -343,3 +344,6 @@ function NoteInbox.Shown(described)
 end
 
 NoteInbox.SHOULD_READ = "Note should now read: "
+-- How a request's keyword reads on the Note requests page, when not as its
+-- kind.
+NoteInbox.SAID = { discord = "Discord alias", discordId = "Discord ID" }

@@ -572,25 +572,26 @@ test.test("a note's requests go through the same checks and apply once", functio
     local inbox = inboxOf(addon, node)
     node.store:Write("alias", BONNIE, "Goliath", OFFICER, NOW)
     local notes = {
-        [KITT] = "Alias: Knight Industries Discord: kitt.2000",
+        [KITT] = "Alias: Knight Industries Discord: Zel windran",
         [KARR] = "Alias: goliath",
-        [DEVON] = "Discord: no..dots",
+        [DEVON] = "Discord: " .. string.rep("z", 33),
     }
 
     local written = inbox:Handle(notes, OFFICER, NOW)
     node.roster:Rebuild(OFFICER, NOW, "local")
     test.assertTrue(#written > 0)
     test.assertEqual("Knight Industries", node.store:Value("alias", KITT))
-    test.assertEqual("kitt.2000", node.store:Value("discord", KITT))
+    test.assertEqual("Zel windran", node.store:Value("discordAlias", KITT), "Discord: sets the alias")
+    test.assertEqual(nil, node.store:Get("discord", KITT), "never the Discord ID")
     test.assertEqual(OFFICER, node.store:Get("alias", KITT).a)
     test.assertEqual(nil, node.store:Get("alias", KARR), "a taken alias, ignoring case")
-    test.assertEqual(nil, node.store:Get("discord", DEVON))
+    test.assertEqual(nil, node.store:Get("discordAlias", DEVON))
 
     local read = inbox:Read(notes)
     test.assertEqual("applied", itemOf(read, KITT, "alias").status)
     test.assertEqual("rejected", itemOf(read, KARR, "alias").status)
     test.assertEqual(addon.RequestEngine.REASON_ALIAS_TAKEN, itemOf(read, KARR, "alias").reason)
-    test.assertEqual(addon.RequestEngine.REASON_DISCORD_INVALID, itemOf(read, DEVON, "discord").reason)
+    test.assertEqual(addon.RequestEngine.REASON_DISCORD_LONG, itemOf(read, DEVON, "discord").reason)
     test.assertEqual(0, #inbox:Handle(notes, GM, NOW + 5), "never twice, by any officer")
 
     -- A later edit stands; the stale note doesn't come back.
@@ -692,7 +693,7 @@ test.test("the Note requests page lists notes to clear with reasons, and waiting
     local node = newAddOn(addon, "Toolbox")
     local inbox = inboxOf(addon, node)
     node.store:Write("alias", BONNIE, "Goliath", OFFICER, NOW)
-    local notes = { [KITT] = "Alias: Knight", [KARR] = "Alias: Goliath", [MICHAEL] = "Alt: Kitt",
+    local notes = { [KITT] = "Alias: Knight Discord: Zelwindran", [KARR] = "Alias: Goliath", [MICHAEL] = "Alt: Kitt",
         [DEVON] = "DiscordId: 1234" }
     inbox:Handle(notes, OFFICER, NOW)
 
@@ -707,7 +708,9 @@ test.test("the Note requests page lists notes to clear with reasons, and waiting
     local text = table.concat(texts, "\n")
     test.assertContains(text, "name: " .. KARR .. "\nline: alias: Goliath - rejected: another player already goes by")
     test.assertContains(text, "should: Note should now read: (empty)")
-    test.assertContains(text, "line: discordId: 1234 - rejected: Discord IDs aren't supported yet")
+    test.assertContains(text, "line: Discord ID: 1234 - rejected: Only officers can set a Discord ID. Ask one in "
+        .. "Discord.")
+    test.assertContains(text, "line: Discord alias: Zelwindran - saved to the guild")
     test.assertContains(text, "line: alias: Knight - saved to the guild")
     test.assertContains(text, "line: alt: Kitt - waiting for Confirm: on " .. KITT)
     test.assertEqual("empty", addon.NoteInbox.PageRows({}, tostring)[1].kind)
