@@ -33,9 +33,6 @@ local _, addon = ...
 -- words: Ready, Due, Match, Snoozed until <date>, Not yet: N days, or No
 -- requirements, the soonest first.
 --
--- A verified player's row carries `discord`, the hover of its Discord mark
--- (`inputs.discordMark(playerId)`, "Verified on Discord · since ...").
---
 -- Pure: PromotionPolicy's inputs are handed in, plus how names show.
 local RankUpViewModel = {
     READY = "Ready",
@@ -72,15 +69,6 @@ RankUpViewModel.NUMERIC_KINDS = {
 }
 
 local DOT = " · "
-
--- The hover of player `playerId`'s Discord mark, or nil when it has none.
-local function discordMark(inputs, playerId)
-    if inputs.discordMark == nil then
-        return nil
-    end
-    local ok, text = pcall(inputs.discordMark, playerId)
-    return ok and type(text) == "string" and text or nil
-end
 
 local function lower(text)
     return string.lower(text or "")
@@ -388,7 +376,6 @@ function RankUpViewModel.Due(inputs)
             rank = status.nextRank,
             rankName = status.nextRankName,
             rankText = RankUpViewModel.ARROW .. status.nextRankName,
-            discord = discordMark(inputs, playerId),
         }
         if picked ~= nil then
             row.cells = {}
@@ -508,7 +495,7 @@ local function standing(inputs, playerId, matches, itemsOf)
         end
     end
     local snooze = inputs.checks:IsSnoozed(key, inputs.now) and inputs.checks:SnoozeOf(key) or nil
-    local row = { playerId = playerId, key = key, target = target, discord = discordMark(inputs, playerId) }
+    local row = { playerId = playerId, key = key, target = target }
     if status ~= nil and status.ready then
         row.status, row.statusText = RankUpViewModel.READY, RankUpViewModel.READY
     elseif snooze ~= nil then

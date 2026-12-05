@@ -88,9 +88,6 @@ local observeDiscordLine = function() end
 -- (DiscordSightings:Verification), for the guild's cards as they are now;
 -- nil before guild sync is set up.
 local discordVerification = function() end
--- A function(playerId) -> the hover of that player's Discord mark, or nil
--- (see DiscordSightings.MarkHint); nil before guild sync is set up.
-local discordMarks = function() end
 -- The Roster's Review tab: the Discord bridge's merge offers, each with
 -- its words (DiscordSightings:Offers and OfferText); none for a member.
 local discordReviews = function()
@@ -3696,7 +3693,6 @@ if clientProfile.supported then
             now = client:Timestamp(),
             rankNames = client:GetGuildRankNames() or {},
             discord = discordVerification(),
-            discordMark = discordMarks(),
         }
     end
     promotions.inputs = promotionInputs
@@ -4691,17 +4687,6 @@ if clientProfile.supported then
         local sightings = addon.DiscordSightings.Create(roster)
         return function(playerId)
             return sightings:Verification(playerId)
-        end
-    end
-    discordMarks = function()
-        local verification = discordVerification()
-        if verification == nil then
-            return nil
-        end
-        return function(playerId)
-            return addon.DiscordSightings.MarkHint(verification(playerId), function(at)
-                return client:FormatDate(at)
-            end)
         end
     end
     discordReviews = function()

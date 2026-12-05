@@ -143,17 +143,6 @@ function Sightings:Verification(playerId)
     }
 end
 
--- The hover of a verified player's Discord mark (board D7): "Verified on
--- Discord · since <first verified>", or nil when `verification` (see
--- Verification) isn't verified. `formatDate(at)` writes a date.
-function DiscordSightings.MarkHint(verification, formatDate)
-    if verification == nil or not verification.verified then
-        return nil
-    end
-    local first = verification.first
-    return "Verified on Discord" .. (first and (" · since " .. formatDate(first.at)) or "")
-end
-
 -- The player a bridged line (DiscordBridge.Classify) is a sighting of, and
 -- the character to anchor its member to when it isn't anchored yet:
 -- `playerId, target, anchored`. Nil for a fallback line or one nobody can

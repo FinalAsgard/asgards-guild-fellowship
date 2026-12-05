@@ -1164,21 +1164,15 @@ test.test("rank management page: All players and grid rows open the menu too", f
     test.assertTrue(world.page.header.shown, "still the grid")
 end)
 
-test.test("rank management page: a verified player's row has the Discord mark after the name, with its hover",
-    function()
+test.test("rank management page: a row is the name and the rank it's up for, with no Discord mark", function()
     local world = setup()
     world.rows = {
         { playerId = 1, key = "toolbox", name = "TheTool", status = "Ready", rankText = "→ Member",
-            promoteText = "Toolbox", discord = "Verified on Discord · since 2026-11-12" },
-        { playerId = 2, key = "bolt", name = "Bolt", status = "Due", rankText = "→ Veteran",
-            waitingText = "Interview" },
+            promoteText = "Toolbox" },
     }
     world.page:Refresh()
     local rows = shown(world)
 
-    test.assertTrue(rows[1].discord.shown)
-    test.assertEqual("Verified on Discord · since 2026-11-12", rows[1].discord.hint)
-    test.assertContains(rows[1].name.text, "TheTool" .. world.addon.Widgets.DISCORD_GAP)
-    test.assertFalse(rows[2].discord.shown, "unverified players show nothing")
-    test.assertEqual("Bolt  |cff9d9d9d→ Veteran|r", rows[2].name.text)
+    test.assertEqual("TheTool  |cff9d9d9d→ Member|r", rows[1].name.text)
+    test.assertEqual(nil, rawget(rows[1], "discord"), "only the player panel's Discord tile shows it")
 end)

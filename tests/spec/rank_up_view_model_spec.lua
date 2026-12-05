@@ -700,10 +700,10 @@ test.test("rank up view model: sorting the grid by a column puts the players who
     test.assertEqual("zed Ready, alpha Due, beta Due, gamma Due", names(world.due()))
 end)
 
-test.test("rank up view model: Discord linked to Battle.net counts for Due, sorts its column, and marks rows",
+test.test("rank up view model: Discord linked to Battle.net counts for Due and sorts its column",
     function()
     local world = newGuild({ linked = { 4, 30 }, unlinked = { 4, 30 } })
-    local addon, inputs = world.addon, world.inputs
+    local inputs = world.inputs
     local partition = inputs.partition
     local linked = partition:GetCharacter("linked").player
     inputs.requirements:SetAutomated(4, "discord-verified", true, nil, RANKS[5], OFFICER, NOW)
@@ -712,14 +712,9 @@ test.test("rank up view model: Discord linked to Battle.net counts for Due, sort
     inputs.discord = function(playerId)
         return { verified = playerId == linked, first = { at = NOW - DAY } }
     end
-    inputs.discordMark = function(playerId)
-        return playerId == linked and "Verified on Discord · since yesterday" or nil
-    end
 
     local view = world.due()
     test.assertEqual("linked Ready, unlinked Due", names(view), "only the verified player is ready")
-    test.assertEqual("Verified on Discord · since yesterday", view.rows[1].discord)
-    test.assertEqual(nil, view.rows[2].discord)
     local waiting = view.rows[2].waitingText
     test.assertContains(waiting, "Discord linked to Battle.net")
 
@@ -735,12 +730,4 @@ test.test("rank up view model: Discord linked to Battle.net counts for Due, sort
     test.assertTrue(inputs.sortBy ~= nil)
     view = world.due()
     test.assertEqual("linked", view.rows[1].name)
-
-    -- And All players marks them too.
-    inputs.rank, inputs.sortBy = nil, nil
-    local all = addon.RankUpViewModel.All(inputs)
-    for index = 1, #all.rows do
-        test.assertEqual(all.rows[index].playerId == linked and "Verified on Discord · since yesterday" or nil,
-            all.rows[index].discord, all.rows[index].name)
-    end
 end)

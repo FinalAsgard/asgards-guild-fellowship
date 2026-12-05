@@ -160,7 +160,7 @@ The player panel, on the Guild Roster and the [Friends](#friends) page, shows th
 - **Rank** shows only players at one rank.
 - **Online only** hides players with no character online.
 - Cards for players online come first. A card stays where it is when someone logs on or off, until you sort, filter or search again.
-- The Roster's cards don't show who is verified on Discord: that's on the player panel's **Discord** tile, and in Rank management.
+- Player cards (on the Roster and in Rank management) don't show who is verified on Discord: only the player panel's **Discord** tile does. In Rank management, the **Discord linked to Battle.net** column shows it for the rank you pick.
 
 ## Guild sync
 
