@@ -9,8 +9,10 @@ local _, addon = ...
 -- that can't be part of a word ("Domain:" isn't `Main:`):
 --   Alias: <text>       the player's alias, to the end of the line or the
 --                       next keyword ("Alias:" alone clears it)
---   Discord: <name>     the player's Discord username
---   DiscordId: <id>     a Discord ID (read, not yet supported)
+--   Discord: <alias>    the player's Discord alias, to the end of the line
+--                       or the next keyword ("Discord:" alone clears it)
+--   DiscordId: <id>     a Discord ID, which only officers set (read, to
+--                       answer it); `Discord ID:` and `Discord Id:` too
 --   Alt: <name>         this character is an alt of <name>; `Main:` too
 --   Confirm: <name>     on the main's note: <name> really is an alt of it
 -- and the old spellings, each starting the note or after a space: `>Name`
@@ -60,8 +62,13 @@ local function tokens(note)
         local char = string.sub(note, position, position)
         local before = position > 1 and string.byte(note, position - 1) or nil
         local word, gap = string.match(lower, "^(%a+)(%s*):", position)
-        if word ~= nil and NoteRequests.LABELS[word] ~= nil and not isWordByte(before) then
-            local kind = NoteRequests.LABELS[word]
+        -- "Discord ID:" is two words.
+        local spaced = string.match(lower, "^(discord%s+id)%s*:", position)
+        if spaced ~= nil then
+            word, gap = spaced, string.match(lower, "^discord%s+id(%s*):", position)
+        end
+        local kind = word and (NoteRequests.LABELS[word] or (spaced and NoteRequests.KIND_DISCORD_ID))
+        if kind ~= nil and not isWordByte(before) then
             local valueAt = position + #word + #gap + 1
             -- "Main: >Name" and "Alias: @Name" are one marker.
             local skip = string.match(note, "^%s*[>@]", valueAt)
@@ -155,13 +162,10 @@ function NoteRequests.Parse(note, options)
             if word ~= nil then
                 text, last = word, token.valueAt + #word - 1
             end
-        elseif token.kind == NoteRequests.KIND_ALIAS then
+        else
+            -- Alias, Discord and Discord ID: spaces allowed.
             local trimmed = string.gsub(region, "%s+$", "")
             text, last = (string.gsub(trimmed, "^%s+", "")), token.valueAt + #trimmed - 1
-        else
-            -- Discord and Discord ID: one word.
-            local spaces, word = string.match(region, "^(%s*)(%S*)")
-            text, last = word, token.valueAt + #spaces + #word - 1
         end
         if text ~= nil and not seen[token.kind] then
             seen[token.kind] = true

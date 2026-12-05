@@ -39,7 +39,9 @@ local function setup(count, online)
                     then
                         table.insert(cards, { kind = "player", playerId = player.playerId, name = player.name,
                             sub = "2 characters", online = player.online, star = world.friends[player.playerId],
-                            tag = world.tag, classToken = player.classToken })
+                            tag = world.tag, classToken = player.classToken,
+                            -- `world.discord`: the Discord mark's hover, by player.
+                            discord = world.discord and world.discord[player.playerId] or nil })
                     end
                 end
                 -- `world.reverse` sorts each section the other way.
@@ -90,7 +92,13 @@ local function setup(count, online)
                 waiting = playerId == 1 and world.waiting or nil,
                 -- `world.declared`: whether the main was declared (nil:
                 -- not said).
-                panel = { main = "key" .. playerId, canMerge = true, declared = world.declared },
+                -- `world.discordAlias` and `world.discordId`: player 1's.
+                panel = { main = "key" .. playerId, canMerge = true, declared = world.declared,
+                    discordAlias = playerId == 1 and world.discordAlias or nil,
+                    discord = playerId == 1 and world.discordId or nil,
+                    discordLocked = playerId == 1 and world.discordLocked or nil },
+                -- `world.bioRows`: the Bio tab's rows.
+                bioRows = world.bioRows,
                 tiles = {},
                 -- `world.checklist(playerId)` is the Rank tab's, when set.
                 rank = world.checklist and world.checklist(playerId) or nil,
@@ -128,6 +136,18 @@ local function setup(count, online)
         end,
         departed = function()
             return world.gone or {}
+        end,
+        -- `world.reviews`: the Discord bridge's merge offers.
+        reviews = function()
+            return world.reviews or {}
+        end,
+        onMergeOffer = function(review)
+            table.insert(world.calls, "merge offer " .. review.subject)
+            world.reviews = {}
+        end,
+        onSeparate = function(review)
+            table.insert(world.calls, "different " .. review.subject)
+            world.reviews = {}
         end,
         onPurge = function(key)
             table.insert(world.calls, "purge " .. key)
@@ -193,7 +213,7 @@ local function setup(count, online)
         onSetMain = function(key, playerId)
             table.insert(world.calls, "link " .. key .. " " .. playerId)
         end,
-        -- `world.discordTaken` is the Discord username player 2 has.
+        -- `world.discordTaken` is the Discord ID player 2 has.
         discordOwner = function(_, text)
             if world.discordTaken ~= nil and string.lower(text) == world.discordTaken then
                 return { id = 2, label = "Twos" }
@@ -203,11 +223,25 @@ local function setup(count, online)
         onSetDiscord = function(key, text)
             table.insert(world.calls, "discord " .. key .. " " .. text)
         end,
+        onSetProfileText = function(key, field, text)
+            table.insert(world.calls, field .. " " .. key .. " " .. text)
+        end,
         onMergeInto = function(key, playerId)
             table.insert(world.calls, "merge " .. key .. " " .. playerId)
         end,
-        onDetach = function(key)
-            table.insert(world.calls, "detach " .. key)
+        -- `world.moved`: the player changed while the split was asked.
+        onDetach = function(key, keep, asked)
+            if world.moved then
+                world.moved = false
+                table.insert(world.calls, "moved " .. key .. " " .. tostring(asked and asked.discordId))
+                return false
+            end
+            table.insert(world.calls, "detach " .. key .. (keep and (" " .. keep) or ""))
+        end,
+        -- `world.split`: what splitting off asks, for a bridge-anchored
+        -- player.
+        discordSplit = function()
+            return world.split
         end,
         onDeclare = function(key)
             table.insert(world.calls, "declare " .. key)
@@ -533,7 +567,8 @@ test.test("roster page: a character card's Link as alt of... picks the player fr
     test.assertEqual("Link as alt of", world.page.picker.title.text)
     test.assertEqual("Link Player001 as an alt of:", world.page.picker.prompt.text)
     test.assertEqual("PLAYERS · 1", world.page.picker.label.text)
-    test.assertEqual("Matches aliases, every character's name and Discord usernames.", world.page.picker.footnote.text)
+    test.assertEqual("Matches aliases, every character's name, Discord aliases and Discord IDs.",
+        world.page.picker.footnote.text)
     test.assertEqual("search key1 ", world.calls[1])
     local row = world.page.picker.rows[1]
     -- The alias, the main in class color with the count, and the alt the
@@ -745,7 +780,7 @@ test.test("roster page: the ⋯ menu offers Whisper, Invite, Set alias..., Set D
     test.assertFalse(world.page:PickerOpen())
 end)
 
-test.test("roster page: Merge into player... finds players by Discord username too", function()
+test.test("roster page: Merge into player... finds players by Discord alias or ID too", function()
     local world = setup(3, 1)
     world.searchResults = { { id = 2, label = "Twos", alias = "Twos", mainName = "Player002", count = 1,
         discord = "twosie", discordMatched = true } }
@@ -753,72 +788,151 @@ test.test("roster page: Merge into player... finds players by Discord username t
     click(world.page.menu.rows[5])
 
     test.assertEqual("Search by alias, character or Discord", world.page.picker.search.placeholder.text)
-    test.assertContains(world.page.picker.footnote.text, "Discord usernames")
+    test.assertContains(world.page.picker.footnote.text, "Discord aliases and Discord IDs")
     test.assertEqual("Discord: twosie", world.page.picker.rows[1].seen.text)
 end)
 
-test.test("roster page: an officer setting a Discord another player has is asked to merge instead", function()
+test.test("roster page: an officer's Set Discord... has the alias and the Discord ID, and a taken ID asks to merge",
+    function()
     local world = setup(3, 1)
     world.officer = true
     world.discordTaken = "twosie"
-    local function setDiscord(text)
+    world.discordAlias = "Zade"
+    world.discordId = "zadethor"
+    world.page:Refresh(1)
+    local prompt = world.page.prompt
+    local function setDiscord(alias, id)
         click(world.page.detail.actions)
         click(world.page.menu.rows[4])
-        world.page.prompt.single:SetValue(text)
-        world.page.prompt:Save()
+        prompt.single:SetValue(alias)
+        prompt.second:SetValue(id)
+        prompt:Save()
     end
 
-    -- The box's title asks for the name; leaving it empty is a small note.
     click(world.page.detail.actions)
     click(world.page.menu.rows[4])
-    test.assertEqual("Discord username for Player001", world.page.prompt.title.text)
-    test.assertEqual("Leave empty to clear.", world.page.prompt.note.text)
-    test.assertTrue(world.page.prompt.note.shown)
-    world.page.prompt:Close()
+    test.assertEqual("Discord for Player001", prompt.title.text)
+    test.assertEqual("Discord alias", prompt.label.text)
+    test.assertContains(prompt.note.text, "Leave empty to clear.")
+    test.assertTrue(prompt.note.shown)
+    test.assertEqual("Zade", prompt.single:GetValue())
+    test.assertEqual("Discord ID (officers)", prompt.secondLabel.text)
+    test.assertContains(prompt.secondNote.text, "Unique: one player only. Leave empty to clear.")
+    test.assertTrue(prompt.second.shown)
+    test.assertEqual("zadethor", prompt.second:GetValue())
+    prompt:Close()
 
-    setDiscord("Twosie")
+    -- Only what changed is saved: the alias, the Discord ID, or both.
+    local calls = #world.calls
+    setDiscord("Zade", "zadethor")
+    test.assertEqual(calls, #world.calls, "nothing changed")
+    setDiscord("Zade the Brave", "zadethor")
+    test.assertEqual("discordAlias key1 Zade the Brave", world.calls[#world.calls])
+    setDiscord("", "")
+    test.assertEqual("discordAlias key1 ", world.calls[#world.calls - 1], "both cleared")
+    test.assertEqual("discord key1 ", world.calls[#world.calls])
+
+    setDiscord("Zade", "Twosie")
     local confirm = world.page.confirm
     test.assertTrue(confirm:IsOpen())
-    test.assertEqual("Discord Name Already Used", confirm.title.text)
+    test.assertEqual("Discord ID Already Used", confirm.title.text)
     test.assertContains(confirm.text.text, "Twosie is already on Twos's player")
     test.assertContains(confirm.text.text, "Merge Player001 with that player?")
     test.assertContains(confirm.text.text, "Yes: Player001 and all its characters join Twos's player.")
-    test.assertContains(confirm.text.text, "No: nothing changes, and the Discord name isn't saved.")
+    test.assertContains(confirm.text.text, "No: the Discord ID isn't saved, and nothing merges.")
     -- It wraps across the dialog, its height set for every line.
     test.assertTrue(confirm.text.wordWrap)
     test.assertEqual(1, confirm.text.anchors, "only its top left, so its height isn't pinned")
     test.assertEqual(world.addon.Widgets.PROMPT_WIDTH - 2 * world.addon.Theme.SPACING.l, confirm.text.width)
     test.assertEqual("Yes", confirm.action.labelText)
     test.assertEqual("No", confirm.cancel.labelText)
-    -- No: nothing is saved, not even the Discord username.
-    local calls = #world.calls
+    -- No: nothing is saved, not even the Discord ID.
+    calls = #world.calls
     click(confirm.cancel)
     test.assertEqual(calls, #world.calls)
 
-    -- Yes: the player merges into the one with that Discord.
-    setDiscord("Twosie")
+    -- Yes: the player merges into the one with that Discord ID.
+    setDiscord("Zade", "Twosie")
     click(world.page.confirm.action)
     test.assertEqual("merge key1 2", world.calls[#world.calls])
 
-    -- A Discord nobody else has is saved at once.
-    setDiscord("toolbox")
+    -- A Discord ID nobody else has is saved at once, capitals and all.
+    setDiscord("Zade", "Final Asgard")
     test.assertFalse(world.page.confirm:IsOpen())
-    test.assertEqual("discord key1 toolbox", world.calls[#world.calls])
+    test.assertEqual("discord key1 Final Asgard", world.calls[#world.calls])
 end)
 
-test.test("roster page: a member setting a Discord another player has gets no merge question", function()
+test.test("roster page: a Discord ID the bridge locked is greyed out, and only the alias is saved", function()
     local world = setup(3, 1)
-    world.member = true
-    world.discordTaken = "twosie"
+    world.officer = true
+    world.discordAlias = "Bright"
+    world.discordId = "Brightmane"
+    world.discordLocked = true
+    world.page:Refresh(1)
+    local prompt = world.page.prompt
+    click(world.page.detail.actions)
+    click(world.page.menu.rows[4])
+
+    test.assertTrue(prompt.second.shown)
+    test.assertTrue(prompt.second.locked)
+    test.assertEqual(world.addon.Widgets.LOCKED_ALPHA, prompt.second.alpha)
+    test.assertEqual("Brightmane", prompt.second:GetValue())
+    test.assertContains(prompt.secondNote.text, "Set by the Discord bridge")
+    -- Typing into it anyway changes nothing.
+    prompt.second:SetValue("")
+    prompt.single:SetValue("Bright Light")
+    prompt:Save()
+    test.assertEqual("discordAlias key1 Bright Light", world.calls[#world.calls])
+    test.assertEqual(1, #world.calls, "never the Discord ID")
+
+    -- Unlocked again, the box takes typing.
+    world.discordLocked = nil
     world.page:Refresh(1)
     click(world.page.detail.actions)
     click(world.page.menu.rows[4])
-    world.page.prompt.single:SetValue("twosie")
-    world.page.prompt:Save()
+    test.assertFalse(prompt.second.locked)
+    test.assertEqual(1, prompt.second.alpha)
+end)
 
-    -- The save goes on, and is refused with a warning (RosterController:SetDiscord).
-    test.assertFalse(world.page.confirm:IsOpen())
-    test.assertEqual("discord key1 twosie", world.calls[#world.calls])
+test.test("roster page: a member's Set Discord... edits only their alias and shows the Discord ID", function()
+    local world = setup(3, 1)
+    world.member = true
+    world.discordId = "zadethor"
+    world.page:Refresh(1)
+    local prompt = world.page.prompt
+    click(world.page.detail.actions)
+    click(world.page.menu.rows[4])
+
+    test.assertEqual("Your Discord", prompt.title.text)
+    test.assertEqual("Discord alias", prompt.label.text)
+    test.assertEqual("", prompt.single:GetValue())
+    test.assertFalse(prompt.second.shown, "no Discord ID box")
+    test.assertEqual("Discord ID: zadethor", prompt.secondLabel.text)
+    test.assertEqual("Only officers set the Discord ID. Ask one in Discord.", prompt.secondNote.text)
+    prompt.single:SetValue("Zade")
+    prompt:Save()
+    test.assertEqual("discordAlias key1 Zade", world.calls[#world.calls])
+    test.assertEqual(1, #world.calls, "never the Discord ID")
+end)
+
+test.test("roster page: the Bio tab's Discord row opens the same Set Discord... popup", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.discordAlias = "Zade"
+    world.bioRows = { { kind = "section", text = "Discord", field = "discord" },
+        { kind = "about", text = "Alias: Zade" }, { kind = "about", text = "Discord ID: Not set" } }
+    world.page:Refresh(1)
+    world.page.detail:ShowTab("bio")
+    local edit = world.page.detail.edits[1]
+    test.assertTrue(edit.shown)
+    test.assertEqual("discord", edit.field)
+    click(edit)
+
+    local prompt = world.page.prompt
+    test.assertTrue(prompt:IsOpen())
+    test.assertEqual("Discord for Player001", prompt.title.text)
+    test.assertEqual("Zade", prompt.single:GetValue())
+    test.assertTrue(prompt.second.shown)
 end)
 
 test.test("roster page: the ⋯ menu offers Declare as main until the main is declared", function()
@@ -1046,7 +1160,7 @@ test.test("roster page: an officer gets Members and Departed tabs, on Members", 
     test.assertTrue(tabs.shown)
     test.assertEqual("Members", tabs.tabs[1].label.text)
     test.assertEqual("Departed · 2", tabs.tabs[2].label.text)
-    test.assertEqual(nil, tabs.tabs[3], "no Review tab")
+    test.assertEqual("Review", tabs.tabs[3].label.text, "nothing to review: no count")
     test.assertEqual("members", tabs:Selected())
     test.assertTrue(world.page.membersBody.shown)
 
@@ -1343,4 +1457,131 @@ test.test("roster page: the panel's character cards show the game's class icon t
     test.assertFalse(card.iconShown)
     test.assertFalse(card.icon.shown)
     test.assertTrue(card.initial.shown)
+end)
+
+test.test("roster page: a verified player's card has the Discord mark after the name, with its hover", function()
+    local world = setup(3, 1)
+    world.discord = { [2] = "Verified on Discord · since 2026-11-12" }
+    world.page:Refresh()
+
+    local verified = cardNamed(world, "Player002")
+    test.assertTrue(verified.discord.shown)
+    test.assertEqual("Verified on Discord · since 2026-11-12", verified.discord.hint)
+    test.assertFalse(cardNamed(world, "Player003").discord.shown, "unverified players show nothing")
+end)
+
+test.test("roster page: the Review tab lists the Discord bridge's merge offers, and Different people or Merge "
+    .. "settles each", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.reviews = {
+        { subject = "0x1|dawnfall", head = "Brightmane talked from Discord on Dawnfall",
+            body = "Dawnfall belongs to Dawn (Dawnfall, Sunmote), but this Discord member is Bright.",
+            seen = "Seen by Odda · today 8:27 PM", action = "Merge Dawn into Bright" },
+        { subject = "0x2|zadelyn", head = "Zadethor is the Discord ID of two players", body = "...",
+            seen = "Seen by Ragna", action = "Merge Zadelyn into Zade" },
+    }
+    world.page:Refresh()
+    local tabs = world.page.tabs
+    test.assertEqual("Review · 2", tabs.tabs[3].label.text)
+
+    click(tabs.tabs[3])
+    test.assertTrue(world.page.reviewBody.shown)
+    test.assertFalse(world.page.membersBody.shown)
+    test.assertFalse(world.page.noReviews.shown)
+    local first
+    local _, frame
+    for _, frame in ipairs(world.page.reviewList:Shown()) do
+        if frame.entry.subject == "0x1|dawnfall" then
+            first = frame
+        end
+    end
+    test.assertEqual("Brightmane talked from Discord on Dawnfall", first.head.text)
+    test.assertEqual("Merge Dawn into Bright", first.merge.labelText)
+    test.assertEqual("Different people", first.different.labelText)
+
+    click(first.different)
+    test.assertEqual("different 0x1|dawnfall", world.calls[#world.calls])
+    test.assertEqual("Review", tabs.tabs[3].label.text)
+    test.assertTrue(world.page.noReviews.shown)
+end)
+
+test.test("roster page: splitting off a character of a bridge-anchored player asks which one is on Discord",
+    function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.split = { discordId = "Brightmane", playerName = "Bright",
+        playerSub = "Brightmane, Lumashield (stays as is)" }
+    world.page:Refresh(1)
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+
+    local confirm = world.page.confirm
+    test.assertTrue(confirm:IsOpen())
+    test.assertEqual("Which one is Brightmane on Discord?", confirm.title.text)
+    test.assertContains(confirm.text.text, "You're splitting Dawnfall off Bright.")
+    test.assertEqual("Bright", confirm.choices[1].label.text)
+    test.assertEqual("Brightmane, Lumashield (stays as is)", confirm.choices[1].sub.text)
+    test.assertEqual("Dawnfall", confirm.choices[2].label.text)
+    test.assertEqual("becomes its own player", confirm.choices[2].sub.text)
+    test.assertTrue(confirm.choices[1].picked, "the player is picked first")
+    test.assertContains(confirm.note.text, "You can still link them by hand.")
+    test.assertEqual("Split off", confirm.action.labelText)
+    local calls = #world.calls
+
+    -- Cancel splits nothing.
+    click(confirm.cancel)
+    test.assertEqual(calls, #world.calls)
+
+    -- Picking the character: it keeps the Discord identity.
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+    click(confirm.choices[2])
+    test.assertTrue(confirm.choices[2].picked)
+    test.assertFalse(confirm.choices[1].picked)
+    click(confirm.action)
+    test.assertEqual("detach key9 character", world.calls[#world.calls])
+
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+    click(confirm.action)
+    test.assertEqual("detach key9 player", world.calls[#world.calls])
+end)
+
+test.test("roster page: a split asked about a player that changed meanwhile is asked again", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.split = { discordId = "Brightmane", playerName = "Bright", playerSub = "Brightmane (stays as is)" }
+    world.page:Refresh(1)
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+    world.moved = true
+    click(world.page.confirm.action)
+
+    test.assertEqual("moved key9 Brightmane", world.calls[#world.calls], "nothing split")
+    test.assertTrue(world.page.confirm:IsOpen(), "asked again")
+    click(world.page.confirm.action)
+    test.assertEqual("detach key9 player", world.calls[#world.calls])
+end)
+
+test.test("roster page: a member splitting off a character of a bridge-anchored player is told to ask an officer",
+    function()
+    local world = setup(3, 1)
+    world.split = { officersOnly = true, discordId = "Brightmane" }
+    world.page:Refresh(1)
+    local calls = #world.calls
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+
+    local confirm = world.page.confirm
+    test.assertTrue(confirm:IsOpen())
+    test.assertEqual("Ask an Officer", confirm.title.text)
+    test.assertContains(confirm.text.text, "Only an officer can split it off")
+    click(confirm.action)
+    test.assertEqual(calls, #world.calls, "nothing split")
+end)
+
+test.test("roster page: splitting off a character of a player with no bridge anchor asks nothing", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.page:Refresh(1)
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+
+    test.assertFalse(world.page.confirm:IsOpen())
+    test.assertEqual("detach key9", world.calls[#world.calls])
 end)

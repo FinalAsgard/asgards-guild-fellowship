@@ -703,6 +703,24 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                     end
                     writer.sync:Send({ writer.store:Write(kind, subject, value, writer.key, net.time) })
                 end
+                -- Someone's add-on sees Hammer talk from Discord (tier 3):
+                -- first verified and last seen.
+                local reporter = nodes[math.random(#nodes)]
+                if reporter.online and math.random(3) == 1 then
+                    local kind = math.random(2) == 1 and "dfirst" or "dseen"
+                    reporter.sync:Send({ reporter.store:Write(kind, HAMMER, ({ "", HAMMER })[math.random(2)],
+                        reporter.key, net.time) })
+                end
+                -- An officer's add-on offers a Discord merge, or an officer
+                -- says Different people (tier 4) or splits a Discord identity
+                -- off (tier 3).
+                if officer.online and math.random(4) == 1 then
+                    local kind = ({ "doffer", "dsplit", "dreset" })[math.random(3)]
+                    local value = kind ~= "doffer" and ({ "", "1" })[math.random(2)]
+                        or ("char:" .. HAMMER .. ":Name" .. math.random(3))
+                    local subject = kind == "dreset" and HAMMER or ("0x1|" .. HAMMER)
+                    officer.sync:Send({ officer.store:Write(kind, subject, value, officer.key, net.time) })
+                end
                 -- Someone goes offline, or comes back and logs in.
                 local node = nodes[math.random(#nodes)]
                 if math.random(4) == 1 then
@@ -748,6 +766,14 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                         settled(addon, nodes[index].store, kindIndex, HAMMER)
                     test.assertEqual(first and first.time, other and other.time, "seed " .. seedNumber .. " " ..
                         kindIndex)
+                end
+                -- Every add-on settles on the same first and last sighting.
+                local _, kind
+                for _, kind in ipairs({ "dfirst", "dseen", "doffer", "dsplit", "dreset" }) do
+                    local subject = (kind == "doffer" or kind == "dsplit") and ("0x1|" .. HAMMER) or HAMMER
+                    local first, mine = nodes[1].store:Get(kind, subject), nodes[index].store:Get(kind, subject)
+                    test.assertEqual(first and (first.t .. first.a .. first.v), mine and (mine.t .. mine.a .. mine.v),
+                        "seed " .. seedNumber .. " " .. kind)
                 end
                 for key in pairs(RANKS) do
                     local field
@@ -1200,13 +1226,13 @@ test.test("re-editing replaces a request, editing back drops it, and Undo withdr
     test.assertEqual(nil, member.requests:Withdraw(WRENCH, "alias", net.time), "nothing left to withdraw")
 end)
 
-test.test("requests about another player, taken aliases, and bad or taken Discord names are rejected", function()
+test.test("requests about another player, taken aliases, and too-long Discord aliases are rejected", function()
     local addon = load()
     local net = newNet()
     local node = join(net, addon, OFFICER)
     local store = node.store
     store:Write("alias", HAMMER, "Knight", OFFICER, NOW)
-    store:Write("discord", HAMMER, "hammer.time", HAMMER, NOW)
+    store:Write("discordAlias", HAMMER, "Hammer Time", HAMMER, NOW)
     local engine = addon.RequestEngine
     local function plan(requester, what, target, text)
         local request = { k = "request", s = engine.SubjectOf(requester, what), v = engine.ValueOf(target, text),
@@ -1218,12 +1244,13 @@ test.test("requests about another player, taken aliases, and bad or taken Discor
     test.assertEqual(engine.REASON_NOT_OWN, plan(WRENCH, "declared", BONNIE, BONNIE).reason)
     test.assertEqual(engine.REASON_ALIAS_TAKEN, plan(WRENCH, "alias", WRENCH, "KNIGHT").reason)
     test.assertEqual("applied", plan(HAMMER, "alias", HAMMER, "knight").status, "a player's own alias, recased")
-    test.assertEqual(engine.REASON_DISCORD_INVALID, plan(WRENCH, "discord", WRENCH, "no spaces allowed").reason)
-    test.assertEqual(engine.REASON_DISCORD_INVALID, plan(WRENCH, "discord", WRENCH, "a..b").reason)
-    test.assertEqual(engine.REASON_DISCORD_TAKEN, plan(WRENCH, "discord", WRENCH, "Hammer.Time").reason)
-    local ok = plan(WRENCH, "discord", WRENCH, " Wrench_42 ")
+    test.assertEqual(engine.REASON_DISCORD_LONG, plan(WRENCH, "discord", WRENCH, string.rep("w", 33)).reason)
+    -- A Discord request sets the alias: spaces and capitals kept, and
+    -- another player's alias is fine.
+    local ok = plan(WRENCH, "discord", WRENCH, " Hammer  Time ")
     test.assertEqual("applied", ok.status)
-    test.assertEqual("wrench_42", ok.card.v)
+    test.assertEqual("discordAlias", ok.card.k)
+    test.assertEqual("Hammer Time", ok.card.v)
     test.assertEqual("applied", plan(WRENCH, "alias", WRENCH, "Sparky").status)
     -- The same inputs always give the same outcome.
     test.assertEqual(plan(WRENCH, "alias", WRENCH, "KNIGHT").reason, plan(WRENCH, "alias", WRENCH, "KNIGHT").reason)

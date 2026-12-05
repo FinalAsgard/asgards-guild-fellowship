@@ -10,6 +10,8 @@ local _, addon = ...
 local PlayerDetailViewModel = {
     NOT_SET = "Not set",
     NEVER = "Never",
+    -- Under a verified player's Discord details.
+    VERIFIED_NOTE = "Verified: seen talking in our Discord with Battle.net linked. It doesn't expire.",
     UNKNOWN = "Unknown",
     ONLINE_NOW = "Online now",
     LEFT_GUILD = "Left the guild",
@@ -242,7 +244,11 @@ end
 --   isFriend, full (every Friend slot is taken), canToggle (the star button
 --   can add or remove them) }
 -- tiles: Discord, Grouped, Last grouped and Last online, each { id, label,
---   value, notSet, hint }: Last grouped reads as how long ago ("3 days
+--   value, notSet, hint }: Discord shows the Discord alias, else the
+--   Discord ID, with `verified` once the player was seen talking from
+--   Discord (`inputs.discord(playerId)`, DiscordSightings:Verification),
+--   and the details as `hint` (see DiscordHint); it also marks
+--   `panel.discordLocked` while the Discord bridge locks the Discord ID. Last grouped reads as how long ago ("3 days
 --   ago"), with the date itself as `hint`. Last online is "Online now"
 --   while any character is, else how long ago the latest of them was (any
 --   character), with "Last online: <date>" and "Joined guild: <date>" as
@@ -274,6 +280,34 @@ end
 --   { { key, name, whisper, classToken?, tier?, friend, theirs } } } },
 --   more, total, empty (the words for no parties) }; `theirs` marks this
 --   player's characters.
+-- The Discord tile's hover (board D1): the alias and Discord ID (locked
+-- when the bridge set it), then, once verified, when the player was first
+-- verified and last seen and by whom, and the linked character. `name(key)`
+-- names a character, `formatDate(at)` a date.
+function PlayerDetailViewModel.DiscordHint(panel, verification, name, formatDate)
+    local NOT_SET = PlayerDetailViewModel.NOT_SET
+    local lines = {
+        "Discord alias: " .. (panel.discordAlias or NOT_SET),
+        "Discord ID: " .. (panel.discord or NOT_SET) .. (verification.locked and " (locked: set by the Discord bridge)"
+            or ""),
+    }
+    local function seen(label, sighting)
+        if sighting ~= nil then
+            table.insert(lines, label .. formatDate(sighting.at) .. ", seen by " .. tostring(name(sighting.by)))
+        end
+    end
+    seen("Verified: ", verification.first)
+    seen("Last seen: ", verification.last)
+    local linked = verification.last and verification.last.linked
+    if linked ~= nil then
+        table.insert(lines, "Linked to: " .. tostring(name(linked)) .. " (last online)")
+    end
+    if verification.verified then
+        table.insert(lines, PlayerDetailViewModel.VERIFIED_NOTE)
+    end
+    return table.concat(lines, "\n")
+end
+
 function PlayerDetailViewModel.Build(inputs)
     local panel = addon.PlayerPanelViewModel.Build(inputs)
     if panel == nil then
@@ -400,8 +434,19 @@ function PlayerDetailViewModel.Build(inputs)
     local lastOnline = tile("lastOnline", "Last online", seen, PlayerDetailViewModel.UNKNOWN)
     lastOnline.hint = "Last online: " .. (seenDate or PlayerDetailViewModel.UNKNOWN)
         .. "\nJoined guild: " .. joinedDate
+    -- Discord: the alias, else the Discord ID, verified or not; the details
+    -- on hover.
+    local discord = tile("discord", "Discord", panel.discordAlias or panel.discord, PlayerDetailViewModel.NOT_SET)
+    local verification = ask(inputs.discord, playerId) or {}
+    discord.verified = verification.verified == true
+    panel.discordLocked = verification.locked == true
+    discord.hint = PlayerDetailViewModel.DiscordHint(panel, verification, function(key)
+        local character = key and partition:GetCharacter(key)
+        local name = character and character.name or key
+        return name and inputs.normalizer and inputs.normalizer:Display(name) or name
+    end, formatDate)
     local tiles = {
-        tile("discord", "Discord", panel.discord, PlayerDetailViewModel.NOT_SET),
+        discord,
         tile("grouped", "Grouped", count > 0 and (count .. (count == 1 and " time" or " times")) or nil,
             PlayerDetailViewModel.NEVER),
         lastGrouped,

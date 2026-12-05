@@ -60,6 +60,7 @@ Core/RosterListModel.lua
 Core/PlayerPanelViewModel.lua
 Core/FriendsViewModel.lua
 Core/PlayerDetailViewModel.lua
+Core/DiscordBridge.lua
 Core/ChatAnnotator.lua
 Core/OfficerAuthority.lua
 Core/PlayerAudit.lua
@@ -74,6 +75,7 @@ Core/AccountMates.lua
 Core/NoteRequests.lua
 Core/NoteInbox.lua
 Core/RosterCards.lua
+Core/DiscordSightings.lua
 Core/CardSync.lua
 Core/Migration.lua
 Core/ScanScheduler.lua

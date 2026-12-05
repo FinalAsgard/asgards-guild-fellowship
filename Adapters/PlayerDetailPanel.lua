@@ -49,6 +49,9 @@ local PlayerDetailPanel = {
     YOU_HEIGHT = 16,
     BUTTON_WIDTH = 84,
     TILE_HEIGHT = 52,
+    -- After a verified player's Discord (the game's check mark, in green):
+    -- fonts have no ✓.
+    VERIFIED_MARK = "|TInterface\\Buttons\\UI-CheckBox-Check:14:14:0:0:32:32:0:32:0:32:111:207:142|t",
     TILE_COUNT = 4,
     FRIEND = "Friend",
     MOST_GROUPED = "Most grouped",
@@ -1000,7 +1003,8 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             local box, fact = panel.tiles[tileIndex], tiles[tileIndex]
             if fact ~= nil then
                 box.label:SetText(Theme.Label(fact.label))
-                box.value:SetText(fact.value or "")
+                local mark = fact.verified and (" " .. PlayerDetailPanel.VERIFIED_MARK) or ""
+                box.value:SetText((fact.value or "") .. mark)
                 box.value:SetTextColor(Theme.Color(fact.notSet and "muted" or "text"))
                 box.notSet = fact.notSet
                 box.hint = fact.hint

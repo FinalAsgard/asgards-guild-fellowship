@@ -446,3 +446,14 @@ test.test("roster list model: Departed is empty when nobody left", function()
 end)
 
 -- Review ------------------------------------------------------------------------
+
+test.test("roster list model: a player the Discord bridge verified carries the Discord mark's hover", function()
+    local world = setup()
+    local view = world.build({ discordMark = function(playerId)
+        return playerId == world.playerOf("Anvil") and "Verified on Discord · since day 5" or nil
+    end })
+
+    test.assertEqual("Verified on Discord · since day 5", cardOf(view, "Anvil").discord)
+    test.assertEqual(nil, cardOf(view, "Bolt").discord, "unverified players show nothing")
+    test.assertEqual(nil, cardOf(world.build(), "Anvil").discord, "nor without the lookup")
+end)

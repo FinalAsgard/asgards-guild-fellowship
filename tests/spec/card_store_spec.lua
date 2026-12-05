@@ -213,7 +213,7 @@ test.test("a profile card is refused unless its author is its character, or an o
     test.assertFalse(ok, "nobody else sets a character's roles, not even an officer")
     test.assertEqual(rules.REFUSED_NOT_SELF, why)
     local kind
-    for _, kind in ipairs({ "discord", "location", "bio" }) do
+    for _, kind in ipairs({ "discordAlias", "location", "bio" }) do
         test.assertTrue(judge:Judge(card({ k = kind, s = MEMBER, a = MEMBER, v = "own" })), kind .. " by itself")
         test.assertTrue(judge:Judge(card({ k = kind, s = MEMBER, a = OFFICER, v = "set" })), kind .. " by an officer")
         test.assertFalse(judge:Judge(card({ k = kind, s = MEMBER, a = "hammer-area52", v = "x" })),
@@ -225,6 +225,41 @@ test.test("a profile card is refused unless its author is its character, or an o
     test.assertFalse(judge:Judge(card({ k = "discord", s = MEMBER, a = MEMBER, v = string.rep("x", 33) })))
     test.assertEqual(2, rules.KINDS.roles.tier)
     test.assertEqual(2, rules.KINDS.discord.tier)
+    test.assertEqual(2, rules.KINDS.discordAlias.tier)
     test.assertEqual(3, rules.KINDS.location.tier)
     test.assertEqual(3, rules.KINDS.bio.tier)
+end)
+
+test.test("only an officer writes a Discord ID, but one a character wrote for itself before v1.0 still counts", function()
+    local addon = load()
+    local rules = addon.CardRules
+    local since = rules.DISCORD_ID_OFFICER_SINCE
+    local judge = rules.Create({
+        isOfficer = function(key)
+            return key == OFFICER
+        end,
+        now = function()
+            return since + 1000
+        end,
+    })
+
+    local ok, why = judge:Judge(card({ k = "discord", s = MEMBER, a = MEMBER, v = "wrench", t = since }))
+    test.assertFalse(ok, "a member's own Discord ID from v1.0 on")
+    test.assertEqual(rules.REFUSED_NOT_OFFICER, why)
+    test.assertFalse(judge:Judge(card({ k = "discord", s = MEMBER, a = "hammer-area52", v = "x", t = since - 5 })),
+        "another member's, even an early one")
+    test.assertTrue(judge:Judge(card({ k = "discord", s = MEMBER, a = MEMBER, v = "wrench", t = since - 5 })),
+        "a member's own from before v1.0 is kept")
+    test.assertTrue(judge:Judge(card({ k = "discord", s = MEMBER, a = MEMBER, v = "wrench",
+        t = rules.CONVERTED_TIME })), "converted from v1")
+    test.assertTrue(judge:Judge(card({ k = "discord", s = MEMBER, a = OFFICER, v = "FinalAsgard", t = since })),
+        "an officer's, with capitals")
+    test.assertTrue(judge:Judge(card({ k = "discord", s = MEMBER, a = OFFICER, v = "Final Asgard", t = since })),
+        "and spaces")
+    test.assertTrue(judge:Judge(card({ k = "discordAlias", s = MEMBER, a = MEMBER, v = "Zel windran", t = since })))
+
+    -- An early ID of a character's own never needs adopting by an officer.
+    test.assertFalse(rules.NeedsOfficer(card({ k = "discord", s = MEMBER, a = MEMBER, t = since - 5 })))
+    test.assertTrue(rules.NeedsOfficer(card({ k = "discord", s = MEMBER, a = OFFICER, t = since })))
+    test.assertFalse(rules.NeedsOfficer(card({ k = "discordAlias", s = MEMBER, a = MEMBER, t = since })))
 end)

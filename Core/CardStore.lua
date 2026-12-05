@@ -25,8 +25,9 @@ local CardStore = {
 }
 -- Kinds where the earliest card wins instead (then the lesser author):
 -- the guild's origin, so the first officer to publish an official roster
--- keeps it (see Migration).
-CardStore.EARLIEST_WINS = { origin = true }
+-- keeps it (see Migration), and the first time a player was seen talking
+-- from Discord (see DiscordSightings).
+CardStore.EARLIEST_WINS = { origin = true, dfirst = true }
 addon.CardStore = CardStore
 
 local Store = {}

@@ -9,7 +9,8 @@ local PlayerAudit = {
 }
 addon.PlayerAudit = PlayerAudit
 
-local FIELDS = { alias = "Alias", discord = "Discord", location = "Location", bio = "Bio" }
+local FIELDS = { alias = "Alias", discord = "Discord ID", discordAlias = "Discord alias", location = "Location",
+    bio = "Bio" }
 
 local function quoted(text)
     if type(text) ~= "string" or text == "" then
@@ -91,8 +92,8 @@ function PlayerAudit.FindPlayers(partition, text, keyOf)
 end
 
 -- What `/agf probe player` prints about player `playerId`: its alias and
--- that alias's stamp, each character's link and Discord username with
--- theirs, and the newest logged changes. `options.name(key)` -> how a
+-- that alias's stamp, each character's link and Discord ID with theirs,
+-- the Discord ID and alias shown, and the newest logged changes. `options.name(key)` -> how a
 -- character is shown, `options.formatTime(timestamp)` -> text.
 function PlayerAudit.ProbeLines(partition, playerId, options)
     local name, formatTime = options.name, options.formatTime
@@ -127,12 +128,13 @@ function PlayerAudit.ProbeLines(partition, playerId, options)
         local line = "  " .. name(keys[index]) .. (keys[index] == player.main and " (main)" or "") ..
             ": link from " .. tostring(character.source or "?") .. ", " .. stamp(character.mainAt, character.mainBy)
         if character.discord ~= nil then
-            line = line .. "; Discord " .. quoted(character.discord) .. " " ..
+            line = line .. "; Discord ID " .. quoted(character.discord) .. " " ..
                 stamp(character.discordAt, character.discordBy)
         end
         table.insert(lines, line)
     end
-    table.insert(lines, "  Discord shown: " .. quoted((partition:PlayerProfileText(playerId, "discord"))))
+    table.insert(lines, "  Discord ID shown: " .. quoted((partition:PlayerProfileText(playerId, "discord")))
+        .. ", Discord alias shown: " .. quoted((partition:PlayerProfileText(playerId, "discordAlias"))))
     local changes = partition:GetChanges(playerId)
     if changes[1] == nil then
         table.insert(lines, "  No changes logged yet.")

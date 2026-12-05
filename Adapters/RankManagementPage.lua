@@ -596,6 +596,8 @@ function Page:buildRow(parent)
     row.sub = ui:Text(row, "", "regular", "small", "muted")
     row.sub:SetJustifyH("LEFT")
     row.sub:SetWordWrap(false)
+    -- A verified player's Discord mark, after the name.
+    row.discord = ui:DiscordMark(row)
     row.status = ui:Text(row, "", "semibold", "body", "text")
     row.status:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.m, 0)
     row.status:SetWidth(RankManagementPage.STATUS_WIDTH)
@@ -826,7 +828,12 @@ function Page:fillRow(frame, entry)
     frame.name:SetWordWrap(false)
     self:fillCells(frame, entry)
     local RankUpViewModel = addon.RankUpViewModel
-    frame.name:SetText(entry.name .. (entry.rankText and ("  |cff9d9d9d" .. entry.rankText .. "|r") or ""))
+    -- The Discord mark goes right after the name, before "→ Member".
+    frame.name:SetText(entry.name)
+    local ok, nameWidth = pcall(frame.name.GetStringWidth, frame.name)
+    local gap = entry.discord ~= nil and addon.Widgets.DISCORD_GAP or ""
+    frame.name:SetText(entry.name .. gap .. (entry.rankText and ("  |cff9d9d9d" .. entry.rankText .. "|r") or ""))
+    frame.discord:Place(frame.name, entry.discord, ok and type(nameWidth) == "number" and nameWidth or nil)
     frame.status:SetText(entry.status == RankUpViewModel.NONE and "" or entry.status)
     local due = entry.status == RankUpViewModel.DUE
     local color = "text"

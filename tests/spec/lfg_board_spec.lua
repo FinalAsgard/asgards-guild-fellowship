@@ -2077,22 +2077,26 @@ test.test("roster: a member is offered only what they may do to their own player
         menuLabels(page))
     page.menu:Close()
 
-    -- Set Discord... on their own player is their own, saved at once.
+    -- Set Discord... on their own player sets their Discord alias, saved at
+    -- once; the Discord ID is an officer's.
     test.assertTrue(page.detail.actions.shown)
     page.detail.actions.scripts.OnClick(page.detail.actions)
     test.assertEqual("Whisper, Invite, Set alias..., Set Discord..., Declare as main", menuLabels(page))
     page.menu.rows[4].scripts.OnClick(page.menu.rows[4])
-    page.prompt.single:SetValue("hammer#1")
+    test.assertFalse(page.prompt.second.shown)
+    page.prompt.single:SetValue("Hammer Time")
     page.prompt.save.scripts.OnClick(page.prompt.save)
     do
         local _, partition, normalizer = addon.rosterController:QuietContext()
         local own = partition:GetCharacter(normalizer:Key("Hammer Smith")).player
-        test.assertEqual("hammer#1", (partition:PlayerProfileText(own, "discord")))
+        test.assertEqual("Hammer Time", (partition:PlayerProfileText(own, "discordAlias")))
+        test.assertEqual(nil, (partition:PlayerProfileText(own, "discord")))
     end
 
-    -- And they edit their own location and bio from the Bio tab.
+    -- And they edit their own Discord, location and bio from the Bio tab.
     page.detail:ShowTab("bio")
-    local edit = page.detail.edits[1]
+    test.assertEqual("discord", page.detail.edits[1].field)
+    local edit = page.detail.edits[2]
     test.assertTrue(edit.shown)
     test.assertEqual("location", edit.field)
     edit.scripts.OnClick(edit)
@@ -2102,7 +2106,7 @@ test.test("roster: a member is offered only what they may do to their own player
     local _, partition, normalizer = addon.rosterController:QuietContext()
     local player = partition:GetCharacter(normalizer:Key("Hammer Smith")).player
     test.assertEqual("Lakeshire", (partition:PlayerProfileText(player, "location")))
-    local bioEdit = page.detail.edits[2]
+    local bioEdit = page.detail.edits[3]
     test.assertEqual("bio", bioEdit.field)
     bioEdit.scripts.OnClick(bioEdit)
     test.assertTrue(page.prompt.multi.shown)

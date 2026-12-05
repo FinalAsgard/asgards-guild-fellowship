@@ -153,6 +153,59 @@ test.test("player detail view model: with every slot taken, the star can remove 
     test.assertTrue(world.build("Anvil").header.canToggle)
 end)
 
+test.test("player detail view model: the Discord tile shows the alias, else the Discord ID, and both on hover",
+    function()
+    local world = setup()
+    local now = 1790000000
+    local tile = world.build("Bolt").tiles[1]
+    test.assertEqual("Not set", tile.value)
+    test.assertEqual("Discord alias: Not set\nDiscord ID: Not set", tile.hint)
+
+    world.partition:SetProfileText(world.keys.Bolt, "discord", "boltthor", now, world.keys.Bolt)
+    tile = world.build("Bolt").tiles[1]
+    test.assertEqual("boltthor", tile.value, "no alias: the Discord ID")
+    test.assertFalse(tile.notSet)
+
+    world.partition:SetProfileText(world.keys.Bolt, "discordAlias", "Bolt the Bold", now, world.keys.Bolt)
+    tile = world.build("Bolt").tiles[1]
+    test.assertEqual("Bolt the Bold", tile.value)
+    test.assertEqual("Discord alias: Bolt the Bold\nDiscord ID: boltthor", tile.hint)
+
+    world.partition:SetProfileText(world.keys.Bolt, "discord", "", now + 1, world.keys.Bolt)
+    tile = world.build("Bolt").tiles[1]
+    test.assertEqual("Bolt the Bold", tile.value, "an alias alone")
+    test.assertEqual("Discord alias: Bolt the Bold\nDiscord ID: Not set", tile.hint)
+end)
+
+test.test("player detail view model: a verified player's Discord tile has the mark, and the hover the details",
+    function()
+    local world = setup()
+    world.partition:SetProfileText(world.keys.Bolt, "discord", "Boltthor", 100, world.keys.Bolt)
+    local verification = { verified = true, locked = true, memberId = "0x1",
+        first = { at = 1000, by = world.keys.Bolt, linked = world.keys.Bolt },
+        last = { at = 2000, by = world.keys.Bolt, linked = world.keys.Bolt } }
+    local view = world.build("Bolt", { discord = function()
+        return verification
+    end })
+    local tile = view.tiles[1]
+
+    test.assertTrue(tile.verified)
+    test.assertTrue(view.panel.discordLocked)
+    test.assertContains(tile.hint, "Discord ID: Boltthor (locked: set by the Discord bridge)")
+    test.assertContains(tile.hint, "Verified: day 1000, seen by Bolt")
+    test.assertContains(tile.hint, "Last seen: day 2000, seen by Bolt")
+    test.assertContains(tile.hint, "Linked to: Bolt (last online)")
+    test.assertContains(tile.hint, "It doesn't expire.")
+
+    -- Not verified: no mark, and only the alias and ID on hover.
+    view = world.build("Bolt", { discord = function()
+        return { verified = false, locked = false }
+    end })
+    test.assertFalse(view.tiles[1].verified)
+    test.assertFalse(view.panel.discordLocked)
+    test.assertEqual("Discord alias: Not set\nDiscord ID: Boltthor", view.tiles[1].hint)
+end)
+
 test.test("player detail view model: the tiles, with Not set and Never when a fact is missing", function()
     local world = setup()
     local tiles = world.build("Bolt").tiles
@@ -372,7 +425,7 @@ test.test("player detail view model: Bio and Log are the old player panel's rows
     end
     test.assertEqual("Posted 3 ads", view.logRows[1].text)
     test.assertEqual(#old.bioRows, #view.bioRows)
-    test.assertEqual("Likes boats", view.bioRows[4].text)
+    test.assertEqual("Likes boats", view.bioRows[6].text)
 end)
 
 test.test("player detail view model: only the logged-in character's card gets toggles, for its class's roles", function()
