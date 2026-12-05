@@ -2,7 +2,7 @@ local test = require("tests.test_helper")
 
 -- A stand-in for the game's frames, just enough to see where the Guild
 -- Recruit window is placed and dragged: each frame records its last point,
--- its scripts and whether it's movable; every other method does nothing.
+-- its text, its scripts and whether it's movable; every other method does nothing.
 -- The screen is 1000 high with its top-left at (0, 1000).
 local function newScreen()
     local screen = {}
@@ -13,6 +13,7 @@ local function newScreen()
         end
         function frame:ClearAllPoints() self.point = nil end
         function frame:SetScript(name, handler) self.scripts[name] = handler end
+        function frame:SetText(text) self.text = text end
         function frame:Show() self.shown = true end
         function frame:Hide() self.shown = false end
         function frame:GetLeft() return self.left end
@@ -41,7 +42,7 @@ local function newScreen()
 end
 
 local function newPrompts(saved)
-    local addon = test.newAddon("Adapters/RecruitPrompts.lua")
+    local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/RecruitPrompts.lua")
     local screen = newScreen()
     local world = { saved = saved, screen = screen, saves = 0 }
     world.prompts = addon.RecruitPrompts.Create({ environment = screen }, {
@@ -151,4 +152,29 @@ test.test("recruit prompts: the window has a layer of its own, above the add-on'
     -- stayed behind. Its rows set no layer of their own, so they go with it.
     test.assertEqual("DIALOG", world.prompts.frame.strata)
     test.assertEqual(nil, rawget(world.prompts.rows[1].frame, "strata"))
+end)
+
+test.test("recruit prompts: the window is a Theme panel titled Guild Recruit, with Widgets buttons that answer", function()
+    local world = newPrompts(nil)
+    local answered = {}
+    local function record(name)
+        return function(key)
+            table.insert(answered, name .. ":" .. key)
+        end
+    end
+
+    world.prompts:Show(PROMPT, { post = record("post"), notNow = record("notNow"), offHere = record("offHere") })
+
+    local frame = world.prompts.frame
+    test.assertEqual("function", type(rawget(frame, "SetFill")))
+    test.assertEqual("gold", frame.borderColor)
+    test.assertEqual("Guild Recruit", frame.title.text)
+    local row = world.prompts.rows[1]
+    test.assertEqual("Advertise in Trade?", row.text.text)
+    test.assertEqual("Post", row.post.labelText)
+    test.assertEqual("function", type(rawget(row.post, "SetActive")))
+    row.post.scripts.OnClick(row.post)
+    row.notNow.scripts.OnClick(row.notNow)
+    row.offHere.scripts.OnClick(row.offHere)
+    test.assertEqual("post:trade,notNow:trade,offHere:trade", table.concat(answered, ","))
 end)

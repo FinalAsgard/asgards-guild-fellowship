@@ -1,24 +1,24 @@
 local _, addon = ...
 
--- Guild Recruit's prompts: one window of its own, centered horizontally
--- about a quarter to a third of the way down the screen, well away from
--- Guild Greet's prompts on the left. It has a "Guild Recruit" heading over
--- a deep blue panel with a blue edge, so it's never mistaken for a greet
--- prompt, and one row per prompt with its question and Post, Not now and
--- Off here buttons. It can always be dragged somewhere else, and it stays
--- where it's dropped, across reloads and on every character. The frame is
--- made on first use and reused. Like the other adapters, a failing frame
--- call hides the prompts rather than raising an error.
+-- Guild Recruit's prompts: one window of its own in the new UI's look (a
+-- Theme panel with a gold edge, Inter text and Widgets buttons), centered
+-- horizontally about a quarter to a third of the way down the screen, well
+-- away from the Greetings card on the left. A "Guild Recruit" title heads
+-- it, then one row per prompt with its question and Post, Not now and Off
+-- here buttons. It can always be dragged somewhere else, and it stays where
+-- it's dropped, across reloads and on every character. The frame is made on
+-- first use and reused. Like the other adapters, a failing frame call hides
+-- the prompts rather than raising an error.
+local Theme = addon.Theme
+
 local RecruitPrompts = {
-    WIDTH = 460,
-    HEADER_HEIGHT = 30,
+    WIDTH = 480,
+    HEADER_HEIGHT = 36,
     ROW_HEIGHT = 36,
-    PADDING = 12,
-    EDGE = 2,
+    PADDING = 14,
     BUTTON_WIDTH = 72,
-    BUTTON_HEIGHT = 24,
-    SMALL_BUTTON_WIDTH = 52,
-    CLOSE_SIZE = 24,
+    SMALL_BUTTON_WIDTH = 56,
+    CLOSE_SIZE = 20,
     -- How far down the screen the window's top sits, as a share of the
     -- screen's height, and the offset used when the height is unknown.
     DOWN_SHARE = 0.28,
@@ -93,9 +93,9 @@ function Prompts:window()
     if self.frame ~= nil then
         return self.frame
     end
-    local createFrame = self.environment.CreateFrame
-    local parent = self.environment.UIParent
-    local frame = createFrame("Frame", nil, parent)
+    local ui = addon.Widgets.Create(self.environment)
+    self.ui = ui
+    local frame = ui:Panel(self.environment.UIParent, { fill = "background", border = "gold" })
     frame:SetWidth(RecruitPrompts.WIDTH)
     frame:SetHeight(RecruitPrompts.HEADER_HEIGHT + RecruitPrompts.ROW_HEIGHT)
     -- A strata of its own, above the add-on's window (HIGH): sharing a
@@ -119,58 +119,40 @@ function Prompts:window()
         self:saveCurrent()
     end)
 
-    local edge = frame:CreateTexture(nil, "BACKGROUND")
-    edge:SetAllPoints(frame)
-    edge:SetColorTexture(0.25, 0.55, 0.95, 0.95)
-    local background = frame:CreateTexture(nil, "BORDER")
-    background:SetPoint("TOPLEFT", frame, "TOPLEFT", RecruitPrompts.EDGE, -RecruitPrompts.EDGE)
-    background:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -RecruitPrompts.EDGE, RecruitPrompts.EDGE)
-    background:SetColorTexture(0.04, 0.08, 0.2, 0.94)
-
-    local heading = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    heading:SetPoint("TOP", frame, "TOP", 0, -8)
-    heading:SetText("Guild Recruit")
+    frame.title = ui:Text(frame, "Guild Recruit", "semibold", "title", "text")
+    frame.title:SetPoint("TOPLEFT", frame, "TOPLEFT", RecruitPrompts.PADDING, -RecruitPrompts.PADDING)
 
     frame:Hide()
     return frame
+end
+
+-- A row's frame, the window's full width; the layout places it.
+function Prompts:rowFrame()
+    local frame = self.environment.CreateFrame("Frame", nil, self:window())
+    frame:SetWidth(RecruitPrompts.WIDTH)
+    frame:SetHeight(RecruitPrompts.ROW_HEIGHT)
+    return frame
+end
+
+-- Its text, on the left up to `rightOf`, one line in the body font.
+function Prompts:rowText(frame, rightOf)
+    local text = self.ui:Text(frame, "", "regular", "body", "text")
+    text:SetPoint("LEFT", frame, "LEFT", RecruitPrompts.PADDING, 0)
+    text:SetPoint("RIGHT", rightOf, "LEFT", -Theme.SPACING.s, 0)
+    text:SetJustifyH("LEFT")
+    if type(text.SetWordWrap) == "function" then
+        text:SetWordWrap(false)
+    end
+    return text
 end
 
 function Prompts:row(index)
     if self.rows[index] ~= nil then
         return self.rows[index]
     end
-    local createFrame = self.environment.CreateFrame
-    local window = self:window()
-    local frame = createFrame("Frame", nil, window)
-    frame:SetWidth(RecruitPrompts.WIDTH)
-    frame:SetHeight(RecruitPrompts.ROW_HEIGHT)
-    frame:SetPoint("TOPLEFT", window, "TOPLEFT", 0,
-        -RecruitPrompts.HEADER_HEIGHT - (index - 1) * RecruitPrompts.ROW_HEIGHT)
-
+    local ui = self.ui or addon.Widgets.Create(self.environment)
+    local frame = self:rowFrame()
     local row = { frame = frame }
-    local function button(text, width)
-        local made = createFrame("Button", nil, frame, "UIPanelButtonTemplate")
-        made:SetWidth(width)
-        made:SetHeight(RecruitPrompts.BUTTON_HEIGHT)
-        made:SetText(text)
-        return made
-    end
-    -- Off here sits at the far right, Not now left of it, then Post.
-    row.offHere = button("Off here", RecruitPrompts.BUTTON_WIDTH)
-    row.offHere:SetPoint("RIGHT", frame, "RIGHT", -RecruitPrompts.PADDING, 0)
-    row.notNow = button("Not now", RecruitPrompts.BUTTON_WIDTH)
-    row.notNow:SetPoint("RIGHT", row.offHere, "LEFT", -4, 0)
-    row.post = button("Post", RecruitPrompts.SMALL_BUTTON_WIDTH)
-    row.post:SetPoint("RIGHT", row.notNow, "LEFT", -4, 0)
-
-    row.text = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    row.text:SetPoint("LEFT", frame, "LEFT", RecruitPrompts.PADDING, 0)
-    row.text:SetPoint("RIGHT", row.post, "LEFT", -10, 0)
-    row.text:SetJustifyH("LEFT")
-    if type(row.text.SetWordWrap) == "function" then
-        row.text:SetWordWrap(false)
-    end
-
     local function answer(name)
         return function()
             if row.key ~= nil and self.handlers ~= nil then
@@ -178,9 +160,19 @@ function Prompts:row(index)
             end
         end
     end
-    row.post:SetScript("OnClick", answer("post"))
-    row.notNow:SetScript("OnClick", answer("notNow"))
-    row.offHere:SetScript("OnClick", answer("offHere"))
+    local function button(text, kind, width, name)
+        local made = ui:Button(frame, text, kind, answer(name))
+        made:SetWidth(width)
+        return made
+    end
+    -- Off here sits at the far right, Not now left of it, then Post.
+    row.offHere = button("Off here", "secondary", RecruitPrompts.BUTTON_WIDTH, "offHere")
+    row.offHere:SetPoint("RIGHT", frame, "RIGHT", -RecruitPrompts.PADDING, 0)
+    row.notNow = button("Not now", "secondary", RecruitPrompts.BUTTON_WIDTH, "notNow")
+    row.notNow:SetPoint("RIGHT", row.offHere, "LEFT", -Theme.SPACING.xs, 0)
+    row.post = button("Post", "primary", RecruitPrompts.SMALL_BUTTON_WIDTH, "post")
+    row.post:SetPoint("RIGHT", row.notNow, "LEFT", -Theme.SPACING.xs, 0)
+    row.text = self:rowText(frame, row.post)
 
     self.rows[index] = row
     return row
@@ -191,32 +183,11 @@ function Prompts:questionRow()
     if self.question ~= nil then
         return self.question
     end
-    local createFrame = self.environment.CreateFrame
-    local frame = createFrame("Frame", nil, self:window())
-    frame:SetWidth(RecruitPrompts.WIDTH)
-    frame:SetHeight(RecruitPrompts.ROW_HEIGHT)
+    local ui = self.ui or addon.Widgets.Create(self.environment)
+    local frame = self:rowFrame()
     frame:SetPoint("TOPLEFT", self:window(), "TOPLEFT", 0, -RecruitPrompts.HEADER_HEIGHT)
 
     local row = { frame = frame }
-    row.close = createFrame("Button", nil, frame, "UIPanelCloseButton")
-    row.close:SetWidth(RecruitPrompts.CLOSE_SIZE)
-    row.close:SetHeight(RecruitPrompts.CLOSE_SIZE)
-    row.close:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
-    row.no = createFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    row.no:SetWidth(RecruitPrompts.SMALL_BUTTON_WIDTH)
-    row.no:SetHeight(RecruitPrompts.BUTTON_HEIGHT)
-    row.no:SetPoint("RIGHT", row.close, "LEFT", -4, 0)
-    row.no:SetText("No")
-    row.yes = createFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    row.yes:SetWidth(RecruitPrompts.SMALL_BUTTON_WIDTH)
-    row.yes:SetHeight(RecruitPrompts.BUTTON_HEIGHT)
-    row.yes:SetPoint("RIGHT", row.no, "LEFT", -4, 0)
-    row.yes:SetText("Yes")
-    row.text = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    row.text:SetPoint("LEFT", frame, "LEFT", RecruitPrompts.PADDING, 0)
-    row.text:SetPoint("RIGHT", row.yes, "LEFT", -8, 0)
-    row.text:SetJustifyH("LEFT")
-
     local function answer(name)
         return function()
             if self.questionHandlers ~= nil then
@@ -224,9 +195,15 @@ function Prompts:questionRow()
             end
         end
     end
-    row.yes:SetScript("OnClick", answer("yes"))
-    row.no:SetScript("OnClick", answer("no"))
-    row.close:SetScript("OnClick", answer("close"))
+    row.close = ui:IconButton(frame, Theme.TEXTURES.close, RecruitPrompts.CLOSE_SIZE, answer("close"))
+    row.close:SetPoint("RIGHT", frame, "RIGHT", -RecruitPrompts.PADDING, 0)
+    row.no = ui:Button(frame, "No", "secondary", answer("no"))
+    row.no:SetWidth(RecruitPrompts.SMALL_BUTTON_WIDTH)
+    row.no:SetPoint("RIGHT", row.close, "LEFT", -Theme.SPACING.xs, 0)
+    row.yes = ui:Button(frame, "Yes", "primary", answer("yes"))
+    row.yes:SetWidth(RecruitPrompts.SMALL_BUTTON_WIDTH)
+    row.yes:SetPoint("RIGHT", row.no, "LEFT", -Theme.SPACING.xs, 0)
+    row.text = self:rowText(frame, row.yes)
     self.question = row
     return row
 end
