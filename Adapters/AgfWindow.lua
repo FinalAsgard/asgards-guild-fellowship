@@ -279,8 +279,6 @@ local function visible(module)
     return ok and shown == true
 end
 
--- Lays the sidebar's module buttons out top to bottom, leaving out the
--- hidden ones, with each group's label over its first shown module.
 -- "Out of date" beside the version, hidden until a newer release is
 -- heard, with a hint naming it. Its flashing is left out on a client that
 -- can't animate.
@@ -343,6 +341,8 @@ function Window:IsOutOfDate()
     return self.newerVersion ~= nil
 end
 
+-- Lays the sidebar's module buttons out top to bottom, leaving out the
+-- hidden ones, with each group's label over its first shown module.
 function Window:layoutSidebar()
     if self.sidebar == nil then
         return
