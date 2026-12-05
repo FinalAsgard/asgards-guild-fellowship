@@ -424,6 +424,24 @@ test.test("discord bridge: a report older than the Discord ID it would replace l
     test.assertEqual("Newer", (node.partition:PlayerProfileText(kitt, "discord")))
 end)
 
+test.test("discord bridge: seen again after an officer's newer ID outdated the report, the bridge's ID wins",
+    function()
+    local _, node = anchored()
+    local kitt = playerIdOf(node, KITT)
+    node.sightings:Observe(line({ discordId = "NameA" }), GM, NOW + 100)
+    node.store:Write("discord", KITT, "NameB", OFFICER, NOW + 200)
+    node.roster:Rebuild(OFFICER, NOW + 200, "local")
+    handle(node, NOW + 300)
+    test.assertEqual("NameB", (node.partition:PlayerProfileText(kitt, "discord")), "the older report")
+
+    local cards = node.sightings:Observe(line({ discordId = "NameA" }), GM, NOW + 400)
+    test.assertEqual("request", kinds(cards))
+    handle(node, NOW + 500)
+    test.assertEqual("NameA", (node.partition:PlayerProfileText(kitt, "discord")))
+    -- Asked once: the ID matches now.
+    test.assertEqual("", kinds(node.sightings:Observe(line({ discordId = "NameA" }), GM, NOW + 600)))
+end)
+
 test.test("discord bridge: a bridge request with no Discord member is unreadable", function()
     local addon, node = setup()
     local plan = addon.RequestEngine.Plan(node.store, node.roster.projection or addon.RosterProjection.Project(

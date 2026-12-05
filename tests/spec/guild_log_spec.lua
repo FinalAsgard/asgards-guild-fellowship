@@ -1134,6 +1134,20 @@ test.test("a Discord ID changed back to an earlier name is its own entry", funct
     test.assertEqual(0, (log:RecordBatch({ change("zadethor", "Brightmane", NOW + 5) })))
 end)
 
+test.test("a Discord ID change back, read before the change between, is still its own entry", function()
+    local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/GuildLogView.lua")
+    local log = addon.GuildLog.Create({})
+    local function change(from, to, at)
+        return { type = addon.GuildLog.DISCORD, character = "kitt-area52", from = from, to = to, at = at,
+            tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE }
+    end
+
+    test.assertEqual(1, (log:RecordBatch({ change("zadethor", "Brightmane", NOW) })))
+    test.assertEqual(1, (log:RecordBatch({ change("Bright2", "Brightmane", NOW + 120) })), "arrived early")
+    test.assertEqual(1, (log:RecordBatch({ change("Brightmane", "Bright2", NOW + 60) })))
+    test.assertEqual(3, #log:Entries())
+end)
+
 test.test("an alt the Discord bridge linked reads as a sentence", function()
     local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/GuildLogView.lua")
     local entry = { type = addon.GuildLog.DISCORD_LINK, character = "zelbank", actor = "zel", to = "Zelwindran",

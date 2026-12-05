@@ -210,7 +210,11 @@ function Sightings:Observe(bridged, reporter, now)
         local subject = engine.SubjectOf(reporter, engine.WHAT_BRIDGE, bridged.memberId)
         local value = engine.ValueOf(target or player.main, bridged.discordId)
         local held = self.store:Get(rules.KIND_REQUEST, subject)
-        if held == nil or held.v ~= value then
+        -- Asked again when answered while the ID still differs: an officer's
+        -- newer ID may have outdated it.
+        if held == nil or held.v ~= value
+            or (discordId ~= bridged.discordId and not engine.IsWaiting(self.store, held))
+        then
             table.insert(written, self.store:Write(rules.KIND_REQUEST, subject, value, reporter, now))
         end
     end

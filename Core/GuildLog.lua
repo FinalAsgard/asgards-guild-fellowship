@@ -180,8 +180,9 @@ function Log:separated(a, b)
 end
 
 -- The stored entry `event` repeats, or nil: the same type, character, and
--- actor (when both name one), at a time within either's tolerance, and not
--- one in `skip`. The closest in time wins.
+-- actor (when both name one), the same change (from and to), at a time
+-- within either's tolerance, and not one in `skip`. The closest in time
+-- wins.
 function Log:match(event, skip)
     local best, bestGap
     local list = self.byCharacter[event.character] or {}
@@ -190,7 +191,7 @@ function Log:match(event, skip)
         local entry = list[entryIndex]
         if not skip[entry] and entry.type == event.type
             and (entry.actor == nil or event.actor == nil or entry.actor == event.actor)
-            and entry.to == event.to
+            and entry.to == event.to and entry.from == event.from
         then
             local gap = math.abs(entry.at - event.at)
             local tolerance = math.max(entry.tolerance or GuildLog.LIVE_TOLERANCE,
