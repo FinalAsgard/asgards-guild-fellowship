@@ -2,8 +2,8 @@ local _, addon = ...
 
 -- Guild Greet's prompts, as one card in the new UI's look: a Theme panel
 -- titled "Greetings", with each prompt a row inside it holding the player's
--- name, a button named for the kind of greeting ("Welcome Back") and sized
--- to its text, and a small close. A group friend's name is marked by their
+-- name, a short button named for the kind of greeting ("WB", with the
+-- kind in full on hover) and sized to its text, and a small close. A group friend's name is marked by their
 -- tier (GroupFriends): blue when grouped with, the raid target star before
 -- it too when Frequent, and the star with the name in purple for the Top 5
 -- and pinned Friends.
@@ -42,9 +42,9 @@ local GreetPrompts = {
         friend = { color = "a335ee", star = true },
     },
     -- The greeting button's width when the client can't measure its labels.
-    BUTTON_WIDTH = 170,
+    BUTTON_WIDTH = 110,
     -- Room around a button's label.
-    BUTTON_TEXT_PADDING = 24,
+    BUTTON_TEXT_PADDING = 12,
     CLOSE_SIZE = 20,
     ROW_CLOSE_SIZE = 18,
     -- The scroll step, a row and its gap.
@@ -53,10 +53,16 @@ local GreetPrompts = {
     DEFAULT_ANCHOR = { point = "LEFT", x = 40, y = 120 },
     -- The greeting button's label for each kind of prompt (GreetPolicy's
     -- categories), and for any other.
+    -- Kept short so the card stays narrow; LABEL_HINTS says each in full.
     LABELS = {
-        join = "Welcome to the Guild",
+        join = "Welcome",
         login = "Greet",
-        welcomeBack = "Welcome Back",
+        welcomeBack = "WB",
+    },
+    LABEL_HINTS = {
+        join = "Welcome them to the guild: they just joined.",
+        login = "Greet them: they just logged in.",
+        welcomeBack = "Welcome them back: they were away a while.",
     },
     DEFAULT_LABEL = "Greet",
     -- The widest countdown a locked button adds to its label: a held
@@ -349,6 +355,7 @@ function Prompts:row(index)
     end)
     row.greet:SetWidth(self.buttonWidth)
     row.greet:SetPoint("RIGHT", row.close, "LEFT", -Theme.SPACING.xs, 0)
+    ui:Hint(row.greet, nil)
     row.name = ui:Text(frame, "", "semibold", "body", "text")
     row.name:SetPoint("LEFT", frame, "LEFT", Theme.SPACING.s, 0)
     row.name:SetPoint("RIGHT", row.greet, "LEFT", -Theme.SPACING.s, 0)
@@ -420,7 +427,7 @@ end
 -- its X. Each greeting button
 -- is named for its prompt's category and sized to fit its text. While
 -- `lockedFor` (whole seconds) is above 0, each is greyed out and counts
--- down, as "Welcome Back (3)". A prompt held through Slow mode's cooldown
+-- down, as "WB (3)". A prompt held through Slow mode's cooldown
 -- (`prompt.heldFor` seconds) is locked the same way, as "Greet (4:32)".
 function Prompts:Show(prompts, handlers, lockedFor)
     if type(self.environment.CreateFrame) ~= "function" then
@@ -442,6 +449,7 @@ function Prompts:Show(prompts, handlers, lockedFor)
                 waitFor = prompt.heldFor
             end
             row.greet:SetLabel(GreetPrompts.Label(prompt.category, waitFor))
+            row.greet.hint = GreetPrompts.LABEL_HINTS[prompt.category]
             row.greet:SetWidth(fittedWidth(row.greet) or self.buttonWidth)
             row.greet:SetActive(waitFor <= 0)
             row.frame:Show()

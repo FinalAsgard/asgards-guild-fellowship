@@ -249,16 +249,17 @@ test.test("greet prompts: while Greet is locked, its buttons are greyed out and 
     local world = newPrompts(nil)
 
     world.prompts:Show({ prompt(1, "welcomeBack"), prompt(2, "login") }, {}, 3)
-    test.assertEqual("Welcome Back (3)", world.prompts.rows[1].greet.labelText)
+    test.assertEqual("WB (3)", world.prompts.rows[1].greet.labelText)
     test.assertEqual("Greet (3)", world.prompts.rows[2].greet.labelText)
     test.assertFalse(world.prompts.rows[2].greet.active)
 
     world.prompts:Show({ prompt(1, "welcomeBack") }, {}, 0)
-    test.assertEqual("Welcome Back", world.prompts.rows[1].greet.labelText)
+    test.assertEqual("WB", world.prompts.rows[1].greet.labelText)
     test.assertTrue(world.prompts.rows[1].greet.active)
 end)
 
-test.test("greet prompts: each button is named for its kind of greeting, and answers", function()
+test.test("greet prompts: each button has a short name for its kind of greeting, in full on hover, and answers",
+    function()
     local world = newPrompts(nil)
     local greeted = {}
 
@@ -268,9 +269,11 @@ test.test("greet prompts: each button is named for its kind of greeting, and ans
     })
 
     local rows = world.prompts.rows
-    test.assertEqual("Welcome to the Guild", rows[1].greet.labelText)
+    test.assertEqual("Welcome", rows[1].greet.labelText)
     test.assertEqual("Greet", rows[2].greet.labelText)
-    test.assertEqual("Welcome Back", rows[3].greet.labelText)
+    test.assertEqual("WB", rows[3].greet.labelText)
+    test.assertEqual("Welcome them to the guild: they just joined.", rows[1].greet.hint)
+    test.assertEqual("Welcome them back: they were away a while.", rows[3].greet.hint)
     -- There's no long-absence prompt any more, or a Friends one: an
     -- unknown kind is a plain Greet.
     test.assertEqual("Greet", rows[4].greet.labelText)
@@ -280,16 +283,16 @@ test.test("greet prompts: each button is named for its kind of greeting, and ans
 end)
 
 test.test("greet prompts: each button fits its own label, and the card has room for the longest", function()
-    -- 6 pixels a letter, plus 24 of padding.
+    -- 6 pixels a letter, plus 12 of padding.
     local world = newPrompts(nil, 6)
 
     world.prompts:Show({ prompt(1, "login"), prompt(2, "join") }, {})
 
     local rows = world.prompts.rows
-    test.assertEqual(#"Greet" * 6 + 24, rows[1].greet.width)
-    test.assertEqual(#"Welcome to the Guild" * 6 + 24, rows[2].greet.width)
-    -- The rows match, with room for "Welcome to the Guild (88:88)".
-    local room = #"Welcome to the Guild (88:88)" * 6 + 24
+    test.assertEqual(#"Greet" * 6 + 12, rows[1].greet.width)
+    test.assertEqual(#"Welcome" * 6 + 12, rows[2].greet.width)
+    -- The rows match, with room for "Welcome (88:88)".
+    local room = #"Welcome (88:88)" * 6 + 12
     local rowWidth = 12 + 16 + 118 + 8 + room + 4 + 18 + 8
     test.assertEqual(rowWidth, rows[1].frame.width)
     test.assertEqual(rows[1].frame.width, rows[2].frame.width)
@@ -297,12 +300,12 @@ test.test("greet prompts: each button fits its own label, and the card has room 
 
     -- While locked, a button grows to fit its countdown.
     world.prompts:Show({ prompt(1, "login") }, {}, 3)
-    test.assertEqual(#"Greet (3)" * 6 + 24, rows[1].greet.width)
+    test.assertEqual(#"Greet (3)" * 6 + 12, rows[1].greet.width)
 
     -- A client that can't measure text gets the fixed width.
     world = newPrompts(nil)
     world.prompts:Show({ prompt(1, "login") }, {})
-    test.assertEqual(170, world.prompts.rows[1].greet.width)
+    test.assertEqual(110, world.prompts.rows[1].greet.width)
 end)
 
 test.test("greet prompts: while Slow mode is on, the header says so in a few words", function()
@@ -398,7 +401,7 @@ test.test("greet prompts: a prompt held through Slow mode is locked with the tim
 
     test.assertEqual("Greet (4:32)", world.prompts.rows[1].greet.labelText)
     test.assertFalse(world.prompts.rows[1].greet.active)
-    test.assertEqual("Welcome to the Guild", world.prompts.rows[2].greet.labelText)
+    test.assertEqual("Welcome", world.prompts.rows[2].greet.labelText)
     test.assertTrue(world.prompts.rows[2].greet.active)
 
     -- Under a minute it's whole seconds; the longer of the two locks shows.
