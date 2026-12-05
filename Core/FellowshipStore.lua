@@ -735,6 +735,74 @@ function Store:SetGreetInInstances(enabled)
     return true
 end
 
+-- Whether greetings snooze while the user is in a party or raid group. Off
+-- unless turned on; unusable saved data counts as off.
+function Store:GreetSnoozeInParty()
+    local state = type(self.database) == "table" and self.database.greet or nil
+    return type(state) == "table" and state.snoozeInParty == true
+end
+
+-- Turns snoozing in a party on or off. An unusable existing value is left
+-- alone.
+function Store:SetGreetSnoozeInParty(enabled)
+    if type(enabled) ~= "boolean" then
+        return false
+    end
+    local state = self:GetGreetState()
+    if state == nil or (state.snoozeInParty ~= nil and type(state.snoozeInParty) ~= "boolean") then
+        return false
+    end
+    state.snoozeInParty = enabled
+    return true
+end
+
+-- Whether starred group friends are still prompted for while greetings are
+-- snoozed. Off unless turned on; unusable saved data counts as off.
+function Store:GreetFriendsWhileSnoozed()
+    local state = type(self.database) == "table" and self.database.greet or nil
+    return type(state) == "table" and state.friendsWhileSnoozed == true
+end
+
+-- Turns greeting friends while snoozed on or off. An unusable existing value
+-- is left alone.
+function Store:SetGreetFriendsWhileSnoozed(enabled)
+    if type(enabled) ~= "boolean" then
+        return false
+    end
+    local state = self:GetGreetState()
+    if state == nil or (state.friendsWhileSnoozed ~= nil and type(state.friendsWhileSnoozed) ~= "boolean") then
+        return false
+    end
+    state.friendsWhileSnoozed = enabled
+    return true
+end
+
+-- When the Greetings card's Snooze ends (server time in seconds), or nil
+-- when it was never pressed or the saved value is unusable. It's kept after
+-- it passes, and simply no longer snoozes.
+function Store:GreetSnoozedUntil()
+    local state = type(self.database) == "table" and self.database.greet or nil
+    local snoozedUntil = type(state) == "table" and state.snoozedUntil or nil
+    if type(snoozedUntil) ~= "number" or snoozedUntil ~= snoozedUntil then
+        return nil
+    end
+    return snoozedUntil
+end
+
+-- Snoozes greetings until `snoozedUntil` (server time in seconds), or wakes
+-- them with nil. An unusable existing value is replaced.
+function Store:SetGreetSnoozedUntil(snoozedUntil)
+    if snoozedUntil ~= nil and (type(snoozedUntil) ~= "number" or snoozedUntil ~= snoozedUntil) then
+        return false
+    end
+    local state = self:GetGreetState()
+    if state == nil then
+        return false
+    end
+    state.snoozedUntil = snoozedUntil
+    return true
+end
+
 -- Whether greet prompts mark the user's group friends (GroupFriends) and
 -- give them Guild Greet's perks. On unless turned off; unusable saved data
 -- counts as on.

@@ -656,26 +656,106 @@ if clientProfile.supported then
             return true
         end,
     })
+    -- Saved as whether to greet inside instances, so on here is that off.
     settings:Add("guildGreet", {
         id = "greetInInstances",
         kind = "toggle",
-        label = "Greet guild members during dungeons and raids",
+        label = "Snooze greetings when in dungeon",
         info = function()
-            return "Off by default: you get no greet prompts inside dungeons, raids, battlegrounds, arenas and " ..
+            return "On by default: you get no greet prompts inside dungeons, raids, battlegrounds, arenas and " ..
                 "keystone runs. Guildmates who come online while you're inside aren't prompted for later. " ..
-                "Turn this on to be prompted there too."
+                "Turn this off to be prompted there too."
         end,
         get = function()
             local store = rosterController:Store()
-            return store ~= nil and store:GreetInInstances()
+            return store == nil or not store:GreetInInstances()
         end,
         set = function(enabled)
             local store = rosterController:Store()
             if store == nil then
                 return nil, "saved data is unavailable"
             end
-            if not store:SetGreetInInstances(enabled) then
+            if not store:SetGreetInInstances(not enabled) then
+                return nil, "the saved setting is unreadable, so greetings stay snoozed there"
+            end
+            return true
+        end,
+    })
+    settings:Add("guildGreet", {
+        id = "greetSnoozeInParty",
+        kind = "toggle",
+        label = "Snooze greetings when in party",
+        info = function()
+            return "Off by default. While on, you get no greet prompts while you're in a party or raid group. " ..
+                "Guildmates who come online then aren't prompted for later."
+        end,
+        get = function()
+            local store = rosterController:Store()
+            return store ~= nil and store:GreetSnoozeInParty()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil then
+                return nil, "saved data is unavailable"
+            end
+            if not store:SetGreetSnoozeInParty(enabled) then
                 return nil, "the saved setting is unreadable, so it stays off"
+            end
+            return true
+        end,
+    })
+    settings:Add("guildGreet", {
+        id = "greetFriendsWhileSnoozed",
+        kind = "toggle",
+        label = "Greet friends while snoozed",
+        info = function()
+            return "Off by default. While on, your starred group friends (Frequent, Top 5 and your Friends) " ..
+                "still get greet prompts while greetings are snoozed."
+        end,
+        get = function()
+            local store = rosterController:Store()
+            return store ~= nil and store:GreetFriendsWhileSnoozed()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil then
+                return nil, "saved data is unavailable"
+            end
+            if not store:SetGreetFriendsWhileSnoozed(enabled) then
+                return nil, "the saved setting is unreadable, so it stays off"
+            end
+            return true
+        end,
+    })
+    -- The Greetings card's Snooze, from the window too: snooze for half an
+    -- hour, or wake greetings early.
+    settings:Add("guildGreet", {
+        id = "greetSnooze",
+        kind = "action",
+        label = "Snooze greetings for 30 minutes",
+        activeLabel = "Wake greetings",
+        info = function()
+            local snoozedUntil = guildGreet and guildGreet:SnoozedUntil(client:Timestamp())
+            if snoozedUntil == nil then
+                return "Snooze stops greet prompts for 30 minutes. The Greetings card has a Snooze button too."
+            end
+            return "Snoozed: " .. math.ceil((snoozedUntil - client:Timestamp()) / 60) .. " min left."
+        end,
+        active = function()
+            return guildGreet ~= nil and guildGreet:SnoozedUntil(client:Timestamp()) ~= nil
+        end,
+        run = function()
+            if guildGreet == nil then
+                return nil, "Guild Greet isn't running"
+            end
+            local done
+            if guildGreet:SnoozedUntil(client:Timestamp()) ~= nil then
+                done = guildGreet:Wake()
+            else
+                done = guildGreet:Snooze()
+            end
+            if not done then
+                return nil, "saved data is unavailable"
             end
             return true
         end,
@@ -1316,7 +1396,10 @@ if clientProfile.supported then
                 -- The Guild Greet settings' entries.
                 settingsRows = {
                     { id = "greetCharacter", info = true },
-                    { id = "greetInInstances", label = "Greet in dungeons and raids", info = true },
+                    { id = "greetInInstances", info = true },
+                    { id = "greetSnoozeInParty", info = true },
+                    { id = "greetFriendsWhileSnoozed", info = true },
+                    { id = "greetSnooze", info = true },
                     { id = "greetHighlightFriends" },
                     { id = "greetFor" },
                     { id = "greetMove" },
@@ -5933,6 +6016,9 @@ if clientProfile.supported then
         inInstance = function()
             return client:IsInInstance()
         end,
+        inParty = function()
+            return client:IsInGroup()
+        end,
         -- Older versions' "greeted" message (GuildGreet.LEGACY_GREETED),
         -- heard within seconds, however much sync traffic is waiting.
         announce = function(message)
@@ -6205,8 +6291,10 @@ if clientProfile.supported then
             guildRecruit:Refresh()
         elseif id == "guildGreet" or id == "greetCharacter" then
             guildGreet:OnEnabledChanged(guildGreet:IsEnabled())
-        elseif id == "greetInInstances" then
-            guildGreet:OnZoneChanged()
+        elseif id == "greetInInstances" or id == "greetSnoozeInParty" or id == "greetFriendsWhileSnoozed"
+            or id == "greetSnooze"
+        then
+            guildGreet:OnSnoozeChanged()
         elseif id == "greetHighlightFriends" or id == "greetFor" then
             guildGreet:Refresh()
         elseif id == "friendsOfficers" then
@@ -6929,10 +7017,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         guildRecruit:OnCombatChanged(true)
     end
     -- Advertise prompts follow the player from zone to zone, and greet
-    -- prompts close on entering an instance where they're off.
+    -- prompts close on entering an instance where greetings snooze.
     client:ObserveZone(function()
         guildRecruit:Refresh()
-        guildGreet:OnZoneChanged()
+        guildGreet:OnSnoozeChanged()
         -- A guessed purpose follows the party into a dungeon; relevance and
         -- Nearby follow the zone; no glow in instances.
         lfgOnZone()
@@ -6945,6 +7033,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         -- dungeon.
         lfgOnParty()
         recordParty()
+        -- Joining a group snoozes greetings while that's on.
+        guildGreet:OnSnoozeChanged()
         -- Groupmates leave the maps' dots, and those outside the group
         -- are dimmed.
         if mapPins ~= nil then

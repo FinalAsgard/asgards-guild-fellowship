@@ -389,3 +389,16 @@ test.test("greet prompts: a prompt held through Slow mode is locked with the tim
     test.assertEqual("1:05", addon.GreetPrompts.Countdown(65))
     test.assertEqual("15:00", addon.GreetPrompts.Countdown(900))
 end)
+
+test.test("greet prompts: Snooze in the card's header snoozes greetings", function()
+    local world = newPrompts(nil)
+    local snoozed = 0
+
+    world.prompts:Show({ prompt(1) }, { snooze = function() snoozed = snoozed + 1 end })
+    local snooze = world.prompts.card.snooze
+    test.assertEqual("Snooze", snooze.label.text)
+    test.assertEqual("Snooze greetings for 30 minutes", snooze.hint)
+    snooze.scripts.OnClick(snooze)
+
+    test.assertEqual(1, snoozed)
+end)

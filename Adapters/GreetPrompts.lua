@@ -9,7 +9,8 @@ local _, addon = ...
 -- and pinned Friends.
 -- The card grows with its prompts up to MAX_ROWS, then its list scrolls.
 -- While Slow mode is on, a short "Slow mode · 15 min" sits in its header.
--- The X at its top right closes the card and dismisses every prompt in it.
+-- Snooze in the header snoozes greetings for half an hour, and the X at its
+-- top right closes the card and dismisses every prompt in it.
 -- With no prompts it's hidden, unless it's unlocked for moving, when it
 -- shows empty with a hint. It can always be dragged by its title bar, and
 -- its place is saved when the drag ends; it defaults to the left side of
@@ -61,6 +62,10 @@ local GreetPrompts = {
     -- The widest countdown a locked button adds to its label: a held
     -- prompt's runs to Slow mode's 15 minutes.
     WIDEST_COUNTDOWN = " (88:88)",
+    -- The header's Snooze button.
+    SNOOZE = "Snooze",
+    SNOOZE_WIDTH = 56,
+    SNOOZE_HINT = "Snooze greetings for 30 minutes",
     -- Shown in the card while it's unlocked with no prompts.
     MOVE_HINT = "Drag the title to move the card.",
     STRATA = "MEDIUM",
@@ -186,8 +191,8 @@ function Prompts:width()
     return self:rowWidth() + 2 * GreetPrompts.PADDING
 end
 
--- The card, made on first use: its title bar (title, Slow mode, X) and the
--- scrolling list under it.
+-- The card, made on first use: its title bar (title, Slow mode, Snooze, X)
+-- and the scrolling list under it.
 function Prompts:cardFrame()
     if self.card ~= nil then
         return self.card
@@ -230,8 +235,15 @@ function Prompts:cardFrame()
     end)
     card.close:SetPoint("RIGHT", header, "RIGHT", -Theme.SPACING.s, 0)
     ui:Hint(card.close, "Close, and dismiss these greetings")
+    card.snooze = ui:TextButton(header, GreetPrompts.SNOOZE, GreetPrompts.SNOOZE_WIDTH, function()
+        if self.handlers ~= nil and self.handlers.snooze ~= nil then
+            self.handlers.snooze()
+        end
+    end)
+    card.snooze:SetPoint("RIGHT", card.close, "LEFT", -Theme.SPACING.xs, 0)
+    ui:Hint(card.snooze, GreetPrompts.SNOOZE_HINT)
     card.slow = ui:Text(header, "", "regular", "small", "muted")
-    card.slow:SetPoint("RIGHT", card.close, "LEFT", -Theme.SPACING.s, 0)
+    card.slow:SetPoint("RIGHT", card.snooze, "LEFT", -Theme.SPACING.s, 0)
     card.slow:Hide()
 
     card.area, card.list = ui:ScrollList(card, GreetPrompts.SCROLL_STEP, self:rowWidth())
@@ -360,7 +372,8 @@ end
 
 -- Draws `prompts` (from GreetPromptQueue:Visible), hiding unused rows.
 -- `handlers.greet(player)` and `handlers.close(player)` answer a row's
--- buttons, and `handlers.dismissAll()` the card's X. Each greeting button
+-- buttons, `handlers.snooze()` the card's Snooze and `handlers.dismissAll()`
+-- its X. Each greeting button
 -- is named for its prompt's category and sized to fit its text. While
 -- `lockedFor` (whole seconds) is above 0, each is greyed out and counts
 -- down, as "Welcome Back (3)". A prompt held through Slow mode's cooldown
