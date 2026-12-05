@@ -322,6 +322,24 @@ test.test("greet prompts: while Slow mode is on, the header says so in a few wor
     test.assertEqual("Slow mode · 12 min", slow.text)
 end)
 
+test.test("greet prompts: hovering the Slow mode text explains what Slow mode does", function()
+    local world = newPrompts(nil)
+    world.slowMinutes = 5
+
+    world.prompts:Show({ prompt(1, "login") }, {})
+
+    local hover = world.prompts.card.slowHover
+    test.assertTrue(hover.shown)
+    test.assertEqual("Slow mode · 5 min", hover.hint.title)
+    test.assertContains(hover.hint.notes[2], "starts a 5-minute cooldown")
+    test.assertContains(hover.hint.notes[3], "Frequent and Top 5")
+
+    -- With Slow mode off, there's nothing to hover.
+    world.slowMinutes = 0
+    world.prompts:Show({ prompt(1, "login") }, {})
+    test.assertFalse(hover.shown)
+end)
+
 test.test("greet prompts: the Slow mode text is hidden at 0, and when the setting can't be read", function()
     local world = newPrompts(nil)
     world.slowMinutes = 5

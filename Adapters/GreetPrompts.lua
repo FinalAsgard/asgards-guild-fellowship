@@ -66,6 +66,14 @@ local GreetPrompts = {
     SNOOZE = "Snooze",
     SNOOZE_WIDTH = 56,
     SNOOZE_HINT = "Snooze greetings for 30 minutes",
+    -- The Slow mode line's hover: what Slow mode does, for `%d` minutes.
+    SLOW_HINT = {
+        "Officers set Slow mode so the same few people don't take every greeting.",
+        "Each Greet you press starts a %d-minute cooldown. Until it ends, you get no new prompts, and your other "
+            .. "prompts close.",
+        "Your Frequent and Top 5 group friends still get prompts, locked until the cooldown ends. "
+            .. "Welcomes for new members are never held back.",
+    },
     -- Shown in the card while it's unlocked with no prompts.
     MOVE_HINT = "Drag the title to move the card.",
     STRATA = "MEDIUM",
@@ -109,6 +117,17 @@ end
 -- The header's Slow mode text for `minutes`.
 function GreetPrompts.SlowText(minutes)
     return "Slow mode · " .. minutes .. " min"
+end
+
+-- The Slow mode line's hover for `minutes`: a hint table (Widgets' Hint)
+-- titled like the line, explaining what Slow mode does.
+function GreetPrompts.SlowHint(minutes)
+    local notes = {}
+    local index
+    for index = 1, #GreetPrompts.SLOW_HINT do
+        notes[index] = string.format(GreetPrompts.SLOW_HINT[index], minutes)
+    end
+    return { title = GreetPrompts.SlowText(minutes), rows = {}, notes = notes }
 end
 
 local Prompts = {}
@@ -247,6 +266,12 @@ function Prompts:cardFrame()
     card.slow = ui:Text(header, "", "regular", "small", "muted")
     card.slow:SetPoint("RIGHT", card.snooze, "LEFT", -Theme.SPACING.s, 0)
     card.slow:Hide()
+    -- Text can't be hovered, so a frame over it carries the explanation.
+    card.slowHover = self.environment.CreateFrame("Frame", nil, header)
+    card.slowHover:SetAllPoints(card.slow)
+    card.slowHover:EnableMouse(true)
+    ui:Hint(card.slowHover, nil)
+    card.slowHover:Hide()
 
     card.area, card.list = ui:ScrollList(card, GreetPrompts.SCROLL_STEP, self:rowWidth())
     card.area:SetPoint("TOPLEFT", card, "TOPLEFT", GreetPrompts.PADDING, -GreetPrompts.HEADER_HEIGHT)
@@ -349,8 +374,11 @@ function Prompts:layout()
     if count > 0 and read and type(minutes) == "number" and minutes > 0 then
         card.slow:SetText(GreetPrompts.SlowText(minutes))
         card.slow:Show()
+        card.slowHover.hint = GreetPrompts.SlowHint(minutes)
+        card.slowHover:Show()
     else
         card.slow:Hide()
+        card.slowHover:Hide()
     end
     local step = GreetPrompts.ROW_HEIGHT + GreetPrompts.ROW_GAP
     local shownRows = math.max(1, math.min(count, GreetPrompts.MAX_ROWS))
