@@ -91,6 +91,11 @@ local discordVerification = function() end
 -- A function(playerId) -> the hover of that player's Discord mark, or nil
 -- (see DiscordSightings.MarkHint); nil before guild sync is set up.
 local discordMarks = function() end
+-- The Roster's Review tab: the Discord bridge's merge offers, each with
+-- its words (DiscordSightings:Offers and OfferText); none for a member.
+local discordReviews = function()
+    return {}
+end
 -- Promotions: the requirements (see RankRequirements), ticks and snoozes,
 -- set up with guild sync below; Rank management's pages read and edit them
 -- through it.
@@ -1247,6 +1252,10 @@ if clientProfile.supported then
         modules = {
             -- First, so it's the window's default page.
             { id = "roster", label = "Roster", title = "Guild Roster",
+                -- Officers: the Discord bridge's merge offers on Review.
+                badge = function()
+                    return #discordReviews()
+                end,
                 draw = function(content, ui)
                     friendsUi.drawRoster(content, ui)
                 end,
@@ -4529,17 +4538,27 @@ if clientProfile.supported then
             roster:Rebuild(selfKey, now, "local")
             rosterController:Invalidate()
         end
-        -- A Discord ID the bridge replaced goes in the Guild Log.
+        -- A Discord ID the bridge replaced, or an alt it linked, goes in the
+        -- Guild Log.
         local log = guildLogOf()
         if log ~= nil and changes[1] ~= nil then
             local events = {}
             local index
             for index = 1, #changes do
-                local character = roster.partition:GetCharacter(changes[index].character)
-                table.insert(events, { type = addon.GuildLog.DISCORD, character = changes[index].character,
-                    name = character and character.name or nil, actor = selfKey, from = changes[index].from,
-                    to = changes[index].to, at = now, tolerance = addon.GuildLog.LIVE_TOLERANCE,
-                    source = addon.GuildLog.SOURCE_LIVE })
+                local change = changes[index]
+                local character = roster.partition:GetCharacter(change.character)
+                local event = { character = change.character, name = character and character.name or nil,
+                    at = now, tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE }
+                if change.type == "link" then
+                    local into = roster.partition:GetCharacter(change.into)
+                    event.type, event.actor, event.actorName = addon.GuildLog.DISCORD_LINK, change.into,
+                        into and into.name or nil
+                    event.to = change.discordId
+                else
+                    event.type, event.actor, event.from, event.to = addon.GuildLog.DISCORD, selfKey, change.from,
+                        change.to
+                end
+                table.insert(events, event)
             end
             local _, changed = log:RecordBatch(events)
             if changed[1] ~= nil then
@@ -4581,6 +4600,31 @@ if clientProfile.supported then
                 return client:FormatDate(at)
             end)
         end
+    end
+    discordReviews = function()
+        local roster, selfKey = rosterCardsOf(), rosterController:SelfKey()
+        local _, _, normalizer = rosterController:QuietContext()
+        if roster == nil or normalizer == nil or selfKey == nil or not officerAuthority:IsOfficer(selfKey) then
+            return {}
+        end
+        local sightings = addon.DiscordSightings.Create(roster)
+        local function name(key)
+            local character = roster.partition:GetCharacter(key)
+            local raw = character and character.name or key
+            return normalizer:Display(raw) or raw
+        end
+        local offers = sightings:Offers()
+        local index
+        for index = 1, #offers do
+            local text = sightings:OfferText(offers[index], name, function(at)
+                return client:FormatDateTime(at)
+            end)
+            local field, value
+            for field, value in pairs(text) do
+                offers[index][field] = value
+            end
+        end
+        return offers
     end
     -- A guild chat line the Discord bridge posted: a sighting of its player
     -- (DiscordSightings), sent at once; an officer's add-on applies the
@@ -5672,6 +5716,25 @@ if clientProfile.supported then
             end,
             onPurgeAll = function()
                 organize("PurgeAllDeparted")
+            end,
+            -- The Review tab: the Discord bridge's merge offers.
+            reviews = function()
+                return discordReviews()
+            end,
+            onMergeOffer = function(review)
+                local _, partition = rosterController:QuietContext()
+                local from = partition and partition:GetPlayer(review.from)
+                if from ~= nil then
+                    organize("MergeInto", from.main, review.into)
+                end
+            end,
+            onSeparate = function(review)
+                local roster, author, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+                if roster == nil or author == nil or now == nil or not officerAuthority:IsOfficer(author) then
+                    return
+                end
+                cardSync:Send({ addon.DiscordSightings.Create(roster):Separate(review, author, now) })
+                rosterController:Invalidate()
             end,
             -- The old roster's organizing actions and permission rules.
             menuFor = function(target)

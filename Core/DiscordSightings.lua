@@ -8,9 +8,18 @@ local _, addon = ...
 --   2. a new member ID goes to the linked character's player, else to the
 --      player whose Discord ID matches the one the bridge sent; else
 --      nothing is recorded;
+--   3. an anchored member seen on a character of another player: that
+--      character is linked to the member's player when it's alone in its
+--      own, else officers get a merge offer (see Offers);
 --   4. a bridged Discord ID that differs from the anchored player's
 --      replaces it (logged in the Guild Log by the officer's add-on that
---      applies it).
+--      applies it);
+--   5. a bridged Discord ID another player holds: officers get a merge
+--      offer;
+--   6. the bridge never changes a main, and never splits anyone.
+-- A split marker ("Different people") blocks rules 3 and 5 for its member
+-- and character. Rules 3 to 6 are applied by officers' add-ons (see
+-- RequestEngine's bridge requests).
 -- A line from the fallback (no member ID) only tags chat: it's no proof.
 --
 -- A sighting writes, on the player's main:
@@ -19,8 +28,9 @@ local _, addon = ...
 --   * "dseen" when it isn't verified yet, or was last seen more than a day
 --     ago, so no add-on writes more than one a day per player;
 --   * a bridge request (RequestEngine) when the member isn't anchored yet,
---     or its anchored player's Discord ID differs: an officer's add-on
---     anchors it and locks the Discord ID. The same request is never asked
+--     its anchored player's Discord ID differs, or the linked character
+--     belongs to another player: an officer's add-on anchors it and locks
+--     the Discord ID, or links the character, or offers a merge. The same request is never asked
 --     twice, so a line seen again while it waits sends nothing.
 -- Verification never expires. No per-reporter history is kept.
 --
@@ -180,7 +190,11 @@ function Sightings:Observe(bridged, reporter, now)
         table.insert(written, self.store:Write(rules.KIND_DISCORD_SEEN, player.main, linked, reporter, now))
     end
     local discordId = self.partition:PlayerProfileText(playerId, "discord") or ""
-    if not anchored or discordId ~= bridged.discordId then
+    local elsewhere = anchored and linked ~= "" and self.partition:GetCharacter(linked).player ~= playerId
+    if not anchored or discordId ~= bridged.discordId or elsewhere then
+        if elsewhere then
+            target = linked
+        end
         local subject = engine.SubjectOf(reporter, engine.WHAT_BRIDGE, bridged.memberId)
         local value = engine.ValueOf(target or player.main, bridged.discordId)
         local held = self.store:Get(rules.KIND_REQUEST, subject)
@@ -189,4 +203,85 @@ function Sightings:Observe(bridged, reporter, now)
         end
     end
     return written
+end
+
+-- The merge offers waiting for an officer, newest first: each "doffer"
+-- card whose member is anchored, whose character's player isn't the
+-- member's (still, after any merge), with no split marker for the pair,
+-- and, for an "id" offer, whose player still has that Discord ID:
+--   { subject, kind ("char" or "id"), memberId, key (the character), from
+--     (its player), into (the member's player), discordId, reporter, at }
+function Sightings:Offers()
+    local rules, engine = addon.CardRules, addon.RequestEngine
+    local offers = {}
+    self.store:Each(rules.KIND_DISCORD_OFFER, function(card)
+        local kind, reporter, discordId = engine.ParseOffer(card.v)
+        local memberId, key = string.match(card.s, "^([^|]+)|(.+)$")
+        if kind == nil or memberId == nil or self.store:Value(rules.KIND_DISCORD_SPLIT, card.s) == "1" then
+            return
+        end
+        local into = self:AnchoredPlayer(memberId)
+        local character = self.partition:GetCharacter(key)
+        local from = character and character.player
+        if into == nil or from == nil or from == into or self.partition:GetPlayer(from) == nil then
+            return
+        end
+        if kind == "id" then
+            local held = self.partition:PlayerProfileText(from, "discord") or ""
+            if string.lower(string.match(held, "^%s*(.-)%s*$")) ~= string.lower(discordId) then
+                return
+            end
+        end
+        table.insert(offers, { subject = card.s, kind = kind, memberId = memberId, key = key, from = from,
+            into = into, discordId = discordId, reporter = reporter, at = card.t })
+    end)
+    table.sort(offers, function(a, b)
+        if a.at ~= b.at then
+            return a.at > b.at
+        end
+        return a.subject < b.subject
+    end)
+    return offers
+end
+
+-- An offer (see Offers) as the Roster's Review tab shows it (board D3):
+-- { head, body, seen, action }. `name(key)` names a character, and
+-- `formatTime(at)` writes when it was seen.
+function Sightings:OfferText(offer, name, formatTime)
+    local partition = self.partition
+    local function label(playerId)
+        local player = partition:GetPlayer(playerId)
+        return player and (player.alias or name(player.main)) or "?"
+    end
+    local function characters(playerId)
+        local names = {}
+        local keys = partition:CharactersOf(playerId)
+        local index
+        for index = 1, #keys do
+            table.insert(names, name(keys[index]))
+        end
+        return table.concat(names, ", ")
+    end
+    local from, into = label(offer.from), label(offer.into)
+    local view = {
+        seen = "Seen by " .. name(offer.reporter) .. " · " .. formatTime(offer.at),
+        action = "Merge " .. from .. " into " .. into,
+    }
+    if offer.kind == "char" then
+        view.head = offer.discordId .. " talked from Discord on " .. name(offer.key)
+        view.body = name(offer.key) .. " belongs to " .. from .. " (" .. characters(offer.from) .. "), but this "
+            .. "Discord member is " .. into .. ". Same Battle.net account, so probably the same person."
+    else
+        view.head = offer.discordId .. " is the Discord ID of two players"
+        view.body = "The bridge says " .. offer.discordId .. " is " .. into .. " (" .. characters(offer.into)
+            .. "), and an officer typed " .. offer.discordId .. " on " .. from .. " too."
+    end
+    return view
+end
+
+-- The split marker card for an offer's member and character ("Different
+-- people"): `officer` writes it at `now`, so the bridge never links or
+-- offers that pair again. Returns the card.
+function Sightings:Separate(offer, officer, now)
+    return self.store:Write(addon.CardRules.KIND_DISCORD_SPLIT, offer.subject, "1", officer, now)
 end

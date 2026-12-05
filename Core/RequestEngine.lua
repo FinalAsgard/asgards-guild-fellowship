@@ -287,18 +287,23 @@ local function planMove(store, projection, request, requester, what, target, tex
     return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_BELONGS, s = target, v = identity } }
 end
 
--- The Discord ID of player `identity` in `projection`: the newest card
--- across its characters, or "" for none.
-local function discordIdOf(store, projection, identity)
-    local newest
+-- The Discord ID of each player in `projection`, by identity: the newest
+-- card across its characters ("" for a cleared one).
+local function discordIds(store, projection)
+    local newest = {}
     local key, of
     for key, of in pairs(projection.playerOf) do
-        local card = of == identity and store:Get(addon.CardRules.KIND_DISCORD, key) or nil
-        if card ~= nil and (newest == nil or addon.CardStore.IsNewer(card, newest)) then
-            newest = card
+        local card = store:Get(addon.CardRules.KIND_DISCORD, key)
+        if card ~= nil and (newest[of] == nil or addon.CardStore.IsNewer(card, newest[of])) then
+            newest[of] = card
         end
     end
-    return newest and newest.v or ""
+    local ids = {}
+    local identity, card
+    for identity, card in pairs(newest) do
+        ids[identity] = card.v
+    end
+    return ids
 end
 
 -- The player (identity) member ID `memberId` is anchored to in `projection`,
@@ -316,38 +321,118 @@ function RequestEngine.AnchoredTo(store, projection, memberId)
     return projection.playerOf[newest.s] or addon.RosterProjection.IdentityOf(store, newest.s)
 end
 
--- A bridge request's outcome (see Plan): the member anchored to the
--- target's player, unless it's anchored already, and the player's Discord
--- ID set to the one the bridge sent, unless it's that already.
-local function planBridge(store, projection, memberId, target, text)
+-- The subject of the bridge's offer and split marker cards about member
+-- `memberId` and character `key`.
+function RequestEngine.PairSubject(memberId, key)
+    return memberId .. "|" .. key
+end
+
+-- A merge offer's value: its type ("char" or "id"), who saw it, and the
+-- Discord ID it came with.
+function RequestEngine.OfferValue(kind, reporter, discordId)
+    return kind .. ":" .. reporter .. ":" .. discordId
+end
+
+-- A merge offer's type, reporter and Discord ID, or nil.
+function RequestEngine.ParseOffer(value)
+    if type(value) ~= "string" then
+        return nil
+    end
+    local kind, reporter, discordId = string.match(value, "^(%a+):([^:]+):(.+)$")
+    if kind ~= "char" and kind ~= "id" then
+        return nil
+    end
+    return kind, reporter, discordId
+end
+
+-- A Discord ID as it's compared: trimmed, ignoring case.
+local function folded(text)
+    return string.lower(string.match(text or "", "^%s*(.-)%s*$"))
+end
+
+-- A bridge request's outcome (see Plan), rules 2 to 6 of DiscordSightings:
+--   * a member not anchored yet is anchored to the target's player;
+--   * an anchored member seen on a character of another player: that
+--     character is linked to the member's player when it's alone in its
+--     own, else officers get a merge offer ("char");
+--   * the player's Discord ID is set to the one the bridge sent, unless it's
+--     that already, and any other player holding it gets a merge offer
+--     ("id").
+-- A split marker for the member and a character blocks both the link and
+-- the offer. The bridge never changes a main, and never splits anyone.
+-- The plan's `logs` are what the Guild Log says: { type = "discord",
+-- character (the player's main), from, to } for a replaced Discord ID, and
+-- { type = "link", character (the linked one), into (the player's main),
+-- discordId }.
+local function planBridge(store, projection, request, memberId, target, text)
     local rules = addon.CardRules
     if text == "" or #text > addon.FellowshipStore.PROFILE_FIELDS.discord then
         return { status = RequestEngine.STATUS_REJECTED, reason = RequestEngine.REASON_UNREADABLE }
+    end
+    local reporter = RequestEngine.ParseSubject(request.s)
+    local function marked(key)
+        return store:Value(rules.KIND_DISCORD_SPLIT, RequestEngine.PairSubject(memberId, key)) == "1"
+    end
+    local function offer(kind, key)
+        return { k = rules.KIND_DISCORD_OFFER, s = RequestEngine.PairSubject(memberId, key),
+            v = RequestEngine.OfferValue(kind, reporter, text) }
     end
     local anchored = RequestEngine.AnchoredTo(store, projection, memberId)
     local identity = anchored or projection.playerOf[target] or addon.RosterProjection.IdentityOf(store, target)
     local player = projection.players[identity]
     local main = player and player.main or target
-    local cards = {}
+    local cards, logs = {}, {}
     if anchored == nil then
         table.insert(cards, { k = rules.KIND_DISCORD_MEMBER, s = main, v = memberId })
+    else
+        -- Seen on a character of another player.
+        local other = projection.playerOf[target]
+        local owner = other and projection.players[other]
+        if owner ~= nil and other ~= anchored and not marked(target) then
+            if #owner.characters <= 1 then
+                table.insert(cards, { k = rules.KIND_BELONGS, s = target, v = anchored })
+                table.insert(logs, { type = "link", character = target, into = main, discordId = text })
+            else
+                table.insert(cards, offer("char", target))
+            end
+        end
     end
-    local held = discordIdOf(store, projection, identity)
-    local change
+    local ids = discordIds(store, projection)
+    local held = ids[identity] or ""
     if held ~= text then
         table.insert(cards, { k = rules.KIND_DISCORD, s = main, v = text })
-        change = { character = main, from = held, to = text }
+        if held ~= "" then
+            table.insert(logs, { type = "discord", character = main, from = held, to = text })
+        end
     end
-    return { status = RequestEngine.STATUS_APPLIED, card = cards[1], cards = cards, change = change }
+    -- Another player with the same Discord ID: maybe the same person.
+    local otherIdentity, otherId
+    for otherIdentity, otherId in pairs(ids) do
+        local otherPlayer = projection.players[otherIdentity]
+        if otherIdentity ~= identity and otherPlayer ~= nil and folded(otherId) == folded(text)
+            and not marked(otherPlayer.main)
+        then
+            table.insert(cards, offer("id", otherPlayer.main))
+        end
+    end
+    -- Already-official cards are left out, so a request asked again writes
+    -- nothing new.
+    local fresh = {}
+    local index
+    for index = 1, #cards do
+        if store:Value(cards[index].k, cards[index].s) ~= cards[index].v then
+            table.insert(fresh, cards[index])
+        end
+    end
+    return { status = RequestEngine.STATUS_APPLIED, card = fresh[1], cards = fresh, logs = logs }
 end
 
 -- The outcome of `request` (a request card) against the cards in `store`
 -- and the players they make (`projection`, RosterProjection.Project):
---   { status, reason?, card = { k, s, v }?, cards?, change? }
+--   { status, reason?, card = { k, s, v }?, cards?, logs? }
 -- `card` is the official card to write when it's applied, or, for a bridge
--- request, `cards` (the first of them is `card`), and `change` the Discord
--- ID it replaces: { character (the player's main), from ("" for none),
--- to }. With
+-- request, `cards` (the first of them is `card`), and `logs` the Guild Log
+-- entries it calls for (see planBridge). With
 -- `options.confirmed`, a link was proven another way (a guild note's
 -- `Alt:` and `Confirm:` handshake) instead of by account mates.
 function RequestEngine.Plan(store, projection, request, options)
@@ -362,7 +447,7 @@ function RequestEngine.Plan(store, projection, request, options)
     end
     if what == RequestEngine.WHAT_BRIDGE then
         local memberId = string.match(request.s, "^[^|]+|%a+|(.+)$")
-        return planBridge(store, projection, memberId, target, text)
+        return planBridge(store, projection, request, memberId, target, text)
     end
     if what == RequestEngine.WHAT_LINK or what == RequestEngine.WHAT_SPLIT then
         return planMove(store, projection, request, requester, what, target, text,

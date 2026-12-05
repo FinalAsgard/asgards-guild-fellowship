@@ -20,9 +20,11 @@ local _, addon = ...
 -- the candidates, a footnote and Cancel. Set alias..., Set Discord...
 -- and the Bio tab's Edit ask for the text in a small prompt.
 --
--- Officers get tabs across the top: Members (all of the above) and
--- Departed (a table of the characters that left the guild, each with Purge,
--- and Purge all departed, which asks first). Members get no tabs.
+-- Officers get tabs across the top: Members (all of the above), Departed
+-- (a table of the characters that left the guild, each with Purge, and
+-- Purge all departed, which asks first) and Review (board D3: the Discord
+-- bridge's merge offers, each with Different people and Merge X into Y).
+-- Members get no tabs.
 --
 -- It's built when the page is shown (Refresh). When the roster changes on
 -- its own (Update), the cards show what's new but keep their order and the
@@ -104,8 +106,15 @@ local RosterPage = {
     TABS = {
         { id = "members", label = "Members" },
         { id = "departed", label = "Departed" },
+        { id = "review", label = "Review" },
     },
     TABS_HEIGHT = 28,
+    -- A merge offer on the Review tab: its head, two lines of body, when it
+    -- was seen and its buttons.
+    REVIEW_ROW_HEIGHT = 128,
+    REVIEW_BUTTON_WIDTH = 120,
+    REVIEW_HEADING = "From the Discord bridge",
+    NO_REVIEWS = "Nothing to review. The Discord bridge's merge offers show here.",
     DEPARTED_ROW_HEIGHT = 54,
     PURGE_WIDTH = 80,
     PURGE_ALL_WIDTH = 160,
@@ -138,6 +147,10 @@ Page.__index = Page
 --   departed  function() -> RosterListModel.Departed's rows
 --   onPurge   function(key): purges one departed character
 --   onPurgeAll function(): purges every departed character
+--   reviews   function() -> the Review tab's merge offers, each { subject,
+--             head, body, seen, action } (see DiscordSightings:OfferText)
+--   onMergeOffer function(review): merges the offer's players
+--   onSeparate function(review): "Different people" for the offer
 --   onError   function(text): tells the user why something didn't happen
 --   onRankTick, onSnooze  the panel's Rank tab (see
 --             PlayerDetailPanel.RankCallbacks)
@@ -418,6 +431,93 @@ function Page:buildTabs()
     self.tabs:Hide()
     self.departedBody = ui:frame("Frame", content)
     self:buildDeparted(self.departedBody)
+    self.reviewBody = ui:frame("Frame", content)
+    self:buildReview(self.reviewBody)
+end
+
+-- The Review tab: the Discord bridge's merge offers, newest first.
+function Page:buildReview(body)
+    local ui, owner = self.ui, self
+    self.reviewHeading = ui:SectionLabel(body, Theme.Label(RosterPage.REVIEW_HEADING))
+    self.reviewHeading:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -6)
+    self.reviewList = ui:PooledList(body, {
+        height = RosterPage.REVIEW_ROW_HEIGHT,
+        gap = Theme.SPACING.s,
+        step = RosterPage.SCROLL_STEP,
+        viewport = RosterPage.VIEWPORT,
+        build = function(_, parent)
+            return owner:buildReviewRow(parent)
+        end,
+        fill = function(frame, row)
+            owner:fillReviewRow(frame, row)
+        end,
+    })
+    self.reviewList:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -RosterPage.HEADER_HEIGHT - Theme.SPACING.m)
+    self.reviewList:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+    self.noReviews = ui:Text(body, RosterPage.NO_REVIEWS, "regular", "body", "muted")
+    self.noReviews:SetPoint("TOPLEFT", self.reviewList, "TOPLEFT", 0, 0)
+end
+
+-- A merge offer: its head with the Discord bubble, what the bridge saw,
+-- who saw it and when, and Different people and Merge X into Y.
+function Page:buildReviewRow(parent)
+    local ui, owner = self.ui, self
+    local pad = Theme.SPACING.m
+    local row = ui:Panel(parent)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetTexture(Theme.TEXTURES.discord)
+    row.icon:SetSize(addon.Widgets.DISCORD_MARK_SIZE, addon.Widgets.DISCORD_MARK_SIZE)
+    row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", pad, -pad)
+    row.head = ui:Text(row, "", "semibold", "body", "text")
+    row.head:SetPoint("LEFT", row.icon, "RIGHT", Theme.SPACING.s, 0)
+    row.head:SetPoint("RIGHT", row, "RIGHT", -pad, 0)
+    row.head:SetJustifyH("LEFT")
+    row.head:SetWordWrap(false)
+    row.body = ui:Text(row, "", "regular", "body", "text")
+    row.body:SetPoint("TOPLEFT", row.icon, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    row.body:SetPoint("RIGHT", row, "RIGHT", -pad, 0)
+    row.body:SetJustifyH("LEFT")
+    row.body:SetWordWrap(true)
+    row.seen = ui:Text(row, "", "regular", "small", "muted")
+    row.seen:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", pad, pad + 6)
+    row.merge = ui:Button(row, "", "primary", function()
+        if row.entry ~= nil then
+            owner:call("onMergeOffer", row.entry)
+            owner:refreshReview()
+            owner:changed()
+        end
+    end)
+    row.merge:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -pad, pad)
+    row.different = ui:Button(row, "Different people", "secondary", function()
+        if row.entry ~= nil then
+            owner:call("onSeparate", row.entry)
+            owner:refreshReview()
+        end
+    end)
+    row.different:SetWidth(RosterPage.REVIEW_BUTTON_WIDTH)
+    row.different:SetPoint("RIGHT", row.merge, "LEFT", -Theme.SPACING.s, 0)
+    return row
+end
+
+function Page:fillReviewRow(frame, entry)
+    frame.entry = entry
+    frame.head:SetText(entry.head or "")
+    frame.body:SetText(entry.body or "")
+    frame.seen:SetText(entry.seen or "")
+    frame.merge:SetLabel(entry.action or "Merge")
+    -- Wide enough for "Merge Dawn into Bright".
+    local ok, width = pcall(frame.merge.label.GetStringWidth, frame.merge.label)
+    frame.merge:SetWidth(math.max(RosterPage.REVIEW_BUTTON_WIDTH,
+        (ok and type(width) == "number" and width or 0) + 2 * Theme.SPACING.m))
+end
+
+-- The Review tab again, with its count in the tab.
+function Page:refreshReview()
+    local rows = self:call("reviews") or {}
+    self.reviewRows = rows
+    self.reviewList:SetRows(rows)
+    self.tabs:SetLabel("review", "Review" .. (rows[1] ~= nil and (DOT .. #rows) or ""))
+    setShown(self.noReviews, rows[1] == nil)
 end
 
 -- The Departed tab: a line saying how many left and Purge all departed
@@ -536,15 +636,18 @@ function Page:cancelPurgeAll()
     self.purgeCancel:Hide()
 end
 
--- Shows tab `id` ("members" or "departed").
+-- Shows tab `id` ("members", "departed" or "review").
 function Page:ShowTab(id)
     self.tab = id
     self.tabs:Select(id)
     self.menu:Close()
     setShown(self.membersBody, id == "members")
     setShown(self.departedBody, id == "departed")
+    setShown(self.reviewBody, id == "review")
     if id == "departed" then
         self:refreshDeparted()
+    elseif id == "review" then
+        self:refreshReview()
     end
 end
 
@@ -555,7 +658,7 @@ function Page:layoutTabs()
     self.laidOutOfficer = officer
     local top = officer and -(RosterPage.TABS_HEIGHT + Theme.SPACING.m) or 0
     local _, body
-    for _, body in ipairs({ self.membersBody, self.departedBody }) do
+    for _, body in ipairs({ self.membersBody, self.departedBody, self.reviewBody }) do
         body:ClearAllPoints()
         body:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, top)
         body:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 0)
@@ -563,6 +666,7 @@ function Page:layoutTabs()
     setShown(self.tabs, officer)
     if officer then
         self:refreshDeparted()
+        self:refreshReview()
     end
     self:ShowTab(officer and self.tab or "members")
 end
@@ -972,6 +1076,9 @@ function Page:Update()
     elseif officer then
         -- Departed's count stays current without filling its hidden list.
         self.tabs:SetLabel("departed", "Departed" .. DOT .. #(self:call("departed") or {}))
+    end
+    if officer then
+        self:refreshReview()
     end
 end
 

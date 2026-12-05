@@ -655,3 +655,43 @@ test.test("discord: a bridged guild line verifies its player, the officer's add-
     end
     test.assertTrue(found, "the Guild Log says so")
 end)
+
+test.test("discord: the officer's add-on links a lone character the anchored member is seen on, and logs it",
+    function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(world, linked)
+        fixtures.fire(world, "CHAT_MSG_GUILD", "hi", "FinalAsgard", "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = "FinalAsgard", userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = linked })
+    end
+    bridged(officer, "Hammer-Area52")
+    local partition = partitionOf(officer)
+    local hammer = partition:GetCharacter("hammer-area52").player
+
+    -- Seen next on Wrench, alone in its own player.
+    bridged(member, "Wrench-Area52")
+    fixtures.deliver(channel)
+    fixtures.runTimers(officer, 5)
+    fixtures.deliver(channel)
+    test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player, "linked as an alt")
+    test.assertEqual("hammer-area52", partition:GetPlayer(hammer).main, "the main never changes")
+    test.assertEqual(hammer, partitionOf(member):GetCharacter("wrench-area52").player, "everyone hears it")
+    local log = officer.addon.rosterController:PlayerGuildLog(hammer)
+    local found = false
+    local index
+    for index = 1, #(log and log.entries or {}) do
+        local entry = log.entries[index].entry
+        if entry.type == "discord-link" and entry.character == "wrench-area52" then
+            found = true
+        end
+    end
+    test.assertTrue(found, "the Guild Log says so")
+end)

@@ -17,6 +17,7 @@ local GuildLogView = {
         promote = "promoted",
         demote = "demoted",
         discord = "Discord ID",
+        ["discord-link"] = "linked",
     },
     -- Each type's name in the Show dropdown.
     LABELS = {
@@ -27,6 +28,7 @@ local GuildLogView = {
         promote = "Promoted",
         demote = "Demoted",
         discord = "Discord ID changed",
+        ["discord-link"] = "Linked by the Discord bridge",
     },
     ALL_EVENTS = "All events",
     FROM_LOG = "from the game's log",
@@ -127,7 +129,17 @@ function GuildLogView.Sentence(entry, characterOf, rankName)
     rank = rank or entry.rankName
     local hasActor = entry.actor ~= nil or entry.actorName ~= nil
     local kind = entry.type
-    if kind == "discord" then
+    if kind == "discord-link" then
+        -- "Bridge: Zelbank linked to Zel (same Battle.net as Zelwindran)".
+        text("Bridge: ")
+        person(entry.character, entry.name)
+        text(" ")
+        verb()
+        text(" to ")
+        person(entry.actor, entry.actorName)
+        text(" (same Battle.net as " .. tostring(entry.to) .. ")")
+        return segments
+    elseif kind == "discord" then
         -- "Brightmane's Discord ID was changed by the Discord bridge from
         -- zadethor to Brightmane".
         person(entry.character, entry.name)

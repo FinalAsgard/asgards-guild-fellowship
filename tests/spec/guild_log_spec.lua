@@ -717,7 +717,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         click(page.showButton)
         local menu = page.menu
         test.assertEqual("All events", menu.rows[1].label.text)
-        test.assertEqual(8, #menu.items, "All events and each of the seven types")
+        test.assertEqual(9, #menu.items, "All events and each of the eight types")
         test.assertContains(menu.rows[6].label.text, "Promoted")
         test.assertContains(menu.rows[6].label.text, "|T", "each type has its color dot")
         click(menu.rows[6])
@@ -1116,4 +1116,23 @@ test.test("a Discord ID the bridge replaced is recorded, shared and read as a se
     end
     test.assertEqual("Kitt's Discord ID was changed by the Discord bridge from zadethor to Brightmane",
         table.concat(words))
+end)
+
+test.test("an alt the Discord bridge linked reads as a sentence", function()
+    local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/GuildLogView.lua")
+    local entry = { type = addon.GuildLog.DISCORD_LINK, character = "zelbank", actor = "zel", to = "Zelwindran",
+        at = NOW, tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE }
+    local back = addon.GuildLog.EntryOf(addon.GuildLog.CardFor(entry, "toolbox-area52", NOW))
+    test.assertEqual("Zelwindran", back.to)
+    test.assertEqual("Linked by the Discord bridge", addon.GuildLog.Describe(back))
+
+    local segments = addon.GuildLogView.Sentence(back, function(key)
+        return { name = key == "zel" and "Zel" or "Zelbank", playerId = 1 }
+    end)
+    local words = {}
+    local index
+    for index = 1, #segments do
+        table.insert(words, segments[index].text)
+    end
+    test.assertEqual("Bridge: Zelbank linked to Zel (same Battle.net as Zelwindran)", table.concat(words))
 end)

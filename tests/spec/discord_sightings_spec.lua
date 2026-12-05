@@ -167,7 +167,7 @@ test.test("discord sightings: a later line from the same member credits the anch
 
     -- Devon's character was last online on the same Battle.net account.
     local cards = node.sightings:Observe(line({ linkedName = "Devon-Area52" }), GM, NOW + 2 * DAY)
-    test.assertEqual("dseen", kinds(cards), "no request: the member is anchored and the ID matches")
+    test.assertEqual("dseen,request", kinds(cards), "a request: Devon is on another player")
     test.assertEqual(KITT, cards[1].s)
     test.assertEqual(DEVON, cards[1].v)
     test.assertFalse(node.sightings:Verification(playerIdOf(node, DEVON)).verified)
@@ -281,4 +281,139 @@ test.test("discord sightings: the Discord mark's hover says since when the playe
         addon.DiscordSightings.MarkHint({ verified = true, first = { at = 5 } }, date))
     test.assertEqual(nil, addon.DiscordSightings.MarkHint({ verified = false }, date))
     test.assertEqual(nil, addon.DiscordSightings.MarkHint(nil, date))
+end)
+
+-- Linking alts and merge offers -------------------------------------------------
+
+-- Kitt's player anchored to the member, as the first sighting leaves it.
+local function anchored()
+    local addon, node = setup()
+    node.sightings:Observe(line(), BONNIE, NOW)
+    handle(node, NOW + 5)
+    return addon, node
+end
+
+local function events(changes)
+    local list = {}
+    local index
+    for index = 1, #changes do
+        local change = changes[index]
+        table.insert(list, change.type .. " " .. change.character .. (change.into and (" into " .. change.into) or ""))
+    end
+    return table.concat(list, ",")
+end
+
+test.test("discord bridge: a lone character the anchored member is seen on is linked as an alt", function()
+    local _, node = anchored()
+    local kitt = playerIdOf(node, KITT)
+
+    node.sightings:Observe(line({ linkedName = "Devon-Area52" }), BONNIE, NOW + 60)
+    local written, changes = handle(node, NOW + 70)
+    test.assertEqual("belongs,receipt", kinds(written))
+    test.assertEqual(DEVON, written[1].s)
+    test.assertEqual(OFFICER, written[1].a, "applied by an officer's add-on")
+    test.assertEqual("link " .. DEVON .. " into " .. KITT, events(changes))
+    test.assertEqual("FinalAsgard", changes[1].discordId)
+    test.assertEqual(kitt, playerIdOf(node, DEVON))
+    test.assertEqual(KITT, node.partition:GetPlayer(kitt).main, "the main never changes")
+    test.assertEqual(0, #node.sightings:Offers())
+end)
+
+test.test("discord bridge: a character of a player with others raises a merge offer, and nothing merges", function()
+    local _, node = anchored()
+    -- Bonnie's player also has Devon.
+    node.store:Write("belongs", DEVON, BONNIE, OFFICER, NOW + 10)
+    node.roster:Rebuild(OFFICER, NOW + 10, "local")
+    local bonnie = playerIdOf(node, BONNIE)
+
+    node.sightings:Observe(line({ linkedName = "Devon-Area52" }), GM, NOW + 60)
+    local written, changes = handle(node, NOW + 70)
+    test.assertEqual("doffer,receipt", kinds(written))
+    test.assertEqual(0, #changes)
+    test.assertEqual(bonnie, playerIdOf(node, DEVON), "nobody moved")
+    test.assertEqual(bonnie, playerIdOf(node, BONNIE))
+
+    local offers = node.sightings:Offers()
+    test.assertEqual(1, #offers)
+    test.assertEqual("char", offers[1].kind)
+    test.assertEqual(DEVON, offers[1].key)
+    test.assertEqual(bonnie, offers[1].from)
+    test.assertEqual(playerIdOf(node, KITT), offers[1].into)
+    local text = node.sightings:OfferText(offers[1], function(key)
+        return key
+    end, function(at)
+        return "at " .. at
+    end)
+    test.assertEqual("FinalAsgard talked from Discord on " .. DEVON, text.head)
+    test.assertContains(text.body, "Same Battle.net account")
+    test.assertEqual("Seen by " .. GM .. " · at " .. (NOW + 70), text.seen)
+    test.assertEqual("Merge " .. BONNIE .. " into " .. KITT, text.action)
+
+    -- An officer merges: the offer is gone.
+    node.service:SetMainPlayer(DEVON, playerIdOf(node, KITT))
+    node.service:SetMainPlayer(BONNIE, playerIdOf(node, KITT))
+    test.assertEqual(0, #node.sightings:Offers())
+end)
+
+test.test("discord bridge: \"Different people\" writes the split marker, and the pair is never offered again",
+    function()
+    local _, node = anchored()
+    node.store:Write("belongs", DEVON, BONNIE, OFFICER, NOW + 10)
+    node.roster:Rebuild(OFFICER, NOW + 10, "local")
+    node.sightings:Observe(line({ linkedName = "Devon-Area52" }), GM, NOW + 60)
+    handle(node, NOW + 70)
+
+    local card = node.sightings:Separate(node.sightings:Offers()[1], OFFICER, NOW + 80)
+    test.assertEqual("dsplit", card.k)
+    test.assertEqual("0x02E1A|" .. DEVON, card.s)
+    test.assertEqual(0, #node.sightings:Offers())
+
+    -- Seen there again, by someone else: nothing is linked or offered.
+    node.sightings:Observe(line({ linkedName = "Devon-Area52" }), MICHAEL, NOW + 2 * DAY)
+    local written = handle(node, NOW + 2 * DAY + 5)
+    test.assertEqual("receipt", kinds(written))
+    test.assertEqual(0, #node.sightings:Offers())
+end)
+
+test.test("discord bridge: a split marker blocks linking a lone character", function()
+    local _, node = anchored()
+    node.store:Write("dsplit", "0x02E1A|" .. DEVON, "1", OFFICER, NOW + 10)
+
+    node.sightings:Observe(line({ linkedName = "Devon-Area52" }), BONNIE, NOW + 60)
+    local written = handle(node, NOW + 70)
+    test.assertEqual("receipt", kinds(written))
+    test.assertFalse(playerIdOf(node, DEVON) == playerIdOf(node, KITT))
+end)
+
+test.test("discord bridge: a bridged name another player has as their Discord ID raises the merge offer", function()
+    local _, node = setup()
+    node.partition:SetProfileText(DEVON, "discord", " finalasgard", NOW - 50, OFFICER)
+    node.store:Write("discord", DEVON, " finalasgard", OFFICER, NOW - 50)
+
+    -- Kitt's character is the one last online, so Kitt is anchored.
+    node.sightings:Observe(line(), BONNIE, NOW)
+    local written = handle(node, NOW + 5)
+    test.assertEqual("dmember,discord,doffer,receipt", kinds(written))
+    local offers = node.sightings:Offers()
+    test.assertEqual(1, #offers)
+    test.assertEqual("id", offers[1].kind)
+    test.assertEqual(playerIdOf(node, DEVON), offers[1].from)
+    test.assertEqual(playerIdOf(node, KITT), offers[1].into)
+    test.assertEqual("FinalAsgard is the Discord ID of two players", node.sightings:OfferText(offers[1],
+        function(key)
+            return key
+        end, tostring).head)
+    test.assertFalse(playerIdOf(node, DEVON) == playerIdOf(node, KITT), "nothing merged")
+
+    -- Once Devon's ID is fixed by hand, the offer goes away.
+    node.store:Write("discord", DEVON, "devon", OFFICER, NOW + 10)
+    node.roster:Rebuild(OFFICER, NOW + 10, "local")
+    test.assertEqual(0, #node.sightings:Offers())
+end)
+
+test.test("discord bridge: a member's add-on only asks; it never links or offers by itself", function()
+    local _, node = anchored()
+    local cards = node.sightings:Observe(line({ linkedName = "Devon-Area52" }), BONNIE, NOW + 60)
+    test.assertEqual("request", kinds(cards))
+    test.assertFalse(playerIdOf(node, DEVON) == playerIdOf(node, KITT), "until an officer's add-on applies it")
 end)

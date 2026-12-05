@@ -80,7 +80,7 @@ The roster is the **Guild Roster**, the **Roster** page of [the add-on's window]
 
 Opening the window never scans the guild, so it's always quick.
 
-The page has a column of player cards on the left and the selected player's [player panel](#the-player-panel) on the right. Across the top it says how many players there are and how many are online, and when you last synced, with **Rescan** on the right. Officers also get two tabs: **Members** (the cards) and **Departed** (see [Mains, alts, and departures](#mains-alts-and-departures)).
+The page has a column of player cards on the left and the selected player's [player panel](#the-player-panel) on the right. Across the top it says how many players there are and how many are online, and when you last synced, with **Rescan** on the right. Officers also get three tabs: **Members** (the cards), **Departed** (see [Mains, alts, and departures](#mains-alts-and-departures)) and **Review** (the Discord bridge's merge offers, see [Discord verification](#discord-verification)).
 
 ### Guild size
 
@@ -236,6 +236,8 @@ When someone talks in the guild's Discord channel with Battle.net linked, the ga
 
 - The first sighting marks the player **verified on Discord**, for good: it never expires. Each player keeps only when they were first verified and last seen, and whose add-on saw it. An add-on records at most one sighting of a player a day.
 - The first time a Discord member is seen, an officer's add-on anchors them to the player whose character was last online on their Battle.net account (or, when the add-on doesn't know that character, the player whose Discord ID matches), and sets that player's Discord ID to the name the bridge sent. From then on, that member's lines credit that player, whichever of their characters was last online.
+- When a member already tied to a player is seen on another character (their Battle.net account's last online character), an officer's add-on links that character to their player as an alt, if it's alone in a player of its own, and the Guild Log says so ("Bridge: Zelbank linked to Zel (same Battle.net as Zelwindran)"). The bridge never changes a main and never splits anyone.
+- When that character belongs to a player with other characters, or the name the bridge sent is another player's Discord ID, nothing merges on its own: officers get a **merge offer** on the Roster's **Review** tab, counted on the sidebar's Roster button. Each says what the bridge saw, who saw it and when, with **Merge X into Y** and **Different people**. Different people marks that Discord member and character as different people, so the bridge never links or offers them again.
 - A Discord ID set by the bridge is **locked**: in **Set Discord…** it's greyed out with "Set by the Discord bridge", and nobody can type over or clear it. When the member's Discord name changes, the bridge replaces it, and the Guild Log says so.
 - The player panel's **Discord** tile shows a green check mark for a verified player. Hover it for their Discord alias and ID (marked locked when the bridge set it), when they were first verified and last seen and by whom, and the character last online on their account.
 

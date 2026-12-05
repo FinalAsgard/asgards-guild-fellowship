@@ -711,6 +711,14 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                     reporter.sync:Send({ reporter.store:Write(kind, HAMMER, ({ "", HAMMER })[math.random(2)],
                         reporter.key, net.time) })
                 end
+                -- An officer's add-on offers a Discord merge, or an officer
+                -- says Different people (tier 4).
+                if officer.online and math.random(4) == 1 then
+                    local kind = math.random(2) == 1 and "doffer" or "dsplit"
+                    local value = kind == "dsplit" and ({ "", "1" })[math.random(2)]
+                        or ("char:" .. HAMMER .. ":Name" .. math.random(3))
+                    officer.sync:Send({ officer.store:Write(kind, "0x1|" .. HAMMER, value, officer.key, net.time) })
+                end
                 -- Someone goes offline, or comes back and logs in.
                 local node = nodes[math.random(#nodes)]
                 if math.random(4) == 1 then
@@ -759,9 +767,10 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                 end
                 -- Every add-on settles on the same first and last sighting.
                 local _, kind
-                for _, kind in ipairs({ "dfirst", "dseen" }) do
-                    local first, mine = nodes[1].store:Get(kind, HAMMER), nodes[index].store:Get(kind, HAMMER)
-                    test.assertEqual(first and (first.t .. first.a), mine and (mine.t .. mine.a),
+                for _, kind in ipairs({ "dfirst", "dseen", "doffer", "dsplit" }) do
+                    local subject = (kind == "doffer" or kind == "dsplit") and ("0x1|" .. HAMMER) or HAMMER
+                    local first, mine = nodes[1].store:Get(kind, subject), nodes[index].store:Get(kind, subject)
+                    test.assertEqual(first and (first.t .. first.a .. first.v), mine and (mine.t .. mine.a .. mine.v),
                         "seed " .. seedNumber .. " " .. kind)
                 end
                 for key in pairs(RANKS) do

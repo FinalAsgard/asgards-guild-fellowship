@@ -38,6 +38,7 @@ local GuildLogPage = {
         promote = "6fb2ff",
         demote = "b89aff",
         discord = "5865f2",
+        ["discord-link"] = "7983f5",
     },
     -- Grey for the sentence's own words, an alias, and a name the roster no
     -- longer knows.

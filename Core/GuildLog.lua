@@ -10,7 +10,9 @@ local _, addon = ...
 -- Each entry: { type, character, name?, actor?, actorName?, fromRank?,
 -- toRank?, rankName?, from?, to?, at, tolerance, source }. A "discord" entry
 -- says the Discord bridge replaced the player's Discord ID (`character` is
--- its main) `from` one text `to` another, applied by `actor`'s add-on. `character` and `actor` are
+-- its main) `from` one text `to` another, applied by `actor`'s add-on. A
+-- "discord-link" entry says the bridge linked `character` to the player of
+-- `actor` (its main), as one Battle.net account under Discord ID `to`. `character` and `actor` are
 -- character keys (`name` and `actorName` their names as the game gave
 -- them, for characters the roster no longer knows),
 -- `fromRank` and `toRank` 0-based rank indexes (as the roster numbers
@@ -27,6 +29,7 @@ local GuildLog = {
     PROMOTE = "promote",
     DEMOTE = "demote",
     DISCORD = "discord",
+    DISCORD_LINK = "discord-link",
     SOURCE_LOG = "log",
     SOURCE_LIVE = "live",
     HOUR = 3600,
@@ -39,7 +42,7 @@ addon.GuildLog = GuildLog
 
 GuildLog.TYPES = {
     GuildLog.JOIN, GuildLog.INVITE, GuildLog.LEAVE, GuildLog.KICK, GuildLog.PROMOTE, GuildLog.DEMOTE,
-    GuildLog.DISCORD,
+    GuildLog.DISCORD, GuildLog.DISCORD_LINK,
 }
 local KNOWN = {}
 local index
@@ -482,6 +485,7 @@ function GuildLog.Describe(entry, rankName)
         promote = "Promoted",
         demote = "Demoted",
         discord = "Discord ID changed",
+        ["discord-link"] = "Linked by the Discord bridge",
     }
     local text = words[entry.type] or tostring(entry.type)
     if entry.type == GuildLog.PROMOTE or entry.type == GuildLog.DEMOTE then

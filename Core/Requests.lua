@@ -130,8 +130,8 @@ end
 
 -- An officer's (`officer`'s) add-on applies every waiting request at
 -- `now`: each one's official cards, unless they're already official, and
--- its receipt. Returns the written cards, and the Discord IDs the bridge
--- replaced (each { character, from, to }, see RequestEngine.Plan).
+-- its receipt. Returns the written cards, and what the Discord bridge's
+-- requests did that the Guild Log tells (see RequestEngine.Plan's `logs`).
 function Service:Handle(officer, now)
     local engine, rules = addon.RequestEngine, addon.CardRules
     local written, changes = {}, {}
@@ -149,8 +149,9 @@ function Service:Handle(officer, now)
                 table.insert(written, self.store:Write(card.k, card.s, card.v, officer, now))
             end
         end
-        if plan.change ~= nil and plan.change.from ~= "" then
-            table.insert(changes, plan.change)
+        local logIndex
+        for logIndex = 1, #(plan.logs or {}) do
+            table.insert(changes, plan.logs[logIndex])
         end
         table.insert(written, self.store:Write(rules.KIND_RECEIPT, request.s,
             engine.ReceiptValue(plan.status, plan.reason, request.v, request.t), officer, now))

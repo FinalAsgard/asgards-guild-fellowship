@@ -137,6 +137,18 @@ local function setup(count, online)
         departed = function()
             return world.gone or {}
         end,
+        -- `world.reviews`: the Discord bridge's merge offers.
+        reviews = function()
+            return world.reviews or {}
+        end,
+        onMergeOffer = function(review)
+            table.insert(world.calls, "merge offer " .. review.subject)
+            world.reviews = {}
+        end,
+        onSeparate = function(review)
+            table.insert(world.calls, "different " .. review.subject)
+            world.reviews = {}
+        end,
         onPurge = function(key)
             table.insert(world.calls, "purge " .. key)
             local index
@@ -1137,7 +1149,7 @@ test.test("roster page: an officer gets Members and Departed tabs, on Members", 
     test.assertTrue(tabs.shown)
     test.assertEqual("Members", tabs.tabs[1].label.text)
     test.assertEqual("Departed · 2", tabs.tabs[2].label.text)
-    test.assertEqual(nil, tabs.tabs[3], "no Review tab")
+    test.assertEqual("Review", tabs.tabs[3].label.text, "nothing to review: no count")
     test.assertEqual("members", tabs:Selected())
     test.assertTrue(world.page.membersBody.shown)
 
@@ -1445,4 +1457,40 @@ test.test("roster page: a verified player's card has the Discord mark after the 
     test.assertTrue(verified.discord.shown)
     test.assertEqual("Verified on Discord · since 2026-11-12", verified.discord.hint)
     test.assertFalse(cardNamed(world, "Player003").discord.shown, "unverified players show nothing")
+end)
+
+test.test("roster page: the Review tab lists the Discord bridge's merge offers, and Different people or Merge "
+    .. "settles each", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.reviews = {
+        { subject = "0x1|dawnfall", head = "Brightmane talked from Discord on Dawnfall",
+            body = "Dawnfall belongs to Dawn (Dawnfall, Sunmote), but this Discord member is Bright.",
+            seen = "Seen by Odda · today 8:27 PM", action = "Merge Dawn into Bright" },
+        { subject = "0x2|zadelyn", head = "Zadethor is the Discord ID of two players", body = "...",
+            seen = "Seen by Ragna", action = "Merge Zadelyn into Zade" },
+    }
+    world.page:Refresh()
+    local tabs = world.page.tabs
+    test.assertEqual("Review · 2", tabs.tabs[3].label.text)
+
+    click(tabs.tabs[3])
+    test.assertTrue(world.page.reviewBody.shown)
+    test.assertFalse(world.page.membersBody.shown)
+    test.assertFalse(world.page.noReviews.shown)
+    local first
+    local _, frame
+    for _, frame in ipairs(world.page.reviewList:Shown()) do
+        if frame.entry.subject == "0x1|dawnfall" then
+            first = frame
+        end
+    end
+    test.assertEqual("Brightmane talked from Discord on Dawnfall", first.head.text)
+    test.assertEqual("Merge Dawn into Bright", first.merge.labelText)
+    test.assertEqual("Different people", first.different.labelText)
+
+    click(first.different)
+    test.assertEqual("different 0x1|dawnfall", world.calls[#world.calls])
+    test.assertEqual("Review", tabs.tabs[3].label.text)
+    test.assertTrue(world.page.noReviews.shown)
 end)
