@@ -740,7 +740,7 @@ if clientProfile.supported then
         id = "greetMove",
         kind = "action",
         offOnClose = true,
-        label = "Move greeting pop-ups",
+        label = "Move the Greetings card",
         activeLabel = "Done moving",
         active = function()
             return greetPrompts:IsUnlocked()

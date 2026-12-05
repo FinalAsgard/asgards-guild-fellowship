@@ -1,26 +1,33 @@
 local _, addon = ...
 
--- Guild Greet's prompts: small boxes stacked down from an anchor, oldest on
--- top, each with just the player's name, a button named for the kind of
--- greeting ("Welcome Back") and sized to its text, and a close button. The
--- boxes are all as wide as the longest label needs, so the stack lines up;
--- a shorter button leaves the name more room. A group friend's name is
--- marked by their tier (GroupFriends): blue when grouped with, the raid
--- target star before it too when Frequent, and the star with the name in
--- purple for the Top 5 and pinned Friends.
--- The anchor defaults to the left side of the screen (the right side holds
--- the quest log). Unlocking it shows a handle above the stack that drags it
--- anywhere; the new place is saved when the drag ends. While Slow mode is on
--- and prompts are showing, a notice sits just above the stack (above the
--- handle while it's unlocked). Frames are made on first use and reused. Like
--- the other adapters, a failing frame call hides the prompts rather than
--- raising an error.
+-- Guild Greet's prompts, as one card in the new UI's look: a Theme panel
+-- titled "Greetings", with each prompt a row inside it holding the player's
+-- name, a button named for the kind of greeting ("Welcome Back") and sized
+-- to its text, and a small close. A group friend's name is marked by their
+-- tier (GroupFriends): blue when grouped with, the raid target star before
+-- it too when Frequent, and the star with the name in purple for the Top 5
+-- and pinned Friends.
+-- The card grows with its prompts up to MAX_ROWS, then its list scrolls.
+-- While Slow mode is on, a short "Slow mode · 15 min" sits in its header.
+-- The X at its top right closes the card and dismisses every prompt in it.
+-- With no prompts it's hidden, unless it's unlocked for moving, when it
+-- shows empty with a hint. It can always be dragged by its title bar, and
+-- its place is saved when the drag ends; it defaults to the left side of
+-- the screen (the right side holds the quest log). Frames are made on
+-- first use and reused. Like the other adapters, a failing frame call
+-- hides the card rather than raising an error.
+local Theme = addon.Theme
+
 local GreetPrompts = {
-    HEIGHT = 40,
-    GAP = 8,
-    PADDING = 14,
-    -- Room for the player's name, between the padding and the button, and
-    -- for the star before a group friend's name.
+    TITLE = "Greetings",
+    HEADER_HEIGHT = 36,
+    ROW_HEIGHT = 36,
+    ROW_GAP = 4,
+    -- Rows shown before the list scrolls.
+    MAX_ROWS = 6,
+    PADDING = 12,
+    -- Room for the player's name, and for the star before a group
+    -- friend's name.
     NAME_WIDTH = 118,
     STAR_WIDTH = 16,
     -- The game's raid target star, drawn inline at the text's height.
@@ -37,11 +44,11 @@ local GreetPrompts = {
     BUTTON_WIDTH = 170,
     -- Room around a button's label.
     BUTTON_TEXT_PADDING = 24,
-    BUTTON_HEIGHT = 24,
-    CLOSE_SIZE = 24,
-    HANDLE_HEIGHT = 22,
-    NOTICE_HEIGHT = 22,
-    -- The top prompt's default place, relative to the screen's left edge.
+    CLOSE_SIZE = 20,
+    ROW_CLOSE_SIZE = 18,
+    -- The scroll step, a row and its gap.
+    SCROLL_STEP = 40,
+    -- The card's default place, relative to the screen's left edge.
     DEFAULT_ANCHOR = { point = "LEFT", x = 40, y = 120 },
     -- The greeting button's label for each kind of prompt (GreetPolicy's
     -- categories), and for any other.
@@ -54,6 +61,9 @@ local GreetPrompts = {
     -- The widest countdown a locked button adds to its label: a held
     -- prompt's runs to Slow mode's 15 minutes.
     WIDEST_COUNTDOWN = " (88:88)",
+    -- Shown in the card while it's unlocked with no prompts.
+    MOVE_HINT = "Drag the title to move the card.",
+    STRATA = "MEDIUM",
 }
 addon.GreetPrompts = GreetPrompts
 
@@ -91,9 +101,9 @@ function GreetPrompts.NameText(label, tier)
     return text
 end
 
--- The Slow mode notice's text for `minutes`.
-function GreetPrompts.NoticeText(minutes)
-    return "Greeting Slow mode is on: you can greet once every " .. minutes .. " minutes."
+-- The header's Slow mode text for `minutes`.
+function GreetPrompts.SlowText(minutes)
+    return "Slow mode · " .. minutes .. " min"
 end
 
 local Prompts = {}
@@ -116,24 +126,24 @@ function GreetPrompts.Create(client, options)
     }, Prompts)
 end
 
--- Places the anchor at the saved position, else the default.
-function Prompts:placeAnchor()
+-- Places the card at the saved position, else the default.
+function Prompts:placeCard()
     local ok, saved = pcall(self.loadAnchor)
     local anchor = ok and type(saved) == "table" and saved or GreetPrompts.DEFAULT_ANCHOR
     local parent = self.environment.UIParent
-    self.anchor:ClearAllPoints()
-    if not pcall(self.anchor.SetPoint, self.anchor, anchor.point, parent, anchor.point, anchor.x, anchor.y) then
+    self.card:ClearAllPoints()
+    if not pcall(self.card.SetPoint, self.card, anchor.point, parent, anchor.point, anchor.x, anchor.y) then
         anchor = GreetPrompts.DEFAULT_ANCHOR
-        self.anchor:ClearAllPoints()
-        self.anchor:SetPoint(anchor.point, parent, anchor.point, anchor.x, anchor.y)
+        self.card:ClearAllPoints()
+        self.card:SetPoint(anchor.point, parent, anchor.point, anchor.x, anchor.y)
     end
 end
 
--- How wide `button` needs to be for its current text, as its font draws
+-- How wide `button` needs to be for its current label, as its font draws
 -- it, plus padding; nil when the client can't measure text.
 local function fittedWidth(button)
     local ok, width = pcall(function()
-        return button:GetFontString():GetStringWidth()
+        return button.label:GetStringWidth()
     end)
     if not ok or type(width) ~= "number" or width <= 0 then
         return nil
@@ -141,24 +151,22 @@ local function fittedWidth(button)
     return math.ceil(width) + GreetPrompts.BUTTON_TEXT_PADDING
 end
 
--- The room a prompt keeps for its greeting button: the longest label with
--- a countdown, as the button's font draws it, plus padding. BUTTON_WIDTH
+-- The room a row keeps for its greeting button: the longest label with a
+-- countdown, as the button's font draws it, plus padding. BUTTON_WIDTH
 -- when the client can't measure text.
 function Prompts:measureButton(parent)
-    local createFrame = self.environment.CreateFrame
     local width
     pcall(function()
-        local button = createFrame("Button", nil, parent, "UIPanelButtonTemplate")
-        local fontString = button:GetFontString()
+        local text = self.ui:Text(parent, "", "semibold", "body")
         local _, label
         for _, label in pairs(GreetPrompts.LABELS) do
-            button:SetText(label .. GreetPrompts.WIDEST_COUNTDOWN)
-            local textWidth = fontString:GetStringWidth()
+            text:SetText(label .. GreetPrompts.WIDEST_COUNTDOWN)
+            local textWidth = text:GetStringWidth()
             if type(textWidth) == "number" and textWidth > 0 and (width == nil or textWidth > width) then
                 width = textWidth
             end
         end
-        button:Hide()
+        text:Hide()
     end)
     if width == nil then
         return GreetPrompts.BUTTON_WIDTH
@@ -166,124 +174,90 @@ function Prompts:measureButton(parent)
     return math.ceil(width) + GreetPrompts.BUTTON_TEXT_PADDING
 end
 
--- A prompt's width: padding, the name with room for a star, room for the
--- widest greeting button, and Close.
-function Prompts:width()
-    return GreetPrompts.PADDING + GreetPrompts.STAR_WIDTH + GreetPrompts.NAME_WIDTH + 10 + self.buttonWidth + 6
-        + GreetPrompts.CLOSE_SIZE + 6
+-- A row's width: padding, the name with room for a star, room for the
+-- widest greeting button, and its close.
+function Prompts:rowWidth()
+    return GreetPrompts.PADDING + GreetPrompts.STAR_WIDTH + GreetPrompts.NAME_WIDTH + Theme.SPACING.s
+        + self.buttonWidth + Theme.SPACING.xs + GreetPrompts.ROW_CLOSE_SIZE + Theme.SPACING.s
 end
 
--- The invisible frame the stack hangs from, with the drag handle above it.
-function Prompts:anchorFrame()
-    if self.anchor ~= nil then
-        return self.anchor
-    end
-    local createFrame = self.environment.CreateFrame
-    local parent = self.environment.UIParent
-    local anchor = createFrame("Frame", nil, parent)
-    self.buttonWidth = self:measureButton(anchor)
-    anchor:SetWidth(self:width())
-    anchor:SetHeight(GreetPrompts.HEIGHT)
-    anchor:SetMovable(true)
-    anchor:SetClampedToScreen(true)
-    self.anchor = anchor
-    self:placeAnchor()
+-- The card's width: its rows, with padding on both sides.
+function Prompts:width()
+    return self:rowWidth() + 2 * GreetPrompts.PADDING
+end
 
-    local handle = createFrame("Frame", nil, anchor)
-    handle:SetWidth(self:width())
-    handle:SetHeight(GreetPrompts.HANDLE_HEIGHT)
-    handle:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
-    handle:SetFrameStrata("MEDIUM")
-    local background = handle:CreateTexture(nil, "BACKGROUND")
-    background:SetAllPoints(handle)
-    background:SetColorTexture(0.83, 0.69, 0.22, 0.85)
-    local label = handle:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    label:SetPoint("CENTER", handle, "CENTER", 0, 0)
-    label:SetText("Guild Greet prompts: drag to move")
-    handle:EnableMouse(true)
-    handle:RegisterForDrag("LeftButton")
-    handle:SetScript("OnDragStart", function()
-        anchor:StartMoving()
+-- The card, made on first use: its title bar (title, Slow mode, X) and the
+-- scrolling list under it.
+function Prompts:cardFrame()
+    if self.card ~= nil then
+        return self.card
+    end
+    local ui = addon.Widgets.Create(self.environment)
+    self.ui = ui
+    local parent = self.environment.UIParent
+    local card = ui:Panel(parent, { fill = "background", border = "border" })
+    self.buttonWidth = self:measureButton(card)
+    card:SetWidth(self:width())
+    card:SetHeight(GreetPrompts.HEADER_HEIGHT + GreetPrompts.ROW_HEIGHT + GreetPrompts.PADDING)
+    card:SetFrameStrata(GreetPrompts.STRATA)
+    card:SetMovable(true)
+    card:SetClampedToScreen(true)
+    self.card = card
+    self:placeCard()
+
+    -- The title bar drags the card; dropping it saves the place.
+    local header = self.environment.CreateFrame("Frame", nil, card)
+    header:SetPoint("TOPLEFT", card, "TOPLEFT", 0, 0)
+    header:SetPoint("TOPRIGHT", card, "TOPRIGHT", 0, 0)
+    header:SetHeight(GreetPrompts.HEADER_HEIGHT)
+    header:EnableMouse(true)
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function()
+        card:StartMoving()
     end)
-    handle:SetScript("OnDragStop", function()
-        anchor:StopMovingOrSizing()
+    header:SetScript("OnDragStop", function()
+        card:StopMovingOrSizing()
         self:saveCurrent()
     end)
-    handle:Hide()
-    self.handle = handle
-    return anchor
-end
+    self.header = header
 
--- The Slow mode notice, made on first use. It counts as made only once it's
--- complete, so a frame call that fails while making it is retried at the
--- next draw (on the same frame, so no frames pile up).
-function Prompts:noticeFrame()
-    if self.notice ~= nil then
-        return self.notice
-    end
-    self.noticeDraft = self.noticeDraft or self.environment.CreateFrame("Frame", nil, self.anchor)
-    local notice = self.noticeDraft
-    local ok = pcall(function()
-        notice:SetWidth(self:width())
-        notice:SetHeight(GreetPrompts.NOTICE_HEIGHT)
-        notice:SetFrameStrata("MEDIUM")
-        local background = notice:CreateTexture(nil, "BACKGROUND")
-        background:SetAllPoints(notice)
-        background:SetColorTexture(0, 0, 0, 0.7)
-        self.noticeText = notice:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        self.noticeText:SetPoint("CENTER", notice, "CENTER", 0, 0)
-    end)
-    notice:Hide()
-    if not ok then
-        error("the Slow mode notice can't be drawn")
-    end
-    self.notice, self.noticeDraft = notice, nil
-    return notice
-end
-
--- Shows the Slow mode notice while Slow mode is on and prompts are showing,
--- just above the stack, or above the handle while it's unlocked; hides it
--- otherwise, and when a frame call fails.
-function Prompts:drawNotice()
-    if self.anchor == nil then
-        return
-    end
-    local ok = pcall(function()
-        local minutes = self.slowModeMinutes()
-        if type(minutes) ~= "number" or minutes <= 0 or self.shownCount == 0 then
-            if self.notice ~= nil then
-                self.notice:Hide()
-            end
-            return
+    card.title = ui:Text(header, GreetPrompts.TITLE, "semibold", "title", "text")
+    card.title:SetPoint("LEFT", header, "LEFT", GreetPrompts.PADDING, 0)
+    card.close = ui:IconButton(header, Theme.TEXTURES.close, GreetPrompts.CLOSE_SIZE, function()
+        if self.handlers ~= nil and self.handlers.dismissAll ~= nil then
+            self.handlers.dismissAll()
         end
-        self:noticeFrame()
-        self.noticeText:SetText(GreetPrompts.NoticeText(minutes))
-        self.notice:ClearAllPoints()
-        if self.unlocked then
-            self.notice:SetPoint("BOTTOMLEFT", self.handle, "TOPLEFT", 0, 4)
-        else
-            self.notice:SetPoint("BOTTOMLEFT", self.anchor, "TOPLEFT", 0, 4)
-        end
-        self.notice:Show()
     end)
-    if not ok and self.notice ~= nil then
-        pcall(self.notice.Hide, self.notice)
-    end
+    card.close:SetPoint("RIGHT", header, "RIGHT", -Theme.SPACING.s, 0)
+    ui:Hint(card.close, "Close, and dismiss these greetings")
+    card.slow = ui:Text(header, "", "regular", "small", "muted")
+    card.slow:SetPoint("RIGHT", card.close, "LEFT", -Theme.SPACING.s, 0)
+    card.slow:Hide()
+
+    card.area, card.list = ui:ScrollList(card, GreetPrompts.SCROLL_STEP, self:rowWidth())
+    card.area:SetPoint("TOPLEFT", card, "TOPLEFT", GreetPrompts.PADDING, -GreetPrompts.HEADER_HEIGHT)
+    card.area:SetPoint("TOPRIGHT", card, "TOPRIGHT", -GreetPrompts.PADDING, -GreetPrompts.HEADER_HEIGHT)
+    card.hint = ui:Text(card, GreetPrompts.MOVE_HINT, "regular", "small", "muted")
+    card.hint:SetPoint("TOPLEFT", card, "TOPLEFT", GreetPrompts.PADDING, -GreetPrompts.HEADER_HEIGHT)
+    card.hint:Hide()
+
+    card:Hide()
+    return card
 end
 
--- Saves where the anchor was dropped, as its top-left corner's offset from
--- the screen's top-left, and re-pins it there.
+-- Saves where the card was dropped, as its top-left corner's offset from
+-- the screen's top-left, and re-pins it there, so it grows downward.
 function Prompts:saveCurrent()
     pcall(function()
         local parent = self.environment.UIParent
-        local left, top = self.anchor:GetLeft(), self.anchor:GetTop()
+        local left, top = self.card:GetLeft(), self.card:GetTop()
         local parentTop = parent:GetTop()
         if left == nil or top == nil or parentTop == nil then
             return
         end
         local position = { point = "TOPLEFT", x = left, y = top - parentTop }
-        self.anchor:ClearAllPoints()
-        self.anchor:SetPoint(position.point, parent, position.point, position.x, position.y)
+        self.card:ClearAllPoints()
+        self.card:SetPoint(position.point, parent, position.point, position.x, position.y)
         self.saveAnchor(position)
     end)
 end
@@ -292,90 +266,104 @@ function Prompts:IsUnlocked()
     return self.unlocked
 end
 
--- Shows (true) or hides (false) the drag handle. Returns true, or nil and the
--- reason when the client can't draw it.
+-- Unlocked (true), the card shows even with no prompts, so it can be
+-- dragged into place; locked (false), it hides again when empty. Returns
+-- true, or nil and the reason when the client can't draw it.
 function Prompts:SetUnlocked(unlocked)
     if type(self.environment.CreateFrame) ~= "function" then
         return nil, "the prompts can't be drawn on this client"
     end
-    local ok = pcall(function()
-        self:anchorFrame()
-        if unlocked then
-            self.handle:Show()
-        else
-            self.handle:Hide()
-        end
-    end)
-    if not ok then
+    self.unlocked = unlocked == true
+    if not pcall(self.layout, self) then
+        self.unlocked = false
+        self:hide()
         return nil, "the prompts can't be drawn on this client"
     end
-    self.unlocked = unlocked == true
-    self:drawNotice()
     return true
 end
 
+-- Prompt row `index`, made on first use.
 function Prompts:row(index)
     if self.rows[index] ~= nil then
         return self.rows[index]
     end
-    local createFrame = self.environment.CreateFrame
-    local anchor = self:anchorFrame()
-    local frame = createFrame("Frame", nil, anchor)
-    frame:SetWidth(self:width())
-    frame:SetHeight(GreetPrompts.HEIGHT)
-    frame:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0,
-        -(index - 1) * (GreetPrompts.HEIGHT + GreetPrompts.GAP))
-    if type(frame.SetFrameStrata) == "function" then
-        frame:SetFrameStrata("MEDIUM")
-    end
-    local background = frame:CreateTexture(nil, "BACKGROUND")
-    background:SetAllPoints(frame)
-    background:SetColorTexture(0, 0, 0, 0.7)
+    local ui, list = self.ui, self.card.list
+    local frame = ui:Panel(list, { radius = Theme.RADIUS.button, fill = "surface", border = false })
+    frame:SetWidth(self:rowWidth())
+    frame:SetHeight(GreetPrompts.ROW_HEIGHT)
+    frame:SetPoint("TOPLEFT", list, "TOPLEFT", 0,
+        -(index - 1) * (GreetPrompts.ROW_HEIGHT + GreetPrompts.ROW_GAP))
 
     local row = { frame = frame }
-    -- Close sits at the far right, the greeting button just left of it, and
-    -- the name fills the rest, centered vertically with room on every side.
-    row.close = createFrame("Button", nil, frame, "UIPanelCloseButton")
-    row.close:SetWidth(GreetPrompts.CLOSE_SIZE)
-    row.close:SetHeight(GreetPrompts.CLOSE_SIZE)
-    row.close:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
-
-    row.greet = createFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    -- The close sits at the far right, the greeting button just left of
+    -- it, and the name fills the rest.
+    row.close = ui:IconButton(frame, Theme.TEXTURES.close, GreetPrompts.ROW_CLOSE_SIZE, function()
+        if row.player ~= nil and self.handlers ~= nil then
+            self.handlers.close(row.player)
+        end
+    end)
+    row.close:SetPoint("RIGHT", frame, "RIGHT", -Theme.SPACING.xs, 0)
+    row.greet = ui:Button(frame, GreetPrompts.DEFAULT_LABEL, "primary", function()
+        if row.player ~= nil and self.handlers ~= nil then
+            self.handlers.greet(row.player)
+        end
+    end)
     row.greet:SetWidth(self.buttonWidth)
-    row.greet:SetHeight(GreetPrompts.BUTTON_HEIGHT)
-    row.greet:SetPoint("RIGHT", row.close, "LEFT", -6, 0)
-    row.greet:SetText(GreetPrompts.DEFAULT_LABEL)
-
-    row.name = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    row.name:SetPoint("LEFT", frame, "LEFT", GreetPrompts.PADDING, 0)
-    row.name:SetPoint("RIGHT", row.greet, "LEFT", -10, 0)
+    row.greet:SetPoint("RIGHT", row.close, "LEFT", -Theme.SPACING.xs, 0)
+    row.name = ui:Text(frame, "", "semibold", "body", "text")
+    row.name:SetPoint("LEFT", frame, "LEFT", Theme.SPACING.s, 0)
+    row.name:SetPoint("RIGHT", row.greet, "LEFT", -Theme.SPACING.s, 0)
     row.name:SetJustifyH("LEFT")
     if type(row.name.SetWordWrap) == "function" then
         row.name:SetWordWrap(false)
     end
 
-    row.greet:SetScript("OnClick", function()
-        if row.player ~= nil and self.handlers ~= nil then
-            self.handlers.greet(row.player)
-        end
-    end)
-
-    row.close:SetScript("OnClick", function()
-        if row.player ~= nil and self.handlers ~= nil then
-            self.handlers.close(row.player)
-        end
-    end)
-
     self.rows[index] = row
     return row
 end
 
--- Draws `prompts` (from GreetPromptQueue:Visible), hiding unused boxes.
--- `handlers.greet(player)` and `handlers.close(player)` answer the buttons.
--- Each greeting button is named for its prompt's category and sized to
--- fit its text. While
--- `lockedFor` (whole seconds) is above 0, each is disabled and counts down,
--- as "Welcome Back (3)". A prompt held through Slow mode's cooldown
+-- Draws the card for the prompts last shown: the rows, the Slow mode
+-- text, its height, and whether it shows at all.
+function Prompts:layout()
+    local count = self.shownCount
+    if count == 0 and not self.unlocked then
+        self:hide()
+        return
+    end
+    local card = self:cardFrame()
+    local read, minutes = pcall(self.slowModeMinutes)
+    if count > 0 and read and type(minutes) == "number" and minutes > 0 then
+        card.slow:SetText(GreetPrompts.SlowText(minutes))
+        card.slow:Show()
+    else
+        card.slow:Hide()
+    end
+    local step = GreetPrompts.ROW_HEIGHT + GreetPrompts.ROW_GAP
+    local shownRows = math.max(1, math.min(count, GreetPrompts.MAX_ROWS))
+    card.list:SetHeight(math.max(1, count * step - GreetPrompts.ROW_GAP))
+    card.area:SetHeight(shownRows * step - GreetPrompts.ROW_GAP)
+    card:SetHeight(GreetPrompts.HEADER_HEIGHT + shownRows * step - GreetPrompts.ROW_GAP + GreetPrompts.PADDING)
+    if count == 0 then
+        card.hint:Show()
+    else
+        card.hint:Hide()
+    end
+    card:Show()
+end
+
+-- Hides the card, if it was made.
+function Prompts:hide()
+    if self.card ~= nil then
+        pcall(self.card.Hide, self.card)
+    end
+end
+
+-- Draws `prompts` (from GreetPromptQueue:Visible), hiding unused rows.
+-- `handlers.greet(player)` and `handlers.close(player)` answer a row's
+-- buttons, and `handlers.dismissAll()` the card's X. Each greeting button
+-- is named for its prompt's category and sized to fit its text. While
+-- `lockedFor` (whole seconds) is above 0, each is greyed out and counts
+-- down, as "Welcome Back (3)". A prompt held through Slow mode's cooldown
 -- (`prompt.heldFor` seconds) is locked the same way, as "Greet (4:32)".
 function Prompts:Show(prompts, handlers, lockedFor)
     if type(self.environment.CreateFrame) ~= "function" then
@@ -383,6 +371,9 @@ function Prompts:Show(prompts, handlers, lockedFor)
     end
     self.handlers = handlers
     local ok = pcall(function()
+        if #prompts > 0 then
+            self:cardFrame()
+        end
         local index
         for index = 1, #prompts do
             local prompt = prompts[index]
@@ -393,20 +384,21 @@ function Prompts:Show(prompts, handlers, lockedFor)
             if type(prompt.heldFor) == "number" and prompt.heldFor > waitFor then
                 waitFor = prompt.heldFor
             end
-            local locked = waitFor > 0
-            row.greet:SetText(GreetPrompts.Label(prompt.category, waitFor))
+            row.greet:SetLabel(GreetPrompts.Label(prompt.category, waitFor))
             row.greet:SetWidth(fittedWidth(row.greet) or self.buttonWidth)
-            if type(row.greet.SetEnabled) == "function" then
-                row.greet:SetEnabled(not locked)
-            end
+            row.greet:SetActive(waitFor <= 0)
             row.frame:Show()
         end
         for index = #prompts + 1, #self.rows do
             self.rows[index].player = nil
             self.rows[index].frame:Hide()
         end
+        self.shownCount = #prompts
+        self:layout()
     end)
-    self.shownCount = ok and #prompts or 0
-    self:drawNotice()
+    if not ok then
+        self.shownCount = 0
+        self:hide()
+    end
     return ok
 end

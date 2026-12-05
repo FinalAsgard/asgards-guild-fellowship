@@ -95,7 +95,8 @@ Greet.__index = Greet
 --                 the player character `key` belongs to, or nil. Optional;
 --                 nobody is a group friend without it.
 --   view         { Show = function(view, prompts, handlers) }: draws the
---                 prompts; handlers.greet(player) and handlers.close(player)
+--                 prompts; handlers.greet(player), handlers.close(player)
+--                 and handlers.dismissAll()
 function GuildGreet.Create(options)
     local greet = setmetatable({
         context = options.context,
@@ -651,6 +652,9 @@ function Greet:Refresh()
         close = function(player)
             self:Close(player)
         end,
+        dismissAll = function()
+            self:DismissAll()
+        end,
     }, lockedFor)
 end
 
@@ -1022,6 +1026,21 @@ end
 -- The user closed a prompt without greeting.
 function Greet:Close(player)
     self.queue:Remove(player)
+    self:Refresh()
+end
+
+-- The user closed the Greetings card: every prompt showing now closes
+-- without a greeting. Ones still waiting to show are kept.
+function Greet:DismissAll()
+    local now = self.now()
+    if type(now) ~= "number" then
+        return
+    end
+    local prompts = self.queue:Visible(now)
+    local index
+    for index = 1, #prompts do
+        self.queue:Remove(prompts[index].player)
+    end
     self:Refresh()
 end
 

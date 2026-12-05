@@ -2228,3 +2228,21 @@ test.test("guild greet: with Friends off, friends get the Login greetings, and L
     world.greet:OnPresence("online", world.names.rust)
     test.assertEqual(0, #world.shown)
 end)
+
+test.test("closing the Greetings card dismisses every prompt showing, and keeps ones still waiting to show", function()
+    local world = setup("Retail")
+    world.greet:OnPresence("online", world.names.bolt)
+    world.greet:OnPresence("online", world.names.bishop)
+    world.showDelay = 10
+    world.greet:OnPresence("online", world.names.anvil)
+    test.assertEqual(2, #world.shown)
+
+    world.handlers.dismissAll()
+
+    test.assertEqual(0, #world.shown)
+    test.assertEqual(0, #world.sent, "nobody is greeted")
+    -- Anvil's prompt was still waiting, so it shows when it's due.
+    advance(world, 10)
+    test.assertEqual(1, #world.shown)
+    test.assertEqual(string.match(world.names.anvil, "^[^%-]+"), world.shown[1].label)
+end)

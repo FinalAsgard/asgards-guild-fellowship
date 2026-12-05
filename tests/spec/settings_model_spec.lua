@@ -293,19 +293,19 @@ test.test("/agf options is listed in help and explains when the window can't ope
     test.assertContains(lastMessage(world), "can't open")
 end)
 
-test.test("the Guild Greet section's Move greeting pop-ups button refuses when the prompts can't be drawn", function()
+test.test("the Guild Greet section's Move the Greetings card button refuses when the prompts can't be drawn", function()
     local _, addon = loggedIn("Forever")
     local entry = addon.settings:Entry("greetMove")
 
     test.assertEqual("action", entry.kind)
     test.assertEqual(nil, addon.settings:Entry("greetUnlock"), "the unlock check box is gone")
-    test.assertEqual("Move greeting pop-ups", addon.settings:Label("greetMove"))
+    test.assertEqual("Move the Greetings card", addon.settings:Label("greetMove"))
     -- The fixtures' frames can't build prompts, so they stay locked.
     local ok, reason = addon.settings:Run("greetMove")
     test.assertFalse(ok)
     test.assertContains(reason, "can't be drawn")
     test.assertFalse(addon.settings:IsActive("greetMove"))
-    test.assertEqual("Move greeting pop-ups", addon.settings:Label("greetMove"))
+    test.assertEqual("Move the Greetings card", addon.settings:Label("greetMove"))
 end)
 
 test.test("an action with a mode reads its active label while on", function()
