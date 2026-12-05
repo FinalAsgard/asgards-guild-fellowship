@@ -132,9 +132,11 @@ function Sightings:Verification(playerId)
     local last = sighting(self:playerCard(rules.KIND_DISCORD_SEEN, playerId))
     local member = self:playerCard(rules.KIND_DISCORD_MEMBER, playerId)
     local memberId = member and member.v ~= "" and member.v or nil
+    -- Seen again after a split reset its first sighting (which, the earliest
+    -- winning, can't be written anew): verified since that sighting.
     return {
-        verified = first ~= nil,
-        first = first,
+        verified = first ~= nil or last ~= nil,
+        first = first or last,
         last = last or first,
         memberId = memberId,
         locked = memberId ~= nil,
@@ -334,7 +336,8 @@ end
 -- split off, now its own player) keeps the member anchor, the locked
 -- Discord ID and the verification. The other side's are cleared (its
 -- sightings reset), and the keeper gets them on its main, the sightings
--- with their own times and reporters. Returns the written cards.
+-- with their own times and reporters. Every split writes the losers' resets
+-- anew, and clears any reset on the keeper's main. Returns the written cards.
 function Sightings:Split(choice, keep, officer, now)
     local key, memberId = choice.key, choice.memberId
     local rules, engine = addon.CardRules, addon.RequestEngine
@@ -354,6 +357,14 @@ function Sightings:Split(choice, keep, officer, now)
     end
     if keeperMain == nil then
         return written
+    end
+    -- Either character of the pair seen with the member stays split off.
+    for index = 1, #losers do
+        write(rules.KIND_DISCORD_SPLIT, engine.PairSubject(memberId, losers[index]), "1")
+    end
+    -- An earlier split's reset would hide the sightings it gets back.
+    if store:Value(rules.KIND_DISCORD_RESET, keeperMain) == "1" then
+        write(rules.KIND_DISCORD_RESET, keeperMain, "")
     end
     -- The locked Discord ID, as the whole player had it.
     local discordId
@@ -381,11 +392,9 @@ function Sightings:Split(choice, keep, officer, now)
         end
         -- Its sightings go to the keeper, as they were, and stop counting here.
         local _, kind
-        local sighted = false
         for _, kind in ipairs({ rules.KIND_DISCORD_FIRST, rules.KIND_DISCORD_SEEN }) do
             local card = store:Get(kind, loser)
             if card ~= nil and not self:reset(card) then
-                sighted = true
                 local copy = { k = kind, s = keeperMain, v = card.v, t = card.t, a = officer, g = now,
                     d = addon.CardStore.FirstAuthor(card) }
                 if store:Merge(copy) then
@@ -393,9 +402,9 @@ function Sightings:Split(choice, keep, officer, now)
                 end
             end
         end
-        if sighted then
-            write(rules.KIND_DISCORD_RESET, loser, "1")
-        end
+        -- Always, and stamped now: sightings still on their way, or seen
+        -- since an earlier split, stop counting too.
+        table.insert(written, store:Write(rules.KIND_DISCORD_RESET, loser, "1", officer, now))
     end
     write(rules.KIND_DISCORD_MEMBER, keeperMain, memberId)
     if discordId ~= "" then

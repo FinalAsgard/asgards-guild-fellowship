@@ -287,8 +287,8 @@ local function planMove(store, projection, request, requester, what, target, tex
     return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_BELONGS, s = target, v = identity } }
 end
 
--- The Discord ID of each player in `projection`, by identity: the newest
--- card across its characters ("" for a cleared one).
+-- The Discord ID card of each player in `projection`, by identity: the
+-- newest across its characters (its value "" for a cleared one).
 local function discordIds(store, projection)
     local newest = {}
     local key, of
@@ -298,12 +298,7 @@ local function discordIds(store, projection)
             newest[of] = card
         end
     end
-    local ids = {}
-    local identity, card
-    for identity, card in pairs(newest) do
-        ids[identity] = card.v
-    end
-    return ids
+    return newest
 end
 
 -- The player (identity) member ID `memberId` is anchored to in `projection`,
@@ -359,7 +354,8 @@ end
 --     that already, and any other player holding it gets a merge offer
 --     ("id").
 -- A split marker for the member and a character blocks both the link and
--- the offer. The bridge never changes a main, and never splits anyone.
+-- the offer. The bridge never changes a main, and never splits anyone. A
+-- report older than the Discord ID it would replace leaves the ID alone.
 -- The plan's `logs` are what the Guild Log says: { type = "discord",
 -- character (the player's main), from, to } for a replaced Discord ID, and
 -- { type = "link", character (the linked one), into (the player's main),
@@ -391,6 +387,10 @@ local function planBridge(store, projection, request, memberId, target, text)
         if owner ~= nil and other ~= anchored and not marked(target) then
             if #owner.characters <= 1 then
                 table.insert(cards, { k = rules.KIND_BELONGS, s = target, v = anchored })
+                -- Pinned, so the new character doesn't become main.
+                if player ~= nil and player.mainCard == nil and player.main ~= anchored then
+                    table.insert(cards, { k = rules.KIND_MAIN, s = anchored, v = main })
+                end
                 table.insert(logs, { type = "link", character = target, into = main, discordId = text })
             else
                 table.insert(cards, offer("char", target))
@@ -398,18 +398,19 @@ local function planBridge(store, projection, request, memberId, target, text)
         end
     end
     local ids = discordIds(store, projection)
-    local held = ids[identity] or ""
-    if held ~= text then
+    local heldCard = ids[identity]
+    local held = heldCard and heldCard.v or ""
+    if held ~= text and (heldCard == nil or heldCard.t <= request.t) then
         table.insert(cards, { k = rules.KIND_DISCORD, s = main, v = text })
         if held ~= "" then
             table.insert(logs, { type = "discord", character = main, from = held, to = text })
         end
     end
     -- Another player with the same Discord ID: maybe the same person.
-    local otherIdentity, otherId
-    for otherIdentity, otherId in pairs(ids) do
+    local otherIdentity, otherCard
+    for otherIdentity, otherCard in pairs(ids) do
         local otherPlayer = projection.players[otherIdentity]
-        if otherIdentity ~= identity and otherPlayer ~= nil and folded(otherId) == folded(text)
+        if otherIdentity ~= identity and otherPlayer ~= nil and folded(otherCard.v) == folded(text)
             and not marked(otherPlayer.main)
         then
             table.insert(cards, offer("id", otherPlayer.main))
@@ -447,6 +448,9 @@ function RequestEngine.Plan(store, projection, request, options)
     end
     if what == RequestEngine.WHAT_BRIDGE then
         local memberId = string.match(request.s, "^[^|]+|%a+|(.+)$")
+        if memberId == nil then
+            return rejected(RequestEngine.REASON_UNREADABLE)
+        end
         return planBridge(store, projection, request, memberId, target, text)
     end
     if what == RequestEngine.WHAT_LINK or what == RequestEngine.WHAT_SPLIT then

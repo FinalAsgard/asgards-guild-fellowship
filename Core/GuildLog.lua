@@ -160,8 +160,9 @@ local function valid(event)
         and event.character ~= "" and isTime(event.at)
 end
 
--- Whether `other`, an entry of a different type, falls between two exact
--- live times: a leave between two live joins makes them two joins.
+-- Whether `other`, an entry of a different type (or a change to a
+-- different value), falls between two exact live times: a leave between two
+-- live joins makes them two joins.
 function Log:separated(a, b)
     if a.source ~= GuildLog.SOURCE_LIVE or b.source ~= GuildLog.SOURCE_LIVE then
         return false
@@ -171,7 +172,7 @@ function Log:separated(a, b)
     local otherIndex
     for otherIndex = 1, #list do
         local other = list[otherIndex]
-        if other.type ~= a.type and other.at > low and other.at < high then
+        if (other.type ~= a.type or other.to ~= a.to) and other.at > low and other.at < high then
             return true
         end
     end

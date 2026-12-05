@@ -229,7 +229,13 @@ local function setup(count, online)
         onMergeInto = function(key, playerId)
             table.insert(world.calls, "merge " .. key .. " " .. playerId)
         end,
-        onDetach = function(key, keep)
+        -- `world.moved`: the player changed while the split was asked.
+        onDetach = function(key, keep, asked)
+            if world.moved then
+                world.moved = false
+                table.insert(world.calls, "moved " .. key .. " " .. tostring(asked and asked.discordId))
+                return false
+            end
             table.insert(world.calls, "detach " .. key .. (keep and (" " .. keep) or ""))
         end,
         -- `world.split`: what splitting off asks, for a bridge-anchored
@@ -833,7 +839,7 @@ test.test("roster page: an officer's Set Discord... has the alias and the Discor
     test.assertContains(confirm.text.text, "Twosie is already on Twos's player")
     test.assertContains(confirm.text.text, "Merge Player001 with that player?")
     test.assertContains(confirm.text.text, "Yes: Player001 and all its characters join Twos's player.")
-    test.assertContains(confirm.text.text, "No: nothing changes, and the Discord ID isn't saved.")
+    test.assertContains(confirm.text.text, "No: the Discord ID isn't saved, and nothing merges.")
     -- It wraps across the dialog, its height set for every line.
     test.assertTrue(confirm.text.wordWrap)
     test.assertEqual(1, confirm.text.anchors, "only its top left, so its height isn't pinned")
@@ -1537,6 +1543,37 @@ test.test("roster page: splitting off a character of a bridge-anchored player as
     world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
     click(confirm.action)
     test.assertEqual("detach key9 player", world.calls[#world.calls])
+end)
+
+test.test("roster page: a split asked about a player that changed meanwhile is asked again", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.split = { discordId = "Brightmane", playerName = "Bright", playerSub = "Brightmane (stays as is)" }
+    world.page:Refresh(1)
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+    world.moved = true
+    click(world.page.confirm.action)
+
+    test.assertEqual("moved key9 Brightmane", world.calls[#world.calls], "nothing split")
+    test.assertTrue(world.page.confirm:IsOpen(), "asked again")
+    click(world.page.confirm.action)
+    test.assertEqual("detach key9 player", world.calls[#world.calls])
+end)
+
+test.test("roster page: a member splitting off a character of a bridge-anchored player is told to ask an officer",
+    function()
+    local world = setup(3, 1)
+    world.split = { officersOnly = true, discordId = "Brightmane" }
+    world.page:Refresh(1)
+    local calls = #world.calls
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+
+    local confirm = world.page.confirm
+    test.assertTrue(confirm:IsOpen())
+    test.assertEqual("Ask an Officer", confirm.title.text)
+    test.assertContains(confirm.text.text, "Only an officer can split it off")
+    click(confirm.action)
+    test.assertEqual(calls, #world.calls, "nothing split")
 end)
 
 test.test("roster page: splitting off a character of a player with no bridge anchor asks nothing", function()

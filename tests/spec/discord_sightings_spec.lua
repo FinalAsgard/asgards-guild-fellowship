@@ -411,6 +411,27 @@ test.test("discord bridge: a bridged name another player has as their Discord ID
     test.assertEqual(0, #node.sightings:Offers())
 end)
 
+test.test("discord bridge: a report older than the Discord ID it would replace leaves the ID alone", function()
+    local _, node = anchored()
+    local kitt = playerIdOf(node, KITT)
+    node.store:Write("discord", KITT, "Newer", OFFICER, NOW + 200)
+    node.roster:Rebuild(OFFICER, NOW + 200, "local")
+
+    node.sightings:Observe(line({ discordId = "Older" }), GM, NOW + 100)
+    local written, changes = handle(node, NOW + 300)
+    test.assertEqual("receipt", kinds(written))
+    test.assertEqual(0, #changes, "no Guild Log entry either")
+    test.assertEqual("Newer", (node.partition:PlayerProfileText(kitt, "discord")))
+end)
+
+test.test("discord bridge: a bridge request with no Discord member is unreadable", function()
+    local addon, node = setup()
+    local plan = addon.RequestEngine.Plan(node.store, node.roster.projection or addon.RosterProjection.Project(
+        node.store, {}), { s = GM .. "|bridge", v = addon.RequestEngine.ValueOf(KITT, "FinalAsgard"), t = NOW })
+    test.assertEqual(addon.RequestEngine.STATUS_REJECTED, plan.status)
+    test.assertEqual(addon.RequestEngine.REASON_UNREADABLE, plan.reason)
+end)
+
 test.test("discord bridge: a member's add-on only asks; it never links or offers by itself", function()
     local _, node = anchored()
     local cards = node.sightings:Observe(line({ linkedName = "Devon-Area52" }), BONNIE, NOW + 60)
@@ -495,4 +516,71 @@ test.test("discord split: the character split off keeps the Discord identity, wi
     node.sightings:Observe(line({ memberId = "0xKITT", discordId = "KittReal", linkedName = "Kitt-Area52" }), GM,
         NOW + 3 * DAY)
     test.assertTrue(node.sightings:Verification(kitt).verified)
+end)
+
+test.test("discord split: the other side of the pair is never linked back either", function()
+    local _, node = split("character")
+    test.assertEqual("1", node.store:Value("dsplit", "0x02E1A|" .. KITT))
+
+    -- Seen on Kitt, alone in its player now: no link, no offer.
+    node.sightings:Observe(line(), GM, NOW + 2 * DAY)
+    local written = handle(node, NOW + 2 * DAY + 5)
+    test.assertEqual("receipt", kinds(written))
+    test.assertFalse(playerIdOf(node, KITT) == playerIdOf(node, MICHAEL))
+end)
+
+test.test("discord split: every split writes the losers' reset anew, sightings or not", function()
+    local _, node = anchored()
+    local choice = node.sightings:SplitChoice(MICHAEL)
+    -- Michael has no sightings of its own.
+    test.assertEqual(nil, node.store:Get("dseen", MICHAEL))
+    node.sightings:Split(choice, "player", OFFICER, NOW + 100)
+    test.assertEqual(NOW + 100, node.store:Get("dreset", MICHAEL).t)
+    node.sightings:Split(choice, "player", OFFICER, NOW + 400)
+    test.assertEqual(NOW + 400, node.store:Get("dreset", MICHAEL).t, "restamped")
+end)
+
+test.test("discord split: a keeper reset by an earlier split gets its verification back", function()
+    local _, node = split("character")
+    -- Kitt lost it; then joins Michael's player by hand, and is split off
+    -- again, keeping the Discord identity this time.
+    node.store:Write("belongs", KITT, MICHAEL .. "#1", OFFICER, NOW + 200)
+    node.roster:Rebuild(OFFICER, NOW + 200, "local")
+    test.assertEqual(playerIdOf(node, MICHAEL), playerIdOf(node, KITT))
+    local choice = node.sightings:SplitChoice(KITT)
+    node.service:Detach(KITT)
+    node.store:Write("belongs", KITT, KITT .. "#2", OFFICER, NOW + 300)
+    node.roster:Rebuild(OFFICER, NOW + 300, "local")
+    node.sightings:Split(choice, "character", OFFICER, NOW + 300)
+    node.roster:Rebuild(OFFICER, NOW + 300, "local")
+
+    local back = node.sightings:Verification(playerIdOf(node, KITT))
+    test.assertTrue(back.verified)
+    test.assertTrue(back.locked)
+    test.assertEqual(NOW, back.first.at, "first verified as it was")
+end)
+
+test.test("discord sightings: seen again after a split reset its first sighting, the player is verified", function()
+    local _, node = setup()
+    local bonnie = playerIdOf(node, BONNIE)
+    node.store:Write("dfirst", BONNIE, "", GM, NOW)
+    node.store:Write("dreset", BONNIE, "1", OFFICER, NOW + 10)
+    test.assertFalse(node.sightings:Verification(bonnie).verified)
+
+    node.store:Write("dseen", BONNIE, "", GM, NOW + 20)
+    local verification = node.sightings:Verification(bonnie)
+    test.assertTrue(verification.verified)
+    test.assertEqual(NOW + 20, verification.first.at)
+end)
+
+test.test("discord bridge: linking an alt into a player with no main card keeps its main", function()
+    local _, node = split("character")
+    local michael = playerIdOf(node, MICHAEL)
+    test.assertEqual(MICHAEL, node.partition:GetPlayer(michael).main)
+
+    -- Devon (level 75) is alone, and higher than Michael (70).
+    node.sightings:Observe(line({ linkedName = "Devon-Area52" }), BONNIE, NOW + 2 * DAY)
+    handle(node, NOW + 2 * DAY + 5)
+    test.assertEqual(michael, playerIdOf(node, DEVON))
+    test.assertEqual(MICHAEL, node.partition:GetPlayer(michael).main, "the main never changes")
 end)

@@ -117,6 +117,7 @@ local RosterPage = {
     NO_REVIEWS = "Nothing to review. The Discord bridge's merge offers show here.",
     -- The split question's choice for the character split off.
     OWN_PLAYER = "becomes its own player",
+    SPLIT_OFFICERS_TITLE = "Ask an Officer",
     DEPARTED_ROW_HEIGHT = 54,
     PURGE_WIDTH = 80,
     PURGE_ALL_WIDTH = 160,
@@ -1265,13 +1266,23 @@ end
 -- Split off as own player: `key` (named `title`) leaves its player. When
 -- the Discord bridge anchored a member to that player, the officer is asked
 -- first which side is that member on Discord (board D4): that side keeps
--- the Discord identity, and the bridge never links the two again.
+-- the Discord identity, and the bridge never links the two again. Only an
+-- officer can split such a player; a member is told to ask one.
 function Page:detach(key, title)
     local owner = self
     local split = self:call("discordSplit", key)
     if split == nil then
         self:call("onDetach", key)
         self:changed()
+        return
+    end
+    if split.officersOnly then
+        self.confirm:Open({
+            title = RosterPage.SPLIT_OFFICERS_TITLE,
+            text = "The Discord bridge linked " .. tostring(title) .. " to " .. tostring(split.discordId) .. ". "
+                .. "Only an officer can split it off, and picks which one keeps the Discord ID.",
+            action = "OK",
+        })
         return
     end
     self.confirm:Open({
@@ -1287,7 +1298,11 @@ function Page:detach(key, title)
             .. "can still link them by hand.",
         action = "Split off",
         onConfirm = function(choice)
-            owner:call("onDetach", key, choice == 2 and "character" or "player")
+            -- The player changed while asking (guild sync): ask again.
+            if owner:call("onDetach", key, choice == 2 and "character" or "player", split) == false then
+                owner:detach(key, title)
+                return
+            end
             owner:changed()
         end,
     })
@@ -1347,7 +1362,7 @@ function Page:setDiscord(key, text, title)
             text = tostring(text) .. " is already on " .. tostring(other.label) .. "'s player, and a Discord "
                 .. "ID can only be on one player. Merge " .. tostring(title) .. " with that player?\n\n"
                 .. "Yes: " .. tostring(title) .. " and all its characters join " .. tostring(other.label)
-                .. "'s player.\nNo: nothing changes, and the Discord ID isn't saved.",
+                .. "'s player.\nNo: the Discord ID isn't saved, and nothing merges.",
             action = "Yes",
             cancel = "No",
             onConfirm = function()

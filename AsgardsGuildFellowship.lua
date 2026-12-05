@@ -4555,8 +4555,9 @@ if clientProfile.supported then
                         into and into.name or nil
                     event.to = change.discordId
                 else
-                    event.type, event.actor, event.from, event.to = addon.GuildLog.DISCORD, selfKey, change.from,
-                        change.to
+                    -- No actor: any officer's add-on may record the bridge's
+                    -- change, and every record of it is the same entry.
+                    event.type, event.from, event.to = addon.GuildLog.DISCORD, change.from, change.to
                 end
                 table.insert(events, event)
             end
@@ -5809,10 +5810,17 @@ if clientProfile.supported then
             end,
             -- After the split question (see discordSplit), the side
             -- keeping the Discord identity: its cards follow the split.
-            onDetach = function(key, keep)
+            -- False, splitting nothing, when the player isn't the one
+            -- `asked` was about any more.
+            onDetach = function(key, keep, asked)
                 local roster, author = rosterCardsOf(), rosterController:SelfKey()
                 local sightings = roster and addon.DiscordSightings.Create(roster)
                 local choice = keep ~= nil and sightings and sightings:SplitChoice(key) or nil
+                if asked ~= nil and (choice == nil or choice.memberId ~= asked.memberId
+                    or table.concat(choice.playerSide, ",") ~= asked.sides)
+                then
+                    return false
+                end
                 organize("Detach", key)
                 local now = client:Timestamp()
                 if choice == nil or author == nil or now == nil or not officerAuthority:IsOfficer(author) then
@@ -5826,16 +5834,20 @@ if clientProfile.supported then
                 end
             end,
             -- Splitting off a character of a player the Discord bridge
-            -- anchored asks which side keeps the Discord identity: officers.
+            -- anchored asks which side keeps the Discord identity: officers
+            -- only (a member gets { officersOnly }).
             discordSplit = function(key)
                 local roster, selfKey = rosterCardsOf(), rosterController:SelfKey()
                 local _, _, normalizer = rosterController:QuietContext()
-                if roster == nil or normalizer == nil or selfKey == nil or not officerAuthority:IsOfficer(selfKey) then
+                if roster == nil or normalizer == nil or selfKey == nil then
                     return nil
                 end
                 local choice = addon.DiscordSightings.Create(roster):SplitChoice(key)
                 if choice == nil then
                     return nil
+                end
+                if not officerAuthority:IsOfficer(selfKey) then
+                    return { officersOnly = true, discordId = choice.discordId }
                 end
                 local partition = roster.partition
                 local function name(character)
@@ -5850,7 +5862,8 @@ if clientProfile.supported then
                 end
                 local player = partition:GetPlayer(partition:GetCharacter(key).player)
                 return { discordId = choice.discordId, playerName = player and player.alias or names[1],
-                    playerSub = table.concat(names, ", ") .. " (stays as is)" }
+                    playerSub = table.concat(names, ", ") .. " (stays as is)",
+                    memberId = choice.memberId, sides = table.concat(choice.playerSide, ",") }
             end,
             onSetProfileText = function(key, field, text)
                 organize("SetProfileText", key, field, text)

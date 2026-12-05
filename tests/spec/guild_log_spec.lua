@@ -1087,7 +1087,7 @@ end)
 test.test("a Discord ID the bridge replaced is recorded, shared and read as a sentence", function()
     local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/GuildLogView.lua")
     local log = addon.GuildLog.Create({})
-    local event = { type = addon.GuildLog.DISCORD, character = "kitt-area52", name = "Kitt", actor = "toolbox-area52",
+    local event = { type = addon.GuildLog.DISCORD, character = "kitt-area52", name = "Kitt",
         from = "zadethor", to = "Brightmane", at = NOW, tolerance = addon.GuildLog.LIVE_TOLERANCE,
         source = addon.GuildLog.SOURCE_LIVE }
 
@@ -1116,6 +1116,22 @@ test.test("a Discord ID the bridge replaced is recorded, shared and read as a se
     end
     test.assertEqual("Kitt's Discord ID was changed by the Discord bridge from zadethor to Brightmane",
         table.concat(words))
+end)
+
+test.test("a Discord ID changed back to an earlier name is its own entry", function()
+    local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/GuildLogView.lua")
+    local log = addon.GuildLog.Create({})
+    local function change(from, to, at)
+        return { type = addon.GuildLog.DISCORD, character = "kitt-area52", from = from, to = to, at = at,
+            tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE }
+    end
+
+    test.assertEqual(1, (log:RecordBatch({ change("zadethor", "Brightmane", NOW) })))
+    test.assertEqual(1, (log:RecordBatch({ change("Brightmane", "Bright2", NOW + 60) })))
+    test.assertEqual(1, (log:RecordBatch({ change("Bright2", "Brightmane", NOW + 120) })), "back to Brightmane")
+    test.assertEqual(3, #log:Entries())
+    -- Another officer's add-on recording the first change: the same entry.
+    test.assertEqual(0, (log:RecordBatch({ change("zadethor", "Brightmane", NOW + 5) })))
 end)
 
 test.test("an alt the Discord bridge linked reads as a sentence", function()
