@@ -3,8 +3,8 @@ local _, addon = ...
 -- Guild Greet's prompts, as one card in the new UI's look: a Theme panel
 -- titled "Greetings", with each prompt a row inside it holding the player's
 -- name, a short button named for the kind of greeting ("WB", with the
--- kind in full on hover) and sized to its text, and a small close. A group friend's name is marked by their
--- tier (GroupFriends): blue when grouped with, the raid target star before
+-- kind in full on hover) and sized to its text, and a small close. A
+-- group friend's name is marked by their tier (GroupFriends): blue when grouped with, the raid target star before
 -- it too when Frequent, and the star with the name in purple for the Top 5
 -- and pinned Friends.
 -- The card grows with its prompts up to MAX_ROWS, then its list scrolls.

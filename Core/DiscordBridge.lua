@@ -7,7 +7,8 @@ local _, addon = ...
 -- event's second argument) is their Discord username: the Discord ID.
 --
 -- In game (#462) the client hides the rest from add-ons: the message text
--- and `globalName` come as "?", and `userID` as the number 1 for everyone.
+-- and `globalName` come as "?", and `userID` as a small number counted per
+-- session (1, 2, ...), not a lasting ID.
 -- So `globalName` is only used when the sender isn't usable, a text
 -- `userID` is the member ID, and otherwise the member ID is made from the
 -- Discord ID (MEMBER_PREFIX), so two people are never one member.
