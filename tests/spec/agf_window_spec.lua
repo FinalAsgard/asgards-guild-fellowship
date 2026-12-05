@@ -789,6 +789,36 @@ test.test("agf window: popup rows draw a toggle with info, an action button and 
     window:Close()
     test.assertFalse(state.moving)
     test.assertEqual("Move greeting pop-ups", move.label.text)
+
+    -- A mode changed outside the window (the Greetings card's Snooze, say)
+    -- shows once the model hears of it, and whenever the popup opens.
+    state.moving = true
+    settings:Changed("greetMove")
+    test.assertEqual("Done moving", move.label.text)
+    state.moving = false
+    window:Open("greetings")
+    window.gear.scripts.OnClick(window.gear)
+    test.assertEqual("Move greeting pop-ups", move.label.text)
+end)
+
+test.test("agf window: a newer release set before the window is made shows as it opens", function()
+    local addon = test.newAddon("Core/SettingsModel.lua", "Adapters/Theme.lua", "Adapters/Widgets.lua",
+        "Adapters/AgfWindow.lua")
+    local environment = fakeFrames.install({ UISpecialFrames = {} })
+    local window = addon.AgfWindow.Create({ environment = environment, Print = function() end }, {
+        modules = { { id = "lfg", label = "LFG", title = "Guild LFG Board" } },
+        settings = addon.SettingsModel.Create(),
+        character = function()
+            return { name = "Hammer", level = 24 }
+        end,
+        version = "v1.0.0",
+    })
+
+    window:SetNewerVersion("v1.2.0")
+    test.assertTrue(window:Open("lfg"))
+
+    test.assertTrue(window:IsOutOfDate())
+    test.assertContains(window.outOfDate.hint, "v1.2.0")
 end)
 
 test.test("agf window: a stepper steps to the next multiple, clamps, repeats while held, and takes a typed value", function()

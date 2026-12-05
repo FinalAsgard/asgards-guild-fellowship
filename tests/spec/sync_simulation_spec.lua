@@ -738,3 +738,37 @@ test.test("discord: splitting a bridge-linked alt off moves the Discord identity
     bridged(officer, "Wrench-Area52")
     test.assertFalse(partition:GetCharacter("wrench-area52").player == partition:GetCharacter("hammer-area52").player)
 end)
+
+test.test("discord: an officer demoted after the split question splits nothing, and is asked again", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(linked)
+        fixtures.fire(officer, "CHAT_MSG_GUILD", "hi", "FinalAsgard", "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = "FinalAsgard", userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = linked })
+    end
+    bridged("Hammer-Area52")
+    bridged("Wrench-Area52")
+    local partition = partitionOf(officer)
+    local hammer = partition:GetCharacter("hammer-area52").player
+    test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player)
+    fakeFrames.install(officer.environment)
+    test.assertTrue(officer.addon.agfWindow:Open())
+    local page = officer.addon.rosterPage
+    test.assertEqual("FinalAsgard", page.options.discordSplit("wrench-area52").discordId)
+
+    officer.addon.officerAuthority.IsOfficer = function()
+        return false
+    end
+    test.assertFalse(page.options.onDetach("wrench-area52", "character"))
+
+    test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player, "nothing splits")
+    test.assertTrue(page.options.discordSplit("wrench-area52").officersOnly, "asked again, they're told to ask one")
+end)

@@ -182,10 +182,16 @@ end
 
 -- `reporter` (this add-on's character) saw bridged line `bridged` at
 -- `now`: writes the sighting cards and the bridge request it calls for (see
--- the rules above). Returns the written cards.
+-- the rules above). A line naming no linked character writes nothing.
+-- Returns the written cards.
 function Sightings:Observe(bridged, reporter, now)
     local rules, engine = addon.CardRules, addon.RequestEngine
     local written = {}
+    -- "Discord linked to Battle.net": a line naming no linked character
+    -- (no Battle.net link) is no sighting, so it verifies nobody.
+    if bridged == nil or (bridged.linkedName == nil and bridged.linkedGuid == nil) then
+        return written
+    end
     local playerId, target, anchored = self:Resolve(bridged)
     local player = playerId and self.partition:GetPlayer(playerId)
     if player == nil or type(reporter) ~= "string" or type(now) ~= "number" then

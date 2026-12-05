@@ -160,6 +160,18 @@ test.test("discord sightings: with an unknown linked character, the player whose
         NOW))
 end)
 
+test.test("discord sightings: a line naming no linked character (no Battle.net link) verifies nobody", function()
+    local _, node = setup()
+    node.partition:SetProfileText(DEVON, "discord", "finalasgard", NOW - 50, OFFICER)
+
+    test.assertEqual(0, #node.sightings:Observe(line({ linkedName = false }), BONNIE, NOW))
+    test.assertFalse(node.sightings:Verification(DEVON).verified)
+
+    -- A linked character's GUID alone is enough to count.
+    test.assertEqual("dfirst,dseen,request", kinds(node.sightings:Observe(line({ linkedName = false,
+        linkedGuid = "Player-1" }), BONNIE, NOW)))
+end)
+
 test.test("discord sightings: a later line from the same member credits the anchored player", function()
     local _, node = setup()
     node.sightings:Observe(line(), BONNIE, NOW)

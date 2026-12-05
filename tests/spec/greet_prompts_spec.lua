@@ -402,3 +402,41 @@ test.test("greet prompts: Snooze in the card's header snoozes greetings", functi
 
     test.assertEqual(1, snoozed)
 end)
+
+test.test("greet prompts: a card that fails part way through being made is made anew at the next draw", function()
+    local world = newPrompts(nil)
+    local createFrame = world.screen.CreateFrame
+    local made = 0
+    world.screen.CreateFrame = function(kind, name, parent)
+        made = made + 1
+        -- The title bar is the second frame the card makes.
+        if made == 2 then
+            error("broken")
+        end
+        return createFrame(kind, name, parent)
+    end
+
+    test.assertFalse(world.prompts:Show({ prompt(1) }, {}))
+    test.assertEqual(nil, world.prompts.card, "the half-made card isn't kept")
+
+    world.screen.CreateFrame = createFrame
+    test.assertTrue(world.prompts:Show({ prompt(1) }, {}))
+    test.assertTrue(world.prompts.card.shown)
+    test.assertEqual("Greetings", world.prompts.card.title.text)
+end)
+
+test.test("greet prompts: after a failed draw, no row keeps a player it may not show", function()
+    local world = newPrompts(nil)
+    local greeted = {}
+    world.prompts:Show({ prompt(1) }, { greet = function(player) table.insert(greeted, player) end })
+    world.prompts.rows[1].name.SetText = function()
+        error("broken")
+    end
+
+    test.assertFalse(world.prompts:Show({ prompt(2) }, { greet = function(player) table.insert(greeted, player) end }))
+    local row = world.prompts.rows[1]
+    test.assertEqual(nil, row.player)
+    test.assertFalse(row.frame.shown)
+    row.greet.scripts.OnClick(row.greet)
+    test.assertEqual(0, #greeted, "a stale row greets nobody")
+end)

@@ -5912,9 +5912,14 @@ if clientProfile.supported then
                 then
                     return false
                 end
+                -- No longer an officer: the bridge-tied split isn't made,
+                -- and asking again tells them to ask an officer.
+                if choice ~= nil and (author == nil or not officerAuthority:IsOfficer(author)) then
+                    return false
+                end
                 organize("Detach", key)
                 local now = client:Timestamp()
-                if choice == nil or author == nil or now == nil or not officerAuthority:IsOfficer(author) then
+                if choice == nil or author == nil or now == nil then
                     return
                 end
                 local cards = sightings:Split(choice, keep, author, now)
@@ -6026,6 +6031,10 @@ if clientProfile.supported then
         end,
         inParty = function()
             return client:IsInGroup()
+        end,
+        -- The Snooze setting's button follows a Snooze pressed on the card.
+        onSnoozeChanged = function()
+            settings:Changed("greetSnooze")
         end,
         -- Older versions' "greeted" message (GuildGreet.LEGACY_GREETED),
         -- heard within seconds, however much sync traffic is waiting.
@@ -7129,6 +7138,7 @@ addon.lfgListing = lfgListing
 addon.lfgBoard = lfgBoard
 addon.lfgTrigger = lfgTrigger
 addon.cardSync = cardSync
+addon.officerAuthority = officerAuthority
 addon.router = router
 addon.version = version
 

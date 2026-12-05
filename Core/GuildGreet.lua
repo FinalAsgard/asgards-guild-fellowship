@@ -93,6 +93,8 @@ Greet.__index = Greet
 --                 user turned that off. Optional.
 --   inParty       function() -> true in a party or raid group, where the
 --                 user can snooze greetings. Optional.
+--   onSnoozeChanged function() called after the Greetings card's Snooze
+--                 starts or is woken. Optional.
 --   slowModeMinutes function() -> the guild's Slow mode minutes (0 is
 --                 off). Optional; off without it.
 --   friendTier    function(key) -> the group friend tier (GroupFriends) of
@@ -122,6 +124,7 @@ function GuildGreet.Create(options)
         inParty = options.inParty or function()
             return false
         end,
+        onSnoozeChanged = options.onSnoozeChanged or function() end,
         slowModeMinutes = options.slowModeMinutes,
         friendTier = options.friendTier,
         queue =addon.GreetPromptQueue.Create(),
@@ -280,6 +283,7 @@ function Greet:Snooze()
     if type(now) ~= "number" or store == nil or not store:SetGreetSnoozedUntil(now + GuildGreet.SNOOZE_SECONDS) then
         return false
     end
+    pcall(self.onSnoozeChanged)
     self:Refresh()
     return true
 end
@@ -287,10 +291,11 @@ end
 -- Ends the Greetings card's Snooze early.
 function Greet:Wake()
     local store = self.store()
-    if store == nil then
+    if store == nil or not store:SetGreetSnoozedUntil(nil) then
         return false
     end
-    return store:SetGreetSnoozedUntil(nil)
+    pcall(self.onSnoozeChanged)
+    return true
 end
 
 -- The player moved, joined or left a group, or a snooze setting changed:

@@ -131,16 +131,16 @@ function GreetPrompts.Create(client, options)
     }, Prompts)
 end
 
--- Places the card at the saved position, else the default.
-function Prompts:placeCard()
+-- Places `card` at the saved position, else the default.
+function Prompts:placeCard(card)
     local ok, saved = pcall(self.loadAnchor)
     local anchor = ok and type(saved) == "table" and saved or GreetPrompts.DEFAULT_ANCHOR
     local parent = self.environment.UIParent
-    self.card:ClearAllPoints()
-    if not pcall(self.card.SetPoint, self.card, anchor.point, parent, anchor.point, anchor.x, anchor.y) then
+    card:ClearAllPoints()
+    if not pcall(card.SetPoint, card, anchor.point, parent, anchor.point, anchor.x, anchor.y) then
         anchor = GreetPrompts.DEFAULT_ANCHOR
-        self.card:ClearAllPoints()
-        self.card:SetPoint(anchor.point, parent, anchor.point, anchor.x, anchor.y)
+        card:ClearAllPoints()
+        card:SetPoint(anchor.point, parent, anchor.point, anchor.x, anchor.y)
     end
 end
 
@@ -201,14 +201,16 @@ function Prompts:cardFrame()
     self.ui = ui
     local parent = self.environment.UIParent
     local card = ui:Panel(parent, { fill = "background", border = "border" })
+    -- Hidden until it's complete: a frame call failing part way leaves an
+    -- empty frame behind, never shown, and the next draw builds it anew.
+    card:Hide()
     self.buttonWidth = self:measureButton(card)
     card:SetWidth(self:width())
     card:SetHeight(GreetPrompts.HEADER_HEIGHT + GreetPrompts.ROW_HEIGHT + GreetPrompts.PADDING)
     card:SetFrameStrata(GreetPrompts.STRATA)
     card:SetMovable(true)
     card:SetClampedToScreen(true)
-    self.card = card
-    self:placeCard()
+    self:placeCard(card)
 
     -- The title bar drags the card; dropping it saves the place.
     local header = self.environment.CreateFrame("Frame", nil, card)
@@ -253,7 +255,7 @@ function Prompts:cardFrame()
     card.hint:SetPoint("TOPLEFT", card, "TOPLEFT", GreetPrompts.PADDING, -GreetPrompts.HEADER_HEIGHT)
     card.hint:Hide()
 
-    card:Hide()
+    self.card = card
     return card
 end
 
@@ -410,7 +412,13 @@ function Prompts:Show(prompts, handlers, lockedFor)
         self:layout()
     end)
     if not ok then
+        -- No row keeps a player it may not be showing.
         self.shownCount = 0
+        local index
+        for index = 1, #self.rows do
+            self.rows[index].player = nil
+            pcall(self.rows[index].frame.Hide, self.rows[index].frame)
+        end
         self:hide()
     end
     return ok

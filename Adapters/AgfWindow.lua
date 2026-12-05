@@ -303,22 +303,25 @@ function Window:buildOutOfDate(sidebar, version)
     end)
     flag:Hide()
     self.outOfDate = flag
-    local newer
+    local newer = self.newerVersion
     if self.options.newerVersion ~= nil then
         local ok, heard = pcall(self.options.newerVersion)
-        newer = ok and heard or nil
+        if ok and type(heard) == "string" then
+            newer = heard
+        end
     end
     self:SetNewerVersion(newer)
 end
 
 -- Shows "Out of date" for `newer`, a newer release a guildmate has, or
--- hides it for nil. Before the window is made, it's shown as it opens.
+-- hides it for nil. Set before the window is made, it's kept and shown as
+-- the window opens.
 function Window:SetNewerVersion(newer)
+    self.newerVersion = type(newer) == "string" and newer or nil
     local flag = self.outOfDate
     if flag == nil then
         return
     end
-    self.newerVersion = type(newer) == "string" and newer or nil
     pcall(function()
         if self.newerVersion == nil then
             if flag.pulse ~= nil then
@@ -1090,6 +1093,12 @@ function Window:showPopupFor(id)
         return
     end
     self.popup.title:SetText(module.label)
+    -- An action's mode can change outside the window (the Greetings card's
+    -- Snooze, or one running out), so its label is read again.
+    local actionId
+    for actionId in pairs(self.actionRows) do
+        self:refreshSwitch(actionId)
+    end
     local bodyId, body
     for bodyId, body in pairs(self.popup.bodies) do
         if bodyId == id then
