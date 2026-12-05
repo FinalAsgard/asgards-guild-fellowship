@@ -64,16 +64,26 @@ local function earlier(a, b)
     return addon.CardStore.FirstAuthor(a) < addon.CardStore.FirstAuthor(b)
 end
 
+-- Whether `card`, a sighting about a character, was reset by a split (a
+-- "dreset" card on that character at or after its time).
+function Sightings:reset(card)
+    local reset = self.store:Get(addon.CardRules.KIND_DISCORD_RESET, card.s)
+    return reset ~= nil and reset.v == "1" and reset.t >= card.t
+end
+
 -- The newest (or, with `earliest`, the earliest) card of `kind` about any
 -- of player `playerId`'s characters, or nil. A cleared member card ("")
--- doesn't count.
+-- doesn't count, nor a sighting a split reset.
 function Sightings:playerCard(kind, playerId, earliest)
+    local rules = addon.CardRules
     local keys = self.partition:CharactersOf(playerId)
     local found
     local index
     for index = 1, #keys do
         local card = self.store:Get(kind, keys[index])
-        if card ~= nil and not (kind == addon.CardRules.KIND_DISCORD_MEMBER and card.v == "") then
+        if card ~= nil and not (kind == rules.KIND_DISCORD_MEMBER and card.v == "")
+            and not ((kind == rules.KIND_DISCORD_FIRST or kind == rules.KIND_DISCORD_SEEN) and self:reset(card))
+        then
             local better
             if earliest then
                 better = found == nil or earlier(card, found)
@@ -284,4 +294,112 @@ end
 -- offers that pair again. Returns the card.
 function Sightings:Separate(offer, officer, now)
     return self.store:Write(addon.CardRules.KIND_DISCORD_SPLIT, offer.subject, "1", officer, now)
+end
+
+-- What splitting `key` off its player (Detach) means for the Discord
+-- bridge, asked before the split: { key, memberId, discordId, playerSide }
+-- where `playerSide` lists the player's other characters, its main first;
+-- or nil when the player has no member anchored (or nothing to split).
+function Sightings:SplitChoice(key)
+    local character = self.partition:GetCharacter(key)
+    local playerId = character and character.player
+    local verification = playerId and self:Verification(playerId)
+    if verification == nil or verification.memberId == nil then
+        return nil
+    end
+    local playerSide = {}
+    local keys = self.partition:CharactersOf(playerId)
+    local index
+    for index = 1, #keys do
+        if keys[index] ~= key then
+            table.insert(playerSide, keys[index])
+        end
+    end
+    if playerSide[1] == nil then
+        return nil
+    end
+    return {
+        key = key,
+        memberId = verification.memberId,
+        discordId = self.partition:PlayerProfileText(playerId, "discord") or verification.memberId,
+        playerSide = playerSide,
+    }
+end
+
+-- After officer `officer` split `choice.key` off its player (Detach) at
+-- `now`, `choice` being SplitChoice's from before the split: the cards
+-- that settle it (board D4). A split marker for the member and the
+-- character, so the bridge never links them again; and the side `keep`
+-- names ("player": the player's other characters; "character": the one
+-- split off, now its own player) keeps the member anchor, the locked
+-- Discord ID and the verification. The other side's are cleared (its
+-- sightings reset), and the keeper gets them on its main, the sightings
+-- with their own times and reporters. Returns the written cards.
+function Sightings:Split(choice, keep, officer, now)
+    local key, memberId = choice.key, choice.memberId
+    local rules, engine = addon.CardRules, addon.RequestEngine
+    local store = self.store
+    local written = {}
+    local function write(kind, subject, value)
+        if store:Value(kind, subject) ~= value then
+            table.insert(written, store:Write(kind, subject, value, officer, now))
+        end
+    end
+    write(rules.KIND_DISCORD_SPLIT, engine.PairSubject(memberId, key), "1")
+    local playerSide = choice.playerSide
+    local index
+    local keeperMain, losers = key, playerSide
+    if keep == "player" then
+        keeperMain, losers = playerSide[1], { key }
+    end
+    if keeperMain == nil then
+        return written
+    end
+    -- The locked Discord ID, as the whole player had it.
+    local discordId
+    local newest
+    local all = { key }
+    for index = 1, #playerSide do
+        table.insert(all, playerSide[index])
+    end
+    for index = 1, #all do
+        local card = store:Get(rules.KIND_DISCORD, all[index])
+        if card ~= nil and (newest == nil or addon.CardStore.IsNewer(card, newest)) then
+            newest = card
+        end
+    end
+    discordId = newest and newest.v or ""
+    for index = 1, #losers do
+        local loser = losers[index]
+        local memberCard = store:Get(rules.KIND_DISCORD_MEMBER, loser)
+        if memberCard ~= nil and memberCard.v ~= "" then
+            write(rules.KIND_DISCORD_MEMBER, loser, "")
+        end
+        local idCard = store:Get(rules.KIND_DISCORD, loser)
+        if idCard ~= nil and idCard.v ~= "" then
+            write(rules.KIND_DISCORD, loser, "")
+        end
+        -- Its sightings go to the keeper, as they were, and stop counting here.
+        local _, kind
+        local sighted = false
+        for _, kind in ipairs({ rules.KIND_DISCORD_FIRST, rules.KIND_DISCORD_SEEN }) do
+            local card = store:Get(kind, loser)
+            if card ~= nil and not self:reset(card) then
+                sighted = true
+                local copy = { k = kind, s = keeperMain, v = card.v, t = card.t, a = officer, g = now,
+                    d = addon.CardStore.FirstAuthor(card) }
+                if store:Merge(copy) then
+                    table.insert(written, copy)
+                end
+            end
+        end
+        if sighted then
+            write(rules.KIND_DISCORD_RESET, loser, "1")
+        end
+    end
+    write(rules.KIND_DISCORD_MEMBER, keeperMain, memberId)
+    if discordId ~= "" then
+        write(rules.KIND_DISCORD, keeperMain, discordId)
+    end
+    return written
 end

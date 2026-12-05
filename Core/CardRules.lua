@@ -39,6 +39,9 @@ local _, addon = ...
 --           Discord at the card's time, by its author; the value is the
 --           linked character's key ("" when unknown). The earliest wins.
 --   dseen   tier 3, anyone's: the same, for the newest sighting.
+--   dreset  tier 3, an officer's: the character's sightings up to the
+--           card's time no longer count ("1"): they went with the other
+--           side of a split (see DiscordSightings:Split).
 -- And two officers' cards (tier 4), each about a member and a character
 -- (subject member ID .. "|" .. character key):
 --   doffer  the bridge saw the member on a character of another player
@@ -92,6 +95,7 @@ local CardRules = {
     KIND_DISCORD_MEMBER = "dmember",
     KIND_DISCORD_FIRST = "dfirst",
     KIND_DISCORD_SEEN = "dseen",
+    KIND_DISCORD_RESET = "dreset",
     KIND_DISCORD_OFFER = "doffer",
     KIND_DISCORD_SPLIT = "dsplit",
     KIND_LOCATION = "location",
@@ -155,6 +159,7 @@ CardRules.KINDS = {
     [CardRules.KIND_DISCORD_MEMBER] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
     [CardRules.KIND_DISCORD_FIRST] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
     [CardRules.KIND_DISCORD_SEEN] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
+    [CardRules.KIND_DISCORD_RESET] = { writer = CardRules.WRITER_OFFICER, tier = 3 },
     [CardRules.KIND_DISCORD_OFFER] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_DISCORD_SPLIT] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
@@ -332,7 +337,7 @@ local function valueProblem(card)
     if card.k == CardRules.KIND_DISCORD_OFFER then
         return (card.v ~= "" and addon.RequestEngine.ParseOffer(card.v) == nil) and CardRules.REFUSED_VALUE or nil
     end
-    if card.k == CardRules.KIND_DISCORD_SPLIT then
+    if card.k == CardRules.KIND_DISCORD_SPLIT or card.k == CardRules.KIND_DISCORD_RESET then
         return (card.v ~= "" and card.v ~= "1") and CardRules.REFUSED_VALUE or nil
     end
     if addon.FellowshipStore.PROFILE_FIELDS[card.k] ~= nil then

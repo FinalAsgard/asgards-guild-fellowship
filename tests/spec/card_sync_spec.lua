@@ -712,12 +712,14 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                         reporter.key, net.time) })
                 end
                 -- An officer's add-on offers a Discord merge, or an officer
-                -- says Different people (tier 4).
+                -- says Different people (tier 4) or splits a Discord identity
+                -- off (tier 3).
                 if officer.online and math.random(4) == 1 then
-                    local kind = math.random(2) == 1 and "doffer" or "dsplit"
-                    local value = kind == "dsplit" and ({ "", "1" })[math.random(2)]
+                    local kind = ({ "doffer", "dsplit", "dreset" })[math.random(3)]
+                    local value = kind ~= "doffer" and ({ "", "1" })[math.random(2)]
                         or ("char:" .. HAMMER .. ":Name" .. math.random(3))
-                    officer.sync:Send({ officer.store:Write(kind, "0x1|" .. HAMMER, value, officer.key, net.time) })
+                    local subject = kind == "dreset" and HAMMER or ("0x1|" .. HAMMER)
+                    officer.sync:Send({ officer.store:Write(kind, subject, value, officer.key, net.time) })
                 end
                 -- Someone goes offline, or comes back and logs in.
                 local node = nodes[math.random(#nodes)]
@@ -767,7 +769,7 @@ test.test("convergence: offline add-ons, lost and repeated messages, and a fresh
                 end
                 -- Every add-on settles on the same first and last sighting.
                 local _, kind
-                for _, kind in ipairs({ "dfirst", "dseen", "doffer", "dsplit" }) do
+                for _, kind in ipairs({ "dfirst", "dseen", "doffer", "dsplit", "dreset" }) do
                     local subject = (kind == "doffer" or kind == "dsplit") and ("0x1|" .. HAMMER) or HAMMER
                     local first, mine = nodes[1].store:Get(kind, subject), nodes[index].store:Get(kind, subject)
                     test.assertEqual(first and (first.t .. first.a .. first.v), mine and (mine.t .. mine.a .. mine.v),

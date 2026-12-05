@@ -417,3 +417,82 @@ test.test("discord bridge: a member's add-on only asks; it never links or offers
     test.assertEqual("request", kinds(cards))
     test.assertFalse(playerIdOf(node, DEVON) == playerIdOf(node, KITT), "until an officer's add-on applies it")
 end)
+
+-- Splitting a shared Battle.net account ----------------------------------------
+
+-- Kitt (with alt Michael) anchored to the member; Michael is split off.
+local function split(keep)
+    local addon, node = anchored()
+    local choice = node.sightings:SplitChoice(MICHAEL)
+    node.service:Detach(MICHAEL)
+    node.store:Write("belongs", MICHAEL, MICHAEL .. "#1", OFFICER, NOW + 100)
+    node.roster:Rebuild(OFFICER, NOW + 100, "local")
+    local cards = node.sightings:Split(choice, keep, OFFICER, NOW + 100)
+    node.roster:Rebuild(OFFICER, NOW + 100, "local")
+    return addon, node, choice, cards
+end
+
+test.test("discord split: the choice names the member, the Discord ID and the player's other characters", function()
+    local _, node = anchored()
+    local choice = node.sightings:SplitChoice(MICHAEL)
+    test.assertEqual("0x02E1A", choice.memberId)
+    test.assertEqual("FinalAsgard", choice.discordId)
+    test.assertEqual(KITT, choice.playerSide[1])
+
+    -- A player with no anchor asks nothing.
+    local _, plain = setup()
+    test.assertEqual(nil, plain.sightings:SplitChoice(MICHAEL))
+end)
+
+test.test("discord split: the player keeps the Discord identity, and the bridge never links the pair again",
+    function()
+    local _, node = split("player")
+    local kitt, michael = playerIdOf(node, KITT), playerIdOf(node, MICHAEL)
+    test.assertFalse(kitt == michael)
+    test.assertEqual("1", node.store:Value("dsplit", "0x02E1A|" .. MICHAEL))
+
+    local kept = node.sightings:Verification(kitt)
+    test.assertTrue(kept.verified)
+    test.assertTrue(kept.locked)
+    test.assertEqual("FinalAsgard", (node.partition:PlayerProfileText(kitt, "discord")))
+    local left = node.sightings:Verification(michael)
+    test.assertFalse(left.verified)
+    test.assertFalse(left.locked)
+    test.assertEqual(nil, (node.partition:PlayerProfileText(michael, "discord")))
+
+    -- Seen on Michael again: no link, no offer.
+    node.sightings:Observe(line({ linkedName = "Michael-Area52" }), BONNIE, NOW + 2 * DAY)
+    local written = handle(node, NOW + 2 * DAY + 5)
+    test.assertEqual("receipt", kinds(written))
+    test.assertFalse(playerIdOf(node, MICHAEL) == playerIdOf(node, KITT))
+    test.assertEqual(0, #node.sightings:Offers())
+
+    -- An officer can still link them by hand.
+    test.assertTrue(node.service:SetMainPlayer(MICHAEL, playerIdOf(node, KITT)))
+    test.assertEqual(playerIdOf(node, KITT), playerIdOf(node, MICHAEL))
+end)
+
+test.test("discord split: the character split off keeps the Discord identity, with the sightings as they were",
+    function()
+    local _, node = split("character")
+    local kitt, michael = playerIdOf(node, KITT), playerIdOf(node, MICHAEL)
+
+    local moved = node.sightings:Verification(michael)
+    test.assertTrue(moved.verified)
+    test.assertTrue(moved.locked)
+    test.assertEqual("0x02E1A", moved.memberId)
+    test.assertEqual(NOW, moved.first.at, "first verified as it was")
+    test.assertEqual(BONNIE, moved.first.by, "by who saw it")
+    test.assertEqual("FinalAsgard", (node.partition:PlayerProfileText(michael, "discord")))
+    test.assertEqual(michael, node.sightings:AnchoredPlayer("0x02E1A"))
+
+    local left = node.sightings:Verification(kitt)
+    test.assertFalse(left.verified)
+    test.assertFalse(left.locked)
+    test.assertEqual(nil, (node.partition:PlayerProfileText(kitt, "discord")))
+
+    -- A later sighting of Kitt by someone else's member verifies Kitt anew.
+    node.sightings:Observe(line({ memberId = "0xKITT", discordId = "KittReal", linkedName = "Kitt-Area52" }), GM,
+        NOW + 3 * DAY)
+    test.assertTrue(node.sightings:Verification(kitt).verified)
+end)

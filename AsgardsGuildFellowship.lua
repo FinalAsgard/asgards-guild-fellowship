@@ -5807,8 +5807,50 @@ if clientProfile.supported then
             onMakeMain = function(key)
                 organize("MakeMain", key)
             end,
-            onDetach = function(key)
+            -- After the split question (see discordSplit), the side
+            -- keeping the Discord identity: its cards follow the split.
+            onDetach = function(key, keep)
+                local roster, author = rosterCardsOf(), rosterController:SelfKey()
+                local sightings = roster and addon.DiscordSightings.Create(roster)
+                local choice = keep ~= nil and sightings and sightings:SplitChoice(key) or nil
                 organize("Detach", key)
+                local now = client:Timestamp()
+                if choice == nil or author == nil or now == nil or not officerAuthority:IsOfficer(author) then
+                    return
+                end
+                local cards = sightings:Split(choice, keep, author, now)
+                if cards[1] ~= nil then
+                    cardSync:Send(cards)
+                    roster:Rebuild(author, now, "local")
+                    rosterController:Invalidate()
+                end
+            end,
+            -- Splitting off a character of a player the Discord bridge
+            -- anchored asks which side keeps the Discord identity: officers.
+            discordSplit = function(key)
+                local roster, selfKey = rosterCardsOf(), rosterController:SelfKey()
+                local _, _, normalizer = rosterController:QuietContext()
+                if roster == nil or normalizer == nil or selfKey == nil or not officerAuthority:IsOfficer(selfKey) then
+                    return nil
+                end
+                local choice = addon.DiscordSightings.Create(roster):SplitChoice(key)
+                if choice == nil then
+                    return nil
+                end
+                local partition = roster.partition
+                local function name(character)
+                    local record = partition:GetCharacter(character)
+                    local raw = record and record.name or character
+                    return normalizer:Display(raw) or raw
+                end
+                local names = {}
+                local index
+                for index = 1, #choice.playerSide do
+                    names[index] = name(choice.playerSide[index])
+                end
+                local player = partition:GetPlayer(partition:GetCharacter(key).player)
+                return { discordId = choice.discordId, playerName = player and player.alias or names[1],
+                    playerSub = table.concat(names, ", ") .. " (stays as is)" }
             end,
             onSetProfileText = function(key, field, text)
                 organize("SetProfileText", key, field, text)

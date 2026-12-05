@@ -31,6 +31,8 @@ local Widgets = {
     PROMPT_WIDTH = 360,
     -- A TextPrompt's note under its title: one line of small text.
     PROMPT_NOTE_HEIGHT = 14,
+    -- A ConfirmPrompt's choice row: a name and a line under it.
+    CHOICE_HEIGHT = 44,
     -- A TextPrompt's locked second field.
     LOCKED_ALPHA = 0.5,
     -- The least room a ConfirmPrompt gives its text: three lines of body
@@ -1500,7 +1502,12 @@ end
 --   text      what happens, in grey under it
 --   action    the button's words ("Delete")
 --   cancel    Cancel's words, when not "Cancel" ("No")
---   onConfirm function(): the button was pressed
+--   choices   optional: rows to pick one of under the text, each { label,
+--             sub } (a name in bold, a grey line under it); the first is
+--             picked until another is clicked
+--   note      optional: a small grey line under the choices
+--   onConfirm function(choice): the button was pressed (`choice` the
+--             picked row's index, with choices)
 -- A click outside it or Cancel closes it and does nothing. (It takes no
 -- keys, so it never swallows the player's keybinds.) Close(), IsOpen() and
 -- Confirm() (as the button does) are there for its owner.
@@ -1547,6 +1554,41 @@ function UI:ConfirmPrompt(parent)
     if type(prompt.text.SetNonSpaceWrap) == "function" then
         prompt.text:SetNonSpaceWrap(true)
     end
+    prompt.note = self:Text(prompt, "", "regular", "small", "muted")
+    prompt.note:SetWidth(width - 2 * pad)
+    prompt.note:SetJustifyH("LEFT")
+    prompt.note:SetWordWrap(true)
+    prompt.note:Hide()
+    -- The choice rows, made on first use: Buttons, the picked one green.
+    prompt.choices = {}
+    local ui = self
+    local function choiceRow(index)
+        local row = prompt.choices[index]
+        if row == nil then
+            row = ui:frame("Button", prompt)
+            round(row, Theme.RADIUS.button, "surface", "border")
+            row:SetSize(width - 2 * pad, Widgets.CHOICE_HEIGHT)
+            row.label = ui:Text(row, "", "semibold", "body", "text")
+            row.label:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m, -Theme.SPACING.s)
+            row.sub = ui:Text(row, "", "regular", "small", "muted")
+            row.sub:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+            row:SetScript("OnClick", function()
+                prompt:Choose(index)
+            end)
+            prompt.choices[index] = row
+        end
+        return row
+    end
+    function prompt.Choose(_, index)
+        prompt.chosen = index
+        local rowIndex
+        for rowIndex = 1, #prompt.choices do
+            local picked = rowIndex == index
+            prompt.choices[rowIndex]:SetBorder(picked and "green" or "border")
+            prompt.choices[rowIndex]:SetFill(picked and "hover" or "surface")
+            prompt.choices[rowIndex].picked = picked
+        end
+    end
     prompt.action = self:Button(prompt, "", "danger", function()
         prompt:Confirm()
     end)
@@ -1567,7 +1609,41 @@ function UI:ConfirmPrompt(parent)
         local ok, height = pcall(prompt.text.GetStringHeight, prompt.text)
         local textHeight = math.max(Widgets.CONFIRM_TEXT_HEIGHT, ok and type(height) == "number" and height or 0)
         prompt.text:SetHeight(textHeight)
-        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
+        -- The choices and the note, under the text.
+        local above, extra = prompt.text, 0
+        local choices = options.choices or {}
+        local index
+        for index = 1, math.max(#choices, #prompt.choices) do
+            local choice = choices[index]
+            if choice ~= nil then
+                local row = choiceRow(index)
+                row.label:SetText(choice.label or "")
+                row.sub:SetText(choice.sub or "")
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+                row:Show()
+                above, extra = row, extra + Theme.SPACING.s + Widgets.CHOICE_HEIGHT
+            else
+                prompt.choices[index]:Hide()
+            end
+        end
+        if choices[1] ~= nil then
+            prompt:Choose(1)
+        end
+        if type(options.note) == "string" and options.note ~= "" then
+            prompt.note:SetText(options.note)
+            prompt.note:ClearAllPoints()
+            prompt.note:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+            local noteOk, noteHeight = pcall(prompt.note.GetStringHeight, prompt.note)
+            noteHeight = math.max(Widgets.PROMPT_NOTE_HEIGHT, noteOk and type(noteHeight) == "number" and noteHeight
+                or 0)
+            prompt.note:Show()
+            extra = extra + Theme.SPACING.s + noteHeight
+        else
+            prompt.note:Hide()
+        end
+        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + extra + Theme.SPACING.l
+            + Widgets.BUTTON_HEIGHT)
         prompt.open = true
         catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)
         prompt:SetFrameLevel(Widgets.MENU_LEVEL)
@@ -1585,7 +1661,7 @@ function UI:ConfirmPrompt(parent)
         local options = prompt.options
         prompt:Close()
         if options ~= nil and options.onConfirm ~= nil then
-            options.onConfirm()
+            options.onConfirm(options.choices ~= nil and prompt.chosen or nil)
         end
     end
     function prompt.Close()

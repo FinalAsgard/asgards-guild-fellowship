@@ -229,8 +229,13 @@ local function setup(count, online)
         onMergeInto = function(key, playerId)
             table.insert(world.calls, "merge " .. key .. " " .. playerId)
         end,
-        onDetach = function(key)
-            table.insert(world.calls, "detach " .. key)
+        onDetach = function(key, keep)
+            table.insert(world.calls, "detach " .. key .. (keep and (" " .. keep) or ""))
+        end,
+        -- `world.split`: what splitting off asks, for a bridge-anchored
+        -- player.
+        discordSplit = function()
+            return world.split
         end,
         onDeclare = function(key)
             table.insert(world.calls, "declare " .. key)
@@ -1493,4 +1498,53 @@ test.test("roster page: the Review tab lists the Discord bridge's merge offers, 
     test.assertEqual("different 0x1|dawnfall", world.calls[#world.calls])
     test.assertEqual("Review", tabs.tabs[3].label.text)
     test.assertTrue(world.page.noReviews.shown)
+end)
+
+test.test("roster page: splitting off a character of a bridge-anchored player asks which one is on Discord",
+    function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.split = { discordId = "Brightmane", playerName = "Bright",
+        playerSub = "Brightmane, Lumashield (stays as is)" }
+    world.page:Refresh(1)
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+
+    local confirm = world.page.confirm
+    test.assertTrue(confirm:IsOpen())
+    test.assertEqual("Which one is Brightmane on Discord?", confirm.title.text)
+    test.assertContains(confirm.text.text, "You're splitting Dawnfall off Bright.")
+    test.assertEqual("Bright", confirm.choices[1].label.text)
+    test.assertEqual("Brightmane, Lumashield (stays as is)", confirm.choices[1].sub.text)
+    test.assertEqual("Dawnfall", confirm.choices[2].label.text)
+    test.assertEqual("becomes its own player", confirm.choices[2].sub.text)
+    test.assertTrue(confirm.choices[1].picked, "the player is picked first")
+    test.assertContains(confirm.note.text, "You can still link them by hand.")
+    test.assertEqual("Split off", confirm.action.labelText)
+    local calls = #world.calls
+
+    -- Cancel splits nothing.
+    click(confirm.cancel)
+    test.assertEqual(calls, #world.calls)
+
+    -- Picking the character: it keeps the Discord identity.
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+    click(confirm.choices[2])
+    test.assertTrue(confirm.choices[2].picked)
+    test.assertFalse(confirm.choices[1].picked)
+    click(confirm.action)
+    test.assertEqual("detach key9 character", world.calls[#world.calls])
+
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+    click(confirm.action)
+    test.assertEqual("detach key9 player", world.calls[#world.calls])
+end)
+
+test.test("roster page: splitting off a character of a player with no bridge anchor asks nothing", function()
+    local world = setup(3, 1)
+    world.officer = true
+    world.page:Refresh(1)
+    world.page:run({ action = "detach", key = "key9" }, "Dawnfall")
+
+    test.assertFalse(world.page.confirm:IsOpen())
+    test.assertEqual("detach key9", world.calls[#world.calls])
 end)

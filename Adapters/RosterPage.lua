@@ -115,6 +115,8 @@ local RosterPage = {
     REVIEW_BUTTON_WIDTH = 120,
     REVIEW_HEADING = "From the Discord bridge",
     NO_REVIEWS = "Nothing to review. The Discord bridge's merge offers show here.",
+    -- The split question's choice for the character split off.
+    OWN_PLAYER = "becomes its own player",
     DEPARTED_ROW_HEIGHT = 54,
     PURGE_WIDTH = 80,
     PURGE_ALL_WIDTH = 160,
@@ -151,6 +153,10 @@ Page.__index = Page
 --             head, body, seen, action } (see DiscordSightings:OfferText)
 --   onMergeOffer function(review): merges the offer's players
 --   onSeparate function(review): "Different people" for the offer
+--   discordSplit function(key) -> what splitting `key` off asks, when the
+--             Discord bridge anchored a member to its player: { discordId,
+--             playerName, playerSub (its other characters) }; nil asks
+--             nothing
 --   onError   function(text): tells the user why something didn't happen
 --   onRankTick, onSnooze  the panel's Rank tab (see
 --             PlayerDetailPanel.RankCallbacks)
@@ -171,7 +177,9 @@ Page.__index = Page
 --   onMergeInto function(key, playerId): merges `key`'s whole player into
 --             `playerId` (officers)
 --   onSetAlias, onSetDiscord (the Discord ID), onSetMain(key, playerId),
---   onMakeMain(key), onDetach(key), onSetProfileText(key, field, text)
+--   onMakeMain(key), onDetach(key, keep) (`keep`, after the split question:
+--   "player" or "character", the side keeping the Discord identity),
+--   onSetProfileText(key, field, text)
 --   (the Discord alias, location or bio), onDeclare(key)
 function RosterPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options, query = "",
@@ -1237,8 +1245,7 @@ function Page:run(entry, title)
         self:call("onMakeMain", key)
         self:changed()
     elseif action == "detach" then
-        self:call("onDetach", key)
-        self:changed()
+        self:detach(key, title)
     elseif action == "alias" then
         self.prompt:Open({
             title = "Alias for " .. tostring(title),
@@ -1253,6 +1260,37 @@ function Page:run(entry, title)
     elseif action == "discord" then
         self:openDiscord(key, title, entry.alias, entry.current, entry.locked)
     end
+end
+
+-- Split off as own player: `key` (named `title`) leaves its player. When
+-- the Discord bridge anchored a member to that player, the officer is asked
+-- first which side is that member on Discord (board D4): that side keeps
+-- the Discord identity, and the bridge never links the two again.
+function Page:detach(key, title)
+    local owner = self
+    local split = self:call("discordSplit", key)
+    if split == nil then
+        self:call("onDetach", key)
+        self:changed()
+        return
+    end
+    self.confirm:Open({
+        title = "Which one is " .. tostring(split.discordId) .. " on Discord?",
+        text = "You're splitting " .. tostring(title) .. " off " .. tostring(split.playerName) .. ". The Discord "
+            .. "bridge linked them because they share a Battle.net account. Whoever you pick keeps the Discord ID, "
+            .. "the verified mark and the dates.",
+        choices = {
+            { label = split.playerName, sub = split.playerSub },
+            { label = tostring(title), sub = RosterPage.OWN_PLAYER },
+        },
+        note = "The bridge won't link " .. tostring(title) .. " to " .. tostring(split.discordId) .. " again. You "
+            .. "can still link them by hand.",
+        action = "Split off",
+        onConfirm = function(choice)
+            owner:call("onDetach", key, choice == 2 and "character" or "player")
+            owner:changed()
+        end,
+    })
 end
 
 -- Set Discord... (board D2), from the ⋯ menu or the Bio tab's Discord row:

@@ -695,3 +695,46 @@ test.test("discord: the officer's add-on links a lone character the anchored mem
     end
     test.assertTrue(found, "the Guild Log says so")
 end)
+
+test.test("discord: splitting a bridge-linked alt off moves the Discord identity to the side the officer picks",
+    function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(world, linked)
+        fixtures.fire(world, "CHAT_MSG_GUILD", "hi", "FinalAsgard", "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = "FinalAsgard", userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = linked })
+    end
+    bridged(officer, "Hammer-Area52")
+    bridged(officer, "Wrench-Area52")
+    local partition = partitionOf(officer)
+    test.assertEqual(partition:GetCharacter("hammer-area52").player, partition:GetCharacter("wrench-area52").player)
+
+    fakeFrames.install(officer.environment)
+    test.assertTrue(officer.addon.agfWindow:Open())
+    local page = officer.addon.rosterPage
+    local asked = page.options.discordSplit("wrench-area52")
+    test.assertEqual("FinalAsgard", asked.discordId)
+    page.options.onDetach("wrench-area52", "character")
+    fixtures.deliver(channel)
+
+    local wrench = partition:GetCharacter("wrench-area52").player
+    local hammer = partition:GetCharacter("hammer-area52").player
+    test.assertFalse(wrench == hammer)
+    test.assertEqual("FinalAsgard", (partition:PlayerProfileText(wrench, "discord")))
+    test.assertEqual(nil, (partition:PlayerProfileText(hammer, "discord")))
+    local memberPartition = partitionOf(member)
+    test.assertEqual("FinalAsgard", (memberPartition:PlayerProfileText(
+        memberPartition:GetCharacter("wrench-area52").player, "discord")), "everyone hears it")
+
+    -- Seen on Wrench again: no re-link.
+    bridged(officer, "Wrench-Area52")
+    test.assertFalse(partition:GetCharacter("wrench-area52").player == partition:GetCharacter("hammer-area52").player)
+end)
