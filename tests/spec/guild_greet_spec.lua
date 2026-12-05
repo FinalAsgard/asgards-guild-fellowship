@@ -2393,3 +2393,20 @@ test.test("greet: probe greet says who came online lately and whether each got a
     end
     test.assertEqual(1 + 5, #world.greet:ArrivalProbeLines(world.time), "only the newest five are kept")
 end)
+
+test.test("greet: when Snooze runs out, the Snooze setting is told, so its button turns back", function()
+    local world = snoozeWorld()
+    local changed = 0
+    world.options.onSnoozeChanged = function()
+        changed = changed + 1
+    end
+    reload(world)
+
+    test.assertTrue(world.greet:Snooze())
+    test.assertEqual(1, changed, "told as it starts")
+    advance(world, 30 * MINUTE - 1)
+    test.assertEqual(1, changed)
+    advance(world, 1)
+    test.assertEqual(2, changed, "and again as it runs out")
+    test.assertEqual(nil, world.greet:SnoozedUntil(world.time))
+end)

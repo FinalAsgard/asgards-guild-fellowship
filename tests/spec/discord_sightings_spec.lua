@@ -172,6 +172,21 @@ test.test("discord sightings: a line naming no linked character (no Battle.net l
         linkedGuid = "Player-1" }), BONNIE, NOW)))
 end)
 
+test.test("discord sightings: a line with no linked character still updates an anchored member's Discord ID",
+    function()
+    local _, node = setup()
+    node.sightings:Observe(line(), BONNIE, NOW)
+    handle(node, NOW + 5)
+    local kitt = playerIdOf(node, KITT)
+    local before = node.sightings:Verification(kitt)
+
+    local cards = node.sightings:Observe(line({ linkedName = false, discordId = "NewName" }), BONNIE,
+        NOW + 2 * DAY)
+    test.assertEqual("request", kinds(cards), "only the ID update: no sighting")
+    test.assertContains(cards[1].v, "NewName")
+    test.assertEqual(before.last.at, node.sightings:Verification(kitt).last.at, "last seen unchanged")
+end)
+
 test.test("discord sightings: a later line from the same member credits the anchored player", function()
     local _, node = setup()
     node.sightings:Observe(line(), BONNIE, NOW)

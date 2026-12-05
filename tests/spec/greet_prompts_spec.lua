@@ -480,3 +480,23 @@ test.test("greet prompts: probe greet says whether the card is made and showing,
     test.assertContains(world.prompts:ProbeLines()[2], "Last draw failed:")
     test.assertContains(world.prompts:ProbeLines()[2], "SetLabel broke")
 end)
+
+test.test("greet prompts: a row that fails part way through being made never shows", function()
+    local world = newPrompts(nil)
+    world.prompts:Show({ prompt(1) }, {})
+    local list = world.prompts.card.list
+    local ui = world.prompts.ui
+    ui.Button = function()
+        error("no button")
+    end
+
+    test.assertFalse(world.prompts:Show({ prompt(1), prompt(2) }, {}))
+
+    local index
+    for index = 1, #world.screen.frames do
+        local frame = world.screen.frames[index]
+        if frame.parent == list then
+            test.assertFalse(frame.shown, "no row frame is left showing")
+        end
+    end
+end)

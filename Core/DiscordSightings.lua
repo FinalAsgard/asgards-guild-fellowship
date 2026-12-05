@@ -171,30 +171,37 @@ end
 
 -- `reporter` (this add-on's character) saw bridged line `bridged` at
 -- `now`: writes the sighting cards and the bridge request it calls for (see
--- the rules above). A line naming no linked character writes nothing.
--- Returns the written cards.
+-- the rules above). A line naming no linked character is no sighting: it
+-- verifies nobody and anchors nobody, but a member already anchored still
+-- gets its Discord ID brought up to date. Returns the written cards.
 function Sightings:Observe(bridged, reporter, now)
     local rules, engine = addon.CardRules, addon.RequestEngine
     local written = {}
-    -- "Discord linked to Battle.net": a line naming no linked character
-    -- (no Battle.net link) is no sighting, so it verifies nobody.
-    if bridged == nil or (bridged.linkedName == nil and bridged.linkedGuid == nil) then
+    if bridged == nil then
         return written
     end
+    -- "Discord linked to Battle.net": a line naming no linked character
+    -- (no Battle.net link) is no sighting.
+    local linkless = bridged.linkedName == nil and bridged.linkedGuid == nil
     local playerId, target, anchored = self:Resolve(bridged)
     local player = playerId and self.partition:GetPlayer(playerId)
-    if player == nil or type(reporter) ~= "string" or type(now) ~= "number" then
+    if player == nil or type(reporter) ~= "string" or type(now) ~= "number" or (linkless and not anchored) then
         return written
     end
     local key = bridged.linkedName and self.normalizer and self.normalizer:Key(bridged.linkedName)
     local linked = key and self.partition:GetCharacter(key) and key or ""
-    local verification = self:Verification(playerId)
-    if not verification.verified then
-        table.insert(written, self.store:Write(rules.KIND_DISCORD_FIRST, player.main, linked, reporter, now))
-    end
-    if not verification.verified or verification.last == nil or now - verification.last.at >= DiscordSightings.DAY
-    then
-        table.insert(written, self.store:Write(rules.KIND_DISCORD_SEEN, player.main, linked, reporter, now))
+    -- A linkless line only brings the anchored member's Discord ID up to
+    -- date, below.
+    if not linkless then
+        local verification = self:Verification(playerId)
+        if not verification.verified then
+            table.insert(written, self.store:Write(rules.KIND_DISCORD_FIRST, player.main, linked, reporter, now))
+        end
+        if not verification.verified or verification.last == nil
+            or now - verification.last.at >= DiscordSightings.DAY
+        then
+            table.insert(written, self.store:Write(rules.KIND_DISCORD_SEEN, player.main, linked, reporter, now))
+        end
     end
     local discordId = self.partition:PlayerProfileText(playerId, "discord") or ""
     local elsewhere = anchored and linked ~= "" and self.partition:GetCharacter(linked).player ~= playerId

@@ -334,6 +334,9 @@ function Prompts:row(index)
     end
     local ui, list = self.ui, self.card.list
     local frame = ui:Panel(list, { radius = Theme.RADIUS.button, fill = "surface", border = false })
+    -- Hidden until Show fills it: a row whose build fails part way never
+    -- shows.
+    frame:Hide()
     frame:SetWidth(self:rowWidth())
     frame:SetHeight(GreetPrompts.ROW_HEIGHT)
     frame:SetPoint("TOPLEFT", list, "TOPLEFT", 0,
