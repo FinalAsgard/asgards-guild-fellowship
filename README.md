@@ -728,7 +728,7 @@ Below your characters, **Your other characters on this computer** lists the char
 
 ### About me
 
-Your **Discord** username (set with **Set Discord...**), and your **Location** and **Bio** (each with **Edit** on the **Bio** tab), belong to your player, not to one character. Whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them. Only your own characters and officers can change them.
+Your **Discord alias** (your nickname on the guild's Discord server, set with **Set Discord...** or the **Bio** tab's Discord **Edit**), and your **Location** and **Bio** (each with **Edit** on the **Bio** tab), belong to your player, not to one character. Whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them. Only your own characters and officers can change them. Your **Discord ID** (your real Discord name) is set by an officer, or by the [Discord bridge](#discord-verification) once you talk in the guild's Discord with Battle.net linked; **Set Discord...** shows it read-only.
 
 ### Roles and Do Not Disturb
 
