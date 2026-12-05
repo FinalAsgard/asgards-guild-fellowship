@@ -947,3 +947,42 @@ test.test("agf window: a menu widens to fit its longest line, and never narrows 
     menu:Open(anchor, items)
     test.assertEqual(300, rawget(menu, "width"))
 end)
+
+test.test("widgets: a hint table shows as a titled list, labels left and values right, notes under them", function()
+    local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua")
+    local environment = fakeFrames.install({})
+    local tooltip = { lines = {} }
+    function tooltip.SetOwner() end
+    function tooltip.SetText(_, text, r, g, b)
+        tooltip.lines = { text }
+        tooltip.titleColor = { r, g, b }
+    end
+    function tooltip.AddDoubleLine(_, left, right)
+        table.insert(tooltip.lines, left .. " | " .. right)
+    end
+    function tooltip.AddLine(_, text, _, _, _, wrap)
+        table.insert(tooltip.lines, text)
+        tooltip.wrapped = wrap
+    end
+    function tooltip.Show() end
+    function tooltip.Hide() end
+    environment.GameTooltip = tooltip
+    local ui = addon.Widgets.Create(environment)
+    local frame = environment.CreateFrame("Frame", nil, environment.UIParent)
+
+    ui:Hint(frame, { title = "Verified on Discord", titleColor = "green",
+        rows = { { "Alias", "Zelwindran" }, { "Discord ID", "FinalAsgard" } },
+        notes = { "The Discord bridge set this Discord ID." } })
+    frame.hooks.OnEnter(frame)
+
+    test.assertEqual("Verified on Discord", tooltip.lines[1])
+    test.assertEqual(addon.Theme.COLORS.green[1], tooltip.titleColor[1])
+    test.assertEqual("Alias | Zelwindran", tooltip.lines[2])
+    test.assertEqual("Discord ID | FinalAsgard", tooltip.lines[3])
+    test.assertEqual("The Discord bridge set this Discord ID.", tooltip.lines[4])
+    test.assertTrue(tooltip.wrapped, "a note wraps")
+
+    frame.hint = "Plain text"
+    frame.hooks.OnEnter(frame)
+    test.assertEqual("Plain text", tooltip.lines[1], "a text hint is still one line")
+end)

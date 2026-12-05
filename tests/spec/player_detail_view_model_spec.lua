@@ -159,7 +159,14 @@ test.test("player detail view model: the Discord tile shows the alias, else the 
     local now = 1790000000
     local tile = world.build("Bolt").tiles[1]
     test.assertEqual("Not set", tile.value)
-    test.assertEqual("Discord alias: Not set\nDiscord ID: Not set", tile.hint)
+    test.assertEqual("Discord", tile.hint.title)
+    test.assertEqual(nil, tile.hint.titleColor)
+    test.assertEqual("Alias", tile.hint.rows[1][1])
+    test.assertEqual("Not set", tile.hint.rows[1][2])
+    test.assertEqual("Discord ID", tile.hint.rows[2][1])
+    test.assertEqual("Not set", tile.hint.rows[2][2])
+    test.assertEqual(2, #tile.hint.rows, "nothing else before a sighting")
+    test.assertContains(tile.hint.notes[1], "Not verified")
 
     world.partition:SetProfileText(world.keys.Bolt, "discord", "boltthor", now, world.keys.Bolt)
     tile = world.build("Bolt").tiles[1]
@@ -169,12 +176,14 @@ test.test("player detail view model: the Discord tile shows the alias, else the 
     world.partition:SetProfileText(world.keys.Bolt, "discordAlias", "Bolt the Bold", now, world.keys.Bolt)
     tile = world.build("Bolt").tiles[1]
     test.assertEqual("Bolt the Bold", tile.value)
-    test.assertEqual("Discord alias: Bolt the Bold\nDiscord ID: boltthor", tile.hint)
+    test.assertEqual("Bolt the Bold", tile.hint.rows[1][2])
+    test.assertEqual("boltthor", tile.hint.rows[2][2])
 
     world.partition:SetProfileText(world.keys.Bolt, "discord", "", now + 1, world.keys.Bolt)
     tile = world.build("Bolt").tiles[1]
     test.assertEqual("Bolt the Bold", tile.value, "an alias alone")
-    test.assertEqual("Discord alias: Bolt the Bold\nDiscord ID: Not set", tile.hint)
+    test.assertEqual("Bolt the Bold", tile.hint.rows[1][2])
+    test.assertEqual("Not set", tile.hint.rows[2][2])
 end)
 
 test.test("player detail view model: a verified player's Discord tile has the mark, and the hover the details",
@@ -191,11 +200,18 @@ test.test("player detail view model: a verified player's Discord tile has the ma
 
     test.assertTrue(tile.verified)
     test.assertTrue(view.panel.discordLocked)
-    test.assertContains(tile.hint, "Discord ID: Boltthor (locked: set by the Discord bridge)")
-    test.assertContains(tile.hint, "Verified: day 1000, seen by Bolt")
-    test.assertContains(tile.hint, "Last seen: day 2000, seen by Bolt")
-    test.assertContains(tile.hint, "Linked to: Bolt (last online)")
-    test.assertContains(tile.hint, "It doesn't expire.")
+    local hint = tile.hint
+    test.assertEqual("Verified on Discord", hint.title)
+    test.assertEqual("green", hint.titleColor)
+    local rows = {}
+    local index
+    for index = 1, #hint.rows do
+        rows[index] = hint.rows[index][1] .. "=" .. hint.rows[index][2]
+    end
+    test.assertEqual("Alias=Not set|Discord ID=Boltthor|Verified=day 1000 · Bolt|Last seen=day 2000 · Bolt"
+        .. "|Last online as=Bolt", table.concat(rows, "|"), "short rows, label then value")
+    test.assertEqual(1, #hint.notes)
+    test.assertEqual("The Discord bridge set this Discord ID.", hint.notes[1])
 
     -- Not verified: no mark, and only the alias and ID on hover.
     view = world.build("Bolt", { discord = function()
@@ -203,7 +219,9 @@ test.test("player detail view model: a verified player's Discord tile has the ma
     end })
     test.assertFalse(view.tiles[1].verified)
     test.assertFalse(view.panel.discordLocked)
-    test.assertEqual("Discord alias: Not set\nDiscord ID: Boltthor", view.tiles[1].hint)
+    test.assertEqual("Discord", view.tiles[1].hint.title)
+    test.assertEqual(2, #view.tiles[1].hint.rows)
+    test.assertEqual("Boltthor", view.tiles[1].hint.rows[2][2])
 end)
 
 test.test("player detail view model: the tiles, with Not set and Never when a fact is missing", function()

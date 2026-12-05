@@ -409,16 +409,42 @@ function UI:Chip(parent, onClear)
     return chip
 end
 
--- A one-line tooltip on `frame` (a button, say) while it's hovered, kept
--- as `frame.hint` too. Hooked, so the frame's own mouseover still runs.
+-- Fills `tooltip` from hint table `hint`: its title (in Theme color
+-- `titleColor`, else the text color), each row { label, value } as a muted
+-- label left and its value right, and each note wrapped under them.
+local function fillHint(tooltip, hint)
+    local title = { Theme.Color(hint.titleColor or "text") }
+    tooltip:SetText(hint.title or "", title[1], title[2], title[3], 1)
+    local muted, text = { Theme.Color("muted") }, { Theme.Color("text") }
+    local index
+    for index = 1, #(hint.rows or {}) do
+        local row = hint.rows[index]
+        tooltip:AddDoubleLine(row[1], row[2], muted[1], muted[2], muted[3], text[1], text[2], text[3])
+    end
+    for index = 1, #(hint.notes or {}) do
+        tooltip:AddLine(hint.notes[index], muted[1], muted[2], muted[3], true)
+    end
+end
+
+-- A tooltip on `frame` (a button, say) while it's hovered, kept as
+-- `frame.hint` too: a line of text, or a hint table { title, titleColor?,
+-- rows = { { label, value } }, notes = { text } } laid out as a titled
+-- list. Hooked, so the frame's own mouseover still runs.
 function UI:Hint(frame, text)
     local environment = self.environment
     frame.hint = text
     frame:HookScript("OnEnter", function(self)
         local tooltip = environment.GameTooltip
-        if type(tooltip) == "table" and type(self.hint) == "string" then
+        if type(tooltip) ~= "table" then
+            return
+        end
+        if type(self.hint) == "string" then
             tooltip:SetOwner(self, "ANCHOR_TOP")
             tooltip:SetText(self.hint, 1, 1, 1, 1, true)
+            tooltip:Show()
+        elseif type(self.hint) == "table" then
+            tooltip:SetOwner(self, "ANCHOR_TOP")
+            pcall(fillHint, tooltip, self.hint)
             tooltip:Show()
         end
     end)
