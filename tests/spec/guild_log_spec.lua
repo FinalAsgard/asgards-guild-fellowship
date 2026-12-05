@@ -717,7 +717,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         click(page.showButton)
         local menu = page.menu
         test.assertEqual("All events", menu.rows[1].label.text)
-        test.assertEqual(7, #menu.items, "All events and each of the six types")
+        test.assertEqual(8, #menu.items, "All events and each of the seven types")
         test.assertContains(menu.rows[6].label.text, "Promoted")
         test.assertContains(menu.rows[6].label.text, "|T", "each type has its color dot")
         click(menu.rows[6])

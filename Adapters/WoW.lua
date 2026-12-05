@@ -464,10 +464,11 @@ function Client:ObservePresence(onPresence)
     return true
 end
 
--- Calls onMessage(message, sender) once for every guild chat line, the
--- user's own included, with the sender's name as the game gives it. An
--- event frame rather than a chat filter, which runs once per chat window.
--- Lines the client hides from add-ons are skipped. Returns false when the
+-- Calls onMessage(message, sender, discordInfo) once for every guild chat
+-- line, the user's own included, with the sender's name as the game gives
+-- it and the line's 18th argument (see DiscordBridge). An event frame
+-- rather than a chat filter, which runs once per chat window. Lines the
+-- client hides from add-ons are skipped. Returns false when the
 -- client can't deliver the event.
 function Client:ObserveGuildChat(onMessage)
     if type(onMessage) ~= "function" then
@@ -475,13 +476,14 @@ function Client:ObserveGuildChat(onMessage)
     end
     local frame = self:CreateEventFrame()
     if frame == nil
-        or not self:SetEventHandler(frame, function(_, _, message, sender)
+        or not self:SetEventHandler(frame, function(_, _, message, sender, ...)
             if type(message) ~= "string" or type(sender) ~= "string" or self:IsSecretValue(message)
                 or self:IsSecretValue(sender)
             then
                 return
             end
-            pcall(onMessage, message, sender)
+            -- The 18th argument: the 16th after the sender.
+            pcall(onMessage, message, sender, (select(16, ...)))
         end)
         or not self:RegisterEvent(frame, "CHAT_MSG_GUILD")
     then

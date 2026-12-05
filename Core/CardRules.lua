@@ -30,6 +30,16 @@ local _, addon = ...
 -- across its characters. A Discord ID a character wrote for itself before
 -- officers alone could (DISCORD_ID_OFFICER_SINCE) still counts.
 --
+-- The Discord bridge (see DiscordSightings), each about a character (the
+-- player's main when written); the player's value comes from all of its
+-- characters:
+--   dmember tier 2, an officer's: the Discord member ID anchored to the
+--           player ("" for none). It locks the player's Discord ID.
+--   dfirst  tier 3, anyone's: the player was first seen talking from
+--           Discord at the card's time, by its author; the value is the
+--           linked character's key ("" when unknown). The earliest wins.
+--   dseen   tier 3, anyone's: the same, for the newest sighting.
+--
 -- Account mates (see AccountMates), tier 2, a character's own: the guild
 -- characters its WoW account has logged in on with the add-on, as a
 -- sorted, comma-separated list of keys.
@@ -71,6 +81,9 @@ local CardRules = {
     KIND_ROLES = "roles",
     KIND_DISCORD = "discord",
     KIND_DISCORD_ALIAS = "discordAlias",
+    KIND_DISCORD_MEMBER = "dmember",
+    KIND_DISCORD_FIRST = "dfirst",
+    KIND_DISCORD_SEEN = "dseen",
     KIND_LOCATION = "location",
     KIND_BIO = "bio",
     KIND_MATES = "mates",
@@ -93,6 +106,10 @@ local CardRules = {
     WRITER_SELF = "self",
     -- That character, or an officer.
     WRITER_SELF_OR_OFFICER = "self or officer",
+    -- Any guildmate's add-on (a Discord sighting).
+    WRITER_ANYONE = "anyone",
+    -- The longest Discord member ID or character key a Discord card holds.
+    MAX_DISCORD_VALUE = 64,
     -- Enough for clocks that disagree a little.
     FUTURE_SECONDS = 300,
     -- From this server time on (2026-12-04, v1.0), only officers write the
@@ -125,6 +142,9 @@ CardRules.KINDS = {
     [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2 },
     [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
     [CardRules.KIND_DISCORD_ALIAS] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
+    [CardRules.KIND_DISCORD_MEMBER] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
+    [CardRules.KIND_DISCORD_FIRST] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
+    [CardRules.KIND_DISCORD_SEEN] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
     [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
     [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
     [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2 },
@@ -290,6 +310,12 @@ local function valueProblem(card)
     end
     if card.k == CardRules.KIND_ROLES then
         return CardRules.RolesOf(card.v) == nil and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_DISCORD_MEMBER or card.k == CardRules.KIND_DISCORD_FIRST
+        or card.k == CardRules.KIND_DISCORD_SEEN
+    then
+        return (#card.v > CardRules.MAX_DISCORD_VALUE or string.find(card.v, "|", 1, true) ~= nil)
+            and CardRules.REFUSED_VALUE or nil
     end
     if addon.FellowshipStore.PROFILE_FIELDS[card.k] ~= nil then
         return not addon.FellowshipStore.IsProfileText(card.k, card.v) and CardRules.REFUSED_VALUE or nil

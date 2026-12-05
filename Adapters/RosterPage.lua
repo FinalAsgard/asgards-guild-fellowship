@@ -70,6 +70,8 @@ local RosterPage = {
     DISCORD_ID = "Discord ID (officers)",
     DISCORD_ID_NOTE = "Their real Discord name, the one you can @. Unique: one player only. Leave empty to clear.",
     DISCORD_ID_MEMBER_NOTE = "Only officers set the Discord ID. Ask one in Discord.",
+    -- Under a Discord ID the Discord bridge set: it can't be typed over.
+    DISCORD_ID_LOCKED_NOTE = "Set by the Discord bridge. It updates itself if their Discord name changes.",
     NO_MATCHES = "No players match.",
     -- The picker's modes: its title, prompt (given the name it's
     -- for), search placeholder, the list's label, what it says when
@@ -1083,7 +1085,8 @@ function Page:actionsMenu(anchor, view)
             owner:run({ action = "alias", key = main }, name)
         end })
         table.insert(items, { label = "Set Discord...", onClick = function()
-            owner:run({ action = "discord", key = main, current = panel.discord, alias = panel.discordAlias }, name)
+            owner:run({ action = "discord", key = main, current = panel.discord, alias = panel.discordAlias,
+                locked = panel.discordLocked }, name)
         end })
     end
     if view.canEdit and panel.canMerge then
@@ -1140,14 +1143,15 @@ function Page:run(entry, title)
             end,
         })
     elseif action == "discord" then
-        self:openDiscord(key, title, entry.alias, entry.current)
+        self:openDiscord(key, title, entry.alias, entry.current, entry.locked)
     end
 end
 
 -- Set Discord... (board D2), from the ⋯ menu or the Bio tab's Discord row:
 -- the Discord alias of `key`'s player (named `title`), and, for an officer,
--- its Discord ID under it. A member sees the Discord ID, read-only.
-function Page:openDiscord(key, title, alias, id)
+-- its Discord ID under it, greyed out when the Discord bridge `locked` it. A
+-- member sees the Discord ID, read-only.
+function Page:openDiscord(key, title, alias, id, locked)
     local owner = self
     local officer = self:call("isOfficer") == true
     local limits = addon.FellowshipStore.PROFILE_FIELDS
@@ -1157,6 +1161,9 @@ function Page:openDiscord(key, title, alias, id)
         text = id or "",
         maxLetters = limits.discord,
     }
+    if locked then
+        second.note, second.locked = RosterPage.DISCORD_ID_LOCKED_NOTE, true
+    end
     if not officer then
         second = { readOnly = true, label = "Discord ID: " .. (id or "Not set"),
             note = RosterPage.DISCORD_ID_MEMBER_NOTE }
@@ -1214,7 +1221,8 @@ function Page:editProfile(field, view)
     local panel = view.panel or {}
     local owner, key = self, panel.main
     if field == "discord" then
-        self:openDiscord(key, view.header and view.header.name, panel.discordAlias, panel.discord)
+        self:openDiscord(key, view.header and view.header.name, panel.discordAlias, panel.discord,
+            panel.discordLocked)
         return
     end
     local limit = addon.FellowshipStore.PROFILE_FIELDS[field]

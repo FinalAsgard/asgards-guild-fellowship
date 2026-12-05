@@ -1,0 +1,272 @@
+local test = require("tests.test_helper")
+
+-- Crowd-sourced Discord verification: every guildmate's add-on records a
+-- sighting when the Discord bridge posts a line, and an officer's add-on
+-- anchors the Discord member to its player and locks its Discord ID.
+local GUILD = { name = "Knights of Camelot", realm = "Area 52" }
+local NOW = 1796400000
+local DAY = 86400
+local GM = "grandmaster-area52"
+local OFFICER = "toolbox-area52"
+local KITT = "kitt-area52"
+local MICHAEL = "michael-area52"
+local DEVON = "devon-area52"
+local BONNIE = "bonnie-area52"
+
+local CHARACTERS = {
+    { key = GM, level = 80, rank = 0 },
+    { key = OFFICER, level = 80, rank = 1 },
+    { key = KITT, level = 80, rank = 3 },
+    { key = MICHAEL, level = 70, rank = 3 },
+    { key = DEVON, level = 75, rank = 3 },
+    { key = BONNIE, level = 50, rank = 3 },
+}
+
+local function load()
+    return test.newAddon(
+        "Core/NameNormalizer.lua",
+        "Core/NoteParser.lua",
+        "Core/FellowshipStore.lua",
+        "Core/ReconcileEngine.lua",
+        "Core/PlayerService.lua",
+        "Core/CardStore.lua",
+        "Core/CardRules.lua",
+        "Core/RosterProjection.lua",
+        "Core/RequestEngine.lua",
+        "Core/Requests.lua",
+        "Core/AccountMates.lua",
+        "Core/RosterCards.lua",
+        "Core/DiscordBridge.lua",
+        "Core/DiscordSightings.lua"
+    )
+end
+
+-- Names from the bridge, as character keys.
+local NORMALIZER = {
+    Key = function(_, name)
+        return string.lower(name)
+    end,
+}
+
+-- One add-on, with every character known and the official roster
+-- published. `node.sightings` is its DiscordSightings.
+local function newAddOn(addon)
+    local database = { schemaVersion = 1, guilds = {} }
+    local partition = addon.FellowshipStore.Create(database):Partition(GUILD)
+    local index
+    for index = 1, #CHARACTERS do
+        local character = CHARACTERS[index]
+        partition:RecordCharacter(character.key, {
+            name = character.key, level = character.level, rankIndex = character.rank,
+        })
+    end
+    partition:GetCards().origin = { guild = { v = GM, t = 1, a = GM, g = 1 } }
+    local node = { partition = partition }
+    node.store = addon.CardStore.Create(partition:GetCards())
+    node.roster = addon.RosterCards.Create(partition, node.store)
+    node.sightings = addon.DiscordSightings.Create(node.roster, { normalizer = NORMALIZER })
+    node.service = addon.PlayerService.Create(partition, {})
+    return node
+end
+
+local function line(fields)
+    local bridged = { discordId = "FinalAsgard", memberId = "0x02E1A", linkedName = "Kitt-Area52", text = "hi" }
+    -- `false` leaves a field out.
+    local key, value
+    for key, value in pairs(fields or {}) do
+        bridged[key] = value or nil
+    end
+    return bridged
+end
+
+local function kinds(cards)
+    local list = {}
+    local index
+    for index = 1, #cards do
+        table.insert(list, cards[index].k)
+    end
+    return table.concat(list, ",")
+end
+
+local function playerIdOf(node, key)
+    return node.partition:GetCharacter(key).player
+end
+
+-- An officer's add-on applies the waiting requests, and the roster is
+-- rebuilt from the cards.
+local function handle(node, now)
+    local written, changes = node.requests:Handle(OFFICER, now)
+    node.roster:Rebuild(OFFICER, now, "local")
+    return written, changes
+end
+
+local function setup()
+    local addon = load()
+    local node = newAddOn(addon)
+    node.requests = addon.Requests.Create(node.roster)
+    -- Michael is an alt of Kitt.
+    node.store:Write("belongs", MICHAEL, KITT, OFFICER, NOW - 100)
+    node.roster:Rebuild(OFFICER, NOW - 100, "local")
+    return addon, node
+end
+
+test.test("discord sightings: a new member's first line anchors and verifies the player, and locks its ID", function()
+    local _, node = setup()
+    local kitt = playerIdOf(node, KITT)
+    test.assertFalse(node.sightings:Verification(kitt).verified)
+
+    local cards = node.sightings:Observe(line({ linkedName = "Michael-Area52" }), BONNIE, NOW)
+    test.assertEqual("dfirst,dseen,request", kinds(cards))
+    test.assertEqual(KITT, cards[1].s, "on the player's main")
+    test.assertEqual(MICHAEL, cards[1].v, "with the linked character")
+    test.assertEqual(BONNIE, cards[1].a, "by the guildmate whose add-on saw it")
+    local verification = node.sightings:Verification(kitt)
+    test.assertTrue(verification.verified)
+    test.assertEqual(NOW, verification.first.at)
+    test.assertEqual(BONNIE, verification.first.by)
+    test.assertEqual(MICHAEL, verification.last.linked)
+    test.assertFalse(verification.locked, "until an officer's add-on applies the anchor")
+
+    local written, changes = handle(node, NOW + 5)
+    test.assertEqual("dmember,discord,receipt", kinds(written))
+    test.assertEqual(KITT, written[1].s)
+    test.assertEqual("0x02E1A", written[1].v)
+    test.assertEqual(OFFICER, written[1].a)
+    test.assertEqual("FinalAsgard", written[2].v)
+    test.assertEqual(0, #changes, "no Discord ID was replaced")
+    verification = node.sightings:Verification(kitt)
+    test.assertTrue(verification.locked)
+    test.assertEqual("0x02E1A", verification.memberId)
+    test.assertEqual("FinalAsgard", (node.partition:PlayerProfileText(kitt, "discord")))
+    test.assertEqual(kitt, node.sightings:AnchoredPlayer("0x02E1A"))
+end)
+
+test.test("discord sightings: with an unknown linked character, the player whose Discord ID matches gets it", function()
+    local _, node = setup()
+    node.partition:SetProfileText(DEVON, "discord", "finalasgard", NOW - 50, OFFICER)
+
+    local cards = node.sightings:Observe(line({ linkedName = "Stranger-Area52" }), BONNIE, NOW)
+    test.assertEqual("dfirst,dseen,request", kinds(cards))
+    test.assertEqual(DEVON, cards[1].s)
+    test.assertEqual("", cards[1].v, "no linked character known")
+    test.assertTrue(string.find(cards[3].v, DEVON .. "=", 1, true) == 1, "the request anchors Devon")
+
+    -- Nobody matches: nothing is written.
+    local _, other = setup()
+    test.assertEqual(0, #other.sightings:Observe(line({ linkedName = "Stranger-Area52" }), BONNIE, NOW))
+    test.assertEqual(0, #other.sightings:Observe(line({ linkedName = false }), BONNIE, NOW))
+    -- Nor for a fallback line, with no member ID.
+    test.assertEqual(0, #other.sightings:Observe(line({ memberId = false, linkedName = "Kitt-Area52" }), BONNIE,
+        NOW))
+end)
+
+test.test("discord sightings: a later line from the same member credits the anchored player", function()
+    local _, node = setup()
+    node.sightings:Observe(line(), BONNIE, NOW)
+    handle(node, NOW + 5)
+
+    -- Devon's character was last online on the same Battle.net account.
+    local cards = node.sightings:Observe(line({ linkedName = "Devon-Area52" }), GM, NOW + 2 * DAY)
+    test.assertEqual("dseen", kinds(cards), "no request: the member is anchored and the ID matches")
+    test.assertEqual(KITT, cards[1].s)
+    test.assertEqual(DEVON, cards[1].v)
+    test.assertFalse(node.sightings:Verification(playerIdOf(node, DEVON)).verified)
+end)
+
+test.test("discord sightings: at most one last-seen update per player per day, and verification never expires",
+    function()
+        local _, node = setup()
+        local kitt = playerIdOf(node, KITT)
+        node.sightings:Observe(line(), BONNIE, NOW)
+        handle(node, NOW + 5)
+
+        test.assertEqual(0, #node.sightings:Observe(line(), BONNIE, NOW + 60), "seen within the day")
+        test.assertEqual(0, #node.sightings:Observe(line(), GM, NOW + DAY - 1), "by anyone")
+        test.assertEqual("dseen", kinds(node.sightings:Observe(line(), GM, NOW + DAY)))
+        test.assertEqual(0, #node.sightings:Observe(line(), BONNIE, NOW + DAY + 10))
+
+        -- Years later, still verified, and the first sighting kept.
+        local verification = node.sightings:Verification(kitt)
+        test.assertTrue(verification.verified)
+        test.assertEqual(NOW, verification.first.at)
+        test.assertEqual(NOW + DAY, verification.last.at)
+        test.assertEqual(GM, verification.last.by)
+    end)
+
+test.test("discord sightings: first verified keeps the earliest and last seen the newest, in any order", function()
+    local addon = load()
+    local a, b = newAddOn(addon), newAddOn(addon)
+    local early = { k = "dfirst", s = KITT, v = "", t = NOW, a = GM, g = NOW }
+    local late = { k = "dfirst", s = KITT, v = KITT, t = NOW + 50, a = BONNIE, g = NOW + 50 }
+    local seenEarly = { k = "dseen", s = KITT, v = "", t = NOW, a = GM, g = NOW }
+    local seenLate = { k = "dseen", s = KITT, v = KITT, t = NOW + 50, a = BONNIE, g = NOW + 50 }
+    a.store:Merge(early)
+    a.store:Merge(late)
+    a.store:Merge(seenEarly)
+    a.store:Merge(seenLate)
+    b.store:Merge(late)
+    b.store:Merge(early)
+    b.store:Merge(seenLate)
+    b.store:Merge(seenEarly)
+
+    local index
+    for index, node in ipairs({ a, b }) do
+        local verification = node.sightings:Verification(playerIdOf(node, KITT))
+        test.assertEqual(NOW, verification.first.at, "add-on " .. index)
+        test.assertEqual(GM, verification.first.by)
+        test.assertEqual(NOW + 50, verification.last.at)
+        test.assertEqual(BONNIE, verification.last.by)
+    end
+end)
+
+test.test("discord sightings: a bridged name that differs from the anchored player's ID replaces it", function()
+    local _, node = setup()
+    local kitt = playerIdOf(node, KITT)
+    node.sightings:Observe(line(), BONNIE, NOW)
+    handle(node, NOW + 5)
+
+    local cards = node.sightings:Observe(line({ discordId = "FinalAsgard2" }), BONNIE, NOW + 60)
+    test.assertEqual("request", kinds(cards), "seen within the day: only the request")
+    test.assertEqual(0, #node.sightings:Observe(line({ discordId = "FinalAsgard2" }), BONNIE, NOW + 70),
+        "never asked twice")
+    local written, changes = handle(node, NOW + 80)
+    test.assertEqual("discord,receipt", kinds(written))
+    test.assertEqual("FinalAsgard2", (node.partition:PlayerProfileText(kitt, "discord")))
+    test.assertEqual(1, #changes)
+    test.assertEqual(KITT, changes[1].character)
+    test.assertEqual("FinalAsgard", changes[1].from)
+    test.assertEqual("FinalAsgard2", changes[1].to)
+    test.assertTrue(node.sightings:Verification(kitt).locked, "still locked")
+end)
+
+test.test("discord sightings: a bridge request's receipt isn't told to the reporter", function()
+    local addon, node = setup()
+    node.sightings:Observe(line(), BONNIE, NOW)
+    handle(node, NOW + 5)
+
+    test.assertEqual(0, #addon.Requests.Create(node.roster):Outcomes(BONNIE))
+end)
+
+test.test("discord sightings: anyone's add-on may write a sighting, only an officer's the member anchor", function()
+    local addon = load()
+    local rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return key == OFFICER
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    local function card(kind, author, value)
+        return { k = kind, s = KITT, v = value or "", t = NOW, a = author, g = NOW }
+    end
+
+    test.assertTrue(rules:Judge(card("dfirst", BONNIE)))
+    test.assertTrue(rules:Judge(card("dseen", BONNIE, MICHAEL)))
+    test.assertTrue(rules:Judge(card("dmember", OFFICER, "0x02E1A")))
+    local ok, why = rules:Judge(card("dmember", BONNIE, "0x02E1A"))
+    test.assertFalse(ok)
+    test.assertEqual(addon.CardRules.REFUSED_NOT_OFFICER, why)
+    test.assertFalse(rules:Judge(card("dseen", BONNIE, string.rep("x", 65))))
+    test.assertFalse(rules:Judge(card("dmember", OFFICER, "a|b")))
+end)

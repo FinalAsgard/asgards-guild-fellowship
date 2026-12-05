@@ -6,14 +6,23 @@ local _, addon = ...
 -- A request is a card (CardRules' "request") in the requester's name:
 --   subject  requester .. "|" .. what   ("alias", "declared" or "discord"),
 --            or requester .. "|" .. what .. "|" .. target ("link" or
---            "split", one per character moved)
+--            "split", one per character moved), or requester .. "|bridge|"
+--            .. a Discord member ID (one per member)
 --   value    target .. "=" .. text      ("" once withdrawn)
 -- `target` is the character the request is about, and `text` what it
 -- asks for: an alias ("" clears it), the character declared main ("" takes
 -- it back), a Discord alias ("" clears it), the character whose player
--- `target` joins (link), or nothing (split: `target` becomes its own
--- player). Asking again replaces the request; there's one per requester
--- and kind.
+-- `target` joins (link), nothing (split: `target` becomes its own
+-- player), or the Discord ID the bridge sent (bridge, see below). Asking
+-- again replaces the request; there's one per requester and kind.
+--
+-- A bridge request is a guildmate's add-on reporting a line the Discord
+-- bridge posted (DiscordSightings): the member it came from isn't anchored
+-- to a player yet, so `target` (the linked character, or the main of the
+-- player whose Discord ID matched) should be; or it is anchored, but under
+-- another Discord ID. An officer's add-on applies it as any request: the
+-- member card and the Discord ID it locks, on the player's main. Its
+-- receipt is never told to the member: their add-on asked, not them.
 --
 -- Links and splits are proven by account mates (AccountMates): a link
 -- applies only when the moving character's and the anchor's cards list
@@ -46,6 +55,7 @@ local RequestEngine = {
     WHAT_DISCORD = "discord",
     WHAT_LINK = "link",
     WHAT_SPLIT = "split",
+    WHAT_BRIDGE = "bridge",
     -- Why a request was rejected, as receipts carry it.
     REASON_NOT_OWN = "not-own",
     REASON_ALIAS_TAKEN = "alias-taken",
@@ -68,6 +78,14 @@ RequestEngine.WHATS = {
     [RequestEngine.WHAT_DISCORD] = true,
     [RequestEngine.WHAT_LINK] = true,
     [RequestEngine.WHAT_SPLIT] = true,
+    [RequestEngine.WHAT_BRIDGE] = true,
+}
+-- The kinds whose subject names one more thing after the kind: the
+-- character moved (link, split), or the Discord member (bridge).
+local PER_TARGET = {
+    [RequestEngine.WHAT_LINK] = true,
+    [RequestEngine.WHAT_SPLIT] = true,
+    [RequestEngine.WHAT_BRIDGE] = true,
 }
 -- Each reason in words, for the member.
 RequestEngine.REASONS = {
@@ -93,7 +111,7 @@ local MAX_DISCORD_ALIAS_LENGTH = 32
 -- The subject of `requester`'s request of `what`. Links and splits are one
 -- per character moved (`target`), the rest one per kind.
 function RequestEngine.SubjectOf(requester, what, target)
-    if (what == RequestEngine.WHAT_LINK or what == RequestEngine.WHAT_SPLIT) and target ~= nil then
+    if PER_TARGET[what] and target ~= nil then
         return requester .. "|" .. what .. "|" .. target
     end
     return requester .. "|" .. what
@@ -118,7 +136,7 @@ function RequestEngine.ParseSubject(subject)
     if requester == nil then
         local third
         requester, what, third = string.match(subject, "^([^|]+)|(%a+)|([^|]+)$")
-        if third ~= "note" and what ~= RequestEngine.WHAT_LINK and what ~= RequestEngine.WHAT_SPLIT then
+        if third ~= "note" and not PER_TARGET[what] then
             return nil
         end
     end
@@ -269,10 +287,67 @@ local function planMove(store, projection, request, requester, what, target, tex
     return { status = RequestEngine.STATUS_APPLIED, card = { k = rules.KIND_BELONGS, s = target, v = identity } }
 end
 
+-- The Discord ID of player `identity` in `projection`: the newest card
+-- across its characters, or "" for none.
+local function discordIdOf(store, projection, identity)
+    local newest
+    local key, of
+    for key, of in pairs(projection.playerOf) do
+        local card = of == identity and store:Get(addon.CardRules.KIND_DISCORD, key) or nil
+        if card ~= nil and (newest == nil or addon.CardStore.IsNewer(card, newest)) then
+            newest = card
+        end
+    end
+    return newest and newest.v or ""
+end
+
+-- The player (identity) member ID `memberId` is anchored to in `projection`,
+-- or nil: the newest member card naming it.
+function RequestEngine.AnchoredTo(store, projection, memberId)
+    local newest
+    store:Each(addon.CardRules.KIND_DISCORD_MEMBER, function(card)
+        if card.v == memberId and (newest == nil or addon.CardStore.IsNewer(card, newest)) then
+            newest = card
+        end
+    end)
+    if newest == nil then
+        return nil
+    end
+    return projection.playerOf[newest.s] or addon.RosterProjection.IdentityOf(store, newest.s)
+end
+
+-- A bridge request's outcome (see Plan): the member anchored to the
+-- target's player, unless it's anchored already, and the player's Discord
+-- ID set to the one the bridge sent, unless it's that already.
+local function planBridge(store, projection, memberId, target, text)
+    local rules = addon.CardRules
+    if text == "" or #text > addon.FellowshipStore.PROFILE_FIELDS.discord then
+        return { status = RequestEngine.STATUS_REJECTED, reason = RequestEngine.REASON_UNREADABLE }
+    end
+    local anchored = RequestEngine.AnchoredTo(store, projection, memberId)
+    local identity = anchored or projection.playerOf[target] or addon.RosterProjection.IdentityOf(store, target)
+    local player = projection.players[identity]
+    local main = player and player.main or target
+    local cards = {}
+    if anchored == nil then
+        table.insert(cards, { k = rules.KIND_DISCORD_MEMBER, s = main, v = memberId })
+    end
+    local held = discordIdOf(store, projection, identity)
+    local change
+    if held ~= text then
+        table.insert(cards, { k = rules.KIND_DISCORD, s = main, v = text })
+        change = { character = main, from = held, to = text }
+    end
+    return { status = RequestEngine.STATUS_APPLIED, card = cards[1], cards = cards, change = change }
+end
+
 -- The outcome of `request` (a request card) against the cards in `store`
 -- and the players they make (`projection`, RosterProjection.Project):
---   { status, reason?, card = { k, s, v }? }
--- `card` is the official card to write when it's applied. With
+--   { status, reason?, card = { k, s, v }?, cards?, change? }
+-- `card` is the official card to write when it's applied, or, for a bridge
+-- request, `cards` (the first of them is `card`), and `change` the Discord
+-- ID it replaces: { character (the player's main), from ("" for none),
+-- to }. With
 -- `options.confirmed`, a link was proven another way (a guild note's
 -- `Alt:` and `Confirm:` handshake) instead of by account mates.
 function RequestEngine.Plan(store, projection, request, options)
@@ -284,6 +359,10 @@ function RequestEngine.Plan(store, projection, request, options)
     end
     if requester == nil or target == nil then
         return rejected(RequestEngine.REASON_UNREADABLE)
+    end
+    if what == RequestEngine.WHAT_BRIDGE then
+        local memberId = string.match(request.s, "^[^|]+|%a+|(.+)$")
+        return planBridge(store, projection, memberId, target, text)
     end
     if what == RequestEngine.WHAT_LINK or what == RequestEngine.WHAT_SPLIT then
         return planMove(store, projection, request, requester, what, target, text,
@@ -346,6 +425,9 @@ function RequestEngine.Describe(request, name)
     end
     if what == RequestEngine.WHAT_SPLIT then
         return name(target) .. " as its own player"
+    end
+    if what == RequestEngine.WHAT_BRIDGE then
+        return name(target) .. " seen on Discord as " .. text
     end
     return "A change"
 end

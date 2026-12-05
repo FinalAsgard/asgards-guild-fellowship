@@ -31,6 +31,8 @@ local Widgets = {
     PROMPT_WIDTH = 360,
     -- A TextPrompt's note under its title: one line of small text.
     PROMPT_NOTE_HEIGHT = 14,
+    -- A TextPrompt's locked second field.
+    LOCKED_ALPHA = 0.5,
     -- The least room a ConfirmPrompt gives its text: three lines of body
     -- text, in case the client can't measure it yet.
     CONFIRM_TEXT_HEIGHT = 54,
@@ -1267,7 +1269,8 @@ end
 --   multiline  true for a taller field that keeps line breaks (a bio)
 --   second     optional, under the field: { label, note, text, maxLetters
 --              } for a second one-line field, or, with `readOnly`, just its
---              label and note
+--              label and note; with `locked`, the field shows `text` greyed
+--              out and can't be changed (its text isn't saved)
 --   onSave     function(text, secondText): Save, or Enter in a one-line
 --              field (`secondText` only with a second field)
 -- A click outside it, Cancel or Escape closes it without saving. Close(),
@@ -1389,13 +1392,26 @@ function UI:TextPrompt(parent)
         shown:SetValue(options.text or "")
         -- The second field (or its words alone), under the first.
         local second = options.second
-        prompt.secondOpen = second ~= nil and not second.readOnly
+        local shownSecond = second ~= nil and not second.readOnly
+        prompt.secondOpen = shownSecond and not second.locked
         text(prompt.secondLabel, second and second.label, Theme.SPACING.l)
         text(prompt.secondNote, second and second.note, Theme.SPACING.xs)
-        if prompt.secondOpen then
+        if shownSecond then
             place(prompt.second, Theme.SPACING.s, Widgets.INPUT_HEIGHT)
             prompt.second.box:SetMaxLetters(second.maxLetters or 0)
             prompt.second:SetValue(second.text or "")
+            -- A locked one is greyed out and takes no typing.
+            local box = prompt.second.box
+            prompt.second.locked = second.locked == true
+            if second.locked then
+                box:Disable()
+                box:EnableMouse(false)
+                prompt.second:SetAlpha(Widgets.LOCKED_ALPHA)
+            else
+                box:Enable()
+                box:EnableMouse(true)
+                prompt.second:SetAlpha(1)
+            end
         else
             prompt.second:Hide()
         end

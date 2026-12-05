@@ -81,6 +81,9 @@ local guildLogSync
 local observeMembership, membershipLines, earliestJoin = function() end, function() end, function() end
 -- An add-on message was heard from a character (see MembershipDates:Heard).
 local heardFrom = function() end
+-- A guild chat line, for the Discord bridge (see DiscordSightings), set up
+-- with guild sync below.
+local observeDiscordLine = function() end
 -- Promotions: the requirements (see RankRequirements), ticks and snoozes,
 -- set up with guild sync below; Rank management's pages read and edit them
 -- through it.
@@ -292,6 +295,12 @@ if clientProfile.supported then
         -- name, an officer's for a guildmate on that player's main.
         onDiscordChanged = function(key, text)
             return writeProfileCard("discord", key, text)
+        end,
+        isDiscordLocked = function(key)
+            local roster = rosterCardsOf()
+            local character = roster and roster.partition:GetCharacter(key)
+            return character ~= nil
+                and addon.DiscordSightings.Create(roster):Verification(character.player).locked
         end,
         onProfileTextChanged = function(key, kind, text)
             return writeProfileCard(kind, key, text)
@@ -4505,11 +4514,29 @@ if clientProfile.supported then
         then
             return
         end
-        local cards = addon.Requests.Create(roster):Handle(selfKey, now)
+        local cards, changes = addon.Requests.Create(roster):Handle(selfKey, now)
         if cards[1] ~= nil then
             cardSync:Publish(cards)
             roster:Rebuild(selfKey, now, "local")
             rosterController:Invalidate()
+        end
+        -- A Discord ID the bridge replaced goes in the Guild Log.
+        local log = guildLogOf()
+        if log ~= nil and changes[1] ~= nil then
+            local events = {}
+            local index
+            for index = 1, #changes do
+                local character = roster.partition:GetCharacter(changes[index].character)
+                table.insert(events, { type = addon.GuildLog.DISCORD, character = changes[index].character,
+                    name = character and character.name or nil, actor = selfKey, from = changes[index].from,
+                    to = changes[index].to, at = now, tolerance = addon.GuildLog.LIVE_TOLERANCE,
+                    source = addon.GuildLog.SOURCE_LIVE })
+            end
+            local _, changed = log:RecordBatch(events)
+            if changed[1] ~= nil then
+                rosterController:RefreshGuildLog()
+                shareLogEntries(changed)
+            end
         end
         -- A character two accounts claim needs a person.
         local index
@@ -4523,6 +4550,30 @@ if clientProfile.supported then
                     (anchor ~= "" and (" as an alt of " .. tostring(anchor)) or " as its own player") ..
                     " wasn't applied, because two WoW accounts list that character. Set it by hand if it's right.")
             end
+        end
+    end
+    -- A guild chat line the Discord bridge posted: a sighting of its player
+    -- (DiscordSightings), sent at once; an officer's add-on applies the
+    -- bridge request it may make right away.
+    observeDiscordLine = function(message, sender, discordInfo)
+        local roster, selfKey, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+        local _, _, normalizer = rosterController:QuietContext()
+        if roster == nil or selfKey == nil or now == nil or normalizer == nil then
+            return
+        end
+        local bridged = addon.DiscordBridge.Classify(message, sender, discordInfo, {
+            isSecret = function(value)
+                return client:IsSecretValue(value)
+            end,
+        })
+        if bridged == nil then
+            return
+        end
+        local cards = addon.DiscordSightings.Create(roster, { normalizer = normalizer }):Observe(bridged, selfKey, now)
+        if cards[1] ~= nil then
+            cardSync:Send(cards)
+            handleRequests(roster)
+            rosterController:Invalidate()
         end
     end
     -- Tells the member how their requests went, once each, even when an
@@ -5401,6 +5452,11 @@ if clientProfile.supported then
             joined = function(keys)
                 return earliestJoin(keys)
             end,
+            -- Whether the Discord bridge verified the player, and its lock.
+            discord = function(id)
+                local roster = rosterCardsOf()
+                return roster and addon.DiscordSightings.Create(roster):Verification(id) or nil
+            end,
             rankChecklist = function(id)
                 return promotions.checklist(id)
             end,
@@ -6105,6 +6161,10 @@ if clientProfile.supported then
             local store = rosterController:Store()
             return store and store:ChatTagColor(kind)
         end,
+        anchorOf = function(memberId)
+            local roster = rosterCardsOf()
+            return roster and addon.DiscordSightings.Create(roster):AnchoredPlayer(memberId) or nil
+        end,
         -- Tags follow local edits, scans and guild sync.
         revision = function()
             local guild, partition = rosterController:QuietContext()
@@ -6675,8 +6735,9 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     end)
     -- A guild chat line naming someone with a greet prompt counts as a
     -- greeting for them, whoever typed it.
-    client:ObserveGuildChat(function(message, sender)
+    client:ObserveGuildChat(function(message, sender, discordInfo)
         guildGreet:OnGuildChat(message, sender)
+        observeDiscordLine(message, sender, discordInfo)
     end)
     client:ObservePresence(function(kind, name)
         if kind == "join" or kind == "leave" then

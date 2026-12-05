@@ -3,9 +3,10 @@ local _, addon = ...
 -- Adds the speaker's player tag to guild, officer and party chat lines, so
 -- "[Hammer]: hi" reads "[Hammer] [TheTool]: hi", and to guild achievement
 -- announcements: "[Hammer] [TheTool] has earned the achievement …". A guild
--- line bridged from Discord (DiscordBridge) gets the tag of the player of
--- its linked character, else of the player whose Discord ID it came with;
--- one it can't place is left alone.
+-- line bridged from Discord (DiscordBridge) gets the tag of the player its
+-- member is anchored to, else of the player of its linked character, else
+-- of the player whose Discord ID it came with; one it can't place is left
+-- alone.
 -- Pure: it reads the Fellowship database
 -- through `context` and never touches the game. Only the message text
 -- changes; the sender and its name link are left alone. Any failure leaves
@@ -60,6 +61,8 @@ Annotator.__index = Annotator
 -- Optional; without it tags are on.
 -- options.colorFor: function(kind) -> the chosen "rrggbb" color for a kind
 -- of tag, or nil for the default. Optional.
+-- options.anchorOf: function(memberId) -> the player a Discord member is
+-- anchored to (DiscordSightings), or nil. Optional.
 -- options.revision: function() -> a value that changes whenever what tags
 -- are worked out from (aliases, mains) may have: each speaker's tag is kept
 -- until it does. Optional; without it tags are worked out every time.
@@ -67,6 +70,7 @@ function ChatAnnotator.Create(options)
     return setmetatable({
         context = options.context,
         revision = options.revision,
+        anchorOf = options.anchorOf,
         tags = {},
         lines = {},
         nextLine = 1,
@@ -143,8 +147,8 @@ function Annotator:TagFor(sender)
 end
 
 -- The tag for a guild line bridged from Discord ({ text, kind }), or nil:
--- the linked character's player's, else the player's whose Discord ID it
--- came with.
+-- the anchored player's, else the linked character's player's, else the
+-- player's whose Discord ID it came with.
 function Annotator:BridgedTagFor(bridged, sender)
     bump("chatTags")
     local partition, normalizer = self.context()
@@ -152,9 +156,12 @@ function Annotator:BridgedTagFor(bridged, sender)
         return nil
     end
     local service = addon.PlayerService.Create(partition, { normalizer = normalizer })
-    local key = bridged.linkedName and normalizer:Key(bridged.linkedName)
-    local character = key and partition:GetCharacter(key)
-    local playerId = character and character.player or service:PlayerWithDiscordId(bridged.discordId)
+    local playerId = bridged.memberId and self.anchorOf and self.anchorOf(bridged.memberId) or nil
+    if playerId == nil then
+        local key = bridged.linkedName and normalizer:Key(bridged.linkedName)
+        local character = key and partition:GetCharacter(key)
+        playerId = character and character.player or service:PlayerWithDiscordId(bridged.discordId)
+    end
     return service:BridgedTag(playerId, sender)
 end
 

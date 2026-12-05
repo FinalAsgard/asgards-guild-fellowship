@@ -61,6 +61,7 @@ local MANIFEST_FILES = {
     "Core/NoteRequests.lua",
     "Core/NoteInbox.lua",
     "Core/RosterCards.lua",
+    "Core/DiscordSightings.lua",
     "Core/CardSync.lua",
     "Core/Migration.lua",
     "Core/ScanScheduler.lua",

@@ -8,7 +8,9 @@ local _, addon = ...
 -- ways, is stored once.
 --
 -- Each entry: { type, character, name?, actor?, actorName?, fromRank?,
--- toRank?, rankName?, at, tolerance, source }. `character` and `actor` are
+-- toRank?, rankName?, from?, to?, at, tolerance, source }. A "discord" entry
+-- says the Discord bridge replaced the player's Discord ID (`character` is
+-- its main) `from` one text `to` another, applied by `actor`'s add-on. `character` and `actor` are
 -- character keys (`name` and `actorName` their names as the game gave
 -- them, for characters the roster no longer knows),
 -- `fromRank` and `toRank` 0-based rank indexes (as the roster numbers
@@ -24,6 +26,7 @@ local GuildLog = {
     KICK = "kick",
     PROMOTE = "promote",
     DEMOTE = "demote",
+    DISCORD = "discord",
     SOURCE_LOG = "log",
     SOURCE_LIVE = "live",
     HOUR = 3600,
@@ -36,6 +39,7 @@ addon.GuildLog = GuildLog
 
 GuildLog.TYPES = {
     GuildLog.JOIN, GuildLog.INVITE, GuildLog.LEAVE, GuildLog.KICK, GuildLog.PROMOTE, GuildLog.DEMOTE,
+    GuildLog.DISCORD,
 }
 local KNOWN = {}
 local index
@@ -182,6 +186,7 @@ function Log:match(event, skip)
         local entry = list[entryIndex]
         if not skip[entry] and entry.type == event.type
             and (entry.actor == nil or event.actor == nil or entry.actor == event.actor)
+            and entry.to == event.to
         then
             local gap = math.abs(entry.at - event.at)
             local tolerance = math.max(entry.tolerance or GuildLog.LIVE_TOLERANCE,
@@ -217,7 +222,7 @@ end
 -- it's the better one. True when `entry` changed.
 local function merge(entry, event)
     local changed = false
-    local fields = { "name", "actor", "actorName", "fromRank", "toRank", "rankName" }
+    local fields = { "name", "actor", "actorName", "fromRank", "toRank", "rankName", "from" }
     local fieldIndex
     for fieldIndex = 1, #fields do
         local field = fields[fieldIndex]
@@ -266,6 +271,8 @@ function Log:RecordBatch(events, checkpoint)
                     fromRank = event.fromRank,
                     toRank = event.toRank,
                     rankName = event.rankName,
+                    from = event.from,
+                    to = event.to,
                     at = event.at,
                     tolerance = event.tolerance or GuildLog.LIVE_TOLERANCE,
                     source = event.source or GuildLog.SOURCE_LIVE,
@@ -354,10 +361,15 @@ local function hash(text)
 end
 
 function GuildLog.HashOf(entry)
-    return hash(table.concat({
+    local parts = {
         tostring(entry.type), tostring(entry.character), tostring(entry.actor or ""),
         tostring(entry.toRank or ""), tostring(math.floor(entry.at)),
-    }, SEPARATOR))
+    }
+    -- Only entries that have one, so every other entry keeps its hash.
+    if entry.to ~= nil then
+        table.insert(parts, tostring(entry.to))
+    end
+    return hash(table.concat(parts, SEPARATOR))
 end
 
 local function isWhole(value, low, high)
@@ -399,6 +411,8 @@ function GuildLog.Clean(entry)
         fromRank = rank(entry.fromRank),
         toRank = rank(entry.toRank),
         rankName = text(entry.rankName),
+        from = text(entry.from),
+        to = text(entry.to),
         at = entry.at,
         tolerance = tolerance,
         source = entry.source == GuildLog.SOURCE_LOG and GuildLog.SOURCE_LOG or GuildLog.SOURCE_LIVE,
@@ -467,6 +481,7 @@ function GuildLog.Describe(entry, rankName)
         kick = "Kicked",
         promote = "Promoted",
         demote = "Demoted",
+        discord = "Discord ID changed",
     }
     local text = words[entry.type] or tostring(entry.type)
     if entry.type == GuildLog.PROMOTE or entry.type == GuildLog.DEMOTE then

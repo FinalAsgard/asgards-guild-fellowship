@@ -16,6 +16,7 @@ local GuildLogView = {
         kick = "kicked",
         promote = "promoted",
         demote = "demoted",
+        discord = "Discord ID",
     },
     -- Each type's name in the Show dropdown.
     LABELS = {
@@ -25,6 +26,7 @@ local GuildLogView = {
         kick = "Kicked",
         promote = "Promoted",
         demote = "Demoted",
+        discord = "Discord ID changed",
     },
     ALL_EVENTS = "All events",
     FROM_LOG = "from the game's log",
@@ -125,7 +127,16 @@ function GuildLogView.Sentence(entry, characterOf, rankName)
     rank = rank or entry.rankName
     local hasActor = entry.actor ~= nil or entry.actorName ~= nil
     local kind = entry.type
-    if kind == "join" or kind == "leave" then
+    if kind == "discord" then
+        -- "Brightmane's Discord ID was changed by the Discord bridge from
+        -- zadethor to Brightmane".
+        person(entry.character, entry.name)
+        text("'s ")
+        verb()
+        text(" was changed by the Discord bridge" .. (entry.from and (" from " .. entry.from) or "")
+            .. " to " .. tostring(entry.to))
+        return segments
+    elseif kind == "join" or kind == "leave" then
         person(entry.character, entry.name)
         text(" ")
         verb()

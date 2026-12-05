@@ -129,24 +129,33 @@ function Service:Overlay(selfKey)
 end
 
 -- An officer's (`officer`'s) add-on applies every waiting request at
--- `now`: each one's official card, unless it's already official, and its
--- receipt. Returns the written cards.
+-- `now`: each one's official cards, unless they're already official, and
+-- its receipt. Returns the written cards, and the Discord IDs the bridge
+-- replaced (each { character, from, to }, see RequestEngine.Plan).
 function Service:Handle(officer, now)
     local engine, rules = addon.RequestEngine, addon.CardRules
-    local written = {}
+    local written, changes = {}, {}
     local waiting = self:Waiting()
     local index
     for index = 1, #waiting do
         local request = waiting[index]
         -- Judged against the cards as earlier requests left them.
         local plan = engine.Plan(self.store, self.roster:Project(), request)
-        if plan.card ~= nil and self.store:Value(plan.card.k, plan.card.s) ~= plan.card.v then
-            table.insert(written, self.store:Write(plan.card.k, plan.card.s, plan.card.v, officer, now))
+        local cards = plan.cards or { plan.card }
+        local cardIndex
+        for cardIndex = 1, #cards do
+            local card = cards[cardIndex]
+            if self.store:Value(card.k, card.s) ~= card.v then
+                table.insert(written, self.store:Write(card.k, card.s, card.v, officer, now))
+            end
+        end
+        if plan.change ~= nil and plan.change.from ~= "" then
+            table.insert(changes, plan.change)
         end
         table.insert(written, self.store:Write(rules.KIND_RECEIPT, request.s,
             engine.ReceiptValue(plan.status, plan.reason, request.v, request.t), officer, now))
     end
-    return written
+    return written, changes
 end
 
 -- The receipts for `selfKey`'s requests not told about yet, each { request
@@ -157,7 +166,9 @@ function Service:Outcomes(selfKey)
     local told = self.partition:RequestOutcomes()
     local outcomes = {}
     self.store:Each(rules.KIND_RECEIPT, function(receipt)
-        if engine.ParseSubject(receipt.s) == selfKey and told[receipt.s] ~= receipt.v then
+        local requester, what = engine.ParseSubject(receipt.s)
+        -- A bridge request was the add-on's, not the member's.
+        if requester == selfKey and what ~= engine.WHAT_BRIDGE and told[receipt.s] ~= receipt.v then
             local status, reason, value = engine.ParseReceipt(receipt.v)
             if status ~= nil then
                 told[receipt.s] = receipt.v

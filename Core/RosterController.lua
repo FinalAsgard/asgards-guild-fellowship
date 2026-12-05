@@ -37,6 +37,8 @@ Controller.__index = Controller
 --                 user, an officer, set the Discord ID of `key`'s player
 --                 from the player panel ("" clears it); nil when it wasn't
 --                 saved
+--   isDiscordLocked optional function(key) -> true while the Discord bridge
+--                 locks the Discord ID of `key`'s player (DiscordSightings)
 --   onProfileTextChanged optional function(key, kind, text) -> facts or
 --                 nil: this user set the Discord alias, location or bio
 --                 ("discordAlias", "location" or "bio") of `key`'s player
@@ -79,6 +81,7 @@ function RosterController.Create(options)
         onMainLinksChanged = options.onMainLinksChanged,
         onAliasChanged = options.onAliasChanged,
         onDiscordChanged = options.onDiscordChanged,
+        isDiscordLocked = options.isDiscordLocked,
         onProfileTextChanged = options.onProfileTextChanged,
         onDeclaredChanged = options.onDeclaredChanged,
         onOrganized = options.onOrganized,
@@ -591,14 +594,19 @@ end
 
 -- "Set Discord…" from the player panel: an officer sets the Discord ID
 -- of `key`'s player to `text` ("" clears it), and redraws. The add-on's
--- window needn't have been opened. A Discord ID belongs to one player: one
--- another player already has isn't saved, and a warning says whose it is.
+-- window needn't have been opened. A Discord ID the Discord bridge locked
+-- isn't changed. A Discord ID belongs to one player: one another player
+-- already has isn't saved, and a warning says whose it is.
 function Controller:SetDiscord(key, text)
     if self.onDiscordChanged == nil or (self.current == nil and self:QuietContext() == nil) then
         return false
     end
     if not self:IsOfficerUser() then
         self:Print("That Discord ID wasn't saved: only officers can set a Discord ID.")
+        return false
+    end
+    if self.isDiscordLocked ~= nil and self.isDiscordLocked(key) == true then
+        self:Print("That Discord ID wasn't saved: it was set by the Discord bridge, and only the bridge changes it.")
         return false
     end
     local other = self:DiscordOwner(key, text)
