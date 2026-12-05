@@ -26,7 +26,9 @@ function CommandRouter.Create(output)
     }, Router)
 end
 
-function Router:Register(command, description, handler)
+-- Registers `command`. `options.hidden` leaves it out of the help list
+-- (the probe commands, for troubleshooting); it still runs when typed.
+function Router:Register(command, description, handler, options)
     if type(command) ~= "string" or command == "" or type(handler) ~= "function" then
         return false
     end
@@ -39,6 +41,7 @@ function Router:Register(command, description, handler)
     self.commands[command] = {
         description = description or "",
         handler = handler,
+        hidden = type(options) == "table" and options.hidden == true,
     }
     return true
 end
@@ -54,15 +57,17 @@ function Router:SetDefault(command)
 end
 
 -- Prints a header, then each command on its own line so the list stays
--- readable in chat.
+-- readable in chat. Hidden commands are left out.
 function Router:PrintHelp()
     local index
 
     self.output(self.chatPrefix .. " Commands:")
     for index = 1, #self.commandOrder do
         local command = self.commandOrder[index]
-        local description = self.commands[command].description
-        self.output("  " .. self.slashCommand .. " " .. command .. " - " .. description)
+        local route = self.commands[command]
+        if not route.hidden then
+            self.output("  " .. self.slashCommand .. " " .. command .. " - " .. route.description)
+        end
     end
 end
 

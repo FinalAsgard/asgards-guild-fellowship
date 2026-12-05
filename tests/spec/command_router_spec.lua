@@ -68,3 +68,22 @@ test.test("unknown commands fail safely and point to help", function()
     test.assertContains(message, "Unknown command 'missing'")
     test.assertContains(message, "/agf help")
 end)
+
+test.test("a hidden command runs when typed but isn't listed in help", function()
+    local messages, ran = {}, false
+    local addon = test.newAddon("Core/CommandRouter.lua")
+    local router = addon.CommandRouter.Create(function(message)
+        table.insert(messages, message)
+    end)
+    router:Register("help", "show available commands", function()
+        router:PrintHelp()
+    end)
+    router:Register("probe", "check what the game reports", function()
+        ran = true
+    end, { hidden = true })
+
+    test.assertTrue(router:Execute("help"))
+    test.assertEqual(2, #messages, "the header and help alone")
+    test.assertTrue(router:Execute("probe"))
+    test.assertTrue(ran)
+end)

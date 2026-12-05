@@ -4453,7 +4453,7 @@ if clientProfile.supported then
             if not client:After(2, report) then
                 report()
             end
-        end)
+        end, { hidden = true })
     -- Guild sync v2: a card's author is judged once, as the roster stands
     -- when it arrives.
     local cardRules = addon.CardRules.Create({
