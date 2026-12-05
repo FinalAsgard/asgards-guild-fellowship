@@ -2369,3 +2369,27 @@ test.test("closing the Greetings card dismisses every prompt showing, and keeps 
     test.assertEqual(1, #world.shown)
     test.assertEqual(string.match(world.names.anvil, "^[^%-]+"), world.shown[1].label)
 end)
+
+test.test("greet: probe greet says who came online lately and whether each got a prompt, and why not", function()
+    local world = snoozeWorld()
+
+    local lines = world.greet:ArrivalProbeLines(world.time)
+    test.assertEqual("Greet on here: yes, snoozed: no, prompts showing: 0", lines[1])
+    test.assertEqual("No guildmate has come online or joined since you logged in.", lines[2])
+
+    world.greet:OnPresence("online", world.names.rust)
+    world.inParty = true
+    test.assertTrue(world.store:SetGreetSnoozeInParty(true))
+    world.greet:OnPresence("online", world.names.anvil)
+
+    lines = world.greet:ArrivalProbeLines(world.time)
+    test.assertEqual("Greet on here: yes, snoozed: yes, prompts showing: 1", lines[1])
+    test.assertContains(lines[2], world.names.anvil .. " (online, 0s ago): no prompt: greetings are snoozed")
+    test.assertContains(lines[3], world.names.rust .. " (online, 0s ago): prompted")
+
+    local index
+    for index = 1, 6 do
+        world.greet:OnPresence("online", world.names.anvil)
+    end
+    test.assertEqual(1 + 5, #world.greet:ArrivalProbeLines(world.time), "only the newest five are kept")
+end)

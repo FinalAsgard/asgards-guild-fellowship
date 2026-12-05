@@ -16,6 +16,7 @@ local function newScreen()
         function frame:SetScript(name, handler) self.scripts[name] = handler end
         function frame:Show() self.shown = true end
         function frame:Hide() self.shown = false end
+        function frame:IsShown() return self.shown end
         function frame:GetLeft() return self.left end
         function frame:GetTop() return self.top end
         function frame:SetWidth(width) self.width = width end
@@ -439,4 +440,22 @@ test.test("greet prompts: after a failed draw, no row keeps a player it may not 
     test.assertFalse(row.frame.shown)
     row.greet.scripts.OnClick(row.greet)
     test.assertEqual(0, #greeted, "a stale row greets nobody")
+end)
+
+test.test("greet prompts: probe greet says whether the card is made and showing, and the last draw error", function()
+    local world = newPrompts(nil)
+
+    test.assertEqual("Greetings card: not made yet, rows: 0", world.prompts:ProbeLines()[1])
+
+    world.prompts:Show({ prompt(1) }, {})
+    test.assertEqual("Greetings card: showing, rows: 1", world.prompts:ProbeLines()[1])
+    test.assertEqual(1, #world.prompts:ProbeLines(), "no error to report")
+
+    world.prompts.rows[1].greet.SetLabel = function()
+        error("SetLabel broke")
+    end
+    world.prompts:Show({ prompt(1) }, {})
+    test.assertEqual("Greetings card: hidden, rows: 0", world.prompts:ProbeLines()[1])
+    test.assertContains(world.prompts:ProbeLines()[2], "Last draw failed:")
+    test.assertContains(world.prompts:ProbeLines()[2], "SetLabel broke")
 end)

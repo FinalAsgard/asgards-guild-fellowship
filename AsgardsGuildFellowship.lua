@@ -4286,7 +4286,7 @@ if clientProfile.supported then
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
         " set each and when, and its logged changes; probe greet: your greet weight and how long it holds your" ..
-        " prompts back; probe realm: the realm or region your guild's data is kept under; probe lfg: the Guild" ..
+        " prompts back, who came online lately and why each got a prompt or not, and the Greetings card; probe realm: the realm or region your guild's data is kept under; probe lfg: the Guild" ..
         " LFG Board's zone levels and listings; probe menu: which of the game's right-click menus have Open in" ..
         " Guild Fellowship; probe discord: every argument of the next five guild chat lines, discordInfo" ..
         " expanded)",
@@ -4402,6 +4402,17 @@ if clientProfile.supported then
                 rosterController:Print("Greet weight probe:")
                 local lines = guildGreet:WeightProbeLines(client:Timestamp())
                 local index
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
+                -- Whether guildmates who came online got a prompt, and the
+                -- Greetings card's state.
+                rosterController:Print("Greet prompts probe:")
+                lines = guildGreet:ArrivalProbeLines(client:Timestamp())
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
+                lines = greetPrompts:ProbeLines()
                 for index = 1, #lines do
                     client:Print("  " .. lines[index])
                 end

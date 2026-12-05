@@ -365,6 +365,20 @@ function Prompts:layout()
     card:Show()
 end
 
+-- What `/agf probe greet` says about the card: whether it's made and
+-- shown, its rows, and the last error drawing it.
+function Prompts:ProbeLines()
+    local shown = self.card ~= nil and select(2, pcall(self.card.IsShown, self.card)) == true
+    local lines = {
+        "Greetings card: " .. (self.card == nil and "not made yet" or (shown and "showing" or "hidden"))
+            .. ", rows: " .. self.shownCount,
+    }
+    if self.lastError ~= nil then
+        table.insert(lines, "Last draw failed: " .. self.lastError)
+    end
+    return lines
+end
+
 -- Hides the card, if it was made.
 function Prompts:hide()
     if self.card ~= nil then
@@ -385,7 +399,7 @@ function Prompts:Show(prompts, handlers, lockedFor)
         return false
     end
     self.handlers = handlers
-    local ok = pcall(function()
+    local ok, problem = pcall(function()
         if #prompts > 0 then
             self:cardFrame()
         end
@@ -411,6 +425,7 @@ function Prompts:Show(prompts, handlers, lockedFor)
         self.shownCount = #prompts
         self:layout()
     end)
+    self.lastError = not ok and tostring(problem) or nil
     if not ok then
         -- No row keeps a player it may not be showing.
         self.shownCount = 0

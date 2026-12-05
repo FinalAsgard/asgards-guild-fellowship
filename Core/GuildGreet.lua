@@ -67,6 +67,8 @@ local GuildGreet = {
     COOLDOWN_STEP_SECONDS = 2,
     -- How long the Greetings card's Snooze lasts.
     SNOOZE_SECONDS = 30 * 60,
+    -- Arrivals `/agf probe greet` lists, newest first.
+    ARRIVALS_KEPT = 5,
 }
 addon.GuildGreet = GuildGreet
 
@@ -127,6 +129,7 @@ function GuildGreet.Create(options)
         onSnoozeChanged = options.onSnoozeChanged or function() end,
         slowModeMinutes = options.slowModeMinutes,
         friendTier = options.friendTier,
+        arrivals = {},
         queue =addon.GreetPromptQueue.Create(),
         -- Greetings posted in a row, and when Greet unlocks.
         streak = 0,
@@ -466,11 +469,23 @@ function Greet:OnPresence(kind, rawName)
     -- and a player who has had enough greetings already isn't prompted.
     -- During Slow mode's cooldown only joins and held friends are, and while
     -- greetings are snoozed only the friends a snooze spares.
-    if prompt == nil or self:SnoozedOut(key, now) or #self:Library():Greetings(prompt.category) == 0
-        or self:NeverGrouped(key)
-        or (prompt.category ~= addon.GreetPolicy.JOIN and self:SlowFor(now) > 0 and not self:HasPerks(key))
-        or self.tally:Reached(prompt.player, self:Cap(prompt.category, prompt.key), now)
-    then
+    local skipped
+    if prompt == nil then
+        skipped = self:IsEnabled() and "no prompt: a relog or alt switch, or that kind of greeting is off"
+            or "no prompt: Greet is off on this character"
+    elseif self:SnoozedOut(key, now) then
+        skipped = "no prompt: greetings are snoozed"
+    elseif #self:Library():Greetings(prompt.category) == 0 then
+        skipped = "no prompt: no " .. prompt.category .. " greetings are written"
+    elseif self:NeverGrouped(key) then
+        skipped = "no prompt: Greet prompts for leaves out who you never grouped with"
+    elseif prompt.category ~= addon.GreetPolicy.JOIN and self:SlowFor(now) > 0 and not self:HasPerks(key) then
+        skipped = "no prompt: Slow mode's cooldown"
+    elseif self.tally:Reached(prompt.player, self:Cap(prompt.category, prompt.key), now) then
+        skipped = "no prompt: greeted enough already"
+    end
+    if skipped ~= nil then
+        self:noteArrival(rawName, kind, skipped, now)
         return
     end
     prompt.rawName = rawName
@@ -483,11 +498,40 @@ function Greet:OnPresence(kind, rawName)
     end) then
         delay = 0
     end
+    self:noteArrival(rawName, kind, "prompted, showing after " .. delay .. "s", now)
     local expiresAt = self.queue:Add(prompt, now, delay)
     self.after(expiresAt - now, function()
         self:Refresh()
     end)
     self:Refresh()
+end
+
+-- Notes for `/agf probe greet` that `name` arrived (`kind`) at `now` and
+-- what came of it, keeping the newest ARRIVALS_KEPT.
+function Greet:noteArrival(name, kind, outcome, now)
+    table.insert(self.arrivals, 1, { name = name, kind = kind, outcome = outcome, at = now })
+    self.arrivals[GuildGreet.ARRIVALS_KEPT + 1] = nil
+end
+
+-- What `/agf probe greet` says about prompts at `now`: whether greetings
+-- are on and snoozed, then the latest arrivals, newest first, and whether
+-- each got a prompt (and why not).
+function Greet:ArrivalProbeLines(now)
+    local lines = {
+        "Greet on here: " .. (self:IsEnabled() and "yes" or "no") .. ", snoozed: "
+            .. (self:Snoozed(now) and "yes" or "no") .. ", prompts showing: " .. #self.queue:Visible(now),
+    }
+    if self.arrivals[1] == nil then
+        table.insert(lines, "No guildmate has come online or joined since you logged in.")
+    end
+    local index
+    for index = 1, #self.arrivals do
+        local arrival = self.arrivals[index]
+        local ago = type(now) == "number" and math.max(0, math.floor(now - arrival.at)) or 0
+        table.insert(lines, tostring(arrival.name) .. " (" .. arrival.kind .. ", " .. ago .. "s ago): "
+            .. arrival.outcome)
+    end
+    return lines
 end
 
 -- The guild's Slow mode minutes: 0 when off or unknown.
