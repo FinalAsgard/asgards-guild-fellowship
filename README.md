@@ -172,6 +172,7 @@ Everyone in the guild who runs the add-on shares one official roster: which char
 - Every change to a player shows in their **Log → Changes**, with who made it and whether it arrived through guild sync.
 - Departures, purges, history (including your [group history](#group-history)) and your own settings stay on your computer.
 - The top of the Guild Roster shows when you last synced, how many of your requests are waiting, and whether your guild has an official roster. `/agf sync` shows the same, plus whether sync is paused.
+- Every add-on message says which release sent it. When your add-on hears a guildmate on a newer release than yours, **Out of date** flashes beside the version at the bottom of the add-on window's sidebar; hover it to see the newer version. Dev builds don't say or check.
 - Sync never gets in the way of play. It sends and processes nothing while you're in combat, or on Retail during a boss encounter or a keystone run, and picks up where it left off once that's over. It works on data a little at a time, so even a large guild's full sync doesn't cause a hitch. Live edits go out at once, ahead of catch-up traffic.
 
 ### The official roster
@@ -262,7 +263,7 @@ The page is built when you open it, and doesn't change while it's open.
 
 ## Guild Greet
 
-When someone joins the guild or a guild member comes online, a small prompt appears (at the left side of the screen unless you move it) with just the name they go by and a button named for the kind of greeting: **Welcome to the Guild** for someone who just joined, **Greet** for a login, or **Welcome Back**. Each button is sized to fit its label. Press it to post a random greeting of that kind to guild chat. Nothing is ever posted unless you press the button.
+When someone joins the guild or a guild member comes online, they get a row in the **Greetings** card (at the left side of the screen unless you move it), with just the name they go by and a button named for the kind of greeting: **Welcome to the Guild** for someone who just joined, **Greet** for a login, or **Welcome Back**. Each button is sized to fit its label. Press it to post a random greeting of that kind to guild chat. Nothing is ever posted unless you press the button.
 
 - **Join**: someone joins the guild. They get this instead of a login prompt.
 - **Login**: the first time you see someone come online this session, however long they were away.
@@ -270,8 +271,9 @@ When someone joins the guild or a guild member comes online, a small prompt appe
 - **Friends**: not a prompt of its own, but the words for your starred friends. When one of your [Friends](#group-friends) or Top 5 logs in or comes back, the Greet or Welcome Back prompt is the usual one, and its greeting comes from your **Friends** greetings. With Friends switched off or empty, they get your Login or Welcome back greetings, so nobody goes unprompted. Someone joining the guild always gets a Join greeting.
 - People who were already online when you logged in, your own characters, and friends outside the guild never get a prompt.
 - Greet works per player, so switching from a main to an alt is the same person, not a new arrival.
-- A prompt shows 5 to 10 seconds (at random) after someone arrives, so your greeting doesn't reach them while their game is still loading. It disappears 90 seconds after it shows, or as soon as that person goes offline, leaves the guild or is removed from it (even before it shows); the **X** closes one without greeting.
-- To move the prompts, press **Move greeting pop-ups** (in the Greetings gear menu) and drag the gold bar that appears. The button then reads **Done moving**; press it to lock the prompts where they are. The place is saved for every character. The bar stays while the add-on's window is open, on any tab. Closing the window also locks them, as does a reload.
+- A prompt shows 5 to 10 seconds (at random) after someone arrives, so your greeting doesn't reach them while their game is still loading. It disappears 90 seconds after it shows, or as soon as that person goes offline, leaves the guild or is removed from it (even before it shows); the small **X** on a row closes that one without greeting.
+- **The Greetings card** grows with its prompts; past six, its list scrolls. With no prompts it's hidden, and it opens again for the next one. The **X** at its top right closes it and dismisses every prompt in it (ones still waiting their 5 to 10 seconds still show). **Snooze** snoozes greetings for 30 minutes (see [Snoozing](#snoozing)).
+- Drag the card by its title to move it; the place is saved for every character. To place it while there are no prompts, press **Move the Greetings card** (in the Greetings gear menu): the card shows empty until you press **Done moving**, close the window or reload.
 - In combat or a boss encounter, prompts wait. When it's over, any that are still under 90 seconds old appear.
 - On Retail, the game hides some system messages from add-ons during encounters and keystone runs. Logins it hides get no prompt; nothing breaks.
 
@@ -285,7 +287,17 @@ Greetings can use these placeholders, in any capitalization:
 | `{character}` | The character that just logged in. |
 | `{characterFirst}`, `{characterLast}` | The first or last part of that character's name. |
 
-First and last parts only differ on WoW Forever, where names have two parts, so "Hello Mr. {mainLast}" greets Tool Box as "Hello Mr. Box". On Retail, names are one word, so `{mainFirst}` and `{mainLast}` are the same as `{main}`, and `{characterFirst}` and `{characterLast}` are the same as `{character}`. Starter greetings are included. The same greeting is never picked twice in a row. Guild Greet is on by default; turn it off in the **Guild Greet** settings. Greetings and settings are shared by every character on this game install, and **Greet from this character** turns it off on just the one you're playing, say an alt in another guild (hover its info icon for a reminder). You get no greet prompts inside dungeons, raids, battlegrounds, arenas and keystone runs, and guildmates who come online while you're inside aren't prompted for later; turn on **Greet guild members during dungeons and raids** to be prompted there too.
+First and last parts only differ on WoW Forever, where names have two parts, so "Hello Mr. {mainLast}" greets Tool Box as "Hello Mr. Box". On Retail, names are one word, so `{mainFirst}` and `{mainLast}` are the same as `{main}`, and `{characterFirst}` and `{characterLast}` are the same as `{character}`. Starter greetings are included. The same greeting is never picked twice in a row. Guild Greet is on by default; turn it off in the **Guild Greet** settings. Greetings and settings are shared by every character on this game install, and **Greet from this character** turns it off on just the one you're playing, say an alt in another guild (hover its info icon for a reminder). Greetings snooze inside dungeons, raids, battlegrounds, arenas and keystone runs (see [Snoozing](#snoozing)).
+
+### Snoozing
+
+While greetings are snoozed you get no greet prompts, prompts showing close, and guildmates who come online meanwhile aren't prompted for later. Greetings snooze:
+
+- **In a dungeon**: inside dungeons, raids, battlegrounds, arenas and keystone runs, while **Snooze greetings when in dungeon** is on (it is by default).
+- **In a party**: in a party or raid group, while **Snooze greetings when in party** is on (it's off by default).
+- **For half an hour**: press **Snooze** on the Greetings card, or **Snooze greetings for 30 minutes** in the Greetings gear menu. It lasts through a reload. While it runs, the menu's button reads **Wake greetings**, and its info icon shows the minutes left.
+
+Turn on **Greet friends while snoozed** (off by default) to still get prompts for your starred [group friends](#group-friends) (Frequent, Top 5 and Friends) during any snooze.
 
 ### Greeting together
 
@@ -299,7 +311,7 @@ After each greeting, Greet is locked for a moment so nobody floods guild chat: 2
 
 So the same few quick greeters don't take every greeting, each greeting you post adds 1 to your greet weight, up to 6. While 3 or more guildmates with the add-on are online (counting you), your new prompts wait 2.5 seconds longer per weight, up to 15 seconds, on top of the usual 5 to 10. That gives everyone else a chance to greet first: greetings during the wait count as usual, and once the person has had enough, your prompt never shows. The weight fades by 1 every 5 minutes, also while you're offline, and it's shared by all your characters. A guildmate counts once your add-on has heard theirs since you logged in (their own login announcement, their location updates, or any other add-on message), unless they're inside a dungeon, raid or other instance, where greeting is off by default. `/agf probe greet` shows where you stand.
 
-When officers turn on **Slow mode** (1 to 15 minutes, in the Guild Greet officer settings), each greeter can greet once every that many minutes. While it's on, a small notice above your prompts says so: "Greeting Slow mode is on: you can greet once every 5 minutes." (it sits above the drag handle while you're moving the prompts). The notice and the drag handle draw on the same layer as the prompts, so the world map, your bags and other windows cover them. When several prompts are showing, pick the one you want: pressing Greet posts it and closes all your other prompts, and you get no new prompts until your cooldown ends. People who come online meanwhile are skipped, not saved for later; guildmates who aren't in a cooldown still get prompts for them. Your Frequent and Top 5 [group friends](#group-friends) are the exception. The cooldown counts from your latest Greet press, is shared by all your characters and lasts through a reload or relog. It follows the officers' current value, so lowering it shortens a cooldown already running and setting it to 0 ends it. Only pressing Greet starts it: greetings you type into guild chat yourself don't. Join welcomes are exempt: their prompts show during a cooldown, stay open when you greet someone else, and greeting one doesn't start a cooldown. The short lock after each greeting and your greet weight work as usual.
+When officers turn on **Slow mode** (1 to 15 minutes, in the Guild Greet officer settings), each greeter can greet once every that many minutes. While it's on, the Greetings card's header says so in a few words: "Slow mode · 5 min". When several prompts are showing, pick the one you want: pressing Greet posts it and closes all your other prompts, and you get no new prompts until your cooldown ends. People who come online meanwhile are skipped, not saved for later; guildmates who aren't in a cooldown still get prompts for them. Your Frequent and Top 5 [group friends](#group-friends) are the exception. The cooldown counts from your latest Greet press, is shared by all your characters and lasts through a reload or relog. It follows the officers' current value, so lowering it shortens a cooldown already running and setting it to 0 ends it. Only pressing Greet starts it: greetings you type into guild chat yourself don't. Join welcomes are exempt: their prompts show during a cooldown, stay open when you greet someone else, and greeting one doesn't start a cooldown. The short lock after each greeting and your greet weight work as usual.
 
 ### Group friends
 
@@ -334,13 +346,13 @@ Greetings are edited on the **Greetings** page of the add-on's window: `/agf gre
 
 **Settings tab.** The numbers, written as sentences with − and + in them: hold − or + to keep going, or click the number and type one. "Count a login as a welcome back after [60] minutes away" moves in 5s, from 1 to 120. The **Close my prompt** card has "Once they've had [2] greetings" and "Once a new member has had [3] welcomes", each from 1 to 10. Officers then get a tinted **Officer · applies to the whole guild** card with the guild's **Slow mode** slider; everyone else gets one line saying what the guild's Slow mode is.
 
-**Gear menu.** The gear opens the **Greetings** menu: **Greet from this character** and **Greet in dungeons and raids** (hover their info icons for what they do), **Highlight group friends**, **Greet prompts for: Everyone / Grouped with / My Friends**, and **Move greeting pop-ups**, which reads **Done moving** while you place them and locks them when the window closes.
+**Gear menu.** The gear opens the **Greetings** menu: **Greet from this character**, **Snooze greetings when in dungeon**, **Snooze greetings when in party**, **Greet friends while snoozed** and **Snooze greetings for 30 minutes** (hover their info icons for what they do), **Highlight group friends**, **Greet prompts for: Everyone / Grouped with / My Friends**, and **Move the Greetings card**, which reads **Done moving** while you place it and ends when the window closes.
 
 Everything on the page is the same setting as the slash commands use, so they always agree. Long absence greetings from older versions are deleted when you update, since that category is gone: a first login after a long time away is a Login.
 
 ## Guild Recruit
 
-Guild Recruit spreads the guild's recruitment ads out: every zone sees the guild now and then, and nobody spams a channel. When you're somewhere the guild hasn't advertised lately, a small **Guild Recruit** window (centered, about a quarter of the way down the screen, so it's never mistaken for a greet prompt) asks **Advertise in Elwynn Forest General?** or **Advertise in Trade?**. Press **Post** to send an ad there. Nothing is ever posted unless you press the button. Drag the window anywhere you like; it stays where you drop it, across reloads and on every character.
+Guild Recruit spreads the guild's recruitment ads out: every zone sees the guild now and then, and nobody spams a channel. When you're somewhere the guild hasn't advertised lately, a small **Guild Recruit** window in the add-on's look, with a gold edge (centered, about a quarter of the way down the screen, so it's never mistaken for the Greetings card) asks **Advertise in Elwynn Forest General?** or **Advertise in Trade?**. Press **Post** to send an ad there. Nothing is ever posted unless you press the button. Drag the window anywhere you like; it stays where you drop it, across reloads and on every character.
 
 ### Who gets prompts
 
