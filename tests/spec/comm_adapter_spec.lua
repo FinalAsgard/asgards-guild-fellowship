@@ -265,3 +265,38 @@ test.test("without a live prefix, live messages go under the sync prefix at NORM
     test.assertEqual("AGFSync", world.sentMessages[1].prefix)
     test.assertEqual("NORMAL", world.sentMessages[1].priority)
 end)
+
+test.test("every message sent carries the add-on's release version, and each one heard passes its sender's on", function()
+    local world, comm = build()
+    local heard = {}
+    comm:OnHeard(function(sender, version)
+        table.insert(heard, { sender = sender, version = version })
+    end)
+    test.assertTrue(comm:Start(function() end))
+    local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+    local function sentMessage(index)
+        local _, message = serializer:Deserialize(world.sentMessages[index].text)
+        return message
+    end
+
+    -- No version set (a Dev build): messages go out as they are.
+    test.assertTrue(comm:Broadcast({ v = 1, t = "x" }))
+    test.assertEqual(nil, sentMessage(1).av)
+
+    comm:SetVersion("v1.0.0")
+    local message = { v = 1, t = "x" }
+    test.assertTrue(comm:Broadcast(message))
+    test.assertEqual("v1.0.0", sentMessage(2).av)
+    test.assertEqual(1, sentMessage(2).v)
+    test.assertEqual(nil, message.av, "the caller's table is left alone")
+    test.assertTrue(comm:Whisper({ v = 1 }, "Hammer-Area52"))
+    test.assertEqual("v1.0.0", sentMessage(3).av)
+
+    world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 1, av = "v1.1.0" }), "GUILD", "Anvil-Area52")
+    world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 1 }), "GUILD", "Bolt-Area52")
+    world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 1, av = 7 }), "GUILD", "Rust-Area52")
+    test.assertEqual("Anvil-Area52", heard[1].sender)
+    test.assertEqual("v1.1.0", heard[1].version)
+    test.assertEqual(nil, heard[2].version)
+    test.assertEqual(nil, heard[3].version, "a version that isn't text counts as none")
+end)

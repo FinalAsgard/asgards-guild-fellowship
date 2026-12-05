@@ -50,6 +50,12 @@ local AgfWindow = {
     CUSTOM_WIDTH = 84,
     -- The Settings page, which isn't a module.
     SETTINGS = "settings",
+    -- Beside the version once a guildmate runs a newer release, flashing
+    -- from full to PULSE_ALPHA every PULSE_SECONDS.
+    OUT_OF_DATE = "Out of date",
+    OUT_OF_DATE_HINT = "A guildmate has version %s. Update the add-on to get it.",
+    PULSE_ALPHA = 0.25,
+    PULSE_SECONDS = 0.8,
 }
 addon.AgfWindow = AgfWindow
 
@@ -94,6 +100,9 @@ Window.__index = Window
 --                 and why it isn't known: the sidebar's name opens it on
 --                 the Roster's Characters tab
 --   version       the add-on's version text
+--   newerVersion  optional function() -> a newer release a guildmate has,
+--                 or nil: "Out of date" flashes beside the version while
+--                 there is one (SetNewerVersion changes it later)
 --   loadPosition  function() -> saved { point, relativePoint, x, y } or nil
 --   savePosition  function(position)
 --   onError       optional function(text): tells the player why something
@@ -218,6 +227,7 @@ function Window:buildSidebar(frame)
         "label")
     version:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMLEFT", margin, margin)
     self.versionText = version
+    self:buildOutOfDate(sidebar, version)
     -- The character's name and level line are one button: it opens the
     -- user's own player.
     local profile = ui:frame("Button", sidebar)
@@ -271,6 +281,65 @@ end
 
 -- Lays the sidebar's module buttons out top to bottom, leaving out the
 -- hidden ones, with each group's label over its first shown module.
+-- "Out of date" beside the version, hidden until a newer release is
+-- heard, with a hint naming it. Its flashing is left out on a client that
+-- can't animate.
+function Window:buildOutOfDate(sidebar, version)
+    local ui = self.ui
+    local flag = ui:frame("Button", sidebar)
+    flag.label = ui:Text(flag, AgfWindow.OUT_OF_DATE, "semibold", "small", "red")
+    flag.label:SetPoint("LEFT", flag, "LEFT", 0, 0)
+    flag:SetSize(AgfWindow.SIDEBAR_WIDTH / 2, Theme.FONT_SIZE.small + Theme.SPACING.xs)
+    flag:SetPoint("LEFT", version, "RIGHT", Theme.SPACING.s, 0)
+    ui:Hint(flag, "")
+    pcall(function()
+        local pulse = flag:CreateAnimationGroup()
+        pulse:SetLooping("BOUNCE")
+        local fade = pulse:CreateAnimation("Alpha")
+        fade:SetFromAlpha(1)
+        fade:SetToAlpha(AgfWindow.PULSE_ALPHA)
+        fade:SetDuration(AgfWindow.PULSE_SECONDS)
+        flag.pulse = pulse
+    end)
+    flag:Hide()
+    self.outOfDate = flag
+    local newer
+    if self.options.newerVersion ~= nil then
+        local ok, heard = pcall(self.options.newerVersion)
+        newer = ok and heard or nil
+    end
+    self:SetNewerVersion(newer)
+end
+
+-- Shows "Out of date" for `newer`, a newer release a guildmate has, or
+-- hides it for nil. Before the window is made, it's shown as it opens.
+function Window:SetNewerVersion(newer)
+    local flag = self.outOfDate
+    if flag == nil then
+        return
+    end
+    self.newerVersion = type(newer) == "string" and newer or nil
+    pcall(function()
+        if self.newerVersion == nil then
+            if flag.pulse ~= nil then
+                flag.pulse:Stop()
+            end
+            flag:Hide()
+            return
+        end
+        flag.hint = string.format(AgfWindow.OUT_OF_DATE_HINT, newer)
+        flag:Show()
+        if flag.pulse ~= nil then
+            flag.pulse:Play()
+        end
+    end)
+end
+
+-- Whether "Out of date" shows now.
+function Window:IsOutOfDate()
+    return self.newerVersion ~= nil
+end
+
 function Window:layoutSidebar()
     if self.sidebar == nil then
         return

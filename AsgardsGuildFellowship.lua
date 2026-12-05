@@ -108,6 +108,9 @@ local promotions = {
     end,
 }
 local guildGreet, greetPrompts, guildRecruit, recruitPrompts, officerAuthority, slowModeConfig
+-- The releases guildmates' add-ons run, from their messages. Kept on the
+-- add-on, since this file is at Lua's limit of top-level locals.
+addon.versionWatcher = addon.AddonVersion.Create(version)
 local guildMail, guildMailWindow, mailboxTab, guildWelcome
 local guildNoteOverlay
 -- The add-on's new window (see AgfWindow) and the LFG button (see
@@ -257,6 +260,8 @@ if clientProfile.supported then
     })
     comm = addon.Comm.Create(client, addon.Identity.commPrefix, addon.Identity.liveCommPrefix,
         addon.Identity.lfgCommPrefix)
+    -- Every message says which release sent it; a Dev build says nothing.
+    comm:SetVersion(addon.AddonVersion.Advertised(version))
     -- This install has logged in on this character: your own player on the
     -- Roster can offer it as an alt. Recorded once per session
     -- as soon as the roster knows the character (on a roster update or after
@@ -1748,6 +1753,9 @@ if clientProfile.supported then
             }
         end,
         version = version,
+        newerVersion = function()
+            return (addon.versionWatcher:Newer())
+        end,
         loadPosition = function()
             local store, key = rosterController:Store(), layoutKey()
             return store and key and store:WindowPosition(key) or nil
@@ -6920,8 +6928,12 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     tickLfg()
     -- Without the comm libraries, sync simply stays off, and Guild Greet and
     -- Guild Recruit work uncoordinated.
-    comm:OnHeard(function(sender)
+    -- A guildmate on a newer release flags this one "Out of date".
+    comm:OnHeard(function(sender, heardVersion)
         heardFrom(sender)
+        if addon.versionWatcher:Heard(heardVersion, sender) and agfWindow ~= nil then
+            agfWindow:SetNewerVersion((addon.versionWatcher:Newer()))
+        end
     end)
     if comm:Start(function(message, sender, prefix)
         if message.t == addon.GuildGreet.TYPE_GREETED then

@@ -67,6 +67,7 @@ local MANIFEST_FILES = {
     "Core/ScanScheduler.lua",
     "Core/RosterController.lua",
     "Core/LibraryCheck.lua",
+    "Core/AddonVersion.lua",
     "Core/CommandRouter.lua",
     "Core/SettingsModel.lua",
     "Core/GreetPolicy.lua",

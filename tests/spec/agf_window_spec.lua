@@ -246,6 +246,43 @@ test.test("agf window: opens on the LFG page, titled Guild LFG Board, with the s
     test.assertFalse(window:IsOpen())
 end)
 
+test.test("agf window: Out of date flashes beside the version once a guildmate has a newer release", function()
+    local _, window, environment = newWindow()
+    test.assertTrue(window:Open("lfg"))
+
+    test.assertFalse(window:IsOutOfDate())
+    window:SetNewerVersion("v1.0.1")
+    test.assertTrue(window:IsOutOfDate())
+    local flag = window.outOfDate
+    test.assertEqual("Out of date", flag.label.text)
+    test.assertEqual("A guildmate has version v1.0.1. Update the add-on to get it.", flag.hint)
+
+    window:SetNewerVersion(nil)
+    test.assertFalse(window:IsOutOfDate())
+end)
+
+test.test("agf window: a newer release heard before the window opens shows as it opens", function()
+    local addon = test.newAddon("Core/SettingsModel.lua", "Adapters/Theme.lua", "Adapters/Widgets.lua",
+        "Adapters/AgfWindow.lua")
+    local environment = fakeFrames.install({ UISpecialFrames = {} })
+    local window = addon.AgfWindow.Create({ environment = environment, Print = function() end }, {
+        modules = { { id = "lfg", label = "LFG", title = "Guild LFG Board" } },
+        settings = addon.SettingsModel.Create(),
+        character = function()
+            return { name = "Hammer", level = 24 }
+        end,
+        version = "v1.0.0",
+        newerVersion = function()
+            return "v1.1.0"
+        end,
+    })
+
+    test.assertTrue(window:Open("lfg"))
+
+    test.assertTrue(window:IsOutOfDate())
+    test.assertContains(window.outOfDate.hint, "v1.1.0")
+end)
+
 test.test("agf window: the gear toggles the module's popup; a click elsewhere closes it", function()
     local _, window = newWindow()
     window:Open("lfg")
