@@ -318,7 +318,9 @@ function Client:ObserveGuildRoster(onUpdate)
     return true
 end
 
--- Runs filter(event, message, sender) on every chat line of `events`. A
+-- Runs filter(event, message, sender, lineId, discordInfo) on every chat
+-- line of `events` (`discordInfo` is a guild line's 18th argument, see
+-- DiscordBridge). A
 -- string it returns replaces the message text, and true hides the line;
 -- anything else, or an error, leaves the line as it was. The sender and the rest of the line pass
 -- through untouched, so name links keep working. Retail keeps the filter
@@ -341,7 +343,9 @@ function Client:AddChatMessageFilter(events, filter)
         -- The chat line's ID: the same line shown in several chat tabs
         -- comes with the same one.
         local lineId = select(9, ...)
-        local ok, replacement = pcall(filter, event, message, sender, lineId)
+        -- A guild line's 18th argument: the 16th after the sender.
+        local discordInfo = select(16, ...)
+        local ok, replacement = pcall(filter, event, message, sender, lineId, discordInfo)
         if ok and replacement == true then
             return true
         end
@@ -484,6 +488,27 @@ function Client:ObserveGuildChat(onMessage)
         return false
     end
     self.guildChatFrame = frame
+    return true
+end
+
+-- Calls onArguments(arguments) once for every guild chat line with all of
+-- the event's arguments, packed with `n` (for `/agf probe discord`): nothing
+-- is filtered, secret values included, so the caller checks each one.
+-- Returns false when the client can't deliver the event.
+function Client:ObserveGuildChatArguments(onArguments)
+    if type(onArguments) ~= "function" then
+        return false
+    end
+    local frame = self:CreateEventFrame()
+    if frame == nil
+        or not self:SetEventHandler(frame, function(_, _, ...)
+            pcall(onArguments, { n = select("#", ...), ... })
+        end)
+        or not self:RegisterEvent(frame, "CHAT_MSG_GUILD")
+    then
+        return false
+    end
+    self.guildChatArgumentsFrame = frame
     return true
 end
 

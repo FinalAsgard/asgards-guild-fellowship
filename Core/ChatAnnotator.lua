@@ -2,7 +2,10 @@ local _, addon = ...
 
 -- Adds the speaker's player tag to guild, officer and party chat lines, so
 -- "[Hammer]: hi" reads "[Hammer] [TheTool]: hi", and to guild achievement
--- announcements: "[Hammer] [TheTool] has earned the achievement …".
+-- announcements: "[Hammer] [TheTool] has earned the achievement …". A guild
+-- line bridged from Discord (DiscordBridge) gets the tag of the player of
+-- its linked character, else of the player whose Discord ID it came with;
+-- one it can't place is left alone.
 -- Pure: it reads the Fellowship database
 -- through `context` and never touches the game. Only the message text
 -- changes; the sender and its name link are left alone. Any failure leaves
@@ -103,6 +106,8 @@ end
 
 -- The speaker's tag ({ text, kind }), or nil, kept per speaker until the
 -- revision changes.
+-- Also returns whether the guild's saved data knows the speaker (nil
+-- without a guild context).
 function Annotator:CachedTagFor(sender)
     if self.revision == nil then
         return self:TagFor(sender)
@@ -115,36 +120,67 @@ function Annotator:CachedTagFor(sender)
     local cached = self.tags[sender]
     if cached ~= nil then
         bump("chatTagHits")
-        return cached.tag
+        return cached.tag, cached.known
     end
-    local tag = self:TagFor(sender)
-    self.tags[sender] = { tag = tag }
-    return tag
+    local tag, known = self:TagFor(sender)
+    self.tags[sender] = { tag = tag, known = known }
+    return tag, known
 end
 
--- The speaker's tag ({ text, kind }), or nil.
+-- The speaker's tag ({ text, kind }), or nil, and whether the guild's saved
+-- data knows the speaker (nil without a guild context).
 function Annotator:TagFor(sender)
+    bump("chatTags")
+    local partition, normalizer = self.context()
+    if partition == nil or normalizer == nil then
+        return nil, nil
+    end
+    local key = normalizer:Key(sender)
+    if key == nil or partition:GetCharacter(key) == nil then
+        return nil, false
+    end
+    return addon.PlayerService.Create(partition, { normalizer = normalizer }):ChatTag(key), true
+end
+
+-- The tag for a guild line bridged from Discord ({ text, kind }), or nil:
+-- the linked character's player's, else the player's whose Discord ID it
+-- came with.
+function Annotator:BridgedTagFor(bridged, sender)
     bump("chatTags")
     local partition, normalizer = self.context()
     if partition == nil or normalizer == nil then
         return nil
     end
-    local key = normalizer:Key(sender)
-    if key == nil then
-        return nil
-    end
-    return addon.PlayerService.Create(partition, { normalizer = normalizer }):ChatTag(key)
+    local service = addon.PlayerService.Create(partition, { normalizer = normalizer })
+    local key = bridged.linkedName and normalizer:Key(bridged.linkedName)
+    local character = key and partition:GetCharacter(key)
+    local playerId = character and character.player or service:PlayerWithDiscordId(bridged.discordId)
+    return service:BridgedTag(playerId, sender)
+end
+
+-- The guild line as a bridged one (see DiscordBridge.Classify), or nil.
+-- `known` says whether the guild's saved data knows the sender: a sender it
+-- knows counts as on the roster, so a guildmate's line is never mistaken
+-- for one without discordInfo.
+function Annotator:Bridged(message, sender, discordInfo, known)
+    return addon.DiscordBridge.Classify(message, sender, discordInfo, {
+        isSecret = self.isSecret,
+        onRoster = function()
+            return known
+        end,
+    })
 end
 
 -- The message with the speaker's tag added, or nil to leave it unchanged.
--- `sender` is the raw name the chat event reports. A chat line gets the tag
+-- `sender` is the raw name the chat event reports, and `discordInfo` a
+-- guild line's 18th argument (see DiscordBridge). A chat line gets the tag
 -- in front of its text. An achievement message is a template whose "%s" the
 -- chat frame replaces with the speaker's name link, so the tag goes right
 -- after it; a template without one is left alone. A message or sender the
 -- client hides from add-ons is checked first and never touched. `lineId`,
 -- the chat line's ID when the client gives one, lets a line shown in
 -- several chat tabs be worked out once.
-function Annotator:Annotate(event, message, sender, lineId)
+function Annotator:Annotate(event, message, sender, lineId, discordInfo)
     if not TAGGED_EVENTS[event] or not self:IsEnabled() or self:IsHidden(message, sender)
         or (lineId ~= nil and self:IsHidden(lineId, lineId))
     then
@@ -154,7 +190,7 @@ function Annotator:Annotate(event, message, sender, lineId)
         return nil
     end
     if type(lineId) ~= "number" then
-        return self:annotate(event, message, sender)
+        return self:annotate(event, message, sender, discordInfo)
     end
     local index
     for index = 1, #self.lines do
@@ -164,13 +200,13 @@ function Annotator:Annotate(event, message, sender, lineId)
             return line.result
         end
     end
-    local result = self:annotate(event, message, sender)
+    local result = self:annotate(event, message, sender, discordInfo)
     self.lines[self.nextLine] = { id = lineId, event = event, message = message, sender = sender, result = result }
     self.nextLine = self.nextLine % ChatAnnotator.RECENT_LINES + 1
     return result
 end
 
-function Annotator:annotate(event, message, sender)
+function Annotator:annotate(event, message, sender, discordInfo)
     local nameEnd
     if event == "CHAT_MSG_GUILD_ACHIEVEMENT" then
         nameEnd = select(2, string.find(message, "%s", 1, true))
@@ -178,7 +214,14 @@ function Annotator:annotate(event, message, sender)
             return nil
         end
     end
-    local ok, tag = pcall(self.CachedTagFor, self, sender)
+    local ok, tag, known = pcall(self.CachedTagFor, self, sender)
+    if ok and event == "CHAT_MSG_GUILD" then
+        local bridged
+        ok, bridged = pcall(self.Bridged, self, message, sender, discordInfo, known)
+        if ok and bridged ~= nil then
+            ok, tag = pcall(self.BridgedTagFor, self, bridged, sender)
+        end
+    end
     if not ok or tag == nil then
         return nil
     end

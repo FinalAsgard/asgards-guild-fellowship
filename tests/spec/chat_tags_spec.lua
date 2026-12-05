@@ -11,6 +11,7 @@ local function load()
         "Core/FellowshipStore.lua",
         "Core/ReconcileEngine.lua",
         "Core/PlayerService.lua",
+        "Core/DiscordBridge.lua",
         "Core/ChatAnnotator.lua"
     )
 end
@@ -598,4 +599,149 @@ test.test("the chat filter passes the line ID through, so every chat tab after t
 
     test.assertEqual(worked + 1, addon.PerfCounters.Get("chatTags"))
     test.assertEqual(before + 2, addon.PerfCounters.Get("chatTagHits"))
+end)
+
+-- Lines bridged from Discord ---------------------------------------------------
+
+local function bridgedInfo(fields)
+    local info = { fromDiscord = true, globalName = "FinalAsgard", userID = "0x02E1A",
+        lastOnlineGUID = "Player-3676-0AB12345" }
+    local key, value
+    for key, value in pairs(fields or {}) do
+        info[key] = value
+    end
+    return info
+end
+
+test.test("a bridged line from a linked character in our data gets that player's alias tag", function()
+    local world = retail()
+
+    test.assertEqual(alias("TheTool") .. "hi from Discord", world.annotator:Annotate("CHAT_MSG_GUILD",
+        "hi from Discord", "FinalAsgard", nil, bridgedInfo({ lastOnlineName = "Hammer-Area52" })))
+    test.assertEqual(alias("TheTool") .. "hi", world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ lastOnlineName = "Toolbox" })), "the main itself, without its realm")
+    test.assertEqual(main("Anvil") .. "hi", world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ lastOnlineName = "Anvil-Area52" })), "no alias: the main's name, even from the main")
+end)
+
+test.test("a bridged line whose linked character is unknown is tagged by the matching Discord ID", function()
+    local world = retail()
+    world.partition:SetProfileText("tongs-area52", "discord", "finalasgard ", START, "tongs-area52")
+
+    test.assertEqual(main("Anvil") .. "hi", world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ lastOnlineName = "Stranger-Area52" })), "case and spaces ignored")
+    test.assertEqual(main("Anvil") .. "hi", world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo()), "no linked character at all")
+end)
+
+test.test("a bridged line the add-on can't place is left untouched", function()
+    local world = retail()
+
+    test.assertEqual(nil, world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ lastOnlineName = "Stranger-Area52" })))
+    -- Nor the sender's own tag: a bridged line's sender isn't a character.
+    test.assertEqual(nil, world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "Hammer-Area52", nil, bridgedInfo()))
+    -- A tag that repeats the Discord name is dropped.
+    test.assertEqual(nil, world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "TheTool", nil,
+        bridgedInfo({ lastOnlineName = "Hammer-Area52" })))
+    -- Only guild chat comes from the bridge.
+    test.assertEqual(alias("TheTool") .. "hi", world.annotator:Annotate("CHAT_MSG_OFFICER", "hi", "Hammer-Area52",
+        nil, bridgedInfo({ lastOnlineName = "Nail-Stormrage" })))
+end)
+
+test.test("a line without discordInfo from someone off the roster is tagged by the matching Discord ID", function()
+    local world = retail()
+    world.partition:SetProfileText("bolt-area52", "discord", "Zelwindran", START, "bolt-area52")
+
+    test.assertEqual(main("Bolt") .. "hello", world.annotator:Annotate("CHAT_MSG_GUILD", "hello", "Zelwindran"))
+    test.assertEqual(main("Bolt") .. "hello", world.annotator:Annotate("CHAT_MSG_GUILD", "hello", "Zelwindran", nil,
+        {}), "an empty discordInfo")
+    test.assertEqual(nil, world.annotator:Annotate("CHAT_MSG_GUILD", "hello", "Nobody"), "no Discord ID matches")
+    -- A guildmate is never taken for the bridge.
+    world.partition:SetProfileText("bolt-area52", "discord", "Hammer-Area52", START + 1, "bolt-area52")
+    test.assertEqual(alias("TheTool") .. "hi", world.annotator:Annotate("CHAT_MSG_GUILD", "hi", "Hammer-Area52"))
+end)
+
+test.test("a bridged line with secret values is left untouched, never with an error", function()
+    local world = retail()
+    local secret = {}
+    local annotator = world.addon.ChatAnnotator.Create({
+        context = function()
+            return world.partition, world.normalizer
+        end,
+        isSecret = function(value)
+            return value == secret
+        end,
+    })
+
+    test.assertEqual(nil, annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil, secret))
+    test.assertEqual(nil, annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ fromDiscord = secret, lastOnlineName = "Hammer-Area52" })))
+    test.assertEqual(nil, annotator:Annotate("CHAT_MSG_GUILD", "hi", "FinalAsgard", nil,
+        bridgedInfo({ globalName = secret, lastOnlineName = "Hammer-Area52" })))
+end)
+
+test.test("the chat filter passes a guild line's discordInfo through", function()
+    local fixtures = require("tests.client_fixtures")
+    local world = fixtures.newEnvironment("Retail", {})
+    local filters = {}
+    world.environment.ChatFrame_AddMessageEventFilter = function(event, filter)
+        filters[event] = filters[event] or {}
+        table.insert(filters[event], filter)
+    end
+    local addon = fixtures.loadAddon(world)
+    fixtures.fire(world, "ADDON_LOADED", world.addonName)
+    world.loggedIn = true
+    fixtures.fire(world, "PLAYER_LOGIN")
+    fixtures.fire(world, "PLAYER_ENTERING_WORLD")
+    fixtures.fire(world, "GUILD_ROSTER_UPDATE")
+    fixtures.runTimers(world)
+    local _, partition = addon.rosterController:QuietContext()
+    partition:SetAlias(partition:GetCharacter("hammer-area52").player, "Hammy", "manual")
+
+    -- message, sender, then arguments 3 to 17, then discordInfo.
+    local ok, text = filters.CHAT_MSG_GUILD[1]({}, "CHAT_MSG_GUILD", "hi", "FinalAsgard", "", "", "", "", 0, 0, "",
+        0, 777, "", 0, false, false, false, false, bridgedInfo({ lastOnlineName = "Hammer-Area52" }))
+
+    test.assertFalse(ok)
+    test.assertEqual(alias("Hammy") .. "hi", text)
+end)
+
+test.test("/agf probe discord prints every argument of the next five guild lines, discordInfo expanded", function()
+    local fixtures = require("tests.client_fixtures")
+    local world = fixtures.newEnvironment("Retail", {})
+    fixtures.loadAddon(world)
+    fixtures.fire(world, "ADDON_LOADED", world.addonName)
+    world.loggedIn = true
+    fixtures.fire(world, "PLAYER_LOGIN")
+    fixtures.fire(world, "PLAYER_ENTERING_WORLD")
+    fixtures.fire(world, "GUILD_ROSTER_UPDATE")
+    fixtures.runTimers(world)
+    local function line(text, info)
+        fixtures.fire(world, "CHAT_MSG_GUILD", text, "FinalAsgard", "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, info)
+    end
+
+    local printed = #world.messages
+    line("before the probe")
+    test.assertEqual(printed, #world.messages, "nothing printed before it's asked for")
+
+    fixtures.slash(world, "probe discord")
+    local shown = table.concat(world.messages, "\n", printed + 1)
+    test.assertContains(shown, "Discord probe: printing every argument of the next 5 guild chat lines")
+    line("from Discord", bridgedInfo({ lastOnlineName = "Hammer-Area52" }))
+    shown = table.concat(world.messages, "\n", printed + 1)
+    test.assertContains(shown, "Guild line 1 of 5:")
+    test.assertContains(shown, '1: "from Discord"')
+    test.assertContains(shown, "18 discordInfo:")
+    test.assertContains(shown, "fromDiscord = true")
+    test.assertContains(shown, 'lastOnlineName = "Hammer-Area52"')
+
+    local index
+    for index = 2, 6 do
+        line("line " .. index)
+    end
+    shown = table.concat(world.messages, "\n", printed + 1)
+    test.assertContains(shown, "Guild line 5 of 5:")
+    test.assertTrue(string.find(shown, '"line 6"', 1, true) == nil, "the sixth line isn't printed")
 end)

@@ -4134,6 +4134,31 @@ if clientProfile.supported then
             client:Print("  " .. lines[index])
         end
     end
+    -- /agf probe discord: every argument of the next five guild chat lines,
+    -- discordInfo expanded, to check the Discord bridge's lines against
+    -- DiscordBridge. Guild chat is watched from the first probe on.
+    local discordProbe = addon.DiscordBridge.CreateProbe()
+    local discordProbeWatching = false
+    local function probeDiscord()
+        if not discordProbeWatching then
+            discordProbeWatching = client:ObserveGuildChatArguments(function(arguments)
+                local lines = discordProbe:Take(arguments, function(value)
+                    return client:IsSecretValue(value)
+                end)
+                local index
+                for index = 1, #(lines or {}) do
+                    client:Print("  " .. lines[index])
+                end
+            end)
+        end
+        if not discordProbeWatching then
+            rosterController:Print("Discord probe: this client can't watch guild chat.")
+            return
+        end
+        discordProbe:Start()
+        rosterController:Print("Discord probe: printing every argument of the next "
+            .. addon.DiscordBridge.PROBE_LINES .. " guild chat lines. Post one from Discord, then one in game.")
+    end
     router:Register("probe",
         "check what the game reports to the add-on (probe: when the roster was last scanned and how many" ..
         " notes changed; probe sync:" ..
@@ -4145,7 +4170,8 @@ if clientProfile.supported then
         " set each and when, and its logged changes; probe greet: your greet weight and how long it holds your" ..
         " prompts back; probe realm: the realm or region your guild's data is kept under; probe lfg: the Guild" ..
         " LFG Board's zone levels and listings; probe menu: which of the game's right-click menus have Open in" ..
-        " Guild Fellowship)",
+        " Guild Fellowship; probe discord: every argument of the next five guild chat lines, discordInfo" ..
+        " expanded)",
         function(arguments)
             local what = string.match(arguments or "", "^%s*(%S*)")
             what = string.lower(what or "")
@@ -4159,7 +4185,7 @@ if clientProfile.supported then
                 if what == "" then
                     client:Print("  Also: " .. addon.Identity.slashCommand .. " probe sync, probe log," ..
                         " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
-                        " probe lfg or probe menu.")
+                        " probe lfg, probe menu or probe discord.")
                 end
                 return
             end
@@ -4250,6 +4276,10 @@ if clientProfile.supported then
                 end
                 return
             end
+            if what == "discord" then
+                probeDiscord()
+                return
+            end
             if what == "greet" then
                 rosterController:Print("Greet weight probe:")
                 local lines = guildGreet:WeightProbeLines(client:Timestamp())
@@ -4266,8 +4296,9 @@ if clientProfile.supported then
                     " probe ready, " ..
                     addon.Identity.slashCommand .. " probe player <name>, " ..
                     addon.Identity.slashCommand .. " probe greet, " ..
-                    addon.Identity.slashCommand .. " probe lfg or " ..
-                    addon.Identity.slashCommand .. " probe menu.")
+                    addon.Identity.slashCommand .. " probe lfg, " ..
+                    addon.Identity.slashCommand .. " probe menu or " ..
+                    addon.Identity.slashCommand .. " probe discord.")
                 return
             end
             if guildLogOf() == nil then
@@ -6744,8 +6775,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         client:SetMailListening(guildMail:WantsGameEvents())
     end)
     -- Without a chat filter API, chat is simply left untagged.
-    client:AddChatMessageFilter(addon.ChatAnnotator.EVENTS, function(event, message, sender, lineId)
-        return chatAnnotator:Annotate(event, message, sender, lineId)
+    client:AddChatMessageFilter(addon.ChatAnnotator.EVENTS, function(event, message, sender, lineId, discordInfo)
+        return chatAnnotator:Annotate(event, message, sender, lineId, discordInfo)
     end)
     -- The game answers a whisper to someone who just logged off with "No
     -- player named ... is currently playing."; when the add-on sent that

@@ -33,6 +33,7 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 | `/agf probe player <name or alias>` | Shows how your add-on holds a player: its alias, who set it and when, and through which character; each character's link and Discord ID with who set them and when, the Discord ID and alias shown; and the player's last 10 logged changes (anyone). |
 | `/agf probe log`, `/agf probe officer`, `/agf probe ready` | Reports what the game gives the add-on: the guild event log, the officer channel, or whether the **Ready** and **Promote to match** flags reach the game's guild roster (officers only). |
 | `/agf probe greet` | Shows your greet weight, how many guildmates with the add-on count as online, and how much longer your greet prompts wait because of it. |
+| `/agf probe discord` | Prints every argument of the next five guild chat lines, with the Discord integration's `discordInfo` expanded field by field, to check what the game sends for lines posted from Discord (anyone). |
 | `/agf probe lfg` | Shows the Guild LFG Board as your add-on sees it: your zone's levels and where they came from, how many questing zones the game's map tree gave, your listing and whether guildmates' add-ons can read it as sent, the listings on your board by tab, and since login how many board messages went out, how many came in and from whom, and how many were ignored and why (anyone). |
 | `/agf help` | Lists the commands, with the version, client, and library status. |
 
@@ -226,6 +227,7 @@ In guild chat, officer chat, party chat, and guild achievement announcements, a 
 - If they have no alias and are on an alt, the tag shows their main's name: `[Wrench] [Toolbox]: hi`. If the main has left the guild, it's the acting main.
 - Achievements read the same way: `[Hammer] [TheTool] has earned the achievement …`.
 - There's no tag when they're on their main with no alias, or when the tag would just repeat their own name.
+- A line the game's Discord integration posts into guild chat gets the tag of the player whose Battle.net-linked character it names (their alias, else their main's name), or else of the player whose Discord ID it came with: `[FinalAsgard] [Bright]: hi from Discord`. A line the add-on can't place is shown as it came.
 
 An alias tag is medium blue and a main's-name tag is light blue, so you can tell a nickname from a character name at a glance. To use other colors, pick one of the swatches beside **Alias tag color** and **Main's name tag color** in the **Chat Tags** settings; a sample tag shows the color chosen. Where the game has a color picker, **Custom...** opens it for any color. The colors are saved for every character on this game install. Your own messages are tagged the same way. Characters the database doesn't know yet get no tag. The name stays clickable as usual. Tags come from your own database, so changes you make in the roster show up on the next line.
 

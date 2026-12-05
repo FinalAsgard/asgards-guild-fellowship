@@ -46,6 +46,7 @@ local MANIFEST_FILES = {
     "Core/PlayerPanelViewModel.lua",
     "Core/FriendsViewModel.lua",
     "Core/PlayerDetailViewModel.lua",
+    "Core/DiscordBridge.lua",
     "Core/ChatAnnotator.lua",
     "Core/OfficerAuthority.lua",
     "Core/PlayerAudit.lua",

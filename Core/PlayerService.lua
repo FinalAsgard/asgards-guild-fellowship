@@ -147,15 +147,21 @@ end
 -- A Discord ID belongs to one player; aliases may be shared, so they never
 -- count here.
 function Service:DiscordOwner(key, text)
+    local character = self.partition:GetCharacter(key)
+    return self:PlayerWithDiscordId(text, character and character.player)
+end
+
+-- The player whose Discord ID is `text` (ignoring case and spaces at
+-- either end), other than player `except` when given, or nil when none is,
+-- or `text` is blank.
+function Service:PlayerWithDiscordId(text, except)
     local wanted = type(text) == "string" and string.lower(string.match(text, "^%s*(.-)%s*$")) or ""
     if wanted == "" then
         return nil
     end
-    local character = self.partition:GetCharacter(key)
-    local own = character and character.player
     local found
     self.partition:EachPlayer(function(id)
-        if found == nil and id ~= own then
+        if found == nil and id ~= except then
             local discord = self.partition:PlayerProfileText(id, "discord")
             if discord ~= nil and string.lower(string.match(discord, "^%s*(.-)%s*$")) == wanted then
                 found = id
@@ -267,6 +273,28 @@ end
 function Service:PlayerNameOf(key)
     local playerId = self:PlayerOf(key)
     return playerId and self:PlayerName(playerId) or nil
+end
+
+-- The tag chat shows on a line bridged from Discord whose speaker is
+-- player `playerId`: { text, kind }, its alias ("alias"), else its main's
+-- name ("main"). Nil for an unknown player, or when the tag would repeat
+-- `speaker` (the name the line came with).
+function Service:BridgedTag(playerId, speaker)
+    local player = playerId and self.partition:GetPlayer(playerId)
+    if player == nil then
+        return nil
+    end
+    local tag
+    if player.alias ~= nil then
+        tag = { text = player.alias, kind = "alias" }
+    else
+        tag = { text = self:CharacterName(player.main) or player.main, kind = "main" }
+    end
+    local fold = addon.NameNormalizer.Fold
+    if type(speaker) == "string" and fold(tag.text) == fold(speaker) then
+        return nil
+    end
+    return tag
 end
 
 -- The tag chat shows next to a character's name: { text, kind }, where kind
