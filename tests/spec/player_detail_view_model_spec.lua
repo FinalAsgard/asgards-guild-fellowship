@@ -153,6 +153,30 @@ test.test("player detail view model: with every slot taken, the star can remove 
     test.assertTrue(world.build("Anvil").header.canToggle)
 end)
 
+test.test("player detail view model: the Discord tile shows the alias, else the Discord ID, and both on hover",
+    function()
+    local world = setup()
+    local now = 1790000000
+    local tile = world.build("Bolt").tiles[1]
+    test.assertEqual("Not set", tile.value)
+    test.assertEqual("Discord alias: Not set\nDiscord ID: Not set", tile.hint)
+
+    world.partition:SetProfileText(world.keys.Bolt, "discord", "boltthor", now, world.keys.Bolt)
+    tile = world.build("Bolt").tiles[1]
+    test.assertEqual("boltthor", tile.value, "no alias: the Discord ID")
+    test.assertFalse(tile.notSet)
+
+    world.partition:SetProfileText(world.keys.Bolt, "discordAlias", "Bolt the Bold", now, world.keys.Bolt)
+    tile = world.build("Bolt").tiles[1]
+    test.assertEqual("Bolt the Bold", tile.value)
+    test.assertEqual("Discord alias: Bolt the Bold\nDiscord ID: boltthor", tile.hint)
+
+    world.partition:SetProfileText(world.keys.Bolt, "discord", "", now + 1, world.keys.Bolt)
+    tile = world.build("Bolt").tiles[1]
+    test.assertEqual("Bolt the Bold", tile.value, "an alias alone")
+    test.assertEqual("Discord alias: Bolt the Bold\nDiscord ID: Not set", tile.hint)
+end)
+
 test.test("player detail view model: the tiles, with Not set and Never when a fact is missing", function()
     local world = setup()
     local tiles = world.build("Bolt").tiles
@@ -372,7 +396,7 @@ test.test("player detail view model: Bio and Log are the old player panel's rows
     end
     test.assertEqual("Posted 3 ads", view.logRows[1].text)
     test.assertEqual(#old.bioRows, #view.bioRows)
-    test.assertEqual("Likes boats", view.bioRows[4].text)
+    test.assertEqual("Likes boats", view.bioRows[6].text)
 end)
 
 test.test("player detail view model: only the logged-in character's card gets toggles, for its class's roles", function()

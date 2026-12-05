@@ -122,7 +122,7 @@ function Service:Overlay(selfKey)
             end
             player.waiting.declared = true
         elseif target ~= nil then
-            -- A Discord username, link or split: marked, not shown.
+            -- A Discord alias, link or split: marked, not shown.
             player.waiting[what] = true
         end
     end

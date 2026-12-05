@@ -106,7 +106,7 @@ function Inbox:requestsIn(key, note)
             end
             if item.kind == addon.NoteRequests.KIND_DISCORD_ID then
                 item.status, item.reason = engine.STATUS_REJECTED, engine.REASON_DISCORD_ID
-                -- Its own subject, so it never answers a Discord username.
+                -- Its own subject, so it never answers a Discord alias.
                 item.subject = key .. "|discordId|note"
                 item.what = nil
             end

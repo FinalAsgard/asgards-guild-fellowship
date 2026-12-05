@@ -287,9 +287,9 @@ if clientProfile.supported then
         onAliasChanged = function(key, before)
             logLocalAlias(key, before)
         end,
-        -- A Discord username, location or bio set from the player panel:
-        -- the user's own player's in their own name, an officer's for a
-        -- guildmate on that player's main.
+        -- A Discord ID (an officer's), or a Discord alias, location or bio,
+        -- set from the player panel: the user's own player's in their own
+        -- name, an officer's for a guildmate on that player's main.
         onDiscordChanged = function(key, text)
             return writeProfileCard("discord", key, text)
         end,

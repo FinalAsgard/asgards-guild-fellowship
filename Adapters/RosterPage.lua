@@ -60,22 +60,31 @@ local RosterPage = {
     -- The player panel behind an open picker.
     DIMMED_ALPHA = 0.45,
     PICKER_SEARCH = "Search by alias, character or Discord",
-    -- An officer setting a Discord username another player already has.
-    DISCORD_TAKEN = "Discord Name Already Used",
+    -- An officer setting a Discord ID another player already has.
+    DISCORD_TAKEN = "Discord ID Already Used",
+    -- The Set Discord... popup's boxes (board D2): each one's name and the
+    -- small grey note under it, for an officer and for a member's own.
+    DISCORD_ALIAS = "Discord alias",
+    DISCORD_ALIAS_NOTE = "Their nickname on our Discord server. Leave empty to clear.",
+    DISCORD_ALIAS_OWN_NOTE = "Your nickname on our Discord server. Leave empty to clear.",
+    DISCORD_ID = "Discord ID (officers)",
+    DISCORD_ID_NOTE = "Their real Discord name, the one you can @. Unique: one player only. Leave empty to clear.",
+    DISCORD_ID_MEMBER_NOTE = "Only officers set the Discord ID. Ask one in Discord.",
     NO_MATCHES = "No players match.",
     -- The picker's modes: its title, prompt (given the name it's
     -- for), search placeholder, the list's label, what it says when
     -- nothing matches, and its footnote.
     PICKER_MODES = {
         link = { title = "Link as alt of", search = "Search by alias, character or Discord", label = "Players",
-            empty = "No players match.", footnote = "Matches aliases, every character's name and Discord usernames.",
+            empty = "No players match.",
+            footnote = "Matches aliases, every character's name, Discord aliases and Discord IDs.",
             prompt = function(name)
                 return "Link " .. name .. " as an alt of:"
             end },
         merge = { title = "Merge into player", search = "Search by alias, character or Discord", label = "Players",
             empty = "No players match.",
-            footnote = "Matches aliases, every character's name and Discord usernames. The whole player joins the "
-                .. "one you pick.",
+            footnote = "Matches aliases, every character's name, Discord aliases and Discord IDs. The whole player "
+                .. "joins the one you pick.",
             prompt = function(name)
                 return "Merge " .. name .. " into player:"
             end },
@@ -143,11 +152,12 @@ Page.__index = Page
 --   searchPlayers function(key, query) -> { { id, label, matched } }: the
 --             players `key` may be linked to
 --   discordOwner function(key, text) -> { id, label } of the other player
---             that already has Discord username `text`, or nil
+--             that already has Discord ID `text`, or nil
 --   onMergeInto function(key, playerId): merges `key`'s whole player into
 --             `playerId` (officers)
---   onSetAlias, onSetDiscord, onSetMain(key, playerId), onMakeMain(key),
---   onDetach(key), onSetProfileText(key, field, text), onDeclare(key)
+--   onSetAlias, onSetDiscord (the Discord ID), onSetMain(key, playerId),
+--   onMakeMain(key), onDetach(key), onSetProfileText(key, field, text)
+--   (the Discord alias, location or bio), onDeclare(key)
 function RosterPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options, query = "",
         sort = addon.RosterListModel.SORTS[1].id, onlineOnly = false }, Page)
@@ -1073,7 +1083,7 @@ function Page:actionsMenu(anchor, view)
             owner:run({ action = "alias", key = main }, name)
         end })
         table.insert(items, { label = "Set Discord...", onClick = function()
-            owner:run({ action = "discord", key = main, current = panel.discord }, name)
+            owner:run({ action = "discord", key = main, current = panel.discord, alias = panel.discordAlias }, name)
         end })
     end
     if view.canEdit and panel.canMerge then
@@ -1130,32 +1140,61 @@ function Page:run(entry, title)
             end,
         })
     elseif action == "discord" then
-        self.prompt:Open({
-            title = "Discord username for " .. tostring(title),
-            note = RosterPage.EMPTY_CLEARS,
-            text = entry.current or "",
-            maxLetters = addon.FellowshipStore.PROFILE_FIELDS.discord,
-            onSave = function(text)
-                owner:setDiscord(key, text, title)
-            end,
-        })
+        self:openDiscord(key, title, entry.alias, entry.current)
     end
 end
 
--- Saves Discord username `text` for `key`'s player (named `title`). A
--- Discord username belongs to one player: when another player already has
--- it, an officer is asked whether to merge this player into that one (No
--- saves nothing), and anyone else gets a warning in chat and nothing saved.
+-- Set Discord... (board D2), from the ⋯ menu or the Bio tab's Discord row:
+-- the Discord alias of `key`'s player (named `title`), and, for an officer,
+-- its Discord ID under it. A member sees the Discord ID, read-only.
+function Page:openDiscord(key, title, alias, id)
+    local owner = self
+    local officer = self:call("isOfficer") == true
+    local limits = addon.FellowshipStore.PROFILE_FIELDS
+    local second = {
+        label = RosterPage.DISCORD_ID,
+        note = RosterPage.DISCORD_ID_NOTE,
+        text = id or "",
+        maxLetters = limits.discord,
+    }
+    if not officer then
+        second = { readOnly = true, label = "Discord ID: " .. (id or "Not set"),
+            note = RosterPage.DISCORD_ID_MEMBER_NOTE }
+    end
+    self.prompt:Open({
+        title = officer and ("Discord for " .. tostring(title)) or "Your Discord",
+        label = RosterPage.DISCORD_ALIAS,
+        note = officer and RosterPage.DISCORD_ALIAS_NOTE or RosterPage.DISCORD_ALIAS_OWN_NOTE,
+        text = alias or "",
+        maxLetters = limits.discordAlias,
+        second = second,
+        onSave = function(newAlias, newId)
+            if newAlias ~= (alias or "") then
+                owner:call("onSetProfileText", key, "discordAlias", newAlias)
+            end
+            if officer and newId ~= nil and newId ~= (id or "") then
+                owner:setDiscord(key, newId, title)
+                return
+            end
+            owner:changed()
+        end,
+    })
+end
+
+-- An officer saves Discord ID `text` for `key`'s player (named `title`). A
+-- Discord ID belongs to one player: when another player already has it,
+-- the officer is asked whether to merge this player into that one (No
+-- saves nothing).
 function Page:setDiscord(key, text, title)
     local owner = self
     local other = self:call("discordOwner", key, text)
-    if other ~= nil and self:call("isOfficer") == true then
+    if other ~= nil then
         self.confirm:Open({
             title = RosterPage.DISCORD_TAKEN,
             text = tostring(text) .. " is already on " .. tostring(other.label) .. "'s player, and a Discord "
-                .. "name can only be on one player. Merge " .. tostring(title) .. " with that player?\n\n"
+                .. "ID can only be on one player. Merge " .. tostring(title) .. " with that player?\n\n"
                 .. "Yes: " .. tostring(title) .. " and all its characters join " .. tostring(other.label)
-                .. "'s player.\nNo: nothing changes, and the Discord name isn't saved.",
+                .. "'s player.\nNo: nothing changes, and the Discord ID isn't saved.",
             action = "Yes",
             cancel = "No",
             onConfirm = function()
@@ -1169,10 +1208,15 @@ function Page:setDiscord(key, text, title)
     self:changed()
 end
 
--- The Bio tab's Edit: asks for the player's new location or bio.
+-- The Bio tab's Edit: asks for the player's new location or bio, or opens
+-- Set Discord....
 function Page:editProfile(field, view)
     local panel = view.panel or {}
     local owner, key = self, panel.main
+    if field == "discord" then
+        self:openDiscord(key, view.header and view.header.name, panel.discordAlias, panel.discord)
+        return
+    end
     local limit = addon.FellowshipStore.PROFILE_FIELDS[field]
     self.prompt:Open({
         title = (field == "bio" and "Bio" or "Location") .. " for " .. tostring(view.header and view.header.name),

@@ -34,14 +34,15 @@ Controller.__index = Controller
 --                 manual change made, with what it was (an Organize
 --                 operation, its character and argument), for guild sync v2
 --   onDiscordChanged  optional function(key, text) -> a card or nil: this
---                 user set the Discord username of `key`'s player from the
---                 player panel ("" clears it): the user's own player's, or
---                 as an officer a guildmate's; nil when it wasn't saved
+--                 user, an officer, set the Discord ID of `key`'s player
+--                 from the player panel ("" clears it); nil when it wasn't
+--                 saved
 --   onProfileTextChanged optional function(key, kind, text) -> facts or
---                 nil: this user set the location or bio ("location" or
---                 "bio") of `key`'s player from the player panel ("" clears
---                 it): their own player's as their own, an officer's for
---                 anyone else; nil when it wasn't saved
+--                 nil: this user set the Discord alias, location or bio
+--                 ("discordAlias", "location" or "bio") of `key`'s player
+--                 from the player panel ("" clears it): their own player's
+--                 as their own, an officer's for anyone else; nil when it
+--                 wasn't saved
 --   onAliasChanged  optional function(key, before): after a manual alias
 --                 change to the player of `key`, with the alias before it
 --                 ("" for none) (for guild sync)
@@ -576,7 +577,7 @@ function Controller:Detach(key)
     return self:Organize("Detach", key)
 end
 
--- The other player that already has Discord username `text` (see
+-- The other player that already has Discord ID `text` (see
 -- PlayerService:DiscordOwner), as { id, label }, or nil.
 function Controller:DiscordOwner(key, text)
     local guild, partition, normalizer = self:QuietContext()
@@ -588,27 +589,26 @@ function Controller:DiscordOwner(key, text)
     return id ~= nil and { id = id, label = service:PlayerName(id) } or nil
 end
 
--- "Set Discord…" from the player panel:
--- sets the Discord username of `key`'s player to `text` ("" clears it), the
--- user's own player's or, as an officer, anyone's, and redraws. The add-on's window needn't have been opened.
--- A Discord username belongs to one player: one another player already has
--- isn't saved, and a warning says whose it is.
+-- "Set Discord…" from the player panel: an officer sets the Discord ID
+-- of `key`'s player to `text` ("" clears it), and redraws. The add-on's
+-- window needn't have been opened. A Discord ID belongs to one player: one
+-- another player already has isn't saved, and a warning says whose it is.
 function Controller:SetDiscord(key, text)
     if self.onDiscordChanged == nil or (self.current == nil and self:QuietContext() == nil) then
         return false
     end
-    if not self:CanEditPlayer(key) then
-        self:Print("That Discord username wasn't saved: " .. NOT_OWN_PLAYER .. ".")
+    if not self:IsOfficerUser() then
+        self:Print("That Discord ID wasn't saved: only officers can set a Discord ID.")
         return false
     end
     local other = self:DiscordOwner(key, text)
     if other ~= nil then
-        self:Print("That Discord username wasn't saved: it's already on " .. tostring(other.label)
-            .. "'s player, and a Discord username can only be on one player.")
+        self:Print("That Discord ID wasn't saved: it's already on " .. tostring(other.label)
+            .. "'s player, and a Discord ID can only be on one player.")
         return false
     end
     if self.onDiscordChanged(key, text) == nil then
-        self:Print("That Discord username wasn't saved: the server time isn't known yet.")
+        self:Print("That Discord ID wasn't saved: the server time isn't known yet.")
         return false
     end
     self:Refresh()
@@ -643,14 +643,17 @@ function Controller:MergeInto(key, playerId)
     return self:Organize("SetMainPlayer", main, playerId)
 end
 
--- The Bio tab's Edit: sets the location or bio (`kind`) of `key`'s player
--- to `text` ("" clears it), for the user's own player or, as an officer,
--- anyone's, and redraws.
+-- How a profile field is named when it wasn't saved.
+local PROFILE_LABELS = { bio = "That bio", location = "That location", discordAlias = "That Discord alias" }
+
+-- The Bio tab's Edit: sets the Discord alias, location or bio (`kind`) of
+-- `key`'s player to `text` ("" clears it), for the user's own player or,
+-- as an officer, anyone's, and redraws.
 function Controller:SetProfileText(key, kind, text)
     if self.onProfileTextChanged == nil or (self.current == nil and self:QuietContext() == nil) then
         return false
     end
-    local label = kind == "bio" and "That bio" or "That location"
+    local label = PROFILE_LABELS[kind] or "That location"
     if not addon.FellowshipStore.IsProfileText(kind, text) then
         self:Print(label .. " wasn't saved: it's longer than " .. tostring(addon.FellowshipStore.PROFILE_FIELDS[kind])
             .. " bytes (an accented letter takes two).")

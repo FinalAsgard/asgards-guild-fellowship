@@ -490,16 +490,20 @@ test.test("a profile edit is a card in the character's own name, or an officer's
     test.assertEqual(MICHAEL, own.s)
     test.assertEqual(MICHAEL, own.a)
     -- Through another character of the same player: still the user's own.
-    own = node.roster:ProfileEdit("discord", KITT, "kitt", MICHAEL, NOW, isOfficer)
+    own = node.roster:ProfileEdit("discordAlias", KITT, "kitt", MICHAEL, NOW, isOfficer)
     test.assertEqual(MICHAEL, own.s)
 
-    local officers = node.roster:ProfileEdit("discord", MICHAEL, "knight", OFFICER, NOW, isOfficer)
+    local officers = node.roster:ProfileEdit("discordAlias", MICHAEL, "knight", OFFICER, NOW, isOfficer)
     test.assertEqual(KITT, officers.s, "on the player's main")
     test.assertEqual(OFFICER, officers.a)
     test.assertEqual(nil, node.roster:ProfileEdit("roles", MICHAEL, "dps", OFFICER, NOW, isOfficer),
         "an officer can't set someone's roles")
     test.assertEqual(nil, node.roster:ProfileEdit("bio", MICHAEL, "x", BONNIE, NOW, isOfficer),
         "a member can't edit someone else's")
+    -- The Discord ID is an officer's, even on their own player.
+    test.assertEqual(nil, node.roster:ProfileEdit("discord", nil, "michael", MICHAEL, NOW, isOfficer))
+    test.assertEqual(KITT, node.roster:ProfileEdit("discord", MICHAEL, "FinalAsgard", OFFICER, NOW, isOfficer).s)
+    test.assertEqual(OFFICER, node.roster:ProfileEdit("discord", nil, "Toolbox", OFFICER, NOW, isOfficer).s)
 end)
 
 test.test("the player shows the newest profile value across its characters, and the Log who set it", function()
@@ -514,17 +518,17 @@ test.test("the player shows the newest profile value across its characters, and 
         return key == OFFICER
     end
 
-    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discord", nil, "kitt.old", KITT, NOW, isOfficer) })
-    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discord", nil, "michael.new", MICHAEL, NOW + 5, isOfficer) })
+    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discordAlias", nil, "kitt.old", KITT, NOW, isOfficer) })
+    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discordAlias", nil, "michael.new", MICHAEL, NOW + 5, isOfficer) })
     kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("roles", nil, "tank,healer", KITT, NOW, isOfficer) })
     deliverAll(nodes)
 
     local playerId = playerIdOf(member, KITT)
-    test.assertEqual("michael.new", member.partition:PlayerProfileText(playerId, "discord"))
+    test.assertEqual("michael.new", member.partition:PlayerProfileText(playerId, "discordAlias"))
     test.assertEqual("tank,healer", table.concat(member.partition:GetRoles(KITT), ","))
     local changes = member.partition:GetChanges(playerId)
     local last = changes[#changes]
-    test.assertEqual("discord", last.kind)
+    test.assertEqual("discordAlias", last.kind)
     test.assertEqual("michael.new", last.to)
     test.assertEqual(MICHAEL, last.by)
     test.assertEqual("Kitt", last.relay)
@@ -532,9 +536,9 @@ test.test("the player shows the newest profile value across its characters, and 
     -- An officer's later edit wins for the player.
     member.clock = NOW + 10
     officer.clock = NOW + 10
-    officer.sync:Send({ officer.roster:ProfileEdit("discord", MICHAEL, "knight", OFFICER, NOW + 10, isOfficer) })
+    officer.sync:Send({ officer.roster:ProfileEdit("discordAlias", MICHAEL, "knight", OFFICER, NOW + 10, isOfficer) })
     deliverAll(nodes)
-    test.assertEqual("knight", member.partition:PlayerProfileText(playerId, "discord"))
+    test.assertEqual("knight", member.partition:PlayerProfileText(playerId, "discordAlias"))
 
     -- A member's forged card about someone else is refused.
     local forged = addon.CardStore.Create({}):Write("bio", KITT, "forged", BONNIE, NOW + 11)

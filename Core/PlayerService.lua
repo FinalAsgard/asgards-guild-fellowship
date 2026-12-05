@@ -142,9 +142,10 @@ function Service:SetMainPlayer(key, playerId)
     return true
 end
 
--- The player other than `key`'s own whose Discord username is `text`
--- (ignoring case and spaces at either end), or nil when none is, or `text`
--- is blank. A Discord username belongs to one player.
+-- The player other than `key`'s own whose Discord ID is `text` (ignoring
+-- case and spaces at either end), or nil when none is, or `text` is blank.
+-- A Discord ID belongs to one player; aliases may be shared, so they never
+-- count here.
 function Service:DiscordOwner(key, text)
     local wanted = type(text) == "string" and string.lower(string.match(text, "^%s*(.-)%s*$")) or ""
     if wanted == "" then
@@ -294,16 +295,17 @@ function Service:ChatTag(key)
     return tag
 end
 
--- Players matching `query` by alias, any in-guild character's name or
--- Discord username, case-insensitively, for the "Link as alt of…" and
--- "Merge into player…" pickers. An empty query lists everyone. Each result:
--- { id, label, matched, alias, main, mainName, count, aliasMatched,
--- discord, discordMatched } where `matched` names the character that
--- matched, when it wasn't the alias, `alias` is the player's alias, `main`
--- its main's key and `mainName` its name, `count` how many of its
--- characters are in the guild, `aliasMatched` says a search matched the
--- alias, and `discordMatched` that it matched only the player's Discord
--- username (`discord`). Sorted by label.
+-- Players matching `query` by alias, any in-guild character's name,
+-- Discord alias or Discord ID, case-insensitively, for the "Link as alt
+-- of…" and "Merge into player…" pickers. An empty query lists everyone.
+-- Each result: { id, label, matched, alias, main, mainName, count,
+-- aliasMatched, discord, discordMatched } where `matched` names the
+-- character that matched, when it wasn't the alias, `alias` is the
+-- player's alias, `main` its main's key and `mainName` its name, `count`
+-- how many of its characters are in the guild, `aliasMatched` says a
+-- search matched the alias, and `discordMatched` that it matched only the
+-- player's Discord alias or ID (`discord`, the one that matched). Sorted by
+-- label.
 function Service:SearchPlayers(query, limit)
     local needle = string.lower(type(query) == "string" and query or "")
     needle = string.gsub(needle, "^%s*(.-)%s*$", "%1")
@@ -324,9 +326,17 @@ function Service:SearchPlayers(query, limit)
                 end
             end
         end
-        local discord = self.partition:PlayerProfileText(id, "discord")
-        local discordMatched = not aliasMatches and matched == nil and discord ~= nil
-            and string.find(string.lower(discord), needle, 1, true) ~= nil
+        local discord
+        if not aliasMatches and matched == nil then
+            local _, field
+            for _, field in ipairs({ "discordAlias", "discord" }) do
+                local text = self.partition:PlayerProfileText(id, field)
+                if discord == nil and text ~= nil and string.find(string.lower(text), needle, 1, true) ~= nil then
+                    discord = text
+                end
+            end
+        end
+        local discordMatched = discord ~= nil
         if inGuild and (aliasMatches or matched ~= nil or discordMatched) then
             table.insert(results, {
                 id = id,

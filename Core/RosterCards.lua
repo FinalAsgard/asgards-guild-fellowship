@@ -82,11 +82,15 @@ function Roster:Edit(operation, key, argument, author, now)
 end
 
 -- The card for a profile edit: `kind` (CardRules' roles, discord,
--- location or bio) set to `value` by `author` at `now`, for `key`'s player.
--- The user's own player's goes in the logged-in character's name; an
--- officer's for a guildmate (not roles) goes on that player's main.
+-- discordAlias, location or bio) set to `value` by `author` at `now`, for
+-- `key`'s player. The user's own player's goes in the logged-in
+-- character's name; an officer's for a guildmate (not roles) goes on that
+-- player's main. Only an officer sets a Discord ID, their own included.
 -- Returns the written card, or nil when `author` may not make the edit.
 function Roster:ProfileEdit(kind, key, value, author, now, isOfficer)
+    if kind == addon.CardRules.KIND_DISCORD and not isOfficer(author) then
+        return nil
+    end
     local subject = author
     local own = self.partition:GetCharacter(author)
     local character = key and self.partition:GetCharacter(key)

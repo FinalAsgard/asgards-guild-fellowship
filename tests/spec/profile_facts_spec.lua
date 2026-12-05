@@ -299,23 +299,26 @@ test.test("player panel: shows the player's Discord in the header, and location 
         return lines
     end
 
-    test.assertEqual("Location,Bio", table.concat(build(), ","))
+    test.assertEqual("Discord,Location,Bio", table.concat(build(), ","))
 
     partition:SetProfileText(MEMBER, "discord", "hammer#1", NOW, MEMBER)
     partition:SetProfileText(MEMBER, "bio", "I heal dungeons most evenings and love a good keystone run with friends",
         NOW, MEMBER)
     local lines = build()
     test.assertEqual("hammer#1", discord)
-    test.assertEqual("Location", lines[1])
-    test.assertEqual("Bio", lines[2])
+    test.assertEqual("Discord", lines[1])
+    test.assertEqual("Alias: Not set", lines[2])
+    test.assertEqual("Discord ID: hammer#1", lines[3])
+    test.assertEqual("Location", lines[4])
+    test.assertEqual("Bio", lines[5])
     -- No location; the bio is wrapped to the panel.
-    test.assertEqual("I heal dungeons most evenings and love a good", lines[3])
-    test.assertEqual("keystone run with friends", lines[4])
-    test.assertEqual(4, #lines)
+    test.assertEqual("I heal dungeons most evenings and love a good", lines[6])
+    test.assertEqual("keystone run with friends", lines[7])
+    test.assertEqual(7, #lines)
 
     -- A line break the player typed starts a new line.
     partition:SetProfileText(MEMBER, "bio", "Healer.\nEvenings only.", NOW + 1, MEMBER)
     lines = build()
-    test.assertEqual("Healer.", lines[3])
-    test.assertEqual("Evenings only.", lines[4])
+    test.assertEqual("Healer.", lines[6])
+    test.assertEqual("Evenings only.", lines[7])
 end)

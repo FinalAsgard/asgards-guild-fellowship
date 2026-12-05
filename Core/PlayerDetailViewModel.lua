@@ -242,7 +242,8 @@ end
 --   isFriend, full (every Friend slot is taken), canToggle (the star button
 --   can add or remove them) }
 -- tiles: Discord, Grouped, Last grouped and Last online, each { id, label,
---   value, notSet, hint }: Last grouped reads as how long ago ("3 days
+--   value, notSet, hint }: Discord shows the Discord alias, else the
+--   Discord ID, with both as `hint`. Last grouped reads as how long ago ("3 days
 --   ago"), with the date itself as `hint`. Last online is "Online now"
 --   while any character is, else how long ago the latest of them was (any
 --   character), with "Last online: <date>" and "Joined guild: <date>" as
@@ -400,8 +401,12 @@ function PlayerDetailViewModel.Build(inputs)
     local lastOnline = tile("lastOnline", "Last online", seen, PlayerDetailViewModel.UNKNOWN)
     lastOnline.hint = "Last online: " .. (seenDate or PlayerDetailViewModel.UNKNOWN)
         .. "\nJoined guild: " .. joinedDate
+    -- Discord: the alias, else the Discord ID; both on hover.
+    local discord = tile("discord", "Discord", panel.discordAlias or panel.discord, PlayerDetailViewModel.NOT_SET)
+    discord.hint = "Discord alias: " .. (panel.discordAlias or PlayerDetailViewModel.NOT_SET)
+        .. "\nDiscord ID: " .. (panel.discord or PlayerDetailViewModel.NOT_SET)
     local tiles = {
-        tile("discord", "Discord", panel.discord, PlayerDetailViewModel.NOT_SET),
+        discord,
         tile("grouped", "Grouped", count > 0 and (count .. (count == 1 and " time" or " times")) or nil,
             PlayerDetailViewModel.NEVER),
         lastGrouped,
