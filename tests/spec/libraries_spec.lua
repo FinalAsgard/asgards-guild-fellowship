@@ -85,6 +85,8 @@ test.test(".pkgmeta names the package and ignores development-only files", funct
         "ai",
         "AsgardsGuildFellowshipDev_Camelot.toc",
         "AsgardsGuildFellowshipDev_Mainline.toc",
+        -- Demo mode, for screenshots: the dev build alone loads it.
+        "Demo",
         "docs",
         "tests",
         "tools",

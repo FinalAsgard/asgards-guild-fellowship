@@ -37,6 +37,7 @@ ignore:
   - ai
   - AsgardsGuildFellowshipDev_Camelot.toc
   - AsgardsGuildFellowshipDev_Mainline.toc
+  - Demo
   - docs
   - tests
   - tools

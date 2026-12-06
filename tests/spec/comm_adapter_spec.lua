@@ -36,6 +36,33 @@ test.test("only guild messages that deserialize to a table are passed on", funct
     test.assertEqual("Hammer-Area52", received[1].sender)
 end)
 
+test.test("while paused, nothing is sent though each send reports success, and nothing heard is handled",
+    function()
+    local world, comm = build()
+    local received, heard = {}, {}
+    test.assertTrue(comm:Start(function(message)
+        table.insert(received, message)
+    end))
+    comm:OnHeard(function(sender)
+        table.insert(heard, sender)
+    end)
+    local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+
+    comm:SetPaused(true)
+    test.assertTrue(comm:Broadcast({ v = 1 }))
+    test.assertTrue(comm:Whisper({ v = 1 }, "Hammer-Area52"))
+    world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 1 }), "GUILD", "Hammer-Area52")
+    test.assertEqual(0, #world.sentMessages)
+    test.assertEqual(0, #received)
+    test.assertEqual(0, #heard)
+
+    comm:SetPaused(false)
+    test.assertTrue(comm:Broadcast({ v = 1 }))
+    world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 1 }), "GUILD", "Hammer-Area52")
+    test.assertEqual(1, #world.sentMessages)
+    test.assertEqual(1, #received)
+end)
+
 test.test("whispers go to one character at BULK, and whispered messages only to the whisper receiver", function()
     local world, comm = build()
     local guild, whispered = {}, {}

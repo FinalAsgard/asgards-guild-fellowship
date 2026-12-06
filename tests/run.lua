@@ -94,6 +94,7 @@ require("tests.spec.lfg_party_spec")
 require("tests.spec.lfg_join_spec")
 require("tests.spec.lifecycle_spec")
 require("tests.spec.bootstrap_spec")
+require("tests.spec.demo_mode_spec")
 
 if not test.run() then
     os.exit(1)
