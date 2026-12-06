@@ -334,6 +334,7 @@ test.test("greet prompts: hovering the Slow mode text explains what Slow mode do
     local hover = world.prompts.card.slowHover
     test.assertTrue(hover.shown)
     test.assertEqual("Slow mode · 5 min", hover.hint.title)
+    test.assertContains(hover.hint.notes[1], "don't spam guild chat")
     test.assertContains(hover.hint.notes[2], "starts a 5-minute cooldown")
     test.assertContains(hover.hint.notes[3], "Frequent and Top 5")
 
