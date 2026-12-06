@@ -29,7 +29,7 @@ local GuildLogPage = {
         { days = 90, label = "Last 90 days" },
     },
     -- Each event type's color: arrivals green, departures orange and red,
-    -- rank changes blue and purple.
+    -- rank changes blue and purple, and the Discord bridge Discord's blurple.
     TYPE_COLORS = {
         join = "6fcf8e",
         invite = "a6e0b8",
@@ -37,6 +37,8 @@ local GuildLogPage = {
         kick = "f07878",
         promote = "6fb2ff",
         demote = "b89aff",
+        discord = "5865f2",
+        ["discord-link"] = "7983f5",
     },
     -- Grey for the sentence's own words, an alias, and a name the roster no
     -- longer knows.

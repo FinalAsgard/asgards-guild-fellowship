@@ -240,6 +240,14 @@ function Model:OnChange(listener)
     end
 end
 
+-- Tells the listeners setting `id` changed outside the model (a button
+-- elsewhere, or a mode running out), so what shows it is redrawn.
+function Model:Changed(id)
+    if self.entries[id] ~= nil then
+        self:notify(id)
+    end
+end
+
 function Model:notify(id)
     local value = self:Get(id)
     local index

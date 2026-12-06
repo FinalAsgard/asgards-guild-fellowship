@@ -1163,3 +1163,16 @@ test.test("rank management page: All players and grid rows open the menu too", f
     test.assertTrue(world.page.menu:IsOpen())
     test.assertTrue(world.page.header.shown, "still the grid")
 end)
+
+test.test("rank management page: a row is the name and the rank it's up for, with no Discord mark", function()
+    local world = setup()
+    world.rows = {
+        { playerId = 1, key = "toolbox", name = "TheTool", status = "Ready", rankText = "→ Member",
+            promoteText = "Toolbox" },
+    }
+    world.page:Refresh()
+    local rows = shown(world)
+
+    test.assertEqual("TheTool  |cff9d9d9d→ Member|r", rows[1].name.text)
+    test.assertEqual(nil, rawget(rows[1], "discord"), "only the player panel's Discord tile shows it")
+end)

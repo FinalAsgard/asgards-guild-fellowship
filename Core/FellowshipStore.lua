@@ -28,10 +28,10 @@ local FellowshipStore = {
     -- Who Guild Greet prompts for (Store:GreetFor).
     GREET_FOR = { everyone = "everyone", grouped = "grouped", friends = "friends" },
 }
--- Player profile text fields (schema 4), each with its longest value. A
--- character's own: stored on the character that wrote it, as `<field>`,
--- `<field>At` and `<field>By`.
-FellowshipStore.PROFILE_FIELDS = { discord = 32, location = 40, bio = 500 }
+-- Player profile text fields (schema 4), each with its longest value: the
+-- Discord ID, Discord alias, location and bio. A character's own: stored
+-- on the character that wrote it, as `<field>`, `<field>At` and `<field>By`.
+FellowshipStore.PROFILE_FIELDS = { discord = 32, discordAlias = 32, location = 40, bio = 500 }
 addon.FellowshipStore = FellowshipStore
 
 local Store = {}
@@ -134,8 +134,8 @@ local function characterProblem(character)
     if character.declaredSource ~= nil and not isText(character.declaredSource) then
         return "character declared main source is invalid"
     end
-    -- Player profile text (schema 4): Discord, location and bio, each with
-    -- when and by whom it was set. An empty value was cleared.
+    -- Player profile text (schema 4): Discord ID and alias, location and
+    -- bio, each with when and by whom it was set. An empty value was cleared.
     local field, longest
     for field, longest in pairs(FellowshipStore.PROFILE_FIELDS) do
         local value = character[field]
@@ -732,6 +732,74 @@ function Store:SetGreetInInstances(enabled)
         return false
     end
     state.inInstances = enabled
+    return true
+end
+
+-- Whether greetings snooze while the user is in a party or raid group. Off
+-- unless turned on; unusable saved data counts as off.
+function Store:GreetSnoozeInParty()
+    local state = type(self.database) == "table" and self.database.greet or nil
+    return type(state) == "table" and state.snoozeInParty == true
+end
+
+-- Turns snoozing in a party on or off. An unusable existing value is left
+-- alone.
+function Store:SetGreetSnoozeInParty(enabled)
+    if type(enabled) ~= "boolean" then
+        return false
+    end
+    local state = self:GetGreetState()
+    if state == nil or (state.snoozeInParty ~= nil and type(state.snoozeInParty) ~= "boolean") then
+        return false
+    end
+    state.snoozeInParty = enabled
+    return true
+end
+
+-- Whether starred group friends are still prompted for while greetings are
+-- snoozed. Off unless turned on; unusable saved data counts as off.
+function Store:GreetFriendsWhileSnoozed()
+    local state = type(self.database) == "table" and self.database.greet or nil
+    return type(state) == "table" and state.friendsWhileSnoozed == true
+end
+
+-- Turns greeting friends while snoozed on or off. An unusable existing value
+-- is left alone.
+function Store:SetGreetFriendsWhileSnoozed(enabled)
+    if type(enabled) ~= "boolean" then
+        return false
+    end
+    local state = self:GetGreetState()
+    if state == nil or (state.friendsWhileSnoozed ~= nil and type(state.friendsWhileSnoozed) ~= "boolean") then
+        return false
+    end
+    state.friendsWhileSnoozed = enabled
+    return true
+end
+
+-- When the Greetings card's Snooze ends (server time in seconds), or nil
+-- when it was never pressed or the saved value is unusable. It's kept after
+-- it passes, and simply no longer snoozes.
+function Store:GreetSnoozedUntil()
+    local state = type(self.database) == "table" and self.database.greet or nil
+    local snoozedUntil = type(state) == "table" and state.snoozedUntil or nil
+    if type(snoozedUntil) ~= "number" or snoozedUntil ~= snoozedUntil then
+        return nil
+    end
+    return snoozedUntil
+end
+
+-- Snoozes greetings until `snoozedUntil` (server time in seconds), or wakes
+-- them with nil. An unusable existing value is replaced.
+function Store:SetGreetSnoozedUntil(snoozedUntil)
+    if snoozedUntil ~= nil and (type(snoozedUntil) ~= "number" or snoozedUntil ~= snoozedUntil) then
+        return false
+    end
+    local state = self:GetGreetState()
+    if state == nil then
+        return false
+    end
+    state.snoozedUntil = snoozedUntil
     return true
 end
 
@@ -2505,8 +2573,8 @@ function FellowshipStore.IsProfileText(field, text)
     return longest ~= nil and type(text) == "string" and #text <= longest
 end
 
--- `key`'s own value of profile field `field` ("discord", "location" or
--- "bio"): text, "" when it was cleared, or nil when never set.
+-- `key`'s own value of profile field `field` ("discord", "discordAlias",
+-- "location" or "bio"): text, "" when it was cleared, or nil when never set.
 function Partition:GetProfileText(key, field)
     local character = self.data.characters[key]
     if character == nil or FellowshipStore.PROFILE_FIELDS[field] == nil then

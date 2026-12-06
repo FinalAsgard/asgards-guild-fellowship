@@ -490,16 +490,20 @@ test.test("a profile edit is a card in the character's own name, or an officer's
     test.assertEqual(MICHAEL, own.s)
     test.assertEqual(MICHAEL, own.a)
     -- Through another character of the same player: still the user's own.
-    own = node.roster:ProfileEdit("discord", KITT, "kitt", MICHAEL, NOW, isOfficer)
+    own = node.roster:ProfileEdit("discordAlias", KITT, "kitt", MICHAEL, NOW, isOfficer)
     test.assertEqual(MICHAEL, own.s)
 
-    local officers = node.roster:ProfileEdit("discord", MICHAEL, "knight", OFFICER, NOW, isOfficer)
+    local officers = node.roster:ProfileEdit("discordAlias", MICHAEL, "knight", OFFICER, NOW, isOfficer)
     test.assertEqual(KITT, officers.s, "on the player's main")
     test.assertEqual(OFFICER, officers.a)
     test.assertEqual(nil, node.roster:ProfileEdit("roles", MICHAEL, "dps", OFFICER, NOW, isOfficer),
         "an officer can't set someone's roles")
     test.assertEqual(nil, node.roster:ProfileEdit("bio", MICHAEL, "x", BONNIE, NOW, isOfficer),
         "a member can't edit someone else's")
+    -- The Discord ID is an officer's, even on their own player.
+    test.assertEqual(nil, node.roster:ProfileEdit("discord", nil, "michael", MICHAEL, NOW, isOfficer))
+    test.assertEqual(KITT, node.roster:ProfileEdit("discord", MICHAEL, "FinalAsgard", OFFICER, NOW, isOfficer).s)
+    test.assertEqual(OFFICER, node.roster:ProfileEdit("discord", nil, "Toolbox", OFFICER, NOW, isOfficer).s)
 end)
 
 test.test("the player shows the newest profile value across its characters, and the Log who set it", function()
@@ -514,17 +518,17 @@ test.test("the player shows the newest profile value across its characters, and 
         return key == OFFICER
     end
 
-    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discord", nil, "kitt.old", KITT, NOW, isOfficer) })
-    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discord", nil, "michael.new", MICHAEL, NOW + 5, isOfficer) })
+    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discordAlias", nil, "kitt.old", KITT, NOW, isOfficer) })
+    kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("discordAlias", nil, "michael.new", MICHAEL, NOW + 5, isOfficer) })
     kittsOwn.sync:Send({ kittsOwn.roster:ProfileEdit("roles", nil, "tank,healer", KITT, NOW, isOfficer) })
     deliverAll(nodes)
 
     local playerId = playerIdOf(member, KITT)
-    test.assertEqual("michael.new", member.partition:PlayerProfileText(playerId, "discord"))
+    test.assertEqual("michael.new", member.partition:PlayerProfileText(playerId, "discordAlias"))
     test.assertEqual("tank,healer", table.concat(member.partition:GetRoles(KITT), ","))
     local changes = member.partition:GetChanges(playerId)
     local last = changes[#changes]
-    test.assertEqual("discord", last.kind)
+    test.assertEqual("discordAlias", last.kind)
     test.assertEqual("michael.new", last.to)
     test.assertEqual(MICHAEL, last.by)
     test.assertEqual("Kitt", last.relay)
@@ -532,9 +536,9 @@ test.test("the player shows the newest profile value across its characters, and 
     -- An officer's later edit wins for the player.
     member.clock = NOW + 10
     officer.clock = NOW + 10
-    officer.sync:Send({ officer.roster:ProfileEdit("discord", MICHAEL, "knight", OFFICER, NOW + 10, isOfficer) })
+    officer.sync:Send({ officer.roster:ProfileEdit("discordAlias", MICHAEL, "knight", OFFICER, NOW + 10, isOfficer) })
     deliverAll(nodes)
-    test.assertEqual("knight", member.partition:PlayerProfileText(playerId, "discord"))
+    test.assertEqual("knight", member.partition:PlayerProfileText(playerId, "discordAlias"))
 
     -- A member's forged card about someone else is refused.
     local forged = addon.CardStore.Create({}):Write("bio", KITT, "forged", BONNIE, NOW + 11)
@@ -572,25 +576,26 @@ test.test("a note's requests go through the same checks and apply once", functio
     local inbox = inboxOf(addon, node)
     node.store:Write("alias", BONNIE, "Goliath", OFFICER, NOW)
     local notes = {
-        [KITT] = "Alias: Knight Industries Discord: kitt.2000",
+        [KITT] = "Alias: Knight Industries Discord: Zel windran",
         [KARR] = "Alias: goliath",
-        [DEVON] = "Discord: no..dots",
+        [DEVON] = "Discord: " .. string.rep("z", 33),
     }
 
     local written = inbox:Handle(notes, OFFICER, NOW)
     node.roster:Rebuild(OFFICER, NOW, "local")
     test.assertTrue(#written > 0)
     test.assertEqual("Knight Industries", node.store:Value("alias", KITT))
-    test.assertEqual("kitt.2000", node.store:Value("discord", KITT))
+    test.assertEqual("Zel windran", node.store:Value("discordAlias", KITT), "Discord: sets the alias")
+    test.assertEqual(nil, node.store:Get("discord", KITT), "never the Discord ID")
     test.assertEqual(OFFICER, node.store:Get("alias", KITT).a)
     test.assertEqual(nil, node.store:Get("alias", KARR), "a taken alias, ignoring case")
-    test.assertEqual(nil, node.store:Get("discord", DEVON))
+    test.assertEqual(nil, node.store:Get("discordAlias", DEVON))
 
     local read = inbox:Read(notes)
     test.assertEqual("applied", itemOf(read, KITT, "alias").status)
     test.assertEqual("rejected", itemOf(read, KARR, "alias").status)
     test.assertEqual(addon.RequestEngine.REASON_ALIAS_TAKEN, itemOf(read, KARR, "alias").reason)
-    test.assertEqual(addon.RequestEngine.REASON_DISCORD_INVALID, itemOf(read, DEVON, "discord").reason)
+    test.assertEqual(addon.RequestEngine.REASON_DISCORD_LONG, itemOf(read, DEVON, "discord").reason)
     test.assertEqual(0, #inbox:Handle(notes, GM, NOW + 5), "never twice, by any officer")
 
     -- A later edit stands; the stale note doesn't come back.
@@ -692,7 +697,7 @@ test.test("the Note requests page lists notes to clear with reasons, and waiting
     local node = newAddOn(addon, "Toolbox")
     local inbox = inboxOf(addon, node)
     node.store:Write("alias", BONNIE, "Goliath", OFFICER, NOW)
-    local notes = { [KITT] = "Alias: Knight", [KARR] = "Alias: Goliath", [MICHAEL] = "Alt: Kitt",
+    local notes = { [KITT] = "Alias: Knight Discord: Zelwindran", [KARR] = "Alias: Goliath", [MICHAEL] = "Alt: Kitt",
         [DEVON] = "DiscordId: 1234" }
     inbox:Handle(notes, OFFICER, NOW)
 
@@ -707,7 +712,9 @@ test.test("the Note requests page lists notes to clear with reasons, and waiting
     local text = table.concat(texts, "\n")
     test.assertContains(text, "name: " .. KARR .. "\nline: alias: Goliath - rejected: another player already goes by")
     test.assertContains(text, "should: Note should now read: (empty)")
-    test.assertContains(text, "line: discordId: 1234 - rejected: Discord IDs aren't supported yet")
+    test.assertContains(text, "line: Discord ID: 1234 - rejected: Only officers can set a Discord ID. Ask one in "
+        .. "Discord.")
+    test.assertContains(text, "line: Discord alias: Zelwindran - saved to the guild")
     test.assertContains(text, "line: alias: Knight - saved to the guild")
     test.assertContains(text, "line: alt: Kitt - waiting for Confirm: on " .. KITT)
     test.assertEqual("empty", addon.NoteInbox.PageRows({}, tostring)[1].kind)

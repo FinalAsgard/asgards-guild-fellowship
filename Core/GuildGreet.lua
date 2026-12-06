@@ -65,6 +65,10 @@ local GuildGreet = {
     SHOW_DELAY_MAX = 10,
     -- How much longer Greet stays locked after each greeting in a row.
     COOLDOWN_STEP_SECONDS = 2,
+    -- How long the Greetings card's Snooze lasts.
+    SNOOZE_SECONDS = 30 * 60,
+    -- Arrivals `/agf probe greet` lists, newest first.
+    ARRIVALS_KEPT = 5,
 }
 addon.GuildGreet = GuildGreet
 
@@ -87,15 +91,20 @@ Greet.__index = Greet
 --                 online, counting the user, or nil when unknown. Optional;
 --                 without it, greet weight never delays a prompt.
 --   inInstance    function() -> true in a dungeon, raid, battleground,
---                 arena or keystone run, where the user can turn prompts
---                 off. Optional.
+--                 arena or keystone run, where greetings snooze unless the
+--                 user turned that off. Optional.
+--   inParty       function() -> true in a party or raid group, where the
+--                 user can snooze greetings. Optional.
+--   onSnoozeChanged function() called after the Greetings card's Snooze
+--                 starts or is woken. Optional.
 --   slowModeMinutes function() -> the guild's Slow mode minutes (0 is
 --                 off). Optional; off without it.
 --   friendTier    function(key) -> the group friend tier (GroupFriends) of
 --                 the player character `key` belongs to, or nil. Optional;
 --                 nobody is a group friend without it.
 --   view         { Show = function(view, prompts, handlers) }: draws the
---                 prompts; handlers.greet(player) and handlers.close(player)
+--                 prompts; handlers.greet(player), handlers.close(player),
+--                 handlers.dismissAll() and handlers.snooze()
 function GuildGreet.Create(options)
     local greet = setmetatable({
         context = options.context,
@@ -114,8 +123,13 @@ function GuildGreet.Create(options)
         inInstance = options.inInstance or function()
             return false
         end,
+        inParty = options.inParty or function()
+            return false
+        end,
+        onSnoozeChanged = options.onSnoozeChanged or function() end,
         slowModeMinutes = options.slowModeMinutes,
         friendTier = options.friendTier,
+        arrivals = {},
         queue =addon.GreetPromptQueue.Create(),
         -- Greetings posted in a row, and when Greet unlocks.
         streak = 0,
@@ -139,7 +153,7 @@ function GuildGreet.Create(options)
             return greet:IsOwn(key)
         end,
         enabled = function()
-            return greet:IsEnabled() and not greet:QuietHere()
+            return greet:IsEnabled()
         end,
         categoryEnabled = function(category)
             local store = greet.store()
@@ -213,24 +227,121 @@ function Greet:IsEnabled()
     return store:GreetEnabled() and (selfKey == nil or store:GreetOnCharacter(selfKey))
 end
 
--- True inside an instance unless the user turned prompts on there.
-function Greet:QuietHere()
-    local store = self.store()
-    if store == nil or store:GreetInInstances() then
-        return false
-    end
-    local ok, inside = pcall(self.inInstance)
-    return ok and inside == true
+-- Whether `callback` answers true, false when it fails.
+local function holds(callback)
+    local ok, result = pcall(callback)
+    return ok and result == true
 end
 
--- The player moved, or prompts in instances were turned on or off: inside
--- an instance where they're off, waiting prompts close, and arrivals there
--- are never prompted later.
-function Greet:OnZoneChanged()
-    if self:QuietHere() then
-        self.queue:Clear()
-        self:Refresh()
+-- Whether greetings are snoozed at `now`: the Greetings card's Snooze is
+-- running, or the user is inside an instance (unless they turned that
+-- snooze off) or in a party with that snooze on.
+function Greet:Snoozed(now)
+    local store = self.store()
+    if store == nil then
+        return false
     end
+    local snoozedUntil = store:GreetSnoozedUntil()
+    if snoozedUntil ~= nil and type(now) == "number" and now < snoozedUntil then
+        return true
+    end
+    if not store:GreetInInstances() and holds(self.inInstance) then
+        return true
+    end
+    return store:GreetSnoozeInParty() and holds(self.inParty)
+end
+
+-- Whether a snooze at `now` leaves out the player character `key` belongs
+-- to: everyone, except the group friends whose name a prompt stars
+-- (Frequent, Top 5 and Friends) while Greet friends while snoozed is on.
+function Greet:SnoozedOut(key, now)
+    if not self:Snoozed(now) then
+        return false
+    end
+    local store = self.store()
+    if not store:GreetFriendsWhileSnoozed() then
+        return true
+    end
+    local tier = self:groupedTier(key)
+    return not (tier == addon.GroupFriends.FREQUENT or addon.GroupFriends.IsStarred(tier))
+end
+
+-- When the Greetings card's Snooze ends, or nil when it isn't running at
+-- `now`.
+function Greet:SnoozedUntil(now)
+    local store = self.store()
+    local snoozedUntil = store and store:GreetSnoozedUntil()
+    if snoozedUntil == nil or type(now) ~= "number" or now >= snoozedUntil then
+        return nil
+    end
+    return snoozedUntil
+end
+
+-- The user pressed Snooze on the Greetings card: greetings snooze for
+-- SNOOZE_SECONDS, and the prompts showing close (a friend's stays while
+-- Greet friends while snoozed is on). When it runs out, onSnoozeChanged
+-- runs again (see watchSnooze). Returns true when it was saved.
+function Greet:Snooze()
+    local now = self.now()
+    local store = self.store()
+    if type(now) ~= "number" or store == nil or not store:SetGreetSnoozedUntil(now + GuildGreet.SNOOZE_SECONDS) then
+        return false
+    end
+    pcall(self.onSnoozeChanged)
+    self:Refresh()
+    return true
+end
+
+-- Runs onSnoozeChanged when the running snooze ends, once per snooze, so a
+-- Snooze button showing "Wake greetings" turns back. Covers a snooze kept
+-- through a reload too. Harmless after a Wake or a later Snooze: it only
+-- redraws.
+function Greet:watchSnooze(now)
+    local snoozedUntil = self:SnoozedUntil(now)
+    if snoozedUntil == nil or snoozedUntil == self.watchedSnooze or self.after == nil then
+        return
+    end
+    -- Marked watched only once a timer is set, so a refresh tries again.
+    local ok, scheduled = pcall(self.after, snoozedUntil - now, function()
+        pcall(self.onSnoozeChanged)
+    end)
+    if ok and scheduled then
+        self.watchedSnooze = snoozedUntil
+    end
+end
+
+-- Ends the Greetings card's Snooze early.
+function Greet:Wake()
+    local store = self.store()
+    if store == nil or not store:SetGreetSnoozedUntil(nil) then
+        return false
+    end
+    pcall(self.onSnoozeChanged)
+    return true
+end
+
+-- The player moved, joined or left a group, or a snooze setting changed:
+-- while snoozed, waiting prompts close (see dropSnoozed), and arrivals then
+-- are never prompted later.
+function Greet:OnSnoozeChanged()
+    self:Refresh()
+end
+
+-- While greetings are snoozed, closes every prompt the snooze leaves out
+-- (SnoozedOut), shown or waiting to show. Returns true when any closed.
+function Greet:dropSnoozed(now)
+    local prompts = self.queue:All(now)
+    if prompts[1] == nil or not self:Snoozed(now) then
+        return false
+    end
+    local removed = false
+    local index
+    for index = 1, #prompts do
+        if not prompts[index].preview and self:SnoozedOut(prompts[index].key, now) then
+            removed = self.queue:Remove(prompts[index].player) or removed
+        end
+    end
+    return removed
 end
 
 -- True for any of the user's own characters.
@@ -375,11 +486,25 @@ function Greet:OnPresence(kind, rawName)
     end
     -- A category with no greetings has nothing to say, so it never prompts,
     -- and a player who has had enough greetings already isn't prompted.
-    -- During Slow mode's cooldown only joins and held friends are.
-    if prompt == nil or #self:Library():Greetings(prompt.category) == 0 or self:NeverGrouped(key)
-        or (prompt.category ~= addon.GreetPolicy.JOIN and self:SlowFor(now) > 0 and not self:HasPerks(key))
-        or self.tally:Reached(prompt.player, self:Cap(prompt.category, prompt.key), now)
-    then
+    -- During Slow mode's cooldown only joins and held friends are, and while
+    -- greetings are snoozed only the friends a snooze spares.
+    local skipped
+    if prompt == nil then
+        skipped = self:IsEnabled() and "no prompt: a relog or alt switch, or that kind of greeting is off"
+            or "no prompt: Greet is off on this character"
+    elseif self:SnoozedOut(key, now) then
+        skipped = "no prompt: greetings are snoozed"
+    elseif #self:Library():Greetings(prompt.category) == 0 then
+        skipped = "no prompt: no " .. prompt.category .. " greetings are written"
+    elseif self:NeverGrouped(key) then
+        skipped = "no prompt: Greet prompts for leaves out who you never grouped with"
+    elseif prompt.category ~= addon.GreetPolicy.JOIN and self:SlowFor(now) > 0 and not self:HasPerks(key) then
+        skipped = "no prompt: Slow mode's cooldown"
+    elseif self.tally:Reached(prompt.player, self:Cap(prompt.category, prompt.key), now) then
+        skipped = "no prompt: greeted enough already"
+    end
+    if skipped ~= nil then
+        self:noteArrival(rawName, kind, skipped, now)
         return
     end
     prompt.rawName = rawName
@@ -392,11 +517,40 @@ function Greet:OnPresence(kind, rawName)
     end) then
         delay = 0
     end
+    self:noteArrival(rawName, kind, "prompted, showing after " .. delay .. "s", now)
     local expiresAt = self.queue:Add(prompt, now, delay)
     self.after(expiresAt - now, function()
         self:Refresh()
     end)
     self:Refresh()
+end
+
+-- Notes for `/agf probe greet` that `name` arrived (`kind`) at `now` and
+-- what came of it, keeping the newest ARRIVALS_KEPT.
+function Greet:noteArrival(name, kind, outcome, now)
+    table.insert(self.arrivals, 1, { name = name, kind = kind, outcome = outcome, at = now })
+    self.arrivals[GuildGreet.ARRIVALS_KEPT + 1] = nil
+end
+
+-- What `/agf probe greet` says about prompts at `now`: whether greetings
+-- are on and snoozed, then the latest arrivals, newest first, and whether
+-- each got a prompt (and why not).
+function Greet:ArrivalProbeLines(now)
+    local lines = {
+        "Greet on here: " .. (self:IsEnabled() and "yes" or "no") .. ", snoozed: "
+            .. (self:Snoozed(now) and "yes" or "no") .. ", prompts showing: " .. #self.queue:Visible(now),
+    }
+    if self.arrivals[1] == nil then
+        table.insert(lines, "No guildmate has come online or joined since you logged in.")
+    end
+    local index
+    for index = 1, #self.arrivals do
+        local arrival = self.arrivals[index]
+        local ago = type(now) == "number" and math.max(0, math.floor(now - arrival.at)) or 0
+        table.insert(lines, tostring(arrival.name) .. " (" .. arrival.kind .. ", " .. ago .. "s ago): "
+            .. arrival.outcome)
+    end
+    return lines
 end
 
 -- The guild's Slow mode minutes: 0 when off or unknown.
@@ -605,10 +759,15 @@ end
 -- streak.
 function Greet:Refresh()
     local now = self.now()
-    if type(now) ~= "number" or self.view == nil then
+    if type(now) ~= "number" then
+        return
+    end
+    self:watchSnooze(now)
+    if self.view == nil then
         return
     end
     self:dropDeparted(now)
+    self:dropSnoozed(now)
     self:dropUngrouped(now)
     self:dropSlowed(now)
     self:dropCapped(now)
@@ -650,6 +809,12 @@ function Greet:Refresh()
         end,
         close = function(player)
             self:Close(player)
+        end,
+        dismissAll = function()
+            self:DismissAll()
+        end,
+        snooze = function()
+            self:Snooze()
         end,
     }, lockedFor)
 end
@@ -1022,6 +1187,21 @@ end
 -- The user closed a prompt without greeting.
 function Greet:Close(player)
     self.queue:Remove(player)
+    self:Refresh()
+end
+
+-- The user closed the Greetings card: every prompt showing now closes
+-- without a greeting. Ones still waiting to show are kept.
+function Greet:DismissAll()
+    local now = self.now()
+    if type(now) ~= "number" then
+        return
+    end
+    local prompts = self.queue:Visible(now)
+    local index
+    for index = 1, #prompts do
+        self.queue:Remove(prompts[index].player)
+    end
     self:Refresh()
 end
 

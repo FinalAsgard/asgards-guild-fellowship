@@ -31,12 +31,18 @@ local Widgets = {
     PROMPT_WIDTH = 360,
     -- A TextPrompt's note under its title: one line of small text.
     PROMPT_NOTE_HEIGHT = 14,
+    -- A ConfirmPrompt's choice row: a name and a line under it.
+    CHOICE_HEIGHT = 44,
+    -- A TextPrompt's locked second field.
+    LOCKED_ALPHA = 0.5,
     -- The least room a ConfirmPrompt gives its text: three lines of body
     -- text, in case the client can't measure it yet.
     CONFIRM_TEXT_HEIGHT = 54,
     PROMPT_MULTILINE_HEIGHT = 96,
     DOT_SIZE = 6,
     INFO_SIZE = 16,
+    -- The Discord bubble beside a merge offer on the Review tab.
+    DISCORD_MARK_SIZE = 13,
     -- A stepper's buttons and number, and how holding a button repeats:
     -- the wait before the first repeat, then between repeats, in seconds.
     STEPPER_BUTTON = 24,
@@ -400,16 +406,42 @@ function UI:Chip(parent, onClear)
     return chip
 end
 
--- A one-line tooltip on `frame` (a button, say) while it's hovered, kept
--- as `frame.hint` too. Hooked, so the frame's own mouseover still runs.
+-- Fills `tooltip` from hint table `hint`: its title (in Theme color
+-- `titleColor`, else the text color), each row { label, value } as a muted
+-- label left and its value right, and each note wrapped under them.
+local function fillHint(tooltip, hint)
+    local title = { Theme.Color(hint.titleColor or "text") }
+    tooltip:SetText(hint.title or "", title[1], title[2], title[3], 1)
+    local muted, text = { Theme.Color("muted") }, { Theme.Color("text") }
+    local index
+    for index = 1, #(hint.rows or {}) do
+        local row = hint.rows[index]
+        tooltip:AddDoubleLine(row[1], row[2], muted[1], muted[2], muted[3], text[1], text[2], text[3])
+    end
+    for index = 1, #(hint.notes or {}) do
+        tooltip:AddLine(hint.notes[index], muted[1], muted[2], muted[3], true)
+    end
+end
+
+-- A tooltip on `frame` (a button, say) while it's hovered, kept as
+-- `frame.hint` too: a line of text, or a hint table { title, titleColor?,
+-- rows = { { label, value } }, notes = { text } } laid out as a titled
+-- list. Hooked, so the frame's own mouseover still runs.
 function UI:Hint(frame, text)
     local environment = self.environment
     frame.hint = text
     frame:HookScript("OnEnter", function(self)
         local tooltip = environment.GameTooltip
-        if type(tooltip) == "table" and type(self.hint) == "string" then
+        if type(tooltip) ~= "table" then
+            return
+        end
+        if type(self.hint) == "string" then
             tooltip:SetOwner(self, "ANCHOR_TOP")
             tooltip:SetText(self.hint, 1, 1, 1, 1, true)
+            tooltip:Show()
+        elseif type(self.hint) == "table" then
+            tooltip:SetOwner(self, "ANCHOR_TOP")
+            pcall(fillHint, tooltip, self.hint)
             tooltip:Show()
         end
     end)
@@ -1254,17 +1286,23 @@ function UI:TextInput(parent, width, maxLetters, onChange, options)
     return field
 end
 
--- A small dialog over everything that asks for one piece of text: a title,
--- a field, and Save and Cancel. Open(options) shows it:
+-- A small dialog over everything that asks for one piece of text (or two):
+-- a title, a field, and Save and Cancel. Open(options) shows it:
 --   title      what's asked ("Alias for Toolbox")
---   note       a small grey line under the title ("Leave empty to clear."),
---              or nil for none
+--   label      optional: the field's name, in bold under the title
+--   note       a small grey line under the title, or the label ("Leave
+--              empty to clear."), or nil for none
 --   text       what the field starts with
 --   maxLetters the most characters it holds
 --   maxBytes   the most bytes, for a multiline field (an accented letter
 --              takes two)
 --   multiline  true for a taller field that keeps line breaks (a bio)
---   onSave     function(text): Save, or Enter in a one-line field
+--   second     optional, under the field: { label, note, text, maxLetters
+--              } for a second one-line field, or, with `readOnly`, just its
+--              label and note; with `locked`, the field shows `text` greyed
+--              out and can't be changed (its text isn't saved)
+--   onSave     function(text, secondText): Save, or Enter in a one-line
+--              field (`secondText` only with a second field)
 -- A click outside it, Cancel or Escape closes it without saving. Close(),
 -- IsOpen() and Save() (as the button does) are there for its owner.
 function UI:TextPrompt(parent)
@@ -1299,11 +1337,19 @@ function UI:TextPrompt(parent)
     prompt.title:SetPoint("TOPLEFT", prompt, "TOPLEFT", pad, -pad)
     prompt.title:SetPoint("RIGHT", prompt, "RIGHT", -pad, 0)
     prompt.title:SetJustifyH("LEFT")
-    prompt.note = self:Text(prompt, "", "regular", "small", "muted")
-    prompt.note:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
-    prompt.note:SetWidth(width - 2 * pad)
-    prompt.note:SetJustifyH("LEFT")
-    prompt.note:Hide()
+    local function line(weight, size, color)
+        local text = self:Text(prompt, "", weight, size, color)
+        text:SetWidth(width - 2 * pad)
+        text:SetJustifyH("LEFT")
+        text:Hide()
+        return text
+    end
+    prompt.label = line("semibold", "body", "text")
+    prompt.note = line("regular", "small", "muted")
+    prompt.secondLabel = line("semibold", "body", "text")
+    prompt.secondNote = line("regular", "small", "muted")
+    prompt.second = self:field(prompt, width - 2 * pad)
+    prompt.second:Hide()
     prompt.single = self:field(prompt, width - 2 * pad)
     prompt.multi = self:field(prompt, width - 2 * pad)
     prompt.multi:SetHeight(Widgets.PROMPT_MULTILINE_HEIGHT)
@@ -1312,14 +1358,16 @@ function UI:TextPrompt(parent)
     prompt.multi.box:SetPoint("TOPLEFT", prompt.multi, "TOPLEFT", Theme.SPACING.s, -5)
     prompt.multi.box:SetPoint("BOTTOMRIGHT", prompt.multi, "BOTTOMRIGHT", -Theme.SPACING.s, 5)
     local _, field
-    for _, field in ipairs({ prompt.single, prompt.multi }) do
+    for _, field in ipairs({ prompt.single, prompt.multi, prompt.second }) do
         field.box:SetScript("OnEscapePressed", function()
             prompt:Close()
         end)
     end
-    prompt.single.box:SetScript("OnEnterPressed", function()
-        prompt:Save()
-    end)
+    for _, field in ipairs({ prompt.single, prompt.second }) do
+        field.box:SetScript("OnEnterPressed", function()
+            prompt:Save()
+        end)
+    end
     prompt.save = self:Button(prompt, "Save", "primary", function()
         prompt:Save()
     end)
@@ -1338,19 +1386,33 @@ function UI:TextPrompt(parent)
         local hidden = options.multiline and prompt.single or prompt.multi
         hidden:Hide()
         shown:Show()
-        -- The field goes under the note when there is one, else the title.
-        local hasNote = type(options.note) == "string" and options.note ~= ""
-        prompt.note:SetText(hasNote and options.note or "")
-        shown:ClearAllPoints()
-        if hasNote then
-            prompt.note:Show()
-            shown:SetPoint("TOPLEFT", prompt.note, "BOTTOMLEFT", 0, -Theme.SPACING.s)
-        else
-            prompt.note:Hide()
-            shown:SetPoint("TOPLEFT", prompt.title, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+        -- Each part goes under the one before it, from the title down;
+        -- `height` adds up what's placed.
+        local above, height = prompt.title, 2 * pad + 22
+        local function place(region, gap, regionHeight)
+            region:ClearAllPoints()
+            region:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -gap)
+            region:Show()
+            above, height = region, height + gap + regionHeight
         end
-        local noteHeight = hasNote and (Theme.SPACING.xs + Widgets.PROMPT_NOTE_HEIGHT - Theme.SPACING.m
-            + Theme.SPACING.s) or 0
+        -- A line of text, when there is one: as tall as it wraps to.
+        local function text(region, value, gap)
+            if type(value) ~= "string" or value == "" then
+                region:SetText("")
+                region:Hide()
+                return false
+            end
+            region:SetText(value)
+            local ok, measured = pcall(region.GetStringHeight, region)
+            local lineHeight = math.max(Widgets.PROMPT_NOTE_HEIGHT, ok and type(measured) == "number" and measured or 0)
+            region:SetHeight(lineHeight)
+            place(region, gap, lineHeight)
+            return true
+        end
+        local labelled = text(prompt.label, options.label, Theme.SPACING.m)
+        local noted = text(prompt.note, options.note, Theme.SPACING.xs)
+        local fieldHeight = options.multiline and Widgets.PROMPT_MULTILINE_HEIGHT or Widgets.INPUT_HEIGHT
+        place(shown, (labelled or noted) and Theme.SPACING.s or Theme.SPACING.m, fieldHeight)
         prompt.field = shown
         shown.box:SetMaxLetters(options.maxLetters or 0)
         if options.maxBytes ~= nil then
@@ -1358,9 +1420,32 @@ function UI:TextPrompt(parent)
             shown.box:SetMaxBytes(options.maxBytes + 1)
         end
         shown:SetValue(options.text or "")
-        local fieldHeight = options.multiline and Widgets.PROMPT_MULTILINE_HEIGHT or Widgets.INPUT_HEIGHT
-        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.m + noteHeight + fieldHeight + Theme.SPACING.l
-            + Widgets.BUTTON_HEIGHT)
+        -- The second field (or its words alone), under the first.
+        local second = options.second
+        local shownSecond = second ~= nil and not second.readOnly
+        prompt.secondOpen = shownSecond and not second.locked
+        text(prompt.secondLabel, second and second.label, Theme.SPACING.l)
+        text(prompt.secondNote, second and second.note, Theme.SPACING.xs)
+        if shownSecond then
+            place(prompt.second, Theme.SPACING.s, Widgets.INPUT_HEIGHT)
+            prompt.second.box:SetMaxLetters(second.maxLetters or 0)
+            prompt.second:SetValue(second.text or "")
+            -- A locked one is greyed out and takes no typing.
+            local box = prompt.second.box
+            prompt.second.locked = second.locked == true
+            if second.locked then
+                box:Disable()
+                box:EnableMouse(false)
+                prompt.second:SetAlpha(Widgets.LOCKED_ALPHA)
+            else
+                box:Enable()
+                box:EnableMouse(true)
+                prompt.second:SetAlpha(1)
+            end
+        else
+            prompt.second:Hide()
+        end
+        prompt:SetHeight(height + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
         prompt.open = true
         catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)
         prompt:SetFrameLevel(Widgets.MENU_LEVEL)
@@ -1380,9 +1465,10 @@ function UI:TextPrompt(parent)
             return
         end
         local options, field = prompt.options, prompt.field
+        local secondText = prompt.secondOpen and prompt.second:GetValue() or nil
         prompt:Close()
         if options ~= nil and field ~= nil and options.onSave ~= nil then
-            options.onSave(field:GetValue())
+            options.onSave(field:GetValue(), secondText)
         end
     end
     function prompt.Close()
@@ -1403,7 +1489,12 @@ end
 --   text      what happens, in grey under it
 --   action    the button's words ("Delete")
 --   cancel    Cancel's words, when not "Cancel" ("No")
---   onConfirm function(): the button was pressed
+--   choices   optional: rows to pick one of under the text, each { label,
+--             sub } (a name in bold, a grey line under it); the first is
+--             picked until another is clicked
+--   note      optional: a small grey line under the choices
+--   onConfirm function(choice): the button was pressed (`choice` the
+--             picked row's index, with choices)
 -- A click outside it or Cancel closes it and does nothing. (It takes no
 -- keys, so it never swallows the player's keybinds.) Close(), IsOpen() and
 -- Confirm() (as the button does) are there for its owner.
@@ -1450,6 +1541,41 @@ function UI:ConfirmPrompt(parent)
     if type(prompt.text.SetNonSpaceWrap) == "function" then
         prompt.text:SetNonSpaceWrap(true)
     end
+    prompt.note = self:Text(prompt, "", "regular", "small", "muted")
+    prompt.note:SetWidth(width - 2 * pad)
+    prompt.note:SetJustifyH("LEFT")
+    prompt.note:SetWordWrap(true)
+    prompt.note:Hide()
+    -- The choice rows, made on first use: Buttons, the picked one green.
+    prompt.choices = {}
+    local ui = self
+    local function choiceRow(index)
+        local row = prompt.choices[index]
+        if row == nil then
+            row = ui:frame("Button", prompt)
+            round(row, Theme.RADIUS.button, "surface", "border")
+            row:SetSize(width - 2 * pad, Widgets.CHOICE_HEIGHT)
+            row.label = ui:Text(row, "", "semibold", "body", "text")
+            row.label:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m, -Theme.SPACING.s)
+            row.sub = ui:Text(row, "", "regular", "small", "muted")
+            row.sub:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+            row:SetScript("OnClick", function()
+                prompt:Choose(index)
+            end)
+            prompt.choices[index] = row
+        end
+        return row
+    end
+    function prompt.Choose(_, index)
+        prompt.chosen = index
+        local rowIndex
+        for rowIndex = 1, #prompt.choices do
+            local picked = rowIndex == index
+            prompt.choices[rowIndex]:SetBorder(picked and "green" or "border")
+            prompt.choices[rowIndex]:SetFill(picked and "hover" or "surface")
+            prompt.choices[rowIndex].picked = picked
+        end
+    end
     prompt.action = self:Button(prompt, "", "danger", function()
         prompt:Confirm()
     end)
@@ -1470,7 +1596,41 @@ function UI:ConfirmPrompt(parent)
         local ok, height = pcall(prompt.text.GetStringHeight, prompt.text)
         local textHeight = math.max(Widgets.CONFIRM_TEXT_HEIGHT, ok and type(height) == "number" and height or 0)
         prompt.text:SetHeight(textHeight)
-        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + Theme.SPACING.l + Widgets.BUTTON_HEIGHT)
+        -- The choices and the note, under the text.
+        local above, extra = prompt.text, 0
+        local choices = options.choices or {}
+        local index
+        for index = 1, math.max(#choices, #prompt.choices) do
+            local choice = choices[index]
+            if choice ~= nil then
+                local row = choiceRow(index)
+                row.label:SetText(choice.label or "")
+                row.sub:SetText(choice.sub or "")
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+                row:Show()
+                above, extra = row, extra + Theme.SPACING.s + Widgets.CHOICE_HEIGHT
+            else
+                prompt.choices[index]:Hide()
+            end
+        end
+        if choices[1] ~= nil then
+            prompt:Choose(1)
+        end
+        if type(options.note) == "string" and options.note ~= "" then
+            prompt.note:SetText(options.note)
+            prompt.note:ClearAllPoints()
+            prompt.note:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+            local noteOk, noteHeight = pcall(prompt.note.GetStringHeight, prompt.note)
+            noteHeight = math.max(Widgets.PROMPT_NOTE_HEIGHT, noteOk and type(noteHeight) == "number" and noteHeight
+                or 0)
+            prompt.note:Show()
+            extra = extra + Theme.SPACING.s + noteHeight
+        else
+            prompt.note:Hide()
+        end
+        prompt:SetHeight(2 * pad + 22 + Theme.SPACING.s + textHeight + extra + Theme.SPACING.l
+            + Widgets.BUTTON_HEIGHT)
         prompt.open = true
         catcher:SetFrameLevel(Widgets.MENU_LEVEL - 1)
         prompt:SetFrameLevel(Widgets.MENU_LEVEL)
@@ -1488,7 +1648,7 @@ function UI:ConfirmPrompt(parent)
         local options = prompt.options
         prompt:Close()
         if options ~= nil and options.onConfirm ~= nil then
-            options.onConfirm()
+            options.onConfirm(options.choices ~= nil and prompt.chosen or nil)
         end
     end
     function prompt.Close()

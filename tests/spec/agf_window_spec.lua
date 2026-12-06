@@ -246,6 +246,43 @@ test.test("agf window: opens on the LFG page, titled Guild LFG Board, with the s
     test.assertFalse(window:IsOpen())
 end)
 
+test.test("agf window: Out of date flashes beside the version once a guildmate has a newer release", function()
+    local _, window, environment = newWindow()
+    test.assertTrue(window:Open("lfg"))
+
+    test.assertFalse(window:IsOutOfDate())
+    window:SetNewerVersion("v1.0.1")
+    test.assertTrue(window:IsOutOfDate())
+    local flag = window.outOfDate
+    test.assertEqual("Out of date", flag.label.text)
+    test.assertEqual("A guildmate has version v1.0.1. Update the add-on to get it.", flag.hint)
+
+    window:SetNewerVersion(nil)
+    test.assertFalse(window:IsOutOfDate())
+end)
+
+test.test("agf window: a newer release heard before the window opens shows as it opens", function()
+    local addon = test.newAddon("Core/SettingsModel.lua", "Adapters/Theme.lua", "Adapters/Widgets.lua",
+        "Adapters/AgfWindow.lua")
+    local environment = fakeFrames.install({ UISpecialFrames = {} })
+    local window = addon.AgfWindow.Create({ environment = environment, Print = function() end }, {
+        modules = { { id = "lfg", label = "LFG", title = "Guild LFG Board" } },
+        settings = addon.SettingsModel.Create(),
+        character = function()
+            return { name = "Hammer", level = 24 }
+        end,
+        version = "v1.0.0",
+        newerVersion = function()
+            return "v1.1.0"
+        end,
+    })
+
+    test.assertTrue(window:Open("lfg"))
+
+    test.assertTrue(window:IsOutOfDate())
+    test.assertContains(window.outOfDate.hint, "v1.1.0")
+end)
+
 test.test("agf window: the gear toggles the module's popup; a click elsewhere closes it", function()
     local _, window = newWindow()
     window:Open("lfg")
@@ -752,6 +789,36 @@ test.test("agf window: popup rows draw a toggle with info, an action button and 
     window:Close()
     test.assertFalse(state.moving)
     test.assertEqual("Move greeting pop-ups", move.label.text)
+
+    -- A mode changed outside the window (the Greetings card's Snooze, say)
+    -- shows once the model hears of it, and whenever the popup opens.
+    state.moving = true
+    settings:Changed("greetMove")
+    test.assertEqual("Done moving", move.label.text)
+    state.moving = false
+    window:Open("greetings")
+    window.gear.scripts.OnClick(window.gear)
+    test.assertEqual("Move greeting pop-ups", move.label.text)
+end)
+
+test.test("agf window: a newer release set before the window is made shows as it opens", function()
+    local addon = test.newAddon("Core/SettingsModel.lua", "Adapters/Theme.lua", "Adapters/Widgets.lua",
+        "Adapters/AgfWindow.lua")
+    local environment = fakeFrames.install({ UISpecialFrames = {} })
+    local window = addon.AgfWindow.Create({ environment = environment, Print = function() end }, {
+        modules = { { id = "lfg", label = "LFG", title = "Guild LFG Board" } },
+        settings = addon.SettingsModel.Create(),
+        character = function()
+            return { name = "Hammer", level = 24 }
+        end,
+        version = "v1.0.0",
+    })
+
+    window:SetNewerVersion("v1.2.0")
+    test.assertTrue(window:Open("lfg"))
+
+    test.assertTrue(window:IsOutOfDate())
+    test.assertContains(window.outOfDate.hint, "v1.2.0")
 end)
 
 test.test("agf window: a stepper steps to the next multiple, clamps, repeats while held, and takes a typed value", function()
@@ -879,4 +946,43 @@ test.test("agf window: a menu widens to fit its longest line, and never narrows 
     end)
     menu:Open(anchor, items)
     test.assertEqual(300, rawget(menu, "width"))
+end)
+
+test.test("widgets: a hint table shows as a titled list, labels left and values right, notes under them", function()
+    local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua")
+    local environment = fakeFrames.install({})
+    local tooltip = { lines = {} }
+    function tooltip.SetOwner() end
+    function tooltip.SetText(_, text, r, g, b)
+        tooltip.lines = { text }
+        tooltip.titleColor = { r, g, b }
+    end
+    function tooltip.AddDoubleLine(_, left, right)
+        table.insert(tooltip.lines, left .. " | " .. right)
+    end
+    function tooltip.AddLine(_, text, _, _, _, wrap)
+        table.insert(tooltip.lines, text)
+        tooltip.wrapped = wrap
+    end
+    function tooltip.Show() end
+    function tooltip.Hide() end
+    environment.GameTooltip = tooltip
+    local ui = addon.Widgets.Create(environment)
+    local frame = environment.CreateFrame("Frame", nil, environment.UIParent)
+
+    ui:Hint(frame, { title = "Verified on Discord", titleColor = "green",
+        rows = { { "Alias", "Zelwindran" }, { "Discord ID", "FinalAsgard" } },
+        notes = { "The Discord bridge set this Discord ID." } })
+    frame.hooks.OnEnter(frame)
+
+    test.assertEqual("Verified on Discord", tooltip.lines[1])
+    test.assertEqual(addon.Theme.COLORS.green[1], tooltip.titleColor[1])
+    test.assertEqual("Alias | Zelwindran", tooltip.lines[2])
+    test.assertEqual("Discord ID | FinalAsgard", tooltip.lines[3])
+    test.assertEqual("The Discord bridge set this Discord ID.", tooltip.lines[4])
+    test.assertTrue(tooltip.wrapped, "a note wraps")
+
+    frame.hint = "Plain text"
+    frame.hooks.OnEnter(frame)
+    test.assertEqual("Plain text", tooltip.lines[1], "a text hint is still one line")
 end)

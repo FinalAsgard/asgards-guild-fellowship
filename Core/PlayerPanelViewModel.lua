@@ -135,11 +135,12 @@ local function profileText(partition, playerId, field)
     return text
 end
 
--- The Bio tab: a Location heading and the player's location, then a Bio
--- heading and their bio, each "Not set" when it isn't. Each heading names
--- the field it edits. `wrap(text) -> lines` breaks each into lines that
--- fit the panel.
-local function bioRows(location, bio, wrap)
+-- The Bio tab: a Discord heading with the player's Discord alias and ID,
+-- a Location heading and the player's location, then a Bio heading and
+-- their bio, each "Not set" when it isn't. Each heading names the field it
+-- edits ("discord" edits the alias and ID together). `wrap(text) -> lines`
+-- breaks each into lines that fit the panel.
+local function bioRows(discordAlias, discord, location, bio, wrap)
     local rows = {}
     local function add(heading, field, text)
         table.insert(rows, { kind = "section", text = heading, field = field })
@@ -152,6 +153,13 @@ local function bioRows(location, bio, wrap)
         for index = 1, #lines do
             table.insert(rows, { kind = "about", text = lines[index] })
         end
+    end
+    if discordAlias == nil and discord == nil then
+        add("Discord", "discord", nil)
+    else
+        table.insert(rows, { kind = "section", text = "Discord", field = "discord" })
+        table.insert(rows, { kind = "about", text = "Alias: " .. (discordAlias or "Not set") })
+        table.insert(rows, { kind = "about", text = "Discord ID: " .. (discord or "Not set") })
     end
     add("Location", "location", location)
     add("Bio", "bio", bio)
@@ -194,12 +202,12 @@ end
 -- where `isSelf` says the player is the user's own (it holds `selfKey`),
 -- `main` is the main's character key, `canMerge` whether the player
 -- can be merged into another (only with no alts), `declared` whether its
--- main was declared on purpose, `discord` the player's
--- Discord username or nil, `location` and `bio` the player's location and
--- bio or nil, `bioRows` the Bio tab's rows:
---   { kind = "section", text, field } ("Location" or "Bio", with the field
---   it edits: "location" or "bio"), then { kind = "about", text } lines, or
---   { kind = "empty", text = "Not set" },
+-- main was declared on purpose, `discord` the player's Discord ID or nil,
+-- `discordAlias` their Discord alias or nil, `location` and `bio` the
+-- player's location and bio or nil, `bioRows` the Bio tab's rows:
+--   { kind = "section", text, field } ("Discord", "Location" or "Bio", with
+--   the field it edits: "discord", "location" or "bio"), then { kind =
+--   "about", text } lines, or { kind = "empty", text = "Not set" },
 -- `joined` "Joined: …" or nil, `grouped`
 -- "Grouped together 3 times", 0 included (the header shows these),
 -- `logRows` the Log tab's rows: the ad count, when they
@@ -283,6 +291,8 @@ function PlayerPanelViewModel.Build(inputs)
     local joined = ask(inputs.joined, keys)
     joined = type(joined) == "string" and ("Joined: " .. joined) or nil
 
+    local discord = profileText(partition, inputs.playerId, "discord")
+    local discordAlias = profileText(partition, inputs.playerId, "discordAlias")
     local location = profileText(partition, inputs.playerId, "location")
     local bio = profileText(partition, inputs.playerId, "bio")
     table.insert(rows, { kind = "section", text = "Main" })
@@ -362,13 +372,14 @@ function PlayerPanelViewModel.Build(inputs)
         mainName = mainName,
         canMerge = altCount == 0,
         declared = partition:IsDeclared(player.main) == true,
-        discord = (partition:PlayerProfileText(inputs.playerId, "discord")),
+        discord = discord,
+        discordAlias = discordAlias,
         joined = joined,
         grouped = grouped,
         location = location,
         bio = bio,
         rows = rows,
-        bioRows = bioRows(location, bio, wrap),
+        bioRows = bioRows(discordAlias, discord, location, bio, wrap),
         logRows = logRows,
         isSelf = isSelf(partition, inputs.selfKey, inputs.playerId),
     }

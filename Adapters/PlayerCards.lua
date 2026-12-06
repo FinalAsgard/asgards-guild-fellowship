@@ -68,7 +68,8 @@ end
 -- game's class icon in the initial's place, where the game has it), sub
 -- (may carry color codes), color (the initial's class color, "ffrrggbb"), star,
 -- online, count (text shown in the online dot's place), greyed, tag (quiet
--- text after the name and star). ShowEmpty
+-- text after the name and star), discord (the hover of the Discord mark
+-- after the name, for a verified player; nil for none). ShowEmpty
 -- (text) makes it an empty slot that only shows `text`. SetSelected(on)
 -- borders it green.
 function PlayerCards.Small(ui, parent, callbacks)
@@ -204,13 +205,16 @@ function PlayerCards.Small(ui, parent, callbacks)
             card.star:Hide()
         end
         card.tag:SetText(fields.tag or "")
-        -- A long name is cut short before it crowds out the star and tag.
+        -- A long name is cut short before it crowds out the marks and tag.
         local cardWidth, nameWidth = card:GetWidth(), card.name:GetStringWidth()
         if type(cardWidth) == "number" and type(nameWidth) == "number" and cardWidth > 0 and nameWidth > 0 then
             local room = cardWidth - (2 * pad + 2 + PlayerCards.INITIAL_SIZE) - (pad + PlayerCards.DOT_SIZE + 6)
                 - (starred and PlayerCards.STAR_SIZE + 4 or 0) - ((fields.tag or "") ~= "" and PlayerCards.TAG_ROOM or 0)
             card.name:SetWidth(math.max(1, math.min(nameWidth, room)))
         end
+        -- The star, then the tag, after the name.
+        card.star:ClearAllPoints()
+        card.star:SetPoint("LEFT", card.name, "RIGHT", 4, 0)
         card.tag:ClearAllPoints()
         card.tag:SetPoint("LEFT", starred and card.star or card.name, "RIGHT", Theme.SPACING.xs + 2, 0)
         -- Clear of the online dot; a long tag is cut short.

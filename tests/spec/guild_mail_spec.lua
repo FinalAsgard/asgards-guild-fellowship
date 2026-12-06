@@ -197,6 +197,29 @@ test.test("guild mail audience: a Discord name on any character skips the whole 
     test.assertEqual("Gus Reed,Bo Reed,Zed Stone", names(recipients))
 end)
 
+test.test("guild mail audience: a player the Discord bridge verified is skipped too, ID or not", function()
+    local verified
+    local recipients = audience({
+        ranks = { [2] = true }, skipDiscord = true,
+        before = function(partition)
+            verified = partition:GetCharacter("gus reed-camelot").player
+        end,
+        isVerified = function(playerId)
+            return playerId == verified
+        end,
+    })
+    test.assertEqual("Ann Bell", names(recipients))
+
+    -- Not without the box ticked.
+    recipients = audience({
+        ranks = { [2] = true },
+        isVerified = function()
+            return true
+        end,
+    })
+    test.assertEqual("Ann Bell,Gus Reed", names(recipients))
+end)
+
 test.test("guild mail audience: a blank Discord name doesn't count as one", function()
     local recipients = audience({
         ranks = { [2] = true }, skipDiscord = true,
@@ -1810,7 +1833,7 @@ test.test("guild mail window: the preferences are summed up beside their Edit bu
     local _, world = newWindow()
     world.window:Render(MODEL)
 
-    test.assertEqual("Send to: Most recently online character · Skip Discord names",
+    test.assertEqual("Send to: Most recently online character · Skip Discord",
         world.window.preferencesText.text)
 end)
 

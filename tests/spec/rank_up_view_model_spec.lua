@@ -323,6 +323,7 @@ test.test("rank up view model: grid cells for every requirement kind", function(
     requirements:SetAutomated(4, "level", true, 70, RANKS[5], OFFICER, NOW)
     requirements:SetAutomated(4, "addon", true, nil, RANKS[5], OFFICER, NOW)
     requirements:SetAutomated(4, "discord", true, nil, RANKS[5], OFFICER, NOW)
+    requirements:SetAutomated(4, "discord-verified", true, nil, RANKS[5], OFFICER, NOW)
     requirements:Add(4, "Interview", "check-note", RANKS[5], OFFICER, NOW)
     -- Lead's join date is approximate. (A Due player's time is always met:
     -- one not met keeps them off the list.)
@@ -334,7 +335,7 @@ test.test("rank up view model: grid cells for every requirement kind", function(
     local row = view.rows[1]
     local Model = addon.RankUpViewModel
 
-    test.assertEqual(8, #view.columns)
+    test.assertEqual(9, #view.columns)
     local days = cellOf(row, "In the guild 7 days", view)
     test.assertEqual(Model.MET, days.state)
     test.assertEqual("≈44 d", days.text)
@@ -350,9 +351,12 @@ test.test("rank up view model: grid cells for every requirement kind", function(
     local seen = cellOf(row, "Has the Guild Fellowship Addon", view)
     test.assertEqual(Model.MISSING, seen.state)
     test.assertEqual("not seen", seen.text)
-    local discord = cellOf(row, "Has a Discord name set", view)
+    local discord = cellOf(row, "Has Discord ID", view)
     test.assertEqual(Model.MISSING, discord.state)
     test.assertEqual("not set", discord.text)
+    local linked = cellOf(row, "Discord linked to Battle.net", view)
+    test.assertEqual(Model.MISSING, linked.state)
+    test.assertEqual("not seen", linked.text)
     local rules = cellOf(row, "Read the rules", view)
     test.assertTrue(rules.check)
     test.assertTrue(rules.checked)
@@ -367,11 +371,20 @@ test.test("rank up view model: grid cells for every requirement kind", function(
     inputs.dates:Heard("alt", NOW - 3 * DAY)
     partition:SetProfileText("lead", "discord", "lead#1234", NOW, "lead")
     inputs.checks:Set("lead", requirements:ItemOfKind(4, "level"), true, "Levels on the alt", OFFICER, NOW)
+    -- And verified by the Discord bridge.
+    inputs.discord = function(playerId)
+        if playerId == partition:GetCharacter("lead").player then
+            return { verified = true, first = { at = NOW - 2 * DAY } }
+        end
+        return { verified = false }
+    end
     view = world.due()
     row = view.rows[1]
     test.assertEqual("seen 3 d ago", cellOf(row, "Has the Guild Fellowship Addon", view).text)
     test.assertEqual(Model.MET, cellOf(row, "Has the Guild Fellowship Addon", view).state)
-    test.assertEqual("lead#1234", cellOf(row, "Has a Discord name set", view).text)
+    test.assertEqual("lead#1234", cellOf(row, "Has Discord ID", view).text)
+    test.assertEqual(Model.MET, cellOf(row, "Discord linked to Battle.net", view).state)
+    test.assertEqual("verified", cellOf(row, "Discord linked to Battle.net", view).text)
     test.assertEqual(Model.OVERRIDDEN, cellOf(row, "Level 70", view).state)
     test.assertEqual("met by override", cellOf(row, "Level 70", view).text)
     test.assertEqual("Levels on the alt", cellOf(row, "Level 70", view).note)
@@ -685,4 +698,36 @@ test.test("rank up view model: sorting the grid by a column puts the players who
     world.inputs.rank = nil
     world.inputs.sortBy = world.rules.id
     test.assertEqual("zed Ready, alpha Due, beta Due, gamma Due", names(world.due()))
+end)
+
+test.test("rank up view model: Discord linked to Battle.net counts for Due and sorts its column",
+    function()
+    local world = newGuild({ linked = { 4, 30 }, unlinked = { 4, 30 } })
+    local inputs = world.inputs
+    local partition = inputs.partition
+    local linked = partition:GetCharacter("linked").player
+    inputs.requirements:SetAutomated(4, "discord-verified", true, nil, RANKS[5], OFFICER, NOW)
+    inputs.checks:Set("linked", world.rules, true, nil, OFFICER, NOW)
+    inputs.checks:Set("unlinked", world.rules, true, nil, OFFICER, NOW)
+    inputs.discord = function(playerId)
+        return { verified = playerId == linked, first = { at = NOW - DAY } }
+    end
+
+    local view = world.due()
+    test.assertEqual("linked Ready, unlinked Due", names(view), "only the verified player is ready")
+    local waiting = view.rows[2].waitingText
+    test.assertContains(waiting, "Discord linked to Battle.net")
+
+    -- Its grid column sorts the players who meet it to the top.
+    inputs.rank = 3
+    local column
+    local index
+    for index, column in ipairs(world.due().columns) do
+        if column.kind == "discord-verified" then
+            inputs.sortBy = column.id
+        end
+    end
+    test.assertTrue(inputs.sortBy ~= nil)
+    view = world.due()
+    test.assertEqual("linked", view.rows[1].name)
 end)

@@ -20,9 +20,11 @@ local _, addon = ...
 -- the candidates, a footnote and Cancel. Set alias..., Set Discord...
 -- and the Bio tab's Edit ask for the text in a small prompt.
 --
--- Officers get tabs across the top: Members (all of the above) and
--- Departed (a table of the characters that left the guild, each with Purge,
--- and Purge all departed, which asks first). Members get no tabs.
+-- Officers get tabs across the top: Members (all of the above), Departed
+-- (a table of the characters that left the guild, each with Purge, and
+-- Purge all departed, which asks first) and Review (board D3: the Discord
+-- bridge's merge offers, each with Different people and Merge X into Y).
+-- Members get no tabs.
 --
 -- It's built when the page is shown (Refresh). When the roster changes on
 -- its own (Update), the cards show what's new but keep their order and the
@@ -60,22 +62,33 @@ local RosterPage = {
     -- The player panel behind an open picker.
     DIMMED_ALPHA = 0.45,
     PICKER_SEARCH = "Search by alias, character or Discord",
-    -- An officer setting a Discord username another player already has.
-    DISCORD_TAKEN = "Discord Name Already Used",
+    -- An officer setting a Discord ID another player already has.
+    DISCORD_TAKEN = "Discord ID Already Used",
+    -- The Set Discord... popup's boxes (board D2): each one's name and the
+    -- small grey note under it, for an officer and for a member's own.
+    DISCORD_ALIAS = "Discord alias",
+    DISCORD_ALIAS_NOTE = "Their nickname on our Discord server. Leave empty to clear.",
+    DISCORD_ALIAS_OWN_NOTE = "Your nickname on our Discord server. Leave empty to clear.",
+    DISCORD_ID = "Discord ID (officers)",
+    DISCORD_ID_NOTE = "Their real Discord name, the one you can @. Unique: one player only. Leave empty to clear.",
+    DISCORD_ID_MEMBER_NOTE = "Only officers set the Discord ID. Ask one in Discord.",
+    -- Under a Discord ID the Discord bridge set: it can't be typed over.
+    DISCORD_ID_LOCKED_NOTE = "Set by the Discord bridge. It updates itself if their Discord name changes.",
     NO_MATCHES = "No players match.",
     -- The picker's modes: its title, prompt (given the name it's
     -- for), search placeholder, the list's label, what it says when
     -- nothing matches, and its footnote.
     PICKER_MODES = {
         link = { title = "Link as alt of", search = "Search by alias, character or Discord", label = "Players",
-            empty = "No players match.", footnote = "Matches aliases, every character's name and Discord usernames.",
+            empty = "No players match.",
+            footnote = "Matches aliases, every character's name, Discord aliases and Discord IDs.",
             prompt = function(name)
                 return "Link " .. name .. " as an alt of:"
             end },
         merge = { title = "Merge into player", search = "Search by alias, character or Discord", label = "Players",
             empty = "No players match.",
-            footnote = "Matches aliases, every character's name and Discord usernames. The whole player joins the "
-                .. "one you pick.",
+            footnote = "Matches aliases, every character's name, Discord aliases and Discord IDs. The whole player "
+                .. "joins the one you pick.",
             prompt = function(name)
                 return "Merge " .. name .. " into player:"
             end },
@@ -93,8 +106,18 @@ local RosterPage = {
     TABS = {
         { id = "members", label = "Members" },
         { id = "departed", label = "Departed" },
+        { id = "review", label = "Review" },
     },
     TABS_HEIGHT = 28,
+    -- A merge offer on the Review tab: its head, two lines of body, when it
+    -- was seen and its buttons.
+    REVIEW_ROW_HEIGHT = 128,
+    REVIEW_BUTTON_WIDTH = 120,
+    REVIEW_HEADING = "From the Discord bridge",
+    NO_REVIEWS = "Nothing to review. The Discord bridge's merge offers show here.",
+    -- The split question's choice for the character split off.
+    OWN_PLAYER = "becomes its own player",
+    SPLIT_OFFICERS_TITLE = "Ask an Officer",
     DEPARTED_ROW_HEIGHT = 54,
     PURGE_WIDTH = 80,
     PURGE_ALL_WIDTH = 160,
@@ -127,6 +150,14 @@ Page.__index = Page
 --   departed  function() -> RosterListModel.Departed's rows
 --   onPurge   function(key): purges one departed character
 --   onPurgeAll function(): purges every departed character
+--   reviews   function() -> the Review tab's merge offers, each { subject,
+--             head, body, seen, action } (see DiscordSightings:OfferText)
+--   onMergeOffer function(review): merges the offer's players
+--   onSeparate function(review): "Different people" for the offer
+--   discordSplit function(key) -> what splitting `key` off asks, when the
+--             Discord bridge anchored a member to its player: { discordId,
+--             playerName, playerSub (its other characters) }; nil asks
+--             nothing
 --   onError   function(text): tells the user why something didn't happen
 --   onRankTick, onSnooze  the panel's Rank tab (see
 --             PlayerDetailPanel.RankCallbacks)
@@ -143,11 +174,14 @@ Page.__index = Page
 --   searchPlayers function(key, query) -> { { id, label, matched } }: the
 --             players `key` may be linked to
 --   discordOwner function(key, text) -> { id, label } of the other player
---             that already has Discord username `text`, or nil
+--             that already has Discord ID `text`, or nil
 --   onMergeInto function(key, playerId): merges `key`'s whole player into
 --             `playerId` (officers)
---   onSetAlias, onSetDiscord, onSetMain(key, playerId), onMakeMain(key),
---   onDetach(key), onSetProfileText(key, field, text), onDeclare(key)
+--   onSetAlias, onSetDiscord (the Discord ID), onSetMain(key, playerId),
+--   onMakeMain(key), onDetach(key, keep) (`keep`, after the split question:
+--   "player" or "character", the side keeping the Discord identity),
+--   onSetProfileText(key, field, text)
+--   (the Discord alias, location or bio), onDeclare(key)
 function RosterPage.Create(content, ui, options)
     local page = setmetatable({ content = content, ui = ui, options = options, query = "",
         sort = addon.RosterListModel.SORTS[1].id, onlineOnly = false }, Page)
@@ -406,6 +440,93 @@ function Page:buildTabs()
     self.tabs:Hide()
     self.departedBody = ui:frame("Frame", content)
     self:buildDeparted(self.departedBody)
+    self.reviewBody = ui:frame("Frame", content)
+    self:buildReview(self.reviewBody)
+end
+
+-- The Review tab: the Discord bridge's merge offers, newest first.
+function Page:buildReview(body)
+    local ui, owner = self.ui, self
+    self.reviewHeading = ui:SectionLabel(body, Theme.Label(RosterPage.REVIEW_HEADING))
+    self.reviewHeading:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -6)
+    self.reviewList = ui:PooledList(body, {
+        height = RosterPage.REVIEW_ROW_HEIGHT,
+        gap = Theme.SPACING.s,
+        step = RosterPage.SCROLL_STEP,
+        viewport = RosterPage.VIEWPORT,
+        build = function(_, parent)
+            return owner:buildReviewRow(parent)
+        end,
+        fill = function(frame, row)
+            owner:fillReviewRow(frame, row)
+        end,
+    })
+    self.reviewList:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -RosterPage.HEADER_HEIGHT - Theme.SPACING.m)
+    self.reviewList:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+    self.noReviews = ui:Text(body, RosterPage.NO_REVIEWS, "regular", "body", "muted")
+    self.noReviews:SetPoint("TOPLEFT", self.reviewList, "TOPLEFT", 0, 0)
+end
+
+-- A merge offer: its head with the Discord bubble, what the bridge saw,
+-- who saw it and when, and Different people and Merge X into Y.
+function Page:buildReviewRow(parent)
+    local ui, owner = self.ui, self
+    local pad = Theme.SPACING.m
+    local row = ui:Panel(parent)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetTexture(Theme.TEXTURES.discord)
+    row.icon:SetSize(addon.Widgets.DISCORD_MARK_SIZE, addon.Widgets.DISCORD_MARK_SIZE)
+    row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", pad, -pad)
+    row.head = ui:Text(row, "", "semibold", "body", "text")
+    row.head:SetPoint("LEFT", row.icon, "RIGHT", Theme.SPACING.s, 0)
+    row.head:SetPoint("RIGHT", row, "RIGHT", -pad, 0)
+    row.head:SetJustifyH("LEFT")
+    row.head:SetWordWrap(false)
+    row.body = ui:Text(row, "", "regular", "body", "text")
+    row.body:SetPoint("TOPLEFT", row.icon, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    row.body:SetPoint("RIGHT", row, "RIGHT", -pad, 0)
+    row.body:SetJustifyH("LEFT")
+    row.body:SetWordWrap(true)
+    row.seen = ui:Text(row, "", "regular", "small", "muted")
+    row.seen:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", pad, pad + 6)
+    row.merge = ui:Button(row, "", "primary", function()
+        if row.entry ~= nil then
+            owner:call("onMergeOffer", row.entry)
+            owner:refreshReview()
+            owner:changed()
+        end
+    end)
+    row.merge:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -pad, pad)
+    row.different = ui:Button(row, "Different people", "secondary", function()
+        if row.entry ~= nil then
+            owner:call("onSeparate", row.entry)
+            owner:refreshReview()
+        end
+    end)
+    row.different:SetWidth(RosterPage.REVIEW_BUTTON_WIDTH)
+    row.different:SetPoint("RIGHT", row.merge, "LEFT", -Theme.SPACING.s, 0)
+    return row
+end
+
+function Page:fillReviewRow(frame, entry)
+    frame.entry = entry
+    frame.head:SetText(entry.head or "")
+    frame.body:SetText(entry.body or "")
+    frame.seen:SetText(entry.seen or "")
+    frame.merge:SetLabel(entry.action or "Merge")
+    -- Wide enough for "Merge Dawn into Bright".
+    local ok, width = pcall(frame.merge.label.GetStringWidth, frame.merge.label)
+    frame.merge:SetWidth(math.max(RosterPage.REVIEW_BUTTON_WIDTH,
+        (ok and type(width) == "number" and width or 0) + 2 * Theme.SPACING.m))
+end
+
+-- The Review tab again, with its count in the tab.
+function Page:refreshReview()
+    local rows = self:call("reviews") or {}
+    self.reviewRows = rows
+    self.reviewList:SetRows(rows)
+    self.tabs:SetLabel("review", "Review" .. (rows[1] ~= nil and (DOT .. #rows) or ""))
+    setShown(self.noReviews, rows[1] == nil)
 end
 
 -- The Departed tab: a line saying how many left and Purge all departed
@@ -524,15 +645,18 @@ function Page:cancelPurgeAll()
     self.purgeCancel:Hide()
 end
 
--- Shows tab `id` ("members" or "departed").
+-- Shows tab `id` ("members", "departed" or "review").
 function Page:ShowTab(id)
     self.tab = id
     self.tabs:Select(id)
     self.menu:Close()
     setShown(self.membersBody, id == "members")
     setShown(self.departedBody, id == "departed")
+    setShown(self.reviewBody, id == "review")
     if id == "departed" then
         self:refreshDeparted()
+    elseif id == "review" then
+        self:refreshReview()
     end
 end
 
@@ -543,7 +667,7 @@ function Page:layoutTabs()
     self.laidOutOfficer = officer
     local top = officer and -(RosterPage.TABS_HEIGHT + Theme.SPACING.m) or 0
     local _, body
-    for _, body in ipairs({ self.membersBody, self.departedBody }) do
+    for _, body in ipairs({ self.membersBody, self.departedBody, self.reviewBody }) do
         body:ClearAllPoints()
         body:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, top)
         body:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 0)
@@ -551,6 +675,7 @@ function Page:layoutTabs()
     setShown(self.tabs, officer)
     if officer then
         self:refreshDeparted()
+        self:refreshReview()
     end
     self:ShowTab(officer and self.tab or "members")
 end
@@ -688,6 +813,7 @@ function Page:fillRow(frame, row)
         star = row.star,
         online = row.online,
         tag = row.tag,
+        discord = row.discord,
     })
     frame:SetSelected(row.playerId == self.selected)
 end
@@ -960,6 +1086,9 @@ function Page:Update()
         -- Departed's count stays current without filling its hidden list.
         self.tabs:SetLabel("departed", "Departed" .. DOT .. #(self:call("departed") or {}))
     end
+    if officer then
+        self:refreshReview()
+    end
 end
 
 -- Shows the selected player again, and the page, after an organizing
@@ -1073,7 +1202,8 @@ function Page:actionsMenu(anchor, view)
             owner:run({ action = "alias", key = main }, name)
         end })
         table.insert(items, { label = "Set Discord...", onClick = function()
-            owner:run({ action = "discord", key = main, current = panel.discord }, name)
+            owner:run({ action = "discord", key = main, current = panel.discord, alias = panel.discordAlias,
+                locked = panel.discordLocked }, name)
         end })
     end
     if view.canEdit and panel.canMerge then
@@ -1116,8 +1246,7 @@ function Page:run(entry, title)
         self:call("onMakeMain", key)
         self:changed()
     elseif action == "detach" then
-        self:call("onDetach", key)
-        self:changed()
+        self:detach(key, title)
     elseif action == "alias" then
         self.prompt:Open({
             title = "Alias for " .. tostring(title),
@@ -1130,32 +1259,110 @@ function Page:run(entry, title)
             end,
         })
     elseif action == "discord" then
-        self.prompt:Open({
-            title = "Discord username for " .. tostring(title),
-            note = RosterPage.EMPTY_CLEARS,
-            text = entry.current or "",
-            maxLetters = addon.FellowshipStore.PROFILE_FIELDS.discord,
-            onSave = function(text)
-                owner:setDiscord(key, text, title)
-            end,
-        })
+        self:openDiscord(key, title, entry.alias, entry.current, entry.locked)
     end
 end
 
--- Saves Discord username `text` for `key`'s player (named `title`). A
--- Discord username belongs to one player: when another player already has
--- it, an officer is asked whether to merge this player into that one (No
--- saves nothing), and anyone else gets a warning in chat and nothing saved.
+-- Split off as own player: `key` (named `title`) leaves its player. When
+-- the Discord bridge anchored a member to that player, the officer is asked
+-- first which side is that member on Discord (board D4): that side keeps
+-- the Discord identity, and the bridge never links the two again. Only an
+-- officer can split such a player; a member is told to ask one.
+function Page:detach(key, title)
+    local owner = self
+    local split = self:call("discordSplit", key)
+    if split == nil then
+        self:call("onDetach", key)
+        self:changed()
+        return
+    end
+    if split.officersOnly then
+        self.confirm:Open({
+            title = RosterPage.SPLIT_OFFICERS_TITLE,
+            text = "The Discord bridge linked " .. tostring(title) .. " to " .. tostring(split.discordId) .. ". "
+                .. "Only an officer can split it off, and picks which one keeps the Discord ID.",
+            action = "OK",
+        })
+        return
+    end
+    self.confirm:Open({
+        title = "Which one is " .. tostring(split.discordId) .. " on Discord?",
+        text = "You're splitting " .. tostring(title) .. " off " .. tostring(split.playerName) .. ". The Discord "
+            .. "bridge linked them because they share a Battle.net account. Whoever you pick keeps the Discord ID, "
+            .. "the verified mark and the dates.",
+        choices = {
+            { label = split.playerName, sub = split.playerSub },
+            { label = tostring(title), sub = RosterPage.OWN_PLAYER },
+        },
+        note = "The bridge won't link " .. tostring(title) .. " to " .. tostring(split.discordId) .. " again. You "
+            .. "can still link them by hand.",
+        action = "Split off",
+        onConfirm = function(choice)
+            -- The player changed while asking (guild sync): ask again.
+            if owner:call("onDetach", key, choice == 2 and "character" or "player", split) == false then
+                owner:detach(key, title)
+                return
+            end
+            owner:changed()
+        end,
+    })
+end
+
+-- Set Discord... (board D2), from the ⋯ menu or the Bio tab's Discord row:
+-- the Discord alias of `key`'s player (named `title`), and, for an officer,
+-- its Discord ID under it, greyed out when the Discord bridge `locked` it. A
+-- member sees the Discord ID, read-only.
+function Page:openDiscord(key, title, alias, id, locked)
+    local owner = self
+    local officer = self:call("isOfficer") == true
+    local limits = addon.FellowshipStore.PROFILE_FIELDS
+    local second = {
+        label = RosterPage.DISCORD_ID,
+        note = RosterPage.DISCORD_ID_NOTE,
+        text = id or "",
+        maxLetters = limits.discord,
+    }
+    if locked then
+        second.note, second.locked = RosterPage.DISCORD_ID_LOCKED_NOTE, true
+    end
+    if not officer then
+        second = { readOnly = true, label = "Discord ID: " .. (id or "Not set"),
+            note = RosterPage.DISCORD_ID_MEMBER_NOTE }
+    end
+    self.prompt:Open({
+        title = officer and ("Discord for " .. tostring(title)) or "Your Discord",
+        label = RosterPage.DISCORD_ALIAS,
+        note = officer and RosterPage.DISCORD_ALIAS_NOTE or RosterPage.DISCORD_ALIAS_OWN_NOTE,
+        text = alias or "",
+        maxLetters = limits.discordAlias,
+        second = second,
+        onSave = function(newAlias, newId)
+            if newAlias ~= (alias or "") then
+                owner:call("onSetProfileText", key, "discordAlias", newAlias)
+            end
+            if officer and newId ~= nil and newId ~= (id or "") then
+                owner:setDiscord(key, newId, title)
+                return
+            end
+            owner:changed()
+        end,
+    })
+end
+
+-- An officer saves Discord ID `text` for `key`'s player (named `title`). A
+-- Discord ID belongs to one player: when another player already has it,
+-- the officer is asked whether to merge this player into that one (No
+-- saves nothing).
 function Page:setDiscord(key, text, title)
     local owner = self
     local other = self:call("discordOwner", key, text)
-    if other ~= nil and self:call("isOfficer") == true then
+    if other ~= nil then
         self.confirm:Open({
             title = RosterPage.DISCORD_TAKEN,
             text = tostring(text) .. " is already on " .. tostring(other.label) .. "'s player, and a Discord "
-                .. "name can only be on one player. Merge " .. tostring(title) .. " with that player?\n\n"
+                .. "ID can only be on one player. Merge " .. tostring(title) .. " with that player?\n\n"
                 .. "Yes: " .. tostring(title) .. " and all its characters join " .. tostring(other.label)
-                .. "'s player.\nNo: nothing changes, and the Discord name isn't saved.",
+                .. "'s player.\nNo: the Discord ID isn't saved, and nothing merges.",
             action = "Yes",
             cancel = "No",
             onConfirm = function()
@@ -1169,10 +1376,16 @@ function Page:setDiscord(key, text, title)
     self:changed()
 end
 
--- The Bio tab's Edit: asks for the player's new location or bio.
+-- The Bio tab's Edit: asks for the player's new location or bio, or opens
+-- Set Discord....
 function Page:editProfile(field, view)
     local panel = view.panel or {}
     local owner, key = self, panel.main
+    if field == "discord" then
+        self:openDiscord(key, view.header and view.header.name, panel.discordAlias, panel.discord,
+            panel.discordLocked)
+        return
+    end
     local limit = addon.FellowshipStore.PROFILE_FIELDS[field]
     self.prompt:Open({
         title = (field == "bio" and "Bio" or "Location") .. " for " .. tostring(view.header and view.header.name),

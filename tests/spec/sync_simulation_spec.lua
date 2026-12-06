@@ -607,3 +607,168 @@ test.test("the Welcome mail and who was welcomed travel as officer cards, with n
     test.assertFalse(types["welcomed"] == true, "no welcomed message")
     test.assertTrue(types["cards"])
 end)
+
+test.test("discord: a bridged guild line verifies its player, the officer's add-on anchors and locks it, "
+    .. "and a new Discord name replaces it in the Guild Log", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    -- Caught up, with the official roster published.
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(world, name)
+        fixtures.fire(world, "CHAT_MSG_GUILD", "hi from Discord", name, "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = name, userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = "Hammer-Area52" })
+    end
+
+    -- A member's add-on sees it first; the officer's applies the anchor.
+    bridged(member, "FinalAsgard")
+    fixtures.deliver(channel)
+    fixtures.runTimers(officer, 5)
+    fixtures.deliver(channel)
+    local _, partition = officer.addon.rosterController:QuietContext()
+    local hammer = partition:GetCharacter("hammer-area52").player
+    test.assertEqual("FinalAsgard", (partition:PlayerProfileText(hammer, "discord")))
+    local memberPartition = partitionOf(member)
+    test.assertEqual("FinalAsgard",
+        (memberPartition:PlayerProfileText(memberPartition:GetCharacter("hammer-area52").player, "discord")),
+        "the member's add-on hears it back")
+    test.assertTrue(officer.addon.rosterController:SetDiscord("hammer-area52", "Typed") == false,
+        "the ID is locked")
+
+    -- The member changes their Discord name.
+    bridged(officer, "FinalAsgard2")
+    test.assertEqual("FinalAsgard2", (partition:PlayerProfileText(hammer, "discord")))
+    local log = officer.addon.rosterController:PlayerGuildLog(partition:GetCharacter("hammer-area52").player)
+    local found = false
+    local index
+    for index = 1, #(log and log.entries or {}) do
+        local entry = log.entries[index].entry
+        if entry.type == "discord" and entry.from == "FinalAsgard" and entry.to == "FinalAsgard2" then
+            found = true
+        end
+    end
+    test.assertTrue(found, "the Guild Log says so")
+end)
+
+test.test("discord: the officer's add-on links a lone character the anchored member is seen on, and logs it",
+    function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(world, linked)
+        fixtures.fire(world, "CHAT_MSG_GUILD", "hi", "FinalAsgard", "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = "FinalAsgard", userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = linked })
+    end
+    bridged(officer, "Hammer-Area52")
+    local partition = partitionOf(officer)
+    local hammer = partition:GetCharacter("hammer-area52").player
+
+    -- Seen next on Wrench, alone in its own player.
+    bridged(member, "Wrench-Area52")
+    fixtures.deliver(channel)
+    fixtures.runTimers(officer, 5)
+    fixtures.deliver(channel)
+    test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player, "linked as an alt")
+    test.assertEqual("hammer-area52", partition:GetPlayer(hammer).main, "the main never changes")
+    test.assertEqual(hammer, partitionOf(member):GetCharacter("wrench-area52").player, "everyone hears it")
+    local log = officer.addon.rosterController:PlayerGuildLog(hammer)
+    local found = false
+    local index
+    for index = 1, #(log and log.entries or {}) do
+        local entry = log.entries[index].entry
+        if entry.type == "discord-link" and entry.character == "wrench-area52" then
+            found = true
+        end
+    end
+    test.assertTrue(found, "the Guild Log says so")
+end)
+
+test.test("discord: splitting a bridge-linked alt off moves the Discord identity to the side the officer picks",
+    function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(world, linked)
+        fixtures.fire(world, "CHAT_MSG_GUILD", "hi", "FinalAsgard", "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = "FinalAsgard", userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = linked })
+    end
+    bridged(officer, "Hammer-Area52")
+    bridged(officer, "Wrench-Area52")
+    local partition = partitionOf(officer)
+    test.assertEqual(partition:GetCharacter("hammer-area52").player, partition:GetCharacter("wrench-area52").player)
+
+    fakeFrames.install(officer.environment)
+    test.assertTrue(officer.addon.agfWindow:Open())
+    local page = officer.addon.rosterPage
+    local asked = page.options.discordSplit("wrench-area52")
+    test.assertEqual("FinalAsgard", asked.discordId)
+    page.options.onDetach("wrench-area52", "character")
+    fixtures.deliver(channel)
+
+    local wrench = partition:GetCharacter("wrench-area52").player
+    local hammer = partition:GetCharacter("hammer-area52").player
+    test.assertFalse(wrench == hammer)
+    test.assertEqual("FinalAsgard", (partition:PlayerProfileText(wrench, "discord")))
+    test.assertEqual(nil, (partition:PlayerProfileText(hammer, "discord")))
+    local memberPartition = partitionOf(member)
+    test.assertEqual("FinalAsgard", (memberPartition:PlayerProfileText(
+        memberPartition:GetCharacter("wrench-area52").player, "discord")), "everyone hears it")
+
+    -- Seen on Wrench again: no re-link.
+    bridged(officer, "Wrench-Area52")
+    test.assertFalse(partition:GetCharacter("wrench-area52").player == partition:GetCharacter("hammer-area52").player)
+end)
+
+test.test("discord: an officer demoted after the split question splits nothing, and is asked again", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Wrench-Area52")
+    local round
+    for round = 1, 8 do
+        fixtures.runTimers(officer, 15)
+        fixtures.runTimers(member, 15)
+        fixtures.deliver(channel)
+    end
+    local function bridged(linked)
+        fixtures.fire(officer, "CHAT_MSG_GUILD", "hi", "FinalAsgard", "", "", "", "", 0, 0, "", 0, 900, "", 0,
+            false, false, false, false, { fromDiscord = true, globalName = "FinalAsgard", userID = "0x02E1A",
+                lastOnlineGUID = "Player-1", lastOnlineName = linked })
+    end
+    bridged("Hammer-Area52")
+    bridged("Wrench-Area52")
+    local partition = partitionOf(officer)
+    local hammer = partition:GetCharacter("hammer-area52").player
+    test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player)
+    fakeFrames.install(officer.environment)
+    test.assertTrue(officer.addon.agfWindow:Open())
+    local page = officer.addon.rosterPage
+    test.assertEqual("FinalAsgard", page.options.discordSplit("wrench-area52").discordId)
+
+    officer.addon.officerAuthority.IsOfficer = function()
+        return false
+    end
+    test.assertFalse(page.options.onDetach("wrench-area52", "character"))
+
+    test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player, "nothing splits")
+    test.assertTrue(page.options.discordSplit("wrench-area52").officersOnly, "asked again, they're told to ask one")
+end)

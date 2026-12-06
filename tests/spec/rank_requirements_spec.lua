@@ -225,7 +225,7 @@ test.test("automated items carry their number, which an officer can change", fun
     test.assertEqual(1, #model.items, "only custom requirements are listed as items")
     test.assertEqual("Read the rules", model.items[1].label)
     test.assertFalse(model.items[1].needsNote)
-    test.assertEqual(6, #model.automated, "every automatic check is listed, on or off")
+    test.assertEqual(7, #model.automated, "every automatic check is listed, on or off")
     test.assertEqual("char-guild-days", model.automated[1].kind)
     test.assertEqual("Character days in guild", model.automated[1].text)
     test.assertTrue(model.automated[1].enabled)
@@ -237,10 +237,13 @@ test.test("automated items carry their number, which an officer can change", fun
     test.assertEqual("Has the Guild Fellowship Addon", model.automated[5].text)
     test.assertFalse(model.automated[5].enabled)
     test.assertEqual(nil, model.automated[5].numberText, "the add-on check has no number")
-    test.assertEqual("discord", model.automated[6].kind, "the Discord check is listed last")
-    test.assertEqual("Has a Discord name set", model.automated[6].text)
+    test.assertEqual("discord", model.automated[6].kind)
+    test.assertEqual("Has Discord ID", model.automated[6].text)
     test.assertFalse(model.automated[6].enabled)
     test.assertEqual(nil, model.automated[6].numberText, "the Discord check has no number")
+    test.assertEqual("discord-verified", model.automated[7].kind, "the Discord linked check is listed last")
+    test.assertEqual("Discord linked to Battle.net", model.automated[7].text)
+    test.assertEqual(nil, model.automated[7].numberText)
     test.assertEqual("Character days in guild: 10", addon.PromotionsViewModel.KindText(requirements:Item(days.id)))
 end)
 
@@ -266,11 +269,15 @@ test.test("automatic checks turn on and off, one per rank, and a checkbox can be
 
     local discord = requirements:SetAutomated(4, "discord", true, 30, "Initiate", OFFICER, NOW + 2)[1]
     test.assertEqual(nil, discord.n, "the Discord check takes no number")
-    test.assertEqual("Has a Discord name set", discord.label)
+    test.assertEqual("Has Discord ID", discord.label)
     test.assertFalse(addon.RankRequirements.IsRecord({ t = "item", id = "d", rank = 4, label = "Discord",
         kind = "discord", n = 30, position = 9, at = NOW, by = OFFICER }), "nor does a record of one")
     test.assertTrue(#requirements:SetAutomated(4, "discord", false, nil, "Initiate", OFFICER, NOW + 3) == 1)
     test.assertEqual(nil, requirements:Item(discord.id), "turning the Discord check off deletes it")
+
+    local linked = requirements:SetAutomated(4, "discord-verified", true, nil, "Initiate", OFFICER, NOW + 3)[1]
+    test.assertEqual(nil, linked.n, "the Discord linked check takes no number")
+    test.assertEqual("Discord linked to Battle.net", linked.label)
 
     test.assertTrue(#requirements:SetAutomated(4, "rank-days", false, nil, "Initiate", OFFICER, NOW + 3) == 1)
     test.assertEqual(nil, requirements:Item(id), "turning a check off deletes it")
@@ -613,3 +620,26 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertEqual("only officers can change promotion requirements", reason)
     end)
 end
+
+test.test("a Discord check made as \"Has a Discord name set\" shows as \"Has Discord ID\", and its card is kept",
+    function()
+    local addon = test.newAddon("Core/SettingCards.lua", "Core/CardStore.lua", "Core/RankRequirements.lua")
+    local requirements = addon.RankRequirements.Create({}, { isOfficer = function()
+        return true
+    end })
+    local old = { t = "item", id = "d1", rank = 4, label = "Has a Discord name set", kind = "discord", position = 5,
+        at = 100, by = "toolbox-area52" }
+    test.assertTrue(requirements:Apply(old))
+
+    test.assertEqual("Has Discord ID", requirements:Items(4)[1].label)
+    test.assertEqual("Has Discord ID", requirements:Item("d1").label)
+    test.assertEqual("discord", requirements:Item("d1").kind, "still checks the Discord ID")
+    test.assertEqual("Has a Discord name set", old.label, "the record itself is left alone")
+    local card = addon.RankRequirements.CardFor(old)
+    test.assertEqual("Has a Discord name set", addon.RankRequirements.RecordOf(card).label)
+
+    -- One an officer named themselves keeps its name.
+    requirements:Apply({ t = "item", id = "d2", rank = 3, label = "On our Discord", kind = "discord", position = 5,
+        at = 100, by = "toolbox-area52" })
+    test.assertEqual("On our Discord", requirements:Item("d2").label)
+end)

@@ -10,6 +10,8 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 
 ## Commands
 
+The `/agf probe` commands are for troubleshooting: `/agf help` doesn't list them, but they work when typed.
+
 | Command | What it does |
 |---|---|
 | `/agf` or `/agf roster` | Opens the add-on's window on the **Guild Roster**, or closes it. |
@@ -30,9 +32,10 @@ Install **Asgard's Guild Fellowship** from CurseForge, for example with the Curs
 | `/agf perf` | Shows the add-on's memory use, its CPU use (when the game's script profiling is on, or how to turn it on), and counts since login of its costly work: roster reads, roster-update refreshes, scans, map redraws, chat tags and greet checks (anyone). |
 | `/agf probe` | Shows when the roster last had a full scan, and how many guild notes the latest scan picked up as changed (anyone). |
 | `/agf probe sync` | Shows guild sync's cards as your add-on holds them: how many in each tier and their digest, the official roster's origin, and waiting requests and their receipts. Changes nothing (anyone). |
-| `/agf probe player <name or alias>` | Shows how your add-on holds a player: its alias, who set it and when, and through which character; each character's link and Discord name with who set them and when; and the player's last 10 logged changes (anyone). |
+| `/agf probe player <name or alias>` | Shows how your add-on holds a player: its alias, who set it and when, and through which character; each character's link and Discord ID with who set them and when, the Discord ID and alias shown; and the player's last 10 logged changes (anyone). |
 | `/agf probe log`, `/agf probe officer`, `/agf probe ready` | Reports what the game gives the add-on: the guild event log, the officer channel, or whether the **Ready** and **Promote to match** flags reach the game's guild roster (officers only). |
-| `/agf probe greet` | Shows your greet weight, how many guildmates with the add-on count as online, and how much longer your greet prompts wait because of it. |
+| `/agf probe greet` | Shows your greet weight, how many guildmates with the add-on count as online, and how much longer your greet prompts wait because of it. Then whether Greet is on and snoozed, the last five guildmates who came online or joined and whether each got a prompt (and why not), and whether the Greetings card is made and showing, with its last drawing error. |
+| `/agf probe discord` | Prints every argument of the next five guild chat lines, with the Discord integration's `discordInfo` expanded field by field, to check what the game sends for lines posted from Discord (anyone). |
 | `/agf probe lfg` | Shows the Guild LFG Board as your add-on sees it: your zone's levels and where they came from, how many questing zones the game's map tree gave, your listing and whether guildmates' add-ons can read it as sent, the listings on your board by tab, and since login how many board messages went out, how many came in and from whom, and how many were ignored and why (anyone). |
 | `/agf help` | Lists the commands, with the version, client, and library status. |
 
@@ -79,7 +82,7 @@ The roster is the **Guild Roster**, the **Roster** page of [the add-on's window]
 
 Opening the window never scans the guild, so it's always quick.
 
-The page has a column of player cards on the left and the selected player's [player panel](#the-player-panel) on the right. Across the top it says how many players there are and how many are online, and when you last synced, with **Rescan** on the right. Officers also get two tabs: **Members** (the cards) and **Departed** (see [Mains, alts, and departures](#mains-alts-and-departures)).
+The page has a column of player cards on the left and the selected player's [player panel](#the-player-panel) on the right. Across the top it says how many players there are and how many are online, and when you last synced, with **Rescan** on the right. Officers also get three tabs: **Members** (the cards), **Departed** (see [Mains, alts, and departures](#mains-alts-and-departures)) and **Review** (the Discord bridge's merge offers, see [Discord verification](#discord-verification)).
 
 ### Guild size
 
@@ -93,7 +96,8 @@ Hover the player and online counts at the top of the Guild Roster for the guild'
 Guild notes are how players without the add-on ask for changes. They're requests, never a second copy of the roster: once your guild has an [official roster](#the-official-roster), an officer's add-on reads each note that changed and applies what it asks, with the same checks as a request made in the add-on (see [Requests](#requests)).
 
 - `Alias: TheTool` (or `@TheTool`) asks for that alias. `Alias:` alone clears it.
-- `Discord: name` asks for that Discord username.
+- `Discord: Zelwindran` asks for that Discord alias (your nickname on the guild's Discord server; spaces are fine). `Discord:` alone clears it.
+- `DiscordId:` (or `Discord ID:`) is answered with "Only officers can set a Discord ID. Ask one in Discord." and changes nothing.
 - `Alt: Toolbox` (or `Main: Toolbox`, or `>Toolbox`) on an alt asks to link it to Toolbox's player. It applies only once Toolbox's own note says `Confirm: <the alt>`, so nobody can attach themselves to someone else's player. Until then it waits, and officers see "waiting for Confirm: on Toolbox" with nothing to do.
 - `^` at the very start of the note (for example `^ raid lead`) declares the character as the player's main.
 - Keywords can be any case, the space after the colon is optional, and a keyword only counts as a word of its own (`Domain:` isn't `Main:`). A note can hold several requests when they fit.
@@ -131,7 +135,9 @@ While the Guild Roster is open, selecting a member in the game's guild roster se
 
 A player card marks a **declared main** (a player who said "this is my main" on purpose), so confirmed players stand apart from characters nobody has organized yet. Players declare their main with **Declare as main** in their player's **⋯** menu (see [Your profile](#your-profile)), or by starting the character's note with `^` (see [Guild notes as requests](#guild-notes-as-requests)). Like the other organizing changes, an officer's declaration is official at once and a member's is a [request](#requests).
 
-Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. Under the **Characters** tab's cards, **Add alt...** (on your own player, and for officers on anyone's) adds a character that isn't part of a player yet: pick it from the list, which shows each one's level, class, rank and when it was last seen. To move an alt between players, use **Link as alt of…** instead. On your own player, the tab also lists **Your other characters on this computer**: characters in the guild that you've logged in on with this install, not yet on your player. **Add as alt** links one to your player, and **Dismiss** stops suggesting it, for good. The section is hidden when there's nothing to suggest. Below it, **Waiting for an officer** lists your requests that no officer's add-on has applied yet, each with what it does and how long ago you sent it; **Undo** takes one back. It's hidden when nothing is waiting, and on everyone else's player. **Add alt...**, **Link as alt of…** and **Merge into player…** open a picker in a popup over the page, which dims behind it, with a search box, **Cancel** and an **X** (a click anywhere else on the page closes it too). **Link as alt of…** and **Merge into player…** search aliases, every character's name and Discord usernames, and say when a player matched by Discord; **Set alias…** and **Set Discord…** ask for the text in a small box. **Set Discord…** sets the player's Discord name, saved at once for your own player or by an officer for anyone. A Discord name belongs to one player only. When an officer enters one another player already has, a **Discord Name Already Used** popup says whose it is and asks whether to merge this player with that one, spelling out what each button does: **Yes** merges the whole player into the one with that Discord (its alts, then its main), and **No** changes nothing and doesn't save the Discord name. When a member enters one, a warning in chat says whose it is, and nothing is saved.
+Right-click a player card for **Set alias…** and **View player…**. Right-click a character card on the player panel's **Characters** tab for **Link as alt of…** (makes it an alt of another player), **Make this the main**, **Set alias…**, **Split off as own player** (takes it out of its player into one of its own), and **View player…**. The panel's **⋯** button has **Whisper** and **Invite** (for a character online), **Set alias…**, **Set Discord…** and **Merge into player…**. Under the **Characters** tab's cards, **Add alt...** (on your own player, and for officers on anyone's) adds a character that isn't part of a player yet: pick it from the list, which shows each one's level, class, rank and when it was last seen. To move an alt between players, use **Link as alt of…** instead. On your own player, the tab also lists **Your other characters on this computer**: characters in the guild that you've logged in on with this install, not yet on your player. **Add as alt** links one to your player, and **Dismiss** stops suggesting it, for good. The section is hidden when there's nothing to suggest. Below it, **Waiting for an officer** lists your requests that no officer's add-on has applied yet, each with what it does and how long ago you sent it; **Undo** takes one back. It's hidden when nothing is waiting, and on everyone else's player. **Add alt...**, **Link as alt of…** and **Merge into player…** open a picker in a popup over the page, which dims behind it, with a search box, **Cancel** and an **X** (a click anywhere else on the page closes it too). **Link as alt of…** and **Merge into player…** search aliases, every character's name, Discord aliases and Discord IDs, and say when a player matched by Discord; **Set alias…** asks for the text in a small box.
+
+Each player has two Discord values. The **Discord alias** is their nickname on the guild's Discord server: free text up to 32 characters, and two players may share one. The **Discord ID** is their real Discord name, the one you can @: up to 32 characters, capitals and spaces allowed, and only officers set it. **Set Discord…** (also the Bio tab's Discord **Edit**) opens one popup. On your own player you edit only your alias, saved at once, and the popup shows your Discord ID read-only. An officer gets an alias box and a Discord ID box, and can edit or clear either. A Discord ID belongs to one player only. When an officer enters one another player already has, a **Discord ID Already Used** popup says whose it is and asks whether to merge this player with that one, spelling out what each button does: **Yes** merges the whole player into the one with that Discord ID (its alts, then its main), and **No** changes nothing and doesn't save the Discord ID. Discord IDs players set for themselves before December 4, 2026 are kept; one a player sets for themselves after that, even with an older version of the add-on, isn't.
 
 Members can change only their own player: on anyone else's player, the menus offer only what they may do (**View player…**, **Whisper**, **Invite**). A member can link a character only if the add-on knows it's theirs (it's on their player, or they've logged in on it with this install), and only to a player the add-on knows is theirs: **Link as alt of…** and **Add alt...** list nobody else. The link is applied once both characters have logged in with the add-on on the same WoW account (see [Account mates](#account-mates)). Officers can change anyone's. **Merge into player…** links the player's main as an alt of another player, the same as **Link as alt of…** on the main. A main that still has alts can't be moved: move its alts or split them off first.
 
@@ -139,21 +145,22 @@ Changes show up right away. An officer's changes reach the rest of the guild thr
 
 ### The player panel
 
-The player panel, on the Guild Roster and the [Friends](#friends) page, shows the player's alias (else their main's name) with their main's level, class and rank and where they are, the **Friend** star, and four tiles: **Discord**, **Grouped** (how often you grouped with them, 0 times included), **Last grouped** and **Joined guild** (officers only). The two dates read as how long ago ("3 days ago", "2 months ago", with ≈ before an approximate join); hover one for the date itself. Its tabs:
+The player panel, on the Guild Roster and the [Friends](#friends) page, shows the player's alias (else their main's name) with their main's level, class and rank and where they are, the **Friend** star, and four tiles: **Discord** (their Discord alias, else their Discord ID, else "Not set", with the Discord bubble once [verified](#discord-verification); hover it for the details), **Grouped** (how often you grouped with them, 0 times included), **Last grouped** and **Joined guild** (officers only). The two dates read as how long ago ("3 days ago", "2 months ago", with ≈ before an approximate join); hover one for the date itself. Its tabs:
 
 - **Characters**: their characters in the guild, main first, each with its role preferences. The one they're on glows soft green.
-- **Bio**: their **Location** and **Bio** (see [About me](#about-me)), each "Not set" until it is. On your own player, or anyone's if you're an officer, each has an **Edit** button. Empty either and save to clear it. Your own player's Location and Bio go to the guild at once with no officer approval, and an officer's edit of anyone's does too; the Bio's count is in bytes, since an accented letter takes two.
+- **Bio**: their **Discord** (alias and Discord ID), **Location** and **Bio** (see [About me](#about-me)), each "Not set" until it is. On your own player, or anyone's if you're an officer, each has an **Edit** button; Discord's opens **Set Discord…**. Empty either and save to clear it. Your own player's Location and Bio go to the guild at once with no officer approval, and an officer's edit of anyone's does too; the Bio's count is in bytes, since an accented letter takes two.
 - **Grouped**: your parties together, newest first, with **Show more**. Right-click a party to **Rename...** it, for example to say what you did together when it only reads "Party"; the name shows in place of its dungeon, here and on the Guild LFG Board's History. Leave the name blank to go back to the dungeon. **Delete...** removes the party from your history once you confirm, and it no longer counts toward how often you grouped or your group friends. A party's date and who was in it can't be changed. Your history is only on your computer, so renaming or deleting never touches anyone else's.
 - **Log**: the player's ad count (see [Ad counts](#ad-counts)), when you last grouped, and each character's join and rank dates (officers only), then **Changes** (each change to the player's alias, main, characters, Discord, location or bio, newest first, with when, who made it, and whether it was made here or arrived through guild sync), then **History**: characters that left the player (left the guild, split off, or moved to another player).
 - **Rank** (officers on anyone, members on their own player only): see [The player panel's Rank tab](#the-player-panels-rank-tab).
 
 ### Finding people
 
-- The search box matches aliases, character names and Discord usernames. A card found by an alt's name says so ("matches Bolt Smith").
+- The search box matches aliases, character names, Discord aliases and Discord IDs. A card found by an alt's name says so ("matches Bolt Smith").
 - **Sort** orders the cards by **Name**, **Last online**, **Rank** (with each player's rank after their name) or **Grouped with** (how often you grouped).
 - **Rank** shows only players at one rank.
 - **Online only** hides players with no character online.
 - Cards for players online come first. A card stays where it is when someone logs on or off, until you sort, filter or search again.
+- Player cards (on the Roster and in Rank management) don't show who is verified on Discord: only the player panel's **Discord** tile does. In Rank management, the **Discord linked to Battle.net** column shows it for the rank you pick.
 
 ## Guild sync
 
@@ -167,6 +174,7 @@ Everyone in the guild who runs the add-on shares one official roster: which char
 - Every change to a player shows in their **Log → Changes**, with who made it and whether it arrived through guild sync.
 - Departures, purges, history (including your [group history](#group-history)) and your own settings stay on your computer.
 - The top of the Guild Roster shows when you last synced, how many of your requests are waiting, and whether your guild has an official roster. `/agf sync` shows the same, plus whether sync is paused.
+- Every add-on message says which release sent it. When your add-on hears a guildmate on a newer release than yours, **Out of date** flashes beside the version at the bottom of the add-on window's sidebar; hover it to see the newer version. Dev builds don't say or check.
 - Sync never gets in the way of play. It sends and processes nothing while you're in combat, or on Retail during a boss encounter or a keystone run, and picks up where it left off once that's over. It works on data a little at a time, so even a large guild's full sync doesn't cause a hitch. Live edits go out at once, ahead of catch-up traffic.
 
 ### The official roster
@@ -223,6 +231,19 @@ In guild chat, officer chat, party chat, and guild achievement announcements, a 
 - If they have no alias and are on an alt, the tag shows their main's name: `[Wrench] [Toolbox]: hi`. If the main has left the guild, it's the acting main.
 - Achievements read the same way: `[Hammer] [TheTool] has earned the achievement …`.
 - There's no tag when they're on their main with no alias, or when the tag would just repeat their own name.
+- A line the game's Discord integration posts into guild chat gets the tag of the player its Discord member is anchored to (see [Discord verification](#discord-verification)), else of the player whose Battle.net-linked character it names (their alias, else their main's name), or else of the player whose Discord ID it came with: `[FinalAsgard] [Bright]: hi from Discord`. A line the add-on can't place is shown as it came.
+
+### Discord verification
+
+When someone talks in the guild's Discord channel with Battle.net linked, the game posts their line into guild chat, and every guildmate's add-on that sees it records a sighting of their player: that's proof they're in the guild's Discord with Battle.net linked, and nobody has to track it by hand.
+
+- The first sighting marks the player **verified on Discord**, for good: it never expires. Each player keeps only when they were first verified and last seen, and whose add-on saw it. An add-on records at most one sighting of a player a day.
+- The first time a Discord member is seen, an officer's add-on anchors them to the player whose character was last online on their Battle.net account (or, when the add-on doesn't know that character, the player whose Discord ID matches), and sets that player's Discord ID to the name the bridge sent. From then on, that member's lines credit that player, whichever of their characters was last online.
+- When a member already tied to a player is seen on another character (their Battle.net account's last online character), an officer's add-on links that character to their player as an alt, if it's alone in a player of its own, and the Guild Log says so ("Bridge: Zelbank linked to Zel (same Battle.net as Zelwindran)"). The bridge never changes a main and never splits anyone.
+- When that character belongs to a player with other characters, or the name the bridge sent is another player's Discord ID, nothing merges on its own: officers get a **merge offer** on the Roster's **Review** tab, counted on the sidebar's Roster button. Each says what the bridge saw, who saw it and when, with **Merge X into Y** and **Different people**. Different people marks that Discord member and character as different people, so the bridge never links or offers them again.
+- When an officer splits a character off a player the bridge tied a Discord member to (two people sharing one Battle.net account), the split first asks "Which one is <Discord ID> on Discord?", naming both sides. The one picked keeps the Discord ID, the verified mark and the dates (as they were, with who saw them); the other ends up without them. The bridge never links that character to that member again, but an officer can still link them by hand. Splitting a player the bridge never tied to anyone asks nothing.
+- A Discord ID set by the bridge is **locked**: in **Set Discord…** it's greyed out with "Set by the Discord bridge", and nobody can type over or clear it. When the member's Discord name changes, the bridge replaces it, and the Guild Log says so.
+- The player panel's **Discord** tile shows the Discord bubble after a verified player's Discord name. Hover it for a short list headed **Verified on Discord**: **Alias**, **Discord ID**, **Verified** and **Last seen** (each a date and whose add-on saw it), and **Last online as** (the character last online on their account, when the add-on knows it), with a note when the bridge set the Discord ID. A player who isn't verified gets just the alias and ID, and a note on how to get verified.
 
 An alias tag is medium blue and a main's-name tag is light blue, so you can tell a nickname from a character name at a glance. To use other colors, pick one of the swatches beside **Alias tag color** and **Main's name tag color** in the **Chat Tags** settings; a sample tag shows the color chosen. Where the game has a color picker, **Custom...** opens it for any color. The colors are saved for every character on this game install. Your own messages are tagged the same way. Characters the database doesn't know yet get no tag. The name stays clickable as usual. Tags come from your own database, so changes you make in the roster show up on the next line.
 
@@ -244,16 +265,17 @@ The page is built when you open it, and doesn't change while it's open.
 
 ## Guild Greet
 
-When someone joins the guild or a guild member comes online, a small prompt appears (at the left side of the screen unless you move it) with just the name they go by and a button named for the kind of greeting: **Welcome to the Guild** for someone who just joined, **Greet** for a login, or **Welcome Back**. Each button is sized to fit its label. Press it to post a random greeting of that kind to guild chat. Nothing is ever posted unless you press the button.
+When someone joins the guild or a guild member comes online, they get a row in the **Greetings** card (at the left side of the screen unless you move it), with just the name they go by and a short button named for the kind of greeting: **Welcome** for someone who just joined, **Greet** for a login, or **WB** for a welcome back. Hover a button for what it means. Each button is sized to fit its label. Press it to post a random greeting of that kind to guild chat. Nothing is ever posted unless you press the button.
 
 - **Join**: someone joins the guild. They get this instead of a login prompt.
 - **Login**: the first time you see someone come online this session, however long they were away.
 - **Welcome back**: someone you saw log off comes back 60 minutes or more later (you can change the minutes). Coming back sooner (a relog or a disconnect) gets no prompt.
-- **Friends**: not a prompt of its own, but the words for your starred friends. When one of your [Friends](#group-friends) or Top 5 logs in or comes back, the Greet or Welcome Back prompt is the usual one, and its greeting comes from your **Friends** greetings. With Friends switched off or empty, they get your Login or Welcome back greetings, so nobody goes unprompted. Someone joining the guild always gets a Join greeting.
+- **Friends**: not a prompt of its own, but the words for your starred friends. When one of your [Friends](#group-friends) or Top 5 logs in or comes back, the Greet or WB prompt is the usual one, and its greeting comes from your **Friends** greetings. With Friends switched off or empty, they get your Login or Welcome back greetings, so nobody goes unprompted. Someone joining the guild always gets a Join greeting.
 - People who were already online when you logged in, your own characters, and friends outside the guild never get a prompt.
 - Greet works per player, so switching from a main to an alt is the same person, not a new arrival.
-- A prompt shows 5 to 10 seconds (at random) after someone arrives, so your greeting doesn't reach them while their game is still loading. It disappears 90 seconds after it shows, or as soon as that person goes offline, leaves the guild or is removed from it (even before it shows); the **X** closes one without greeting.
-- To move the prompts, press **Move greeting pop-ups** (in the Greetings gear menu) and drag the gold bar that appears. The button then reads **Done moving**; press it to lock the prompts where they are. The place is saved for every character. The bar stays while the add-on's window is open, on any tab. Closing the window also locks them, as does a reload.
+- A prompt shows 5 to 10 seconds (at random) after someone arrives, so your greeting doesn't reach them while their game is still loading. It disappears 90 seconds after it shows, or as soon as that person goes offline, leaves the guild or is removed from it (even before it shows); the small **X** on a row closes that one without greeting.
+- **The Greetings card** grows with its prompts; past six, its list scrolls. With no prompts it's hidden, and it opens again for the next one. The **X** at its top right closes it and dismisses every prompt in it (ones still waiting their 5 to 10 seconds still show). **Snooze** snoozes greetings for 30 minutes (see [Snoozing](#snoozing)).
+- Drag the card by its title to move it; the place is saved for every character. To place it while there are no prompts, press **Move the Greetings card** (in the Greetings gear menu): the card shows empty until you press **Done moving**, close the window or reload.
 - In combat or a boss encounter, prompts wait. When it's over, any that are still under 90 seconds old appear.
 - On Retail, the game hides some system messages from add-ons during encounters and keystone runs. Logins it hides get no prompt; nothing breaks.
 
@@ -267,7 +289,17 @@ Greetings can use these placeholders, in any capitalization:
 | `{character}` | The character that just logged in. |
 | `{characterFirst}`, `{characterLast}` | The first or last part of that character's name. |
 
-First and last parts only differ on WoW Forever, where names have two parts, so "Hello Mr. {mainLast}" greets Tool Box as "Hello Mr. Box". On Retail, names are one word, so `{mainFirst}` and `{mainLast}` are the same as `{main}`, and `{characterFirst}` and `{characterLast}` are the same as `{character}`. Starter greetings are included. The same greeting is never picked twice in a row. Guild Greet is on by default; turn it off in the **Guild Greet** settings. Greetings and settings are shared by every character on this game install, and **Greet from this character** turns it off on just the one you're playing, say an alt in another guild (hover its info icon for a reminder). You get no greet prompts inside dungeons, raids, battlegrounds, arenas and keystone runs, and guildmates who come online while you're inside aren't prompted for later; turn on **Greet guild members during dungeons and raids** to be prompted there too.
+First and last parts only differ on WoW Forever, where names have two parts, so "Hello Mr. {mainLast}" greets Tool Box as "Hello Mr. Box". On Retail, names are one word, so `{mainFirst}` and `{mainLast}` are the same as `{main}`, and `{characterFirst}` and `{characterLast}` are the same as `{character}`. Starter greetings are included. The same greeting is never picked twice in a row. Guild Greet is on by default; turn it off in the **Guild Greet** settings. Greetings and settings are shared by every character on this game install, and **Greet from this character** turns it off on just the one you're playing, say an alt in another guild (hover its info icon for a reminder). Greetings snooze inside dungeons, raids, battlegrounds, arenas and keystone runs (see [Snoozing](#snoozing)).
+
+### Snoozing
+
+While greetings are snoozed you get no greet prompts, prompts showing close, and guildmates who come online meanwhile aren't prompted for later. Greetings snooze:
+
+- **In a dungeon**: inside dungeons, raids, battlegrounds, arenas and keystone runs, while **Snooze greetings when in dungeon** is on (it is by default).
+- **In a party**: in a party or raid group, while **Snooze greetings when in party** is on (it's off by default).
+- **For half an hour**: press **Snooze** on the Greetings card, or **Snooze greetings for 30 minutes** in the Greetings gear menu. It lasts through a reload. While it runs, the menu's button reads **Wake greetings**, and its info icon shows the minutes left.
+
+Turn on **Greet friends while snoozed** (off by default) to still get prompts for your starred [group friends](#group-friends) (Frequent, Top 5 and Friends) during any snooze.
 
 ### Greeting together
 
@@ -277,11 +309,11 @@ Once a player has had enough greetings, your prompt for them quietly closes, and
 
 How many is enough is set on the Greetings page's **Settings** tab, each from 1 to 10: greetings (2 by default) for a login or welcome back, and welcomes (3 by default) for someone who just joined the guild.
 
-After each greeting, Greet is locked for a moment so nobody floods guild chat: 2 seconds after your first greeting in a row, 4 after the second, 6 after the third, and so on. While it's locked, the greeting buttons are greyed out and count down, as **Welcome Back (3)**. Press again once they unlock; the game only lets an add-on post to chat when you press a button, so nothing is sent for you later. A prompt whose player gets enough greetings from others in the meantime closes as usual. Once a lock runs out with no prompts showing, the next one starts at 2 seconds again.
+After each greeting, Greet is locked for a moment so nobody floods guild chat: 2 seconds after your first greeting in a row, 4 after the second, 6 after the third, and so on. While it's locked, the greeting buttons are greyed out and count down, as **WB (3)**. Press again once they unlock; the game only lets an add-on post to chat when you press a button, so nothing is sent for you later. A prompt whose player gets enough greetings from others in the meantime closes as usual. Once a lock runs out with no prompts showing, the next one starts at 2 seconds again.
 
-So the same few quick greeters don't take every greeting, each greeting you post adds 1 to your greet weight, up to 6. While 3 or more guildmates with the add-on are online (counting you), your new prompts wait 2.5 seconds longer per weight, up to 15 seconds, on top of the usual 5 to 10. That gives everyone else a chance to greet first: greetings during the wait count as usual, and once the person has had enough, your prompt never shows. The weight fades by 1 every 5 minutes, also while you're offline, and it's shared by all your characters. A guildmate counts once your add-on has heard theirs since you logged in (their own login announcement, their location updates, or any other add-on message), unless they're inside a dungeon, raid or other instance, where greeting is off by default. `/agf probe greet` shows where you stand.
+So the same few quick greeters don't take every greeting, each greeting you post adds 1 to your greet weight, up to 6. While 3 or more guildmates with the add-on are online (counting you), your new prompts wait 2.5 seconds longer per weight, up to 15 seconds, on top of the usual 5 to 10. That gives everyone else a chance to greet first: greetings during the wait count as usual, and once the person has had enough, your prompt never shows. The weight fades by 1 every 5 minutes, also while you're offline, and it's shared by all your characters. A guildmate counts once your add-on has heard theirs since you logged in (their own login announcement, their location updates, or any other add-on message), unless they're inside a dungeon, raid or other instance, where greetings are snoozed by default. `/agf probe greet` shows where you stand.
 
-When officers turn on **Slow mode** (1 to 15 minutes, in the Guild Greet officer settings), each greeter can greet once every that many minutes. While it's on, a small notice above your prompts says so: "Greeting Slow mode is on: you can greet once every 5 minutes." (it sits above the drag handle while you're moving the prompts). The notice and the drag handle draw on the same layer as the prompts, so the world map, your bags and other windows cover them. When several prompts are showing, pick the one you want: pressing Greet posts it and closes all your other prompts, and you get no new prompts until your cooldown ends. People who come online meanwhile are skipped, not saved for later; guildmates who aren't in a cooldown still get prompts for them. Your Frequent and Top 5 [group friends](#group-friends) are the exception. The cooldown counts from your latest Greet press, is shared by all your characters and lasts through a reload or relog. It follows the officers' current value, so lowering it shortens a cooldown already running and setting it to 0 ends it. Only pressing Greet starts it: greetings you type into guild chat yourself don't. Join welcomes are exempt: their prompts show during a cooldown, stay open when you greet someone else, and greeting one doesn't start a cooldown. The short lock after each greeting and your greet weight work as usual.
+When officers turn on **Slow mode** (1 to 15 minutes, in the Guild Greet officer settings), each greeter can greet once every that many minutes. While it's on, the Greetings card's header says so in a few words: "Slow mode · 5 min". Hover it for what Slow mode does. When several prompts are showing, pick the one you want: pressing Greet posts it and closes all your other prompts, and you get no new prompts until your cooldown ends. People who come online meanwhile are skipped, not saved for later; guildmates who aren't in a cooldown still get prompts for them. Your Frequent and Top 5 [group friends](#group-friends) are the exception. The cooldown counts from your latest Greet press, is shared by all your characters and lasts through a reload or relog. It follows the officers' current value, so lowering it shortens a cooldown already running and setting it to 0 ends it. Only pressing Greet starts it: greetings you type into guild chat yourself don't. Join welcomes are exempt: their prompts show during a cooldown, stay open when you greet someone else, and greeting one doesn't start a cooldown. The short lock after each greeting and your greet weight work as usual.
 
 ### Group friends
 
@@ -316,13 +348,13 @@ Greetings are edited on the **Greetings** page of the add-on's window: `/agf gre
 
 **Settings tab.** The numbers, written as sentences with − and + in them: hold − or + to keep going, or click the number and type one. "Count a login as a welcome back after [60] minutes away" moves in 5s, from 1 to 120. The **Close my prompt** card has "Once they've had [2] greetings" and "Once a new member has had [3] welcomes", each from 1 to 10. Officers then get a tinted **Officer · applies to the whole guild** card with the guild's **Slow mode** slider; everyone else gets one line saying what the guild's Slow mode is.
 
-**Gear menu.** The gear opens the **Greetings** menu: **Greet from this character** and **Greet in dungeons and raids** (hover their info icons for what they do), **Highlight group friends**, **Greet prompts for: Everyone / Grouped with / My Friends**, and **Move greeting pop-ups**, which reads **Done moving** while you place them and locks them when the window closes.
+**Gear menu.** The gear opens the **Greetings** menu: **Greet from this character**, **Snooze greetings when in dungeon**, **Snooze greetings when in party**, **Greet friends while snoozed** and **Snooze greetings for 30 minutes** (hover their info icons for what they do), **Highlight group friends**, **Greet prompts for: Everyone / Grouped with / My Friends**, and **Move the Greetings card**, which reads **Done moving** while you place it and ends when the window closes.
 
 Everything on the page is the same setting as the slash commands use, so they always agree. Long absence greetings from older versions are deleted when you update, since that category is gone: a first login after a long time away is a Login.
 
 ## Guild Recruit
 
-Guild Recruit spreads the guild's recruitment ads out: every zone sees the guild now and then, and nobody spams a channel. When you're somewhere the guild hasn't advertised lately, a small **Guild Recruit** window (centered, about a quarter of the way down the screen, so it's never mistaken for a greet prompt) asks **Advertise in Elwynn Forest General?** or **Advertise in Trade?**. Press **Post** to send an ad there. Nothing is ever posted unless you press the button. Drag the window anywhere you like; it stays where you drop it, across reloads and on every character.
+Guild Recruit spreads the guild's recruitment ads out: every zone sees the guild now and then, and nobody spams a channel. When you're somewhere the guild hasn't advertised lately, a small **Guild Recruit** window in the add-on's look, with a gold edge (centered, about a quarter of the way down the screen, so it's never mistaken for the Greetings card) asks **Advertise in Elwynn Forest General?** or **Advertise in Trade?**. Press **Post** to send an ad there. Nothing is ever posted unless you press the button. Drag the window anywhere you like; it stays where you drop it, across reloads and on every character.
 
 ### Who gets prompts
 
@@ -383,11 +415,11 @@ Guild Mail lets an officer send one mail to many guild members at once: launch p
 ### Choosing who gets it
 
 - **Send to these ranks**: tick one or more ranks, in any combination.
-- The line below the ranks sums up the other choices, for example "Send to: Mains only · Skip Discord names · Skip inactive". **Edit** opens a panel beside the window to change them:
+- The line below the ranks sums up the other choices, for example "Send to: Mains only · Skip Discord · Skip inactive". **Edit** opens a panel beside the window to change them:
   - **Mains only**: one mail per player, to their main. A player with no main set gets it on the character the roster treats as their main. A player whose main isn't in a ticked rank gets nothing.
   - **Most recently online character**: one mail per player, to whichever of their characters in a ticked rank was online most recently.
   - **Every character**: one mail to each character in a ticked rank.
-  - **Skip players with a Discord name on file**: anyone whose player has a Discord name gets nothing. A player who is on Discord but never filled it in still gets the mail.
+  - **Skip players on Discord (verified, or with a Discord ID)**: anyone whose player the [Discord bridge](#discord-verification) verified, or who has a Discord ID on file, gets nothing. A player on Discord who was never seen there and has no Discord ID still gets the mail.
   - **Skip characters not online in the last 30 days**.
 - Your own characters are always left out, and so are characters who have left the guild.
 
@@ -452,7 +484,7 @@ The **Due** tab (Rank management opens on it) lists the players whose time requi
 
 - **Ready**: every requirement is met. The row lists the characters to promote.
 - **Match**: the player's alts are behind their highest rank (see [Promote to match](#promote-to-match)). The row lists them.
-- **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has a Discord name set · Interview").
+- **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has Discord ID · Interview").
 
 Ready comes first, then Match, then Due. The search box finds players by alias or character name, and the footer counts Ready, Match, Due and snoozed. The sidebar button counts the players due.
 
@@ -471,7 +503,7 @@ The list is a column on the left. The selected player shows on the right in the 
 
 Click a player's name in the grid to open them: the page narrows to the Due tab's list and panel, with the same rank still picked. The **X** at the panel's top right brings the full grid back. Changing the rank, the tab or pressing Refresh does too.
 
-**Missing** picks one requirement of the picked rank (or of every rank, for All ranks) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Has a Discord name set".
+**Missing** picks one requirement of the picked rank (or of every rank, for All ranks) and keeps only the Due players missing it. A chip with an **X** names it, its column's header is highlighted, and the footer counts them: "9 of 22 players due → Member are missing: Discord linked to Battle.net".
 
 ### All players
 
@@ -495,7 +527,8 @@ The **Requirements** tab is the editor. Every rank starts with no requirements, 
   - **Days at rank**: the character has held its current rank at least N days.
   - **Character level**: the character is at least level N.
   - **Has the Guild Fellowship Addon**: any of the player's characters has been heard on the add-on.
-  - **Has a Discord name set**: the player has a Discord name on file, set on any of their characters.
+  - **Has Discord ID**: the player has a Discord ID on file (see [About me](#about-me)). Requirements made as "Has a Discord name set" show and check as this.
+  - **Discord linked to Battle.net**: the [Discord bridge](#discord-verification) verified the player: they were seen talking in the guild's Discord with Battle.net linked.
 - Switching a check off deletes it, along with any overrides on it.
 - **Officer checks** are the ones an officer ticks. **Add check** and **Add check needing a note** ask for the text (a note holds up to 100 characters, such as which event the member attended). Each has ▲ ▼ to reorder it, **Rename**, and **Delete**, which asks first: every tick and note on it is dropped too.
 - **Alts should match this rank** (see [Promote to match](#promote-to-match)), and the **Snooze length (days)**: 1 to 90, 7 by default. Changing it only affects new snoozes.
@@ -546,10 +579,10 @@ Officers who know better can set a date by hand: `/agf setdate join Toolbox 2025
 
 ## Guild Log
 
-Officers' add-ons keep a long-term **Guild Log** of the guild's membership: joins, invites (with who invited), leaves, kicks (with who removed them), and promotions and demotions (with who did it, and to which rank). It's read from the game's guild event log, which turns its "3 days ago" ages into dates, and from events the add-on sees as they happen. The same event read more than once, or by several officers, is kept once. Entries are kept forever.
+Officers' add-ons keep a long-term **Guild Log** of the guild's membership: joins, invites (with who invited), leaves, kicks (with who removed them), and promotions and demotions (with who did it, and to which rank), and each Discord ID the [Discord bridge](#discord-verification) replaced ("Brightmane's Discord ID was changed by the Discord bridge from zadethor to Brightmane"). It's read from the game's guild event log, which turns its "3 days ago" ages into dates, and from events the add-on sees as they happen. The same event read more than once, or by several officers, is kept once. Entries are kept forever.
 
 - Officers' add-ons share the log with each other over the officer channel, and catch up when an officer logs in. Members' add-ons never receive or keep it.
-- The **Guild Log** page (under **Officer** in the window's sidebar) says how many entries are showing out of the whole log, then lists them newest first under day headings (**Today**, **Yesterday**, then dates), each with its count. Each entry reads as a sentence, such as "Ragnhild (Ragna) promoted Lumashield (Brightmane) to Member", with its time and a dot in its type's color: joins green, invites light green, leaves orange, kicks red, promotions blue and demotions purple. Characters are in their class color with their player's alias in grey after them; click one, or the officer who acted, to open that player on the Roster. A character the roster no longer knows is grey and can't be clicked. Entries known only from the game's guild log, which gives just a rough age, show an approximate date ("~ Nov 26") and a **from the game's log** tag.
+- The **Guild Log** page (under **Officer** in the window's sidebar) says how many entries are showing out of the whole log, then lists them newest first under day headings (**Today**, **Yesterday**, then dates), each with its count. Each entry reads as a sentence, such as "Ragnhild (Ragna) promoted Lumashield (Brightmane) to Member", with its time and a dot in its type's color: joins green, invites light green, leaves orange, kicks red, promotions blue, demotions purple and Discord ID changes Discord blue. Characters are in their class color with their player's alias in grey after them; click one, or the officer who acted, to open that player on the Roster. A character the roster no longer knows is grey and can't be clicked. Entries known only from the game's guild log, which gives just a rough age, show an approximate date ("~ Nov 26") and a **from the game's log** tag.
 - The search box finds characters, their players' aliases and the officers who acted: all of a player's characters show together. **Range** is all time, or the last 7, 30 or 90 days. **Show** is **All events** or one event type, each with its color dot.
 - The list scrolls through the whole log, however long, and new entries appear while the page is open.
 - On the Roster, a player's **Log** tab adds a **Guild Log** section for officers: every entry for any of that player's characters, newest first, in the same sentences and colors, each with its date. **Open in Guild Log** opens the Guild Log page searched for that player. Members' Log tab has no such section.
@@ -709,7 +742,7 @@ Below your characters, **Your other characters on this computer** lists the char
 
 ### About me
 
-Your **Discord** username (set with **Set Discord...**), and your **Location** and **Bio** (each with **Edit** on the **Bio** tab), belong to your player, not to one character. Whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them. Only your own characters and officers can change them.
+Your **Discord alias** (your nickname on the guild's Discord server, set with **Set Discord...** or the **Bio** tab's Discord **Edit**), and your **Location** and **Bio** (each with **Edit** on the **Bio** tab), belong to your player, not to one character. Whichever of your characters you're on, you see and edit the same values, and the newest edit wins. They're saved and sent to the guild at once, with no officer approving them. Only your own characters and officers can change them. Your **Discord ID** (your real Discord name) is set by an officer, or by the [Discord bridge](#discord-verification) once you talk in the guild's Discord with Battle.net linked; **Set Discord...** shows it read-only.
 
 ### Roles and Do Not Disturb
 

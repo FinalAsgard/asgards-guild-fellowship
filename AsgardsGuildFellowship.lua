@@ -81,6 +81,18 @@ local guildLogSync
 local observeMembership, membershipLines, earliestJoin = function() end, function() end, function() end
 -- An add-on message was heard from a character (see MembershipDates:Heard).
 local heardFrom = function() end
+-- A guild chat line, for the Discord bridge (see DiscordSightings), set up
+-- with guild sync below.
+local observeDiscordLine = function() end
+-- A function(playerId) -> that player's Discord verification
+-- (DiscordSightings:Verification), for the guild's cards as they are now;
+-- nil before guild sync is set up.
+local discordVerification = function() end
+-- The Roster's Review tab: the Discord bridge's merge offers, each with
+-- its words (DiscordSightings:Offers and OfferText); none for a member.
+local discordReviews = function()
+    return {}
+end
 -- Promotions: the requirements (see RankRequirements), ticks and snoozes,
 -- set up with guild sync below; Rank management's pages read and edit them
 -- through it.
@@ -93,6 +105,9 @@ local promotions = {
     end,
 }
 local guildGreet, greetPrompts, guildRecruit, recruitPrompts, officerAuthority, slowModeConfig
+-- The releases guildmates' add-ons run, from their messages. Kept on the
+-- add-on, since this file is at Lua's limit of top-level locals.
+addon.versionWatcher = addon.AddonVersion.Create(version)
 local guildMail, guildMailWindow, mailboxTab, guildWelcome
 local guildNoteOverlay
 -- The add-on's new window (see AgfWindow) and the LFG button (see
@@ -242,6 +257,8 @@ if clientProfile.supported then
     })
     comm = addon.Comm.Create(client, addon.Identity.commPrefix, addon.Identity.liveCommPrefix,
         addon.Identity.lfgCommPrefix)
+    -- Every message says which release sent it; a Dev build says nothing.
+    comm:SetVersion(addon.AddonVersion.Advertised(version))
     -- This install has logged in on this character: your own player on the
     -- Roster can offer it as an alt. Recorded once per session
     -- as soon as the roster knows the character (on a roster update or after
@@ -287,11 +304,17 @@ if clientProfile.supported then
         onAliasChanged = function(key, before)
             logLocalAlias(key, before)
         end,
-        -- A Discord username, location or bio set from the player panel:
-        -- the user's own player's in their own name, an officer's for a
-        -- guildmate on that player's main.
+        -- A Discord ID (an officer's), or a Discord alias, location or bio,
+        -- set from the player panel: the user's own player's in their own
+        -- name, an officer's for a guildmate on that player's main.
         onDiscordChanged = function(key, text)
             return writeProfileCard("discord", key, text)
+        end,
+        isDiscordLocked = function(key)
+            local roster = rosterCardsOf()
+            local character = roster and roster.partition:GetCharacter(key)
+            return character ~= nil
+                and addon.DiscordSightings.Create(roster):Verification(character.player).locked
         end,
         onProfileTextChanged = function(key, kind, text)
             return writeProfileCard(kind, key, text)
@@ -635,26 +658,106 @@ if clientProfile.supported then
             return true
         end,
     })
+    -- Saved as whether to greet inside instances, so on here is that off.
     settings:Add("guildGreet", {
         id = "greetInInstances",
         kind = "toggle",
-        label = "Greet guild members during dungeons and raids",
+        label = "Snooze greetings when in dungeon",
         info = function()
-            return "Off by default: you get no greet prompts inside dungeons, raids, battlegrounds, arenas and " ..
+            return "On by default: you get no greet prompts inside dungeons, raids, battlegrounds, arenas and " ..
                 "keystone runs. Guildmates who come online while you're inside aren't prompted for later. " ..
-                "Turn this on to be prompted there too."
+                "Turn this off to be prompted there too."
         end,
         get = function()
             local store = rosterController:Store()
-            return store ~= nil and store:GreetInInstances()
+            return store == nil or not store:GreetInInstances()
         end,
         set = function(enabled)
             local store = rosterController:Store()
             if store == nil then
                 return nil, "saved data is unavailable"
             end
-            if not store:SetGreetInInstances(enabled) then
+            if not store:SetGreetInInstances(not enabled) then
+                return nil, "the saved setting is unreadable, so greetings stay snoozed there"
+            end
+            return true
+        end,
+    })
+    settings:Add("guildGreet", {
+        id = "greetSnoozeInParty",
+        kind = "toggle",
+        label = "Snooze greetings when in party",
+        info = function()
+            return "Off by default. While on, you get no greet prompts while you're in a party or raid group. " ..
+                "Guildmates who come online then aren't prompted for later."
+        end,
+        get = function()
+            local store = rosterController:Store()
+            return store ~= nil and store:GreetSnoozeInParty()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil then
+                return nil, "saved data is unavailable"
+            end
+            if not store:SetGreetSnoozeInParty(enabled) then
                 return nil, "the saved setting is unreadable, so it stays off"
+            end
+            return true
+        end,
+    })
+    settings:Add("guildGreet", {
+        id = "greetFriendsWhileSnoozed",
+        kind = "toggle",
+        label = "Greet friends while snoozed",
+        info = function()
+            return "Off by default. While on, your starred group friends (Frequent, Top 5 and your Friends) " ..
+                "still get greet prompts while greetings are snoozed."
+        end,
+        get = function()
+            local store = rosterController:Store()
+            return store ~= nil and store:GreetFriendsWhileSnoozed()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil then
+                return nil, "saved data is unavailable"
+            end
+            if not store:SetGreetFriendsWhileSnoozed(enabled) then
+                return nil, "the saved setting is unreadable, so it stays off"
+            end
+            return true
+        end,
+    })
+    -- The Greetings card's Snooze, from the window too: snooze for half an
+    -- hour, or wake greetings early.
+    settings:Add("guildGreet", {
+        id = "greetSnooze",
+        kind = "action",
+        label = "Snooze greetings for 30 minutes",
+        activeLabel = "Wake greetings",
+        info = function()
+            local snoozedUntil = guildGreet and guildGreet:SnoozedUntil(client:Timestamp())
+            if snoozedUntil == nil then
+                return "Snooze stops greet prompts for 30 minutes. The Greetings card has a Snooze button too."
+            end
+            return "Snoozed: " .. math.ceil((snoozedUntil - client:Timestamp()) / 60) .. " min left."
+        end,
+        active = function()
+            return guildGreet ~= nil and guildGreet:SnoozedUntil(client:Timestamp()) ~= nil
+        end,
+        run = function()
+            if guildGreet == nil then
+                return nil, "Guild Greet isn't running"
+            end
+            local done
+            if guildGreet:SnoozedUntil(client:Timestamp()) ~= nil then
+                done = guildGreet:Wake()
+            else
+                done = guildGreet:Snooze()
+            end
+            if not done then
+                return nil, "saved data is unavailable"
             end
             return true
         end,
@@ -719,7 +822,7 @@ if clientProfile.supported then
         id = "greetMove",
         kind = "action",
         offOnClose = true,
-        label = "Move greeting pop-ups",
+        label = "Move the Greetings card",
         activeLabel = "Done moving",
         active = function()
             return greetPrompts:IsUnlocked()
@@ -1231,6 +1334,10 @@ if clientProfile.supported then
         modules = {
             -- First, so it's the window's default page.
             { id = "roster", label = "Roster", title = "Guild Roster",
+                -- Officers: the Discord bridge's merge offers on Review.
+                badge = function()
+                    return #discordReviews()
+                end,
                 draw = function(content, ui)
                     friendsUi.drawRoster(content, ui)
                 end,
@@ -1291,7 +1398,10 @@ if clientProfile.supported then
                 -- The Guild Greet settings' entries.
                 settingsRows = {
                     { id = "greetCharacter", info = true },
-                    { id = "greetInInstances", label = "Greet in dungeons and raids", info = true },
+                    { id = "greetInInstances", info = true },
+                    { id = "greetSnoozeInParty", info = true },
+                    { id = "greetFriendsWhileSnoozed", info = true },
+                    { id = "greetSnooze", info = true },
                     { id = "greetHighlightFriends" },
                     { id = "greetFor" },
                     { id = "greetMove" },
@@ -1640,6 +1750,9 @@ if clientProfile.supported then
             }
         end,
         version = version,
+        newerVersion = function()
+            return (addon.versionWatcher:Newer())
+        end,
         loadPosition = function()
             local store, key = rosterController:Store(), layoutKey()
             return store and key and store:WindowPosition(key) or nil
@@ -3579,6 +3692,7 @@ if clientProfile.supported then
             dates = datesOf(partition),
             now = client:Timestamp(),
             rankNames = client:GetGuildRankNames() or {},
+            discord = discordVerification(),
         }
     end
     promotions.inputs = promotionInputs
@@ -4134,6 +4248,31 @@ if clientProfile.supported then
             client:Print("  " .. lines[index])
         end
     end
+    -- /agf probe discord: every argument of the next five guild chat lines,
+    -- discordInfo expanded, to check the Discord bridge's lines against
+    -- DiscordBridge. Guild chat is watched from the first probe on.
+    local discordProbe = addon.DiscordBridge.CreateProbe()
+    local discordProbeWatching = false
+    local function probeDiscord()
+        if not discordProbeWatching then
+            discordProbeWatching = client:ObserveGuildChatArguments(function(arguments)
+                local lines = discordProbe:Take(arguments, function(value)
+                    return client:IsSecretValue(value)
+                end)
+                local index
+                for index = 1, #(lines or {}) do
+                    client:Print("  " .. lines[index])
+                end
+            end)
+        end
+        if not discordProbeWatching then
+            rosterController:Print("Discord probe: this client can't watch guild chat.")
+            return
+        end
+        discordProbe:Start()
+        rosterController:Print("Discord probe: printing every argument of the next "
+            .. addon.DiscordBridge.PROBE_LINES .. " guild chat lines. Post one from Discord, then one in game.")
+    end
     router:Register("probe",
         "check what the game reports to the add-on (probe: when the roster was last scanned and how many" ..
         " notes changed; probe sync:" ..
@@ -4143,9 +4282,10 @@ if clientProfile.supported then
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
         " set each and when, and its logged changes; probe greet: your greet weight and how long it holds your" ..
-        " prompts back; probe realm: the realm or region your guild's data is kept under; probe lfg: the Guild" ..
+        " prompts back, who came online lately and why each got a prompt or not, and the Greetings card; probe realm: the realm or region your guild's data is kept under; probe lfg: the Guild" ..
         " LFG Board's zone levels and listings; probe menu: which of the game's right-click menus have Open in" ..
-        " Guild Fellowship)",
+        " Guild Fellowship; probe discord: every argument of the next five guild chat lines, discordInfo" ..
+        " expanded)",
         function(arguments)
             local what = string.match(arguments or "", "^%s*(%S*)")
             what = string.lower(what or "")
@@ -4159,7 +4299,7 @@ if clientProfile.supported then
                 if what == "" then
                     client:Print("  Also: " .. addon.Identity.slashCommand .. " probe sync, probe log," ..
                         " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
-                        " probe lfg or probe menu.")
+                        " probe lfg, probe menu or probe discord.")
                 end
                 return
             end
@@ -4250,10 +4390,25 @@ if clientProfile.supported then
                 end
                 return
             end
+            if what == "discord" then
+                probeDiscord()
+                return
+            end
             if what == "greet" then
                 rosterController:Print("Greet weight probe:")
                 local lines = guildGreet:WeightProbeLines(client:Timestamp())
                 local index
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
+                -- Whether guildmates who came online got a prompt, and the
+                -- Greetings card's state.
+                rosterController:Print("Greet prompts probe:")
+                lines = guildGreet:ArrivalProbeLines(client:Timestamp())
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
+                lines = greetPrompts:ProbeLines()
                 for index = 1, #lines do
                     client:Print("  " .. lines[index])
                 end
@@ -4266,8 +4421,9 @@ if clientProfile.supported then
                     " probe ready, " ..
                     addon.Identity.slashCommand .. " probe player <name>, " ..
                     addon.Identity.slashCommand .. " probe greet, " ..
-                    addon.Identity.slashCommand .. " probe lfg or " ..
-                    addon.Identity.slashCommand .. " probe menu.")
+                    addon.Identity.slashCommand .. " probe lfg, " ..
+                    addon.Identity.slashCommand .. " probe menu or " ..
+                    addon.Identity.slashCommand .. " probe discord.")
                 return
             end
             if guildLogOf() == nil then
@@ -4293,7 +4449,7 @@ if clientProfile.supported then
             if not client:After(2, report) then
                 report()
             end
-        end)
+        end, { hidden = true })
     -- Guild sync v2: a card's author is judged once, as the roster stands
     -- when it arrives.
     local cardRules = addon.CardRules.Create({
@@ -4474,11 +4630,40 @@ if clientProfile.supported then
         then
             return
         end
-        local cards = addon.Requests.Create(roster):Handle(selfKey, now)
+        local cards, changes = addon.Requests.Create(roster):Handle(selfKey, now)
         if cards[1] ~= nil then
             cardSync:Publish(cards)
             roster:Rebuild(selfKey, now, "local")
             rosterController:Invalidate()
+        end
+        -- A Discord ID the bridge replaced, or an alt it linked, goes in the
+        -- Guild Log.
+        local log = guildLogOf()
+        if log ~= nil and changes[1] ~= nil then
+            local events = {}
+            local index
+            for index = 1, #changes do
+                local change = changes[index]
+                local character = roster.partition:GetCharacter(change.character)
+                local event = { character = change.character, name = character and character.name or nil,
+                    at = now, tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE }
+                if change.type == "link" then
+                    local into = roster.partition:GetCharacter(change.into)
+                    event.type, event.actor, event.actorName = addon.GuildLog.DISCORD_LINK, change.into,
+                        into and into.name or nil
+                    event.to = change.discordId
+                else
+                    -- No actor: any officer's add-on may record the bridge's
+                    -- change, and every record of it is the same entry.
+                    event.type, event.from, event.to = addon.GuildLog.DISCORD, change.from, change.to
+                end
+                table.insert(events, event)
+            end
+            local _, changed = log:RecordBatch(events)
+            if changed[1] ~= nil then
+                rosterController:RefreshGuildLog()
+                shareLogEntries(changed)
+            end
         end
         -- A character two accounts claim needs a person.
         local index
@@ -4492,6 +4677,65 @@ if clientProfile.supported then
                     (anchor ~= "" and (" as an alt of " .. tostring(anchor)) or " as its own player") ..
                     " wasn't applied, because two WoW accounts list that character. Set it by hand if it's right.")
             end
+        end
+    end
+    discordVerification = function()
+        local roster = rosterCardsOf()
+        if roster == nil then
+            return nil
+        end
+        local sightings = addon.DiscordSightings.Create(roster)
+        return function(playerId)
+            return sightings:Verification(playerId)
+        end
+    end
+    discordReviews = function()
+        local roster, selfKey = rosterCardsOf(), rosterController:SelfKey()
+        local _, _, normalizer = rosterController:QuietContext()
+        if roster == nil or normalizer == nil or selfKey == nil or not officerAuthority:IsOfficer(selfKey) then
+            return {}
+        end
+        local sightings = addon.DiscordSightings.Create(roster)
+        local function name(key)
+            local character = roster.partition:GetCharacter(key)
+            local raw = character and character.name or key
+            return normalizer:Display(raw) or raw
+        end
+        local offers = sightings:Offers()
+        local index
+        for index = 1, #offers do
+            local text = sightings:OfferText(offers[index], name, function(at)
+                return client:FormatDateTime(at)
+            end)
+            local field, value
+            for field, value in pairs(text) do
+                offers[index][field] = value
+            end
+        end
+        return offers
+    end
+    -- A guild chat line the Discord bridge posted: a sighting of its player
+    -- (DiscordSightings), sent at once; an officer's add-on applies the
+    -- bridge request it may make right away.
+    observeDiscordLine = function(message, sender, discordInfo)
+        local roster, selfKey, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+        local _, _, normalizer = rosterController:QuietContext()
+        if roster == nil or selfKey == nil or now == nil or normalizer == nil then
+            return
+        end
+        local bridged = addon.DiscordBridge.Classify(message, sender, discordInfo, {
+            isSecret = function(value)
+                return client:IsSecretValue(value)
+            end,
+        })
+        if bridged == nil then
+            return
+        end
+        local cards = addon.DiscordSightings.Create(roster, { normalizer = normalizer }):Observe(bridged, selfKey, now)
+        if cards[1] ~= nil then
+            cardSync:Send(cards)
+            handleRequests(roster)
+            rosterController:Invalidate()
         end
     end
     -- Tells the member how their requests went, once each, even when an
@@ -5085,6 +5329,11 @@ if clientProfile.supported then
             local guild, _, normalizer = rosterController:QuietContext()
             return guild and rosterController:LiveMembers(normalizer) or nil
         end,
+        -- The Discord skip also leaves out players the bridge verified.
+        isVerified = function(playerId)
+            local verification = discordVerification()
+            return verification ~= nil and verification(playerId).verified == true
+        end,
         send = function(to, subject, body)
             return client:SendMail(to, subject, body)
         end,
@@ -5370,6 +5619,11 @@ if clientProfile.supported then
             joined = function(keys)
                 return earliestJoin(keys)
             end,
+            -- Whether the Discord bridge verified the player, and its lock.
+            discord = function(id)
+                local roster = rosterCardsOf()
+                return roster and addon.DiscordSightings.Create(roster):Verification(id) or nil
+            end,
             rankChecklist = function(id)
                 return promotions.checklist(id)
             end,
@@ -5550,6 +5804,25 @@ if clientProfile.supported then
             onPurgeAll = function()
                 organize("PurgeAllDeparted")
             end,
+            -- The Review tab: the Discord bridge's merge offers.
+            reviews = function()
+                return discordReviews()
+            end,
+            onMergeOffer = function(review)
+                local _, partition = rosterController:QuietContext()
+                local from = partition and partition:GetPlayer(review.from)
+                if from ~= nil then
+                    organize("MergeInto", from.main, review.into)
+                end
+            end,
+            onSeparate = function(review)
+                local roster, author, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+                if roster == nil or author == nil or now == nil or not officerAuthority:IsOfficer(author) then
+                    return
+                end
+                cardSync:Send({ addon.DiscordSightings.Create(roster):Separate(review, author, now) })
+                rosterController:Invalidate()
+            end,
             -- The old roster's organizing actions and permission rules.
             menuFor = function(target)
                 return organize("MenuFor", target) or {}
@@ -5621,8 +5894,67 @@ if clientProfile.supported then
             onMakeMain = function(key)
                 organize("MakeMain", key)
             end,
-            onDetach = function(key)
+            -- After the split question (see discordSplit), the side
+            -- keeping the Discord identity: its cards follow the split.
+            -- False, splitting nothing, when the player isn't the one
+            -- `asked` was about any more.
+            onDetach = function(key, keep, asked)
+                local roster, author = rosterCardsOf(), rosterController:SelfKey()
+                local sightings = roster and addon.DiscordSightings.Create(roster)
+                local choice = keep ~= nil and sightings and sightings:SplitChoice(key) or nil
+                if asked ~= nil and (choice == nil or choice.memberId ~= asked.memberId
+                    or table.concat(choice.playerSide, ",") ~= asked.sides)
+                then
+                    return false
+                end
+                -- No longer an officer: the bridge-tied split isn't made,
+                -- and asking again tells them to ask an officer.
+                if choice ~= nil and (author == nil or not officerAuthority:IsOfficer(author)) then
+                    return false
+                end
                 organize("Detach", key)
+                local now = client:Timestamp()
+                if choice == nil or author == nil or now == nil then
+                    return
+                end
+                local cards = sightings:Split(choice, keep, author, now)
+                if cards[1] ~= nil then
+                    cardSync:Send(cards)
+                    roster:Rebuild(author, now, "local")
+                    rosterController:Invalidate()
+                end
+            end,
+            -- Splitting off a character of a player the Discord bridge
+            -- anchored asks which side keeps the Discord identity: officers
+            -- only (a member gets { officersOnly }).
+            discordSplit = function(key)
+                local roster, selfKey = rosterCardsOf(), rosterController:SelfKey()
+                local _, _, normalizer = rosterController:QuietContext()
+                if roster == nil or normalizer == nil or selfKey == nil then
+                    return nil
+                end
+                local choice = addon.DiscordSightings.Create(roster):SplitChoice(key)
+                if choice == nil then
+                    return nil
+                end
+                if not officerAuthority:IsOfficer(selfKey) then
+                    return { officersOnly = true, discordId = choice.discordId }
+                end
+                local partition = roster.partition
+                local function name(character)
+                    local record = partition:GetCharacter(character)
+                    local raw = record and record.name or character
+                    return normalizer:Display(raw) or raw
+                end
+                local names = {}
+                local index
+                for index = 1, #choice.playerSide do
+                    names[index] = name(choice.playerSide[index])
+                end
+                local player = partition:GetPlayer(partition:GetCharacter(key).player)
+                return { discordId = choice.discordId, playerName = player and player.alias or names[1],
+                    playerSub = table.concat(names, ", ") .. " (stays as is)",
+                    memberId = choice.memberId, sides = table.concat(choice.playerSide, ",") }
             end,
             onSetProfileText = function(key, field, text)
                 organize("SetProfileText", key, field, text)
@@ -5691,6 +6023,13 @@ if clientProfile.supported then
         end,
         inInstance = function()
             return client:IsInInstance()
+        end,
+        inParty = function()
+            return client:IsInGroup()
+        end,
+        -- The Snooze setting's button follows a Snooze pressed on the card.
+        onSnoozeChanged = function()
+            settings:Changed("greetSnooze")
         end,
         -- Older versions' "greeted" message (GuildGreet.LEGACY_GREETED),
         -- heard within seconds, however much sync traffic is waiting.
@@ -5964,8 +6303,10 @@ if clientProfile.supported then
             guildRecruit:Refresh()
         elseif id == "guildGreet" or id == "greetCharacter" then
             guildGreet:OnEnabledChanged(guildGreet:IsEnabled())
-        elseif id == "greetInInstances" then
-            guildGreet:OnZoneChanged()
+        elseif id == "greetInInstances" or id == "greetSnoozeInParty" or id == "greetFriendsWhileSnoozed"
+            or id == "greetSnooze"
+        then
+            guildGreet:OnSnoozeChanged()
         elseif id == "greetHighlightFriends" or id == "greetFor" then
             guildGreet:Refresh()
         elseif id == "friendsOfficers" then
@@ -6073,6 +6414,10 @@ if clientProfile.supported then
         colorFor = function(kind)
             local store = rosterController:Store()
             return store and store:ChatTagColor(kind)
+        end,
+        anchorOf = function(memberId)
+            local roster = rosterCardsOf()
+            return roster and addon.DiscordSightings.Create(roster):AnchoredPlayer(memberId) or nil
         end,
         -- Tags follow local edits, scans and guild sync.
         revision = function()
@@ -6587,8 +6932,12 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     tickLfg()
     -- Without the comm libraries, sync simply stays off, and Guild Greet and
     -- Guild Recruit work uncoordinated.
-    comm:OnHeard(function(sender)
+    -- A guildmate on a newer release flags this one "Out of date".
+    comm:OnHeard(function(sender, heardVersion)
         heardFrom(sender)
+        if addon.versionWatcher:Heard(heardVersion, sender) and agfWindow ~= nil then
+            agfWindow:SetNewerVersion((addon.versionWatcher:Newer()))
+        end
     end)
     if comm:Start(function(message, sender, prefix)
         if message.t == addon.GuildGreet.TYPE_GREETED then
@@ -6644,8 +6993,9 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     end)
     -- A guild chat line naming someone with a greet prompt counts as a
     -- greeting for them, whoever typed it.
-    client:ObserveGuildChat(function(message, sender)
+    client:ObserveGuildChat(function(message, sender, discordInfo)
         guildGreet:OnGuildChat(message, sender)
+        observeDiscordLine(message, sender, discordInfo)
     end)
     client:ObservePresence(function(kind, name)
         if kind == "join" or kind == "leave" then
@@ -6683,10 +7033,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         guildRecruit:OnCombatChanged(true)
     end
     -- Advertise prompts follow the player from zone to zone, and greet
-    -- prompts close on entering an instance where they're off.
+    -- prompts close on entering an instance where greetings snooze.
     client:ObserveZone(function()
         guildRecruit:Refresh()
-        guildGreet:OnZoneChanged()
+        guildGreet:OnSnoozeChanged()
         -- A guessed purpose follows the party into a dungeon; relevance and
         -- Nearby follow the zone; no glow in instances.
         lfgOnZone()
@@ -6699,6 +7049,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         -- dungeon.
         lfgOnParty()
         recordParty()
+        -- Joining a group snoozes greetings while that's on.
+        guildGreet:OnSnoozeChanged()
         -- Groupmates leave the maps' dots, and those outside the group
         -- are dimmed.
         if mapPins ~= nil then
@@ -6744,8 +7096,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         client:SetMailListening(guildMail:WantsGameEvents())
     end)
     -- Without a chat filter API, chat is simply left untagged.
-    client:AddChatMessageFilter(addon.ChatAnnotator.EVENTS, function(event, message, sender, lineId)
-        return chatAnnotator:Annotate(event, message, sender, lineId)
+    client:AddChatMessageFilter(addon.ChatAnnotator.EVENTS, function(event, message, sender, lineId, discordInfo)
+        return chatAnnotator:Annotate(event, message, sender, lineId, discordInfo)
     end)
     -- The game answers a whisper to someone who just logged off with "No
     -- player named ... is currently playing."; when the add-on sent that
@@ -6781,6 +7133,7 @@ addon.lfgListing = lfgListing
 addon.lfgBoard = lfgBoard
 addon.lfgTrigger = lfgTrigger
 addon.cardSync = cardSync
+addon.officerAuthority = officerAuthority
 addon.router = router
 addon.version = version
 

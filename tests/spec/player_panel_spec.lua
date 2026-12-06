@@ -111,7 +111,7 @@ test.test("the panel shows the alias, acting main and alts, and the Log tab the 
     test.assertEqual("until day 1", history[1].dates)
 end)
 
-test.test("character rows carry the class for the name's color, and Discord moves to the header", function()
+test.test("character rows carry the class for the name's color, and Discord is on the Bio tab", function()
     local state = setup()
     state.partition:SetProfileText("toolbox-area52", "discord", "tool#1", 1, "toolbox-area52")
 
@@ -123,7 +123,11 @@ test.test("character rows carry the class for the name's color, and Discord move
     local characters = rowsOf(model, "character")
     test.assertEqual("ffc69b6d", characters[1].color)
     test.assertEqual(nil, characters[2].color, "no class known")
-    test.assertEqual(0, #rowsOf(model, "about", "bioRows"), "only Discord was set, and it's in the header")
+    test.assertEqual(nil, model.discordAlias)
+    local about = rowsOf(model, "about", "bioRows")
+    test.assertEqual(2, #about, "only Discord was set")
+    test.assertEqual("Alias: Not set", about[1].text)
+    test.assertEqual("Discord ID: tool#1", about[2].text)
 end)
 
 test.test("panel rows offer the same actions as the right-click menu", function()
@@ -304,6 +308,7 @@ local function controllerSetup(_, options)
         nameRules = client:GetClientProfile().nameRules,
         getDatabase = function() return database end,
         onDiscordChanged = options.onDiscordChanged,
+        isDiscordLocked = options.isDiscordLocked,
         onProfileTextChanged = options.onProfileTextChanged,
         isOfficer = function() return options.officer == true end,
     })
@@ -327,20 +332,21 @@ test.test("edits from the panel are manual", function()
     test.assertEqual("hammer-area52", partition:GetPlayer(player).main)
 end)
 
-test.test("set discord: the edit goes to guild sync", function()
+test.test("set discord: an officer's Discord ID goes to guild sync", function()
     local edits = {}
     local controller = controllerSetup(nil, {
+        officer = true,
         onDiscordChanged = function(key, text)
             table.insert(edits, { key = key, text = text })
             return { {} }
         end,
     })
 
-    test.assertTrue(controller:SetDiscord("toolbox-area52", "tool#1"))
+    test.assertTrue(controller:SetDiscord("toolbox-area52", "Final Asgard"))
 
     test.assertEqual(1, #edits)
     test.assertEqual("toolbox-area52", edits[1].key)
-    test.assertEqual("tool#1", edits[1].text)
+    test.assertEqual("Final Asgard", edits[1].text, "capitals and spaces kept")
 end)
 
 local profile
@@ -350,11 +356,16 @@ for _, profile in ipairs({ "Forever", "Retail" }) do
     local alt = fixtures.GUILDS[profile].members[2].name
     local other = fixtures.GUILDS[profile].members[3].name
 
-    test.test(profile .. ": a member may edit only their own player's alias and Discord", function()
+    test.test(profile .. ": a member may edit only their own player's alias and Discord alias", function()
         local edits = 0
+        local aliases = {}
         local controller, _, client = controllerSetup(nil, { profile = profile,
             onDiscordChanged = function()
                 edits = edits + 1
+                return { {} }
+            end,
+            onProfileTextChanged = function(_, kind, text)
+                table.insert(aliases, kind .. "=" .. text)
                 return { {} }
             end })
         local printed
@@ -363,13 +374,18 @@ for _, profile in ipairs({ "Forever", "Retail" }) do
         local otherKey = normalizer:Key(other)
 
         test.assertTrue(controller:CanEditPlayer(normalizer:Key(alt)), "their own player")
-        test.assertTrue(controller:SetDiscord(normalizer:Key(alt), "tool#1"))
-        test.assertEqual(1, edits)
+        test.assertTrue(controller:SetProfileText(normalizer:Key(alt), "discordAlias", "Tool Time"))
+        test.assertEqual("discordAlias=Tool Time", table.concat(aliases, ","))
+        test.assertFalse(controller:SetDiscord(normalizer:Key(alt), "tool"), "not even their own Discord ID")
+        test.assertContains(printed, "only officers can set a Discord ID")
 
         test.assertFalse(controller:CanEditPlayer(otherKey), "someone else's player")
         test.assertFalse(controller:SetDiscord(otherKey, "spam#1"))
+        test.assertFalse(controller:SetProfileText(otherKey, "discordAlias", "Spam"))
+        test.assertContains(printed, "That Discord alias wasn't saved")
         test.assertFalse(controller:SetAlias(otherKey, "Spam"))
-        test.assertEqual(1, edits, "nothing sent for someone else")
+        test.assertEqual(0, edits, "no Discord ID sent")
+        test.assertEqual(1, #aliases, "nothing sent for someone else")
         test.assertEqual(nil, partition:GetPlayer(partition:GetCharacter(otherKey).player).alias)
         test.assertContains(printed, "members can only change their own player")
     end)
@@ -422,9 +438,10 @@ for _, profile in ipairs({ "Forever", "Retail" }) do
     end)
 end
 
-test.test("set discord: a Discord username another player has isn't saved, for a member or an officer", function()
+test.test("set discord: a Discord ID another player has isn't saved", function()
     local other = fixtures.GUILDS.Retail.members[3].name
-    for _, officer in ipairs({ false, true }) do
+    do
+        local officer = true
         local edits = 0
         local controller, _, client = controllerSetup(nil, { officer = officer,
             onDiscordChanged = function()
@@ -436,6 +453,9 @@ test.test("set discord: a Discord username another player has isn't saved, for a
         local _, partition, normalizer = controller:QuietContext()
         local otherKey = normalizer:Key(other)
         partition:SetProfileText(otherKey, "discord", "Visi#1", 100, otherKey)
+        -- An alias is no Discord ID, and may be shared.
+        partition:SetProfileText(otherKey, "discordAlias", "Zade", 100, otherKey)
+        test.assertEqual(nil, controller:DiscordOwner("toolbox-area52", "Zade"))
         local otherPlayer = partition:GetCharacter(otherKey).player
 
         -- Ignoring case and spaces at either end.
@@ -452,11 +472,12 @@ test.test("set discord: a Discord username another player has isn't saved, for a
     end
 end)
 
-test.test("search players: the pickers match a player's Discord username", function()
+test.test("search players: the pickers match a player's Discord alias and Discord ID", function()
     local controller = controllerSetup(nil, { officer = true })
     local _, partition, normalizer = controller:QuietContext()
     local otherKey = normalizer:Key(fixtures.GUILDS.Retail.members[3].name)
     partition:SetProfileText(otherKey, "discord", "Visi#1", 100, otherKey)
+    partition:SetProfileText(otherKey, "discordAlias", "Zelwindran", 100, otherKey)
 
     local found = controller:SearchPlayers("toolbox-area52", "visi#")
     test.assertEqual(1, #found)
@@ -464,6 +485,11 @@ test.test("search players: the pickers match a player's Discord username", funct
     test.assertTrue(found[1].discordMatched)
     test.assertEqual("Visi#1", found[1].discord)
     test.assertFalse(found[1].aliasMatched)
+
+    found = controller:SearchPlayers("toolbox-area52", "windr")
+    test.assertEqual(1, #found)
+    test.assertTrue(found[1].discordMatched)
+    test.assertEqual("Zelwindran", found[1].discord, "the alias that matched")
 end)
 
 test.test("merge into: an officer moves a whole player, alts first; a member can't", function()
@@ -486,6 +512,26 @@ test.test("merge into: an officer moves a whole player, alts first; a member can
     local memberOther = memberPartition:GetCharacter(memberNormalizer:Key(fixtures.GUILDS.Retail.members[3].name)).player
     test.assertFalse(member:MergeInto("toolbox-area52", memberOther))
     test.assertContains(printed, "only officers can merge players")
+end)
+
+test.test("set discord: a Discord ID the bridge locked can't be typed over or cleared", function()
+    local edits = 0
+    local controller, _, client = controllerSetup(nil, { officer = true,
+        onDiscordChanged = function()
+            edits = edits + 1
+            return { {} }
+        end,
+        isDiscordLocked = function(key)
+            return key == "toolbox-area52"
+        end })
+    local printed
+    client.Print = function(_, message) printed = message end
+
+    test.assertFalse(controller:SetDiscord("toolbox-area52", "Typed"))
+    test.assertFalse(controller:SetDiscord("toolbox-area52", ""))
+    test.assertEqual(0, edits)
+    test.assertContains(printed, "it was set by the Discord bridge")
+    test.assertTrue(controller:SetDiscord("hammer-area52", "Hammer"), "another player's isn't locked")
 end)
 
 test.test("set discord: an edit that couldn't be saved is reported", function()
@@ -606,7 +652,7 @@ test.test("the panel model wraps the bio with the window's wrapper when given", 
     test.assertEqual("[Raid lead on weekends]", about[2].text)
 end)
 
-test.test("the Bio tab shows Location and Bio headings, each Not set until the player sets it", function()
+test.test("the Bio tab shows Discord, Location and Bio headings, each Not set until the player sets it", function()
     local state = setup()
 
     local model = state.build()
@@ -618,8 +664,8 @@ test.test("the Bio tab shows Location and Bio headings, each Not set until the p
         end
         return table.concat(found, "|")
     end
-    test.assertEqual("section:Location:location|empty:Not set:nil|section:Bio:bio|empty:Not set:nil",
-        texts(model.bioRows))
+    test.assertEqual("section:Discord:discord|empty:Not set:nil|section:Location:location|empty:Not set:nil"
+        .. "|section:Bio:bio|empty:Not set:nil", texts(model.bioRows))
     test.assertEqual(nil, model.location)
     test.assertEqual(nil, model.bio)
     test.assertEqual(0, #rowsOf(model, "about"), "the Profile tab has no About section")
@@ -627,8 +673,8 @@ test.test("the Bio tab shows Location and Bio headings, each Not set until the p
     state.partition:SetProfileText("toolbox-area52", "location", "Stormwind", START, "toolbox-area52")
     state.partition:SetProfileText("toolbox-area52", "bio", "Tank", START, "toolbox-area52")
     model = state.build()
-    test.assertEqual("section:Location:location|about:Stormwind:nil|section:Bio:bio|about:Tank:nil",
-        texts(model.bioRows))
+    test.assertEqual("section:Discord:discord|empty:Not set:nil|section:Location:location|about:Stormwind:nil"
+        .. "|section:Bio:bio|about:Tank:nil", texts(model.bioRows))
     test.assertEqual("Stormwind", model.location)
     test.assertEqual("Tank", model.bio)
 
@@ -666,7 +712,7 @@ test.test("player panel: the Log tab lists the player's logged changes, newest f
             table.insert(texts, model.logRows[index].text)
         end
     end
-    test.assertEqual('200: Discord changed from "zoll" to "ognomicus", by Toolbox (guild sync)', texts[1])
+    test.assertEqual('200: Discord ID changed from "zoll" to "ognomicus", by Toolbox (guild sync)', texts[1])
     test.assertEqual('100: Alias changed from none to "Zoll", by Toolbox (here)', texts[2])
     -- With changes logged, no "nothing logged" line contradicts them.
     for index = 1, #model.logRows do

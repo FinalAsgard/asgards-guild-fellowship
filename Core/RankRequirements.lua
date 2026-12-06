@@ -46,7 +46,13 @@ local RankRequirements = {
     KIND_RANK_DAYS = "rank-days",
     KIND_LEVEL = "level",
     KIND_ADDON = "addon",
+    -- The player has a Discord ID. Named "discord" from when it was "Has a
+    -- Discord name set": items made then keep checking the Discord ID.
     KIND_DISCORD = "discord",
+    -- The Discord bridge verified the player (DiscordSightings).
+    KIND_DISCORD_VERIFIED = "discord-verified",
+    -- The Discord check's old default label, shown as the new one.
+    OLD_DISCORD_LABEL = "Has a Discord name set",
     MAX_LABEL = 60,
     -- The most items a rank can have.
     MAX_ITEMS = 15,
@@ -67,7 +73,8 @@ RankRequirements.KINDS = {
     [RankRequirements.KIND_RANK_DAYS] = "Days at rank",
     [RankRequirements.KIND_LEVEL] = "Character level",
     [RankRequirements.KIND_ADDON] = "Has the Guild Fellowship Addon",
-    [RankRequirements.KIND_DISCORD] = "Has a Discord name set",
+    [RankRequirements.KIND_DISCORD] = "Has Discord ID",
+    [RankRequirements.KIND_DISCORD_VERIFIED] = "Discord linked to Battle.net",
 }
 
 -- The automated kinds, in the order the editor lists them. A rank has at
@@ -79,6 +86,7 @@ RankRequirements.AUTOMATED_ORDER = {
     RankRequirements.KIND_LEVEL,
     RankRequirements.KIND_ADDON,
     RankRequirements.KIND_DISCORD,
+    RankRequirements.KIND_DISCORD_VERIFIED,
 }
 
 -- The automated kinds, each with the range of its `n`, the label an item
@@ -93,8 +101,11 @@ RankRequirements.AUTOMATED = {
     [RankRequirements.KIND_LEVEL] = { low = 1, high = 100, label = "Level %d", number = "Level" },
     -- Any of the player's characters ever heard on add-on sync.
     [RankRequirements.KIND_ADDON] = { label = "Has the Guild Fellowship Addon", legacyNumber = true },
-    -- The player has a Discord name on file.
-    [RankRequirements.KIND_DISCORD] = { label = "Has a Discord name set" },
+    -- The player has a Discord ID on file.
+    [RankRequirements.KIND_DISCORD] = { label = "Has Discord ID" },
+    -- The Discord bridge saw the player talk in the guild's Discord with
+    -- Battle.net linked.
+    [RankRequirements.KIND_DISCORD_VERIFIED] = { label = "Discord linked to Battle.net" },
 }
 
 
@@ -283,13 +294,25 @@ local function byPosition(a, b)
     return a.id < b.id
 end
 
+-- `record` as it shows: a Discord check still labelled "Has a Discord name
+-- set" reads "Has Discord ID", what it checks now. A copy, so the record
+-- (and the card it came from) is left as it is.
+local function shown(record)
+    if record.kind ~= RankRequirements.KIND_DISCORD or record.label ~= RankRequirements.OLD_DISCORD_LABEL then
+        return record
+    end
+    local renamed = copy(record)
+    renamed.label = RankRequirements.DefaultLabel(RankRequirements.KIND_DISCORD)
+    return renamed
+end
+
 -- The live items of `rank`, in order.
 function Requirements:Items(rank)
     local items = {}
     local _, record
     for _, record in pairs(self.saved.items) do
         if RankRequirements.IsRecord(record) and record.rank == rank and not record.deleted then
-            table.insert(items, record)
+            table.insert(items, shown(record))
         end
     end
     table.sort(items, byPosition)
@@ -300,7 +323,7 @@ end
 function Requirements:Item(id)
     local record = self.saved.items[id]
     if RankRequirements.IsRecord(record) and not record.deleted then
-        return record
+        return shown(record)
     end
     return nil
 end

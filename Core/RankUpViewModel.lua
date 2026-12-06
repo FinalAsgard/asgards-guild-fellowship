@@ -10,7 +10,7 @@ local _, addon = ...
 --          promote (every one of the player's characters in the guild below
 --          the rank promoted to)
 --   Due    the time is up but something else isn't; the row says what it's
---          waiting on ("Discord name · Interview"). A snoozed player isn't
+--          waiting on ("Has Discord ID · Interview"). A snoozed player isn't
 --          due until the snooze ends, and is counted in the footer
 --          instead; Ready ignores snoozes.
 --   Match  the player's alts below their highest rank, on a rank set to
@@ -132,9 +132,9 @@ end
 
 -- The Missing filter's choices: the picked rank's requirements, in the
 -- rank's order, or for Any rank every rank's, the newest members' first:
---   { { rank = 3, id, label, text = "Has a Discord name set" }, ... }
+--   { { rank = 3, id, label, text = "Has Discord ID" }, ... }
 -- where `rank` is the rank promoted to, and `text` names it too for Any
--- rank ("Has a Discord name set (→ Member)").
+-- rank ("Has Discord ID (→ Member)").
 function RankUpViewModel.MissingChoices(inputs)
     local choices = {}
     local function add(from, named)
@@ -231,7 +231,7 @@ end
 --   rows    { playerId, key (the profile character), name (the alias, else
 --           the main's name), status (READY, MATCH or DUE), rank, rankName
 --           (the rank promoted to), rankText ("→ Member"), waiting (the
---           unmet items' labels, for Due), waitingText ("Discord name ·
+--           unmet items' labels, for Due), waitingText ("Has Discord ID ·
 --           Interview"), promote (the characters to promote, for Ready and
 --           Match), promoteText ("Toolbox, Hammer") }, Ready first, then
 --           Match, then Due, each by name (after `sortBy`'s split)
@@ -247,7 +247,7 @@ end
 --   missing with the Missing filter, { count (the Due players missing it),
 --           of (everyone Ready or Due up for its rank) }, whatever the
 --           search; the footer then says "9 of 22 players due → Member are
---           missing: Has a Discord name set · Promotion happens ..."
+--           missing: Has Discord ID · Promotion happens ..."
 -- }
 function RankUpViewModel.Due(inputs)
     local partition = inputs.partition

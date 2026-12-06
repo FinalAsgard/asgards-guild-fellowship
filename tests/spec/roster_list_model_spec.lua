@@ -446,3 +446,12 @@ test.test("roster list model: Departed is empty when nobody left", function()
 end)
 
 -- Review ------------------------------------------------------------------------
+
+test.test("roster list model: the Roster's cards never show who the Discord bridge verified", function()
+    local world = setup()
+    local view = world.build({ discordMark = function()
+        return "Verified on Discord · since day 5"
+    end })
+
+    test.assertEqual(nil, cardOf(view, "Anvil").discord, "only the player panel's Discord tile shows it")
+end)

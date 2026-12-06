@@ -190,7 +190,7 @@ function RosterListModel.MatchText(names)
 end
 
 -- Whether `needle` (lowercase, not empty) is in the card's alias, its
--- player's Discord name or any of its characters' names. When only
+-- player's Discord alias or ID or any of its characters' names. When only
 -- characters other than the lead match, also returns their names.
 local function matches(inputs, entry, needle)
     local function has(text)
@@ -198,6 +198,7 @@ local function matches(inputs, entry, needle)
     end
     if has(entry.alias) or has(entry.mainName)
         or has((inputs.partition:PlayerProfileText(entry.playerId, "discord")))
+        or has((inputs.partition:PlayerProfileText(entry.playerId, "discordAlias")))
     then
         return true
     end

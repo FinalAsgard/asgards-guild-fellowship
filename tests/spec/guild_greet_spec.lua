@@ -1294,7 +1294,7 @@ test.test("greet: prompts in instances are off by default, and turned on show in
 
     -- Turned off, the waiting prompt closes and new arrivals aren't prompted.
     test.assertTrue(world.store:SetGreetInInstances(false))
-    world.greet:OnZoneChanged()
+    world.greet:OnSnoozeChanged()
     test.assertEqual(0, #world.shown)
     world.greet:OnPresence("online", world.names.bishop)
     test.assertEqual(0, #world.shown)
@@ -1302,7 +1302,7 @@ test.test("greet: prompts in instances are off by default, and turned on show in
     -- Out in the world again, arrivals are prompted, and the ones that came
     -- online inside aren't brought back.
     world.inInstance = false
-    world.greet:OnZoneChanged()
+    world.greet:OnSnoozeChanged()
     test.assertEqual(0, #world.shown)
     world.greet:OnPresence("online", world.names.anvil)
     test.assertEqual(1, #world.shown)
@@ -1313,6 +1313,129 @@ test.test("greet: prompts in instances are off by default, and turned on show in
     test.assertFalse(world.store:GreetInInstances())
     test.assertFalse(world.store:SetGreetInInstances(false))
     test.assertFalse(world.store:SetGreetInInstances("off"))
+end)
+
+-- Snoozing ---------------------------------------------------------------------
+
+-- A world whose Bolt is a Frequent group friend (starred) and Bishop only
+-- grouped with, and whose party state is `world.inParty`.
+local function snoozeWorld()
+    local world = setup("Retail")
+    world.tiers = {}
+    world.options.friendTier = function(key)
+        return world.tiers[key]
+    end
+    world.options.inParty = function()
+        return world.inParty == true
+    end
+    reload(world)
+    local _, normalizer = world.options.context()
+    world.tiers[normalizer:Key(world.names.bolt)] = "frequent"
+    world.tiers[normalizer:Key(world.names.bishop)] = "grouped"
+    return world
+end
+
+test.test("greet: a party snoozes greetings only while Snooze greetings when in party is on", function()
+    local world = snoozeWorld()
+    world.inParty = true
+
+    -- Off by default: in a party, arrivals are prompted as anywhere.
+    test.assertFalse(world.store:GreetSnoozeInParty())
+    world.greet:OnPresence("online", world.names.rust)
+    test.assertEqual(1, #world.shown)
+
+    -- Turned on, the waiting prompt closes and new arrivals aren't prompted.
+    test.assertTrue(world.store:SetGreetSnoozeInParty(true))
+    world.greet:OnSnoozeChanged()
+    test.assertEqual(0, #world.shown)
+    world.greet:OnPresence("online", world.names.anvil)
+    test.assertEqual(0, #world.shown)
+
+    -- Out of the party, arrivals are prompted again; the ones from before
+    -- aren't brought back.
+    world.inParty = false
+    world.greet:OnSnoozeChanged()
+    world.greet:OnPresence("online", world.names.bishop)
+    test.assertEqual(1, #world.shown)
+
+    -- An unusable saved value counts as off and is left alone.
+    world.database.greet.snoozeInParty = "yes"
+    test.assertFalse(world.store:GreetSnoozeInParty())
+    test.assertFalse(world.store:SetGreetSnoozeInParty(true))
+    test.assertFalse(world.store:SetGreetSnoozeInParty("on"))
+end)
+
+test.test("greet: Greet friends while snoozed lets starred friends through every snooze", function()
+    local world = snoozeWorld()
+    world.inParty = true
+    world.inInstance = true
+    test.assertTrue(world.store:SetGreetSnoozeInParty(true))
+
+    -- Off by default: nobody is prompted, friends included.
+    test.assertFalse(world.store:GreetFriendsWhileSnoozed())
+    world.greet:OnPresence("online", world.names.bolt)
+    test.assertEqual(0, #world.shown)
+
+    -- On: a starred friend is prompted inside the instance and the party,
+    -- but a player only grouped with isn't.
+    test.assertTrue(world.store:SetGreetFriendsWhileSnoozed(true))
+    world.greet:OnPresence("offline", world.names.bolt)
+    advance(world, 60 * MINUTE)
+    world.greet:OnPresence("online", world.names.bolt)
+    world.greet:OnPresence("online", world.names.bishop)
+    test.assertEqual(1, #world.shown)
+    test.assertEqual("Bolt", world.shown[1].label)
+
+    -- The Greetings card's Snooze spares them too.
+    world.inParty, world.inInstance = false, false
+    test.assertTrue(world.greet:Snooze())
+    test.assertEqual(1, #world.shown, "the friend's prompt stays")
+
+    -- Turned off while snoozed, the friend's prompt closes too.
+    test.assertTrue(world.store:SetGreetFriendsWhileSnoozed(false))
+    world.greet:OnSnoozeChanged()
+    test.assertEqual(0, #world.shown)
+end)
+
+test.test("greet: Snooze stops prompts for 30 minutes, survives a reload, and can be woken early", function()
+    local world = snoozeWorld()
+    world.greet:OnPresence("online", world.names.rust)
+    test.assertEqual(1, #world.shown)
+
+    test.assertTrue(world.greet:Snooze())
+    test.assertEqual(0, #world.shown, "the prompt showing closes")
+    test.assertEqual(START + 30 * MINUTE, world.greet:SnoozedUntil(START))
+    world.greet:OnPresence("online", world.names.anvil)
+    test.assertEqual(0, #world.shown)
+
+    -- Still snoozed after a reload.
+    reload(world)
+    advance(world, 29 * MINUTE)
+    world.greet:OnPresence("online", world.names.bishop)
+    test.assertEqual(0, #world.shown)
+
+    -- Over after 30 minutes.
+    advance(world, MINUTE)
+    test.assertEqual(nil, world.greet:SnoozedUntil(world.time))
+    world.greet:OnPresence("online", world.names.bolt)
+    test.assertEqual(1, #world.shown)
+
+    -- Woken early, arrivals are prompted at once.
+    test.assertTrue(world.greet:Snooze())
+    test.assertEqual(0, #world.shown)
+    test.assertTrue(world.greet:Wake())
+    test.assertEqual(nil, world.greet:SnoozedUntil(world.time))
+    world.greet:OnPresence("offline", world.names.rust)
+    advance(world, 60 * MINUTE)
+    world.greet:OnPresence("online", world.names.rust)
+    test.assertEqual(1, #world.shown)
+
+    -- An unusable saved value counts as never pressed, and is replaced.
+    world.database.greet.snoozedUntil = "later"
+    test.assertEqual(nil, world.store:GreetSnoozedUntil())
+    test.assertFalse(world.store:SetGreetSnoozedUntil("later"))
+    test.assertTrue(world.store:SetGreetSnoozedUntil(START))
+    test.assertEqual(START, world.store:GreetSnoozedUntil())
 end)
 
 -- Greet cooldown ---------------------------------------------------------------
@@ -2227,4 +2350,111 @@ test.test("guild greet: with Friends off, friends get the Login greetings, and L
     world.store:SetGreetCategoryEnabled("login", false)
     world.greet:OnPresence("online", world.names.rust)
     test.assertEqual(0, #world.shown)
+end)
+
+test.test("closing the Greetings card dismisses every prompt showing, and keeps ones still waiting to show", function()
+    local world = setup("Retail")
+    world.greet:OnPresence("online", world.names.bolt)
+    world.greet:OnPresence("online", world.names.bishop)
+    world.showDelay = 10
+    world.greet:OnPresence("online", world.names.anvil)
+    test.assertEqual(2, #world.shown)
+
+    world.handlers.dismissAll()
+
+    test.assertEqual(0, #world.shown)
+    test.assertEqual(0, #world.sent, "nobody is greeted")
+    -- Anvil's prompt was still waiting, so it shows when it's due.
+    advance(world, 10)
+    test.assertEqual(1, #world.shown)
+    test.assertEqual(string.match(world.names.anvil, "^[^%-]+"), world.shown[1].label)
+end)
+
+test.test("greet: probe greet says who came online lately and whether each got a prompt, and why not", function()
+    local world = snoozeWorld()
+
+    local lines = world.greet:ArrivalProbeLines(world.time)
+    test.assertEqual("Greet on here: yes, snoozed: no, prompts showing: 0", lines[1])
+    test.assertEqual("No guildmate has come online or joined since you logged in.", lines[2])
+
+    world.greet:OnPresence("online", world.names.rust)
+    world.inParty = true
+    test.assertTrue(world.store:SetGreetSnoozeInParty(true))
+    world.greet:OnPresence("online", world.names.anvil)
+
+    lines = world.greet:ArrivalProbeLines(world.time)
+    test.assertEqual("Greet on here: yes, snoozed: yes, prompts showing: 1", lines[1])
+    test.assertContains(lines[2], world.names.anvil .. " (online, 0s ago): no prompt: greetings are snoozed")
+    test.assertContains(lines[3], world.names.rust .. " (online, 0s ago): prompted")
+
+    local index
+    for index = 1, 6 do
+        world.greet:OnPresence("online", world.names.anvil)
+    end
+    test.assertEqual(1 + 5, #world.greet:ArrivalProbeLines(world.time), "only the newest five are kept")
+end)
+
+test.test("greet: when Snooze runs out, the Snooze setting is told, so its button turns back", function()
+    local world = snoozeWorld()
+    local changed = 0
+    world.options.onSnoozeChanged = function()
+        changed = changed + 1
+    end
+    reload(world)
+
+    test.assertTrue(world.greet:Snooze())
+    test.assertEqual(1, changed, "told as it starts")
+    advance(world, 30 * MINUTE - 1)
+    test.assertEqual(1, changed)
+    advance(world, 1)
+    test.assertEqual(2, changed, "and again as it runs out")
+    test.assertEqual(nil, world.greet:SnoozedUntil(world.time))
+end)
+
+test.test("greet: a Snooze kept through a reload still tells the Snooze setting when it runs out", function()
+    local world = snoozeWorld()
+    local changed = 0
+    world.options.onSnoozeChanged = function()
+        changed = changed + 1
+    end
+    reload(world)
+    test.assertTrue(world.greet:Snooze())
+    advance(world, 10 * MINUTE)
+
+    -- A reload drops every timer; the saved snooze is read back.
+    world.timers = {}
+    reload(world)
+    world.greet:Refresh()
+    changed = 0
+    advance(world, 20 * MINUTE - 1)
+    test.assertEqual(0, changed)
+    advance(world, 1)
+    test.assertEqual(1, changed, "told as it runs out")
+    world.greet:Refresh()
+    advance(world, 30 * MINUTE)
+    test.assertEqual(1, changed, "only once")
+end)
+
+test.test("greet: when no timer could be set for a Snooze's end, the next refresh tries again", function()
+    local world = snoozeWorld()
+    local changed = 0
+    world.options.onSnoozeChanged = function()
+        changed = changed + 1
+    end
+    local refuse = true
+    local after = world.options.after
+    world.options.after = function(seconds, callback)
+        if refuse then
+            return false
+        end
+        return after(seconds, callback)
+    end
+    reload(world)
+    test.assertTrue(world.greet:Snooze())
+
+    refuse = false
+    world.greet:Refresh()
+    changed = 0
+    advance(world, 30 * MINUTE)
+    test.assertEqual(1, changed, "told as it runs out")
 end)

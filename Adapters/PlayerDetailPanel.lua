@@ -49,6 +49,9 @@ local PlayerDetailPanel = {
     YOU_HEIGHT = 16,
     BUTTON_WIDTH = 84,
     TILE_HEIGHT = 52,
+    -- After a verified player's Discord: the Discord bubble, at the text's
+    -- size (set once Theme is read, below).
+    VERIFIED_MARK_SIZE = 14,
     TILE_COUNT = 4,
     FRIEND = "Friend",
     MOST_GROUPED = "Most grouped",
@@ -86,6 +89,9 @@ local PlayerDetailPanel = {
     SNOOZE = "Snooze",
 }
 addon.PlayerDetailPanel = PlayerDetailPanel
+-- The Discord bubble inline, after a verified player's Discord.
+PlayerDetailPanel.VERIFIED_MARK = "|T" .. Theme.TEXTURES.discord .. ":" .. PlayerDetailPanel.VERIFIED_MARK_SIZE .. ":"
+    .. PlayerDetailPanel.VERIFIED_MARK_SIZE .. "|t"
 
 -- `text` in `color` ("ffrrggbb"), where it's known.
 local function colored(text, color)
@@ -1000,7 +1006,8 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             local box, fact = panel.tiles[tileIndex], tiles[tileIndex]
             if fact ~= nil then
                 box.label:SetText(Theme.Label(fact.label))
-                box.value:SetText(fact.value or "")
+                local mark = fact.verified and (" " .. PlayerDetailPanel.VERIFIED_MARK) or ""
+                box.value:SetText((fact.value or "") .. mark)
                 box.value:SetTextColor(Theme.Color(fact.notSet and "muted" or "text"))
                 box.notSet = fact.notSet
                 box.hint = fact.hint

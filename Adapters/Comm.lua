@@ -21,6 +21,10 @@ local _, addon = ...
 -- The Guild LFG Board has a prefix of its own (the "LFG" prefix), so its
 -- listings and asks never wait on sync's limit or the live messages';
 -- they too are copied under the sync prefix for older versions.
+--
+-- Every message sent carries the add-on's release version (SetVersion) as
+-- its VERSION_FIELD, which older versions ignore, and every message heard
+-- passes its sender's on to OnHeard.
 local Comm = {
     DISTRIBUTION = "GUILD",
     WHISPER = "WHISPER",
@@ -37,6 +41,8 @@ local Comm = {
     -- is currently playing." is taken to answer that whisper (ChatThrottleLib
     -- may hold a whisper back a while before it goes out).
     WHISPER_ANSWER_SECONDS = 60,
+    -- The field each message carries the sender's release version in.
+    VERSION_FIELD = "av",
 }
 addon.Comm = Comm
 
@@ -83,7 +89,8 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer)
             return
         end
         if type(self.onHeard) == "function" then
-            pcall(self.onHeard, sender)
+            local version = message[Comm.VERSION_FIELD]
+            pcall(self.onHeard, sender, type(version) == "string" and version or nil)
         end
         if type(receive) == "function" then
             pcall(receive, message, sender, prefix)
@@ -106,11 +113,33 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer)
     return true
 end
 
--- Calls onHeard(sender) for every add-on message with this prefix heard
--- from anyone, on any channel, before it's handled: proof that sender has
--- the add-on. Set it before or after Start.
+-- Calls onHeard(sender, version) for every add-on message with this prefix
+-- heard from anyone, on any channel, before it's handled: proof that sender
+-- has the add-on, and the release version their message carried (nil for
+-- none). Set it before or after Start.
 function Endpoint:OnHeard(onHeard)
     self.onHeard = onHeard
+end
+
+-- Puts `version` (a release version, or nil for none) on every message sent
+-- from now on.
+function Endpoint:SetVersion(version)
+    self.version = type(version) == "string" and version or nil
+end
+
+-- `message` as it goes out: a copy carrying the add-on's version, or
+-- `message` itself without one, so the caller's table never changes.
+function Endpoint:stamped(message)
+    if self.version == nil or message[Comm.VERSION_FIELD] ~= nil then
+        return message
+    end
+    local copy = {}
+    local key, value
+    for key, value in pairs(message) do
+        copy[key] = value
+    end
+    copy[Comm.VERSION_FIELD] = self.version
+    return copy
 end
 
 -- Serializes `message` and sends it on `distribution` (to `target` for a
@@ -123,7 +152,7 @@ function Endpoint:send(message, distribution, target, priority, live, onProgress
     if self.endpoint == nil or type(message) ~= "table" then
         return false
     end
-    local serialized, text = pcall(self.serializer.Serialize, self.serializer, message)
+    local serialized, text = pcall(self.serializer.Serialize, self.serializer, self:stamped(message))
     if not serialized or type(text) ~= "string" then
         return false
     end

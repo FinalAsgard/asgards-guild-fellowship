@@ -16,13 +16,40 @@ local _, addon = ...
 -- places is its own player, whose identity is its own key.
 --
 -- Profile cards are a character's own (subject: a character key):
---   roles    tier 2, the roles it's willing to play ("tank,healer"; "" for none)
---   discord  tier 2, the player's Discord username ("" clears it)
---   location tier 3, where the player is
---   bio      tier 3, the player's bio
--- Only the character itself writes its roles. Discord, location and bio
--- may also be written by an officer, for a guildmate (on that player's
--- main). The player's value is the newest across its characters.
+--   roles        tier 2, the roles it's willing to play ("tank,healer"; "" for none)
+--   discordAlias tier 2, the player's nickname on the guild's Discord
+--                server ("" clears it; two players may share one)
+--   discord      tier 2, the player's Discord ID: their real Discord name
+--                ("" clears it), unique to one player
+--   location     tier 3, where the player is
+--   bio          tier 3, the player's bio
+-- Only the character itself writes its roles, and only an officer the
+-- Discord ID (on that player's main). The Discord alias, location and bio
+-- may be written by the character itself or by an officer, for a
+-- guildmate (on that player's main). The player's value is the newest
+-- across its characters. A Discord ID a character wrote for itself before
+-- officers alone could (DISCORD_ID_OFFICER_SINCE) still counts.
+--
+-- The Discord bridge (see DiscordSightings), each about a character (the
+-- player's main when written); the player's value comes from all of its
+-- characters:
+--   dmember tier 2, an officer's: the Discord member ID anchored to the
+--           player ("" for none). It locks the player's Discord ID.
+--   dfirst  tier 3, anyone's: the player was first seen talking from
+--           Discord at the card's time, by its author; the value is the
+--           linked character's key ("" when unknown). The earliest wins.
+--   dseen   tier 3, anyone's: the same, for the newest sighting.
+--   dreset  tier 3, an officer's: the character's sightings up to the
+--           card's time no longer count ("1"): they went with the other
+--           side of a split (see DiscordSightings:Split).
+-- And two officers' cards (tier 4), each about a member and a character
+-- (subject member ID .. "|" .. character key):
+--   doffer  the bridge saw the member on a character of another player
+--           ("char"), or under another player's Discord ID ("id", the
+--           character being that player's main): "<type>:<reporter
+--           key>:<Discord ID>". Officers merge, or say Different people.
+--   dsplit  the member and the character are different people ("1", ""
+--           for none): the bridge never links or offers that pair.
 --
 -- Account mates (see AccountMates), tier 2, a character's own: the guild
 -- characters its WoW account has logged in on with the add-on, as a
@@ -64,6 +91,13 @@ local CardRules = {
     KIND_ORIGIN = "origin",
     KIND_ROLES = "roles",
     KIND_DISCORD = "discord",
+    KIND_DISCORD_ALIAS = "discordAlias",
+    KIND_DISCORD_MEMBER = "dmember",
+    KIND_DISCORD_FIRST = "dfirst",
+    KIND_DISCORD_SEEN = "dseen",
+    KIND_DISCORD_RESET = "dreset",
+    KIND_DISCORD_OFFER = "doffer",
+    KIND_DISCORD_SPLIT = "dsplit",
     KIND_LOCATION = "location",
     KIND_BIO = "bio",
     KIND_MATES = "mates",
@@ -86,8 +120,15 @@ local CardRules = {
     WRITER_SELF = "self",
     -- That character, or an officer.
     WRITER_SELF_OR_OFFICER = "self or officer",
+    -- Any guildmate's add-on (a Discord sighting).
+    WRITER_ANYONE = "anyone",
+    -- The longest Discord member ID or character key a Discord card holds.
+    MAX_DISCORD_VALUE = 64,
     -- Enough for clocks that disagree a little.
     FUTURE_SECONDS = 300,
+    -- From this server time on (2026-12-04, v1.0), only officers write the
+    -- Discord ID: one a character wrote for itself before then still counts.
+    DISCORD_ID_OFFICER_SINCE = 1796342400,
     -- The same limit "Set alias…" enforces.
     MAX_ALIAS_LENGTH = 48,
     REFUSED_UNKNOWN = "this add-on doesn't know that kind of card",
@@ -113,7 +154,14 @@ CardRules.KINDS = {
     [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_ORIGIN] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
     [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2 },
-    [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
+    [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
+    [CardRules.KIND_DISCORD_ALIAS] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
+    [CardRules.KIND_DISCORD_MEMBER] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
+    [CardRules.KIND_DISCORD_FIRST] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
+    [CardRules.KIND_DISCORD_SEEN] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
+    [CardRules.KIND_DISCORD_RESET] = { writer = CardRules.WRITER_OFFICER, tier = 3 },
+    [CardRules.KIND_DISCORD_OFFER] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    [CardRules.KIND_DISCORD_SPLIT] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
     [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
     [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2 },
@@ -133,7 +181,9 @@ CardRules.KINDS = {
 }
 -- The profile's kinds that carry text, each a FellowshipStore profile
 -- field of the same name.
-CardRules.TEXT_KINDS = { CardRules.KIND_DISCORD, CardRules.KIND_LOCATION, CardRules.KIND_BIO }
+CardRules.TEXT_KINDS = {
+    CardRules.KIND_DISCORD, CardRules.KIND_DISCORD_ALIAS, CardRules.KIND_LOCATION, CardRules.KIND_BIO,
+}
 
 -- The roles a roles card's value names, as a list, or nil when it isn't
 -- one.
@@ -194,6 +244,22 @@ end
 CardRules.ROSTER_KINDS = {
     CardRules.KIND_BELONGS, CardRules.KIND_MAIN, CardRules.KIND_ALIAS, CardRules.KIND_DECLARED,
 }
+
+-- Whether `card` is a Discord ID a character wrote for itself before only
+-- officers could: it counts as its own, as it did then.
+function CardRules.IsOwnEarlyDiscordId(card)
+    return card.k == CardRules.KIND_DISCORD and card.a == card.s and type(card.t) == "number"
+        and card.t < CardRules.DISCORD_ID_OFFICER_SINCE
+end
+
+-- Who may write `card`: its kind's writer, or the character itself for an
+-- early Discord ID of its own.
+local function writerOf(card, rule)
+    if CardRules.IsOwnEarlyDiscordId(card) then
+        return CardRules.WRITER_SELF
+    end
+    return rule.writer
+end
 
 local Rules = {}
 Rules.__index = Rules
@@ -262,6 +328,18 @@ local function valueProblem(card)
     if card.k == CardRules.KIND_ROLES then
         return CardRules.RolesOf(card.v) == nil and CardRules.REFUSED_VALUE or nil
     end
+    if card.k == CardRules.KIND_DISCORD_MEMBER or card.k == CardRules.KIND_DISCORD_FIRST
+        or card.k == CardRules.KIND_DISCORD_SEEN
+    then
+        return (#card.v > CardRules.MAX_DISCORD_VALUE or string.find(card.v, "|", 1, true) ~= nil)
+            and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_DISCORD_OFFER then
+        return (card.v ~= "" and addon.RequestEngine.ParseOffer(card.v) == nil) and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_DISCORD_SPLIT or card.k == CardRules.KIND_DISCORD_RESET then
+        return (card.v ~= "" and card.v ~= "1") and CardRules.REFUSED_VALUE or nil
+    end
     if addon.FellowshipStore.PROFILE_FIELDS[card.k] ~= nil then
         return not addon.FellowshipStore.IsProfileText(card.k, card.v) and CardRules.REFUSED_VALUE or nil
     end
@@ -293,10 +371,11 @@ function Rules:Judge(card)
     if problem ~= nil then
         return false, problem
     end
-    if rule.writer == CardRules.WRITER_OFFICER and not self.isOfficer(card.a) then
+    local writer = writerOf(card, rule)
+    if writer == CardRules.WRITER_OFFICER and not self.isOfficer(card.a) then
         return false, CardRules.REFUSED_NOT_OFFICER
     end
-    if rule.writer == CardRules.WRITER_OFFICER and card.k ~= CardRules.KIND_ORIGIN
+    if writer == CardRules.WRITER_OFFICER and card.k ~= CardRules.KIND_ORIGIN
         and card.t == CardRules.CONVERTED_TIME
     then
         local origin = self.origin()
@@ -304,13 +383,13 @@ function Rules:Judge(card)
             return false, CardRules.REFUSED_NOT_ORIGIN
         end
     end
-    if rule.writer == CardRules.WRITER_SELF and card.a ~= card.s then
+    if writer == CardRules.WRITER_SELF and card.a ~= card.s then
         return false, CardRules.REFUSED_NOT_SELF
     end
-    if rule.writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s and not self.isOfficer(card.a) then
+    if writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s and not self.isOfficer(card.a) then
         return false, CardRules.REFUSED_NOT_SELF
     end
-    if rule.writer == CardRules.WRITER_REQUESTER and addon.RequestEngine.ParseSubject(card.s) ~= card.a then
+    if writer == CardRules.WRITER_REQUESTER and addon.RequestEngine.ParseSubject(card.s) ~= card.a then
         return false, CardRules.REFUSED_NOT_SELF
     end
     return true
@@ -318,15 +397,17 @@ end
 
 -- Adoption ---------------------------------------------------------------------
 
--- Whether `card` counts only from an officer: an officer kind, or Discord,
--- location or bio written for someone else.
+-- Whether `card` counts only from an officer: an officer kind (but for an
+-- early Discord ID of a character's own), or a Discord alias, location or
+-- bio written for someone else.
 function CardRules.NeedsOfficer(card)
     local rule = CardRules.KINDS[card.k]
     if rule == nil then
         return false
     end
-    return rule.writer == CardRules.WRITER_OFFICER
-        or (rule.writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s)
+    local writer = writerOf(card, rule)
+    return writer == CardRules.WRITER_OFFICER
+        or (writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s)
 end
 
 -- The cards `store` holds that count only from an officer but whose signer

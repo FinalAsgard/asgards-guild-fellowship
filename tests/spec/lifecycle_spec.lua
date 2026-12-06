@@ -242,6 +242,13 @@ local function registerProfileTests(profile, addonName)
             world.messages[#world.messages]
         )
 
+        -- The probe commands are for troubleshooting: left out of help.
+        local index
+        for index = 1, #world.messages do
+            test.assertTrue(string.find(world.messages[index], identity.slashCommand .. " probe", 1, true) == nil,
+                "help doesn't list probe")
+        end
+
         fixtures.slash(world, "nonsense")
         test.assertContains(world.messages[#world.messages], identity.slashCommand .. " help")
     end)

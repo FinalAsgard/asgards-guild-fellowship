@@ -11,8 +11,9 @@ local _, addon = ...
 --   all     every candidate
 -- Departed characters are never mailed, and neither is any character of the
 -- sender's own player. Two filters can drop more, before the mode picks:
--- every character of a player with a Discord name on file, and characters
--- not online within the last N days.
+-- every character of a player on Discord (verified by the Discord bridge, or
+-- with a Discord ID on file), and characters not online within the last N
+-- days.
 --
 -- Pure: it reads a FellowshipStore partition and the live roster facts it's
 -- given, and never touches the game.
@@ -64,7 +65,10 @@ end
 --   live     live roster facts by character key ({ online, lastOnline }),
 --            for the last-online times
 --   selfKey  the sender's character key, or nil
---   skipDiscord  true to leave out players with a Discord name on file
+--   skipDiscord  true to leave out players on Discord: verified, or with a
+--                Discord ID on file
+--   isVerified   optional function(playerId) -> true when the Discord bridge
+--                verified the player (see DiscordSightings)
 --   activeDays   when set, only characters online now or within this many
 --                days count; one the live roster doesn't know doesn't
 function GuildMailAudience.Recipients(partition, options)
@@ -84,6 +88,9 @@ function GuildMailAudience.Recipients(partition, options)
         if options.skipDiscord then
             local discord = partition:PlayerProfileText(id, "discord")
             if type(discord) == "string" and string.match(discord, "%S") then
+                return
+            end
+            if options.isVerified ~= nil and options.isVerified(id) == true then
                 return
             end
         end
