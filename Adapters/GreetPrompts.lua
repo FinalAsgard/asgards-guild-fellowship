@@ -74,11 +74,7 @@ local GreetPrompts = {
     SNOOZE_HINT = "Snooze greetings for 30 minutes",
     -- The Slow mode line's hover: what Slow mode does, for `%d` minutes.
     SLOW_HINT = {
-        "Officers set Slow mode to cut down how many greetings are posted, so they don't spam guild chat.",
-        "Each Greet you press starts a %d-minute cooldown. Until it ends, you get no new prompts, and your other "
-            .. "prompts close.",
-        "Your Frequent and Top 5 group friends still get prompts, locked until the cooldown ends. "
-            .. "Welcomes for new members are never held back.",
+        "After you greet someone, you can't greet anyone else for %d minutes.",
     },
     -- Shown in the card while it's unlocked with no prompts.
     MOVE_HINT = "Drag the title to move the card.",
