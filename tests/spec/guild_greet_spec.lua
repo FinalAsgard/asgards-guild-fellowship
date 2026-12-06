@@ -2410,3 +2410,27 @@ test.test("greet: when Snooze runs out, the Snooze setting is told, so its butto
     test.assertEqual(2, changed, "and again as it runs out")
     test.assertEqual(nil, world.greet:SnoozedUntil(world.time))
 end)
+
+test.test("greet: a Snooze kept through a reload still tells the Snooze setting when it runs out", function()
+    local world = snoozeWorld()
+    local changed = 0
+    world.options.onSnoozeChanged = function()
+        changed = changed + 1
+    end
+    reload(world)
+    test.assertTrue(world.greet:Snooze())
+    advance(world, 10 * MINUTE)
+
+    -- A reload drops every timer; the saved snooze is read back.
+    world.timers = {}
+    reload(world)
+    world.greet:Refresh()
+    changed = 0
+    advance(world, 20 * MINUTE - 1)
+    test.assertEqual(0, changed)
+    advance(world, 1)
+    test.assertEqual(1, changed, "told as it runs out")
+    world.greet:Refresh()
+    advance(world, 30 * MINUTE)
+    test.assertEqual(1, changed, "only once")
+end)

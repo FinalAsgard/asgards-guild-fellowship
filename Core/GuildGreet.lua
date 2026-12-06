@@ -280,8 +280,7 @@ end
 -- The user pressed Snooze on the Greetings card: greetings snooze for
 -- SNOOZE_SECONDS, and the prompts showing close (a friend's stays while
 -- Greet friends while snoozed is on). When it runs out, onSnoozeChanged
--- runs again, so a Snooze button showing "Wake greetings" turns back.
--- Returns true when it was saved.
+-- runs again (see watchSnooze). Returns true when it was saved.
 function Greet:Snooze()
     local now = self.now()
     local store = self.store()
@@ -289,14 +288,23 @@ function Greet:Snooze()
         return false
     end
     pcall(self.onSnoozeChanged)
-    if self.after ~= nil then
-        -- Harmless after a later Snooze or Wake: it only redraws.
-        pcall(self.after, GuildGreet.SNOOZE_SECONDS, function()
-            pcall(self.onSnoozeChanged)
-        end)
-    end
     self:Refresh()
     return true
+end
+
+-- Runs onSnoozeChanged when the running snooze ends, once per snooze, so a
+-- Snooze button showing "Wake greetings" turns back. Covers a snooze kept
+-- through a reload too. Harmless after a Wake or a later Snooze: it only
+-- redraws.
+function Greet:watchSnooze(now)
+    local snoozedUntil = self:SnoozedUntil(now)
+    if snoozedUntil == nil or snoozedUntil == self.watchedSnooze or self.after == nil then
+        return
+    end
+    self.watchedSnooze = snoozedUntil
+    pcall(self.after, snoozedUntil - now, function()
+        pcall(self.onSnoozeChanged)
+    end)
 end
 
 -- Ends the Greetings card's Snooze early.
@@ -748,7 +756,11 @@ end
 -- streak.
 function Greet:Refresh()
     local now = self.now()
-    if type(now) ~= "number" or self.view == nil then
+    if type(now) ~= "number" then
+        return
+    end
+    self:watchSnooze(now)
+    if self.view == nil then
         return
     end
     self:dropDeparted(now)

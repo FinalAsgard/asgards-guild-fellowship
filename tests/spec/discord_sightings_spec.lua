@@ -266,6 +266,22 @@ test.test("discord sightings: a bridged name that differs from the anchored play
     test.assertTrue(node.sightings:Verification(kitt).locked, "still locked")
 end)
 
+test.test("discord sightings: a renamed member, its ID made from its name, carries the player over", function()
+    local _, node = setup()
+    local kitt = playerIdOf(node, KITT)
+    node.sightings:Observe(line({ memberId = "name:finalasgard" }), BONNIE, NOW)
+    handle(node, NOW + 5)
+
+    -- A new Discord name is a new member ID; the linked character still
+    -- names the player.
+    node.sightings:Observe(line({ discordId = "NewName", memberId = "name:newname" }), BONNIE, NOW + 60)
+    handle(node, NOW + 80)
+    test.assertEqual("NewName", (node.partition:PlayerProfileText(kitt, "discord")))
+    test.assertEqual(kitt, node.sightings:AnchoredPlayer("name:newname"))
+    test.assertTrue(node.sightings:Verification(kitt).locked, "still locked")
+    test.assertTrue(node.sightings:Verification(kitt).verified)
+end)
+
 test.test("discord sightings: a bridge request's receipt isn't told to the reporter", function()
     local addon, node = setup()
     node.sightings:Observe(line(), BONNIE, NOW)
