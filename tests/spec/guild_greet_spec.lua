@@ -2434,3 +2434,27 @@ test.test("greet: a Snooze kept through a reload still tells the Snooze setting 
     advance(world, 30 * MINUTE)
     test.assertEqual(1, changed, "only once")
 end)
+
+test.test("greet: when no timer could be set for a Snooze's end, the next refresh tries again", function()
+    local world = snoozeWorld()
+    local changed = 0
+    world.options.onSnoozeChanged = function()
+        changed = changed + 1
+    end
+    local refuse = true
+    local after = world.options.after
+    world.options.after = function(seconds, callback)
+        if refuse then
+            return false
+        end
+        return after(seconds, callback)
+    end
+    reload(world)
+    test.assertTrue(world.greet:Snooze())
+
+    refuse = false
+    world.greet:Refresh()
+    changed = 0
+    advance(world, 30 * MINUTE)
+    test.assertEqual(1, changed, "told as it runs out")
+end)

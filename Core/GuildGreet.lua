@@ -301,10 +301,13 @@ function Greet:watchSnooze(now)
     if snoozedUntil == nil or snoozedUntil == self.watchedSnooze or self.after == nil then
         return
     end
-    self.watchedSnooze = snoozedUntil
-    pcall(self.after, snoozedUntil - now, function()
+    -- Marked watched only once a timer is set, so a refresh tries again.
+    local ok, scheduled = pcall(self.after, snoozedUntil - now, function()
         pcall(self.onSnoozeChanged)
     end)
+    if ok and scheduled then
+        self.watchedSnooze = snoozedUntil
+    end
 end
 
 -- Ends the Greetings card's Snooze early.
