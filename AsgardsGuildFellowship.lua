@@ -158,9 +158,6 @@ local lfgJoin = {
     -- The role the player chose for themself in someone else's party, until
     -- the lister's listing shows it.
     myRole = nil,
-    -- A listing heard this long after the player chose their role answers
-    -- it (one sent before it was heard can't be that late).
-    roleAnswerSeconds = 2,
     -- For /agf probe lfg: board messages sent (and refused by the add-on
     -- channel), heard, and ignored, by reason, since login.
     stats = { sent = 0, refused = 0, heard = 0, ignored = {} },
@@ -3331,7 +3328,6 @@ if clientProfile.supported then
             -- The lister's listing shows it once they hear it.
             local listing = lfgJoin.partyListing()
             lfgJoin.myRole = role
-            lfgJoin.myRoleAt = client:Timestamp()
             if listing ~= nil then
                 comm:WhisperLfg(addon.LfgProtocol.Role(role), listing.sender)
             end
@@ -3472,14 +3468,6 @@ if clientProfile.supported then
                 -- that the listing's role does (the lister may change it).
                 if lfgJoin.myRole ~= nil and listed == lfgJoin.myRole then
                     lfgJoin.myRole = nil
-                elseif lfgJoin.myRole ~= nil and type(listing.heardAt) == "number"
-                    and listing.heardAt >= (lfgJoin.myRoleAt or 0) + lfgJoin.roleAnswerSeconds
-                then
-                    -- The lister sends the listing as soon as they hear the
-                    -- choice; heard since without it, the role wasn't open.
-                    rosterController:Print("Your role change to " .. (addon.Widgets.ROLE_LABELS[lfgJoin.myRole]
-                        or lfgJoin.myRole) .. " didn't go through: that role isn't open.")
-                    lfgJoin.myRole = nil
                 end
                 return { role = lfgJoin.myRole or listed, classToken = client:GetPlayerClass() }
             end,
@@ -3613,6 +3601,15 @@ if clientProfile.supported then
                 lfgJoin.listingState().replies[senderKey] = message.a
                 lfgRefresh()
             end
+        elseif message.t == addon.LfgProtocol.TYPE_ROLE and message.rf == true then
+            -- The lister refused the role the player chose: the listing's
+            -- shows again.
+            local listing = lfgJoin.partyListing()
+            if lfgJoin.myRole == message.r and listing ~= nil and listing.id == senderKey then
+                lfgJoin.myRole = nil
+                rosterController:Print("Your role change to " .. (addon.Widgets.ROLE_LABELS[message.r]
+                    or message.r) .. " didn't go through: that role isn't open.")
+            end
         elseif message.t == addon.LfgProtocol.TYPE_ROLE then
             -- A member of the player's listed party chose their own role.
             if not lfgListing:IsActive() or not lfgLister() then
@@ -3632,10 +3629,11 @@ if clientProfile.supported then
                     end
                     if allowed then
                         lfgJoin.roleChoices[member.key] = message.r
+                        announceListing()
+                    else
+                        -- Not open: the member hears it was refused.
+                        comm:WhisperLfg(addon.LfgProtocol.Role(message.r, true), sender)
                     end
-                    -- Either way the listing goes out now: the member's
-                    -- board shows whether their choice took.
-                    announceListing()
                 end
             end
         elseif message.t == addon.LfgProtocol.TYPE_ANSWER then

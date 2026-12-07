@@ -1870,6 +1870,11 @@ test.test("lfg protocol: a member's own role is understood, and nothing else in 
     test.assertTrue(protocol.IsValid(protocol.Role("healer")))
     test.assertFalse(protocol.IsValid(protocol.Role("bard")))
     test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE }))
+    -- The lister's refusal: the role back, marked refused.
+    test.assertEqual(true, protocol.Role("healer", true).rf)
+    test.assertEqual(nil, protocol.Role("healer").rf)
+    test.assertTrue(protocol.IsValid(protocol.Role("healer", true)))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE, r = "healer", rf = "no" }))
 end)
 
 -- Tool leads Tool and Hammer, listed for Stratholme by hand; Hammer's add-on
@@ -1973,7 +1978,7 @@ test.test("Forever a member's role choice the leader refuses falls back to the l
     local before = page.myRoleButton.label.text
 
     -- Hammer asks to heal while the leader's listing has no room for it:
-    -- the leader keeps the role and sends the listing at once.
+    -- the leader whispers back that it's refused, at once.
     click(page.myRoleButton)
     local index
     for index = 1, #page.roleMenu.items do
@@ -1985,7 +1990,6 @@ test.test("Forever a member's role choice the leader refuses falls back to the l
     -- Someone took the healer's place on the leader's side first.
     local choices = toolAddon.LfgRoleChange.Choices
     toolAddon.LfgRoleChange.Choices = function() return {} end
-    fixtures.runTimers(hammer, 3)
     fixtures.deliver(channel)
     fixtures.deliver(channel)
     toolAddon.LfgRoleChange.Choices = choices

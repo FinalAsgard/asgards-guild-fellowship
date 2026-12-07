@@ -45,9 +45,10 @@ local LfgProtocol = {
     -- guildmate in the sender's party answered "Someone left — fill the
     -- empty slot?". The others stop being asked.
     TYPE_SLOT = "lfg-slot",
-    -- { v, t, r = a role }: whispered to the party's lister by a member
-    -- choosing their own role in the party (on the board, not the game's
-    -- party menu). The lister's listing then shows it.
+    -- { v, t, r = a role, rf = true? }: whispered to the party's lister by
+    -- a member choosing their own role in the party (on the board, not the
+    -- game's party menu). The lister's listing then shows it; when the role
+    -- isn't open, the lister whispers it back with rf (refused).
     TYPE_ROLE = "lfg-role",
     -- { v, t, a = one of REPLIES, li }: whispered to a listing's leader by a
     -- guildmate it nudged who chose Snooze ("busy") or Ignore ("ignored"),
@@ -180,7 +181,7 @@ local CHECKS = {
         return type(message.y) == "boolean"
     end,
     [LfgProtocol.TYPE_ROLE] = function(message)
-        return ROLES[message.r] == true
+        return ROLES[message.r] == true and (message.rf == nil or message.rf == true)
     end,
     [LfgProtocol.TYPE_REPLY] = function(message)
         return LfgProtocol.REPLIES[message.a] == true and (message.li == nil or isShortText(message.li))
@@ -314,8 +315,8 @@ function LfgProtocol.Problem(message)
 end
 
 -- A party member's own role, `role`, for the lister.
-function LfgProtocol.Role(role)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ROLE, r = role }
+function LfgProtocol.Role(role, refused)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ROLE, r = role, rf = refused == true or nil }
 end
 
 -- A nudged guildmate's reply, `reply` ("busy" or "ignored"), for the
