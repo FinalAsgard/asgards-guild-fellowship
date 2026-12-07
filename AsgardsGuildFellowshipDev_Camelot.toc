@@ -134,3 +134,7 @@ Core/GuildMail.lua
 Core/GuildWelcome.lua
 Core/Lifecycle.lua
 AsgardsGuildFellowship.lua
+Demo/DemoGuild.lua
+Demo/DemoMode.lua
+Demo/DemoPanel.lua
+Demo/Demo.lua

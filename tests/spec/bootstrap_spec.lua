@@ -247,17 +247,33 @@ for index = 1, #VARIANTS do
     registerBootstrapTest(VARIANTS[index])
 end
 
-test.test("every manifest loads the same files in the same order", function()
+-- Demo mode (screenshots): only the dev manifests load it, after the
+-- main file.
+local DEMO_FILES = {
+    "Demo/DemoGuild.lua",
+    "Demo/DemoMode.lua",
+    "Demo/DemoPanel.lua",
+    "Demo/Demo.lua",
+}
+
+test.test("every manifest loads the same files in the same order, and only the dev build loads demo mode",
+    function()
     local variantIndex, fileIndex
     for variantIndex = 1, #VARIANTS do
-        local files = fixtures.manifestFiles(VARIANTS[variantIndex].toc)
-        test.assertEqual(#MANIFEST_FILES, #files, VARIANTS[variantIndex].toc .. " file count")
+        local variant = VARIANTS[variantIndex]
+        local expected = {}
         for fileIndex = 1, #MANIFEST_FILES do
-            test.assertEqual(
-                MANIFEST_FILES[fileIndex],
-                files[fileIndex],
-                VARIANTS[variantIndex].toc .. " file " .. fileIndex
-            )
+            table.insert(expected, MANIFEST_FILES[fileIndex])
+        end
+        if variant.version == "dev" then
+            for fileIndex = 1, #DEMO_FILES do
+                table.insert(expected, DEMO_FILES[fileIndex])
+            end
+        end
+        local files = fixtures.manifestFiles(variant.toc)
+        test.assertEqual(#expected, #files, variant.toc .. " file count")
+        for fileIndex = 1, #expected do
+            test.assertEqual(expected[fileIndex], files[fileIndex], variant.toc .. " file " .. fileIndex)
         end
     end
 end)

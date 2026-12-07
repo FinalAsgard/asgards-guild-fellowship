@@ -81,7 +81,7 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer)
         local receive = distribution == Comm.DISTRIBUTION and onMessage
             or distribution == Comm.WHISPER and onWhisper
             or distribution == Comm.OFFICER and onOfficer or nil
-        if type(text) ~= "string" or type(sender) ~= "string" then
+        if type(text) ~= "string" or type(sender) ~= "string" or self.paused then
             return
         end
         local decoded, success, message = pcall(serializer.Deserialize, serializer, text)
@@ -121,6 +121,12 @@ function Endpoint:OnHeard(onHeard)
     self.onHeard = onHeard
 end
 
+-- While `paused` (the dev build's demo mode), nothing is sent, though each
+-- send reports success so callers carry on, and nothing heard is handled.
+function Endpoint:SetPaused(paused)
+    self.paused = paused == true
+end
+
 -- Puts `version` (a release version, or nil for none) on every message sent
 -- from now on.
 function Endpoint:SetVersion(version)
@@ -151,6 +157,9 @@ end
 function Endpoint:send(message, distribution, target, priority, live, onProgress)
     if self.endpoint == nil or type(message) ~= "table" then
         return false
+    end
+    if self.paused then
+        return true
     end
     local serialized, text = pcall(self.serializer.Serialize, self.serializer, self:stamped(message))
     if not serialized or type(text) ~= "string" then
