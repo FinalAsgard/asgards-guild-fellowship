@@ -1965,6 +1965,35 @@ test.test("Forever a member sets their own role from the party's listing, and th
     test.assertFalse(page.options.canSetRole({ name = "Tool", isPlayer = false }))
 end)
 
+test.test("Forever a member's role choice the leader refuses falls back to the listing's, and says so", function()
+    local channel = fixtures.newChannel()
+    local _, toolAddon, hammer, addon = partyStrat(channel)
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+    local page = addon.lfgPage
+    local before = page.myRoleButton.label.text
+
+    -- Hammer asks to heal while the leader's listing has no room for it:
+    -- the leader keeps the role and sends the listing at once.
+    click(page.myRoleButton)
+    local index
+    for index = 1, #page.roleMenu.items do
+        if page.roleMenu.items[index].label == "Healer" then
+            click(page.roleMenu.rows[index])
+        end
+    end
+    test.assertEqual("My role: Healer", page.myRoleButton.label.text)
+    -- Someone took the healer's place on the leader's side first.
+    local choices = toolAddon.LfgRoleChange.Choices
+    toolAddon.LfgRoleChange.Choices = function() return {} end
+    fixtures.runTimers(hammer, 3)
+    fixtures.deliver(channel)
+    fixtures.deliver(channel)
+    toolAddon.LfgRoleChange.Choices = choices
+    test.assertEqual(before, page.myRoleButton.label.text)
+    local said = table.concat(hammer.messages, "\n")
+    test.assertContains(said, "didn't go through")
+end)
+
 -- The drawer's tile slot showing `name`, or nil.
 local function drawerTile(addon, name)
     local slots = addon.lfgButton.drawer.slot.tileSlots

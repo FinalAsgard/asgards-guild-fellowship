@@ -351,3 +351,48 @@ test.test("lfg button: its place and hidden state are saved per character", func
     -- The window's place sits beside it, untouched.
     test.assertEqual(nil, store:WindowPosition("Player-1"))
 end)
+
+test.test("lfg button: the flashing glow plays a repeating pulse until it's turned off", function()
+    local button = newButton()
+    test.assertTrue(button:Refresh())
+    -- A parent whose textures record their animation group's calls.
+    local groups = {}
+    local function texture()
+        return setmetatable({}, { __index = function(self, method)
+            if method == "CreateAnimationGroup" then
+                return function()
+                    local group = { calls = {} }
+                    setmetatable(group, { __index = function(_, name)
+                        if name == "CreateAnimation" then
+                            return function()
+                                return setmetatable({}, { __index = function() return function() end end })
+                            end
+                        end
+                        return function(_, value)
+                            table.insert(group.calls, name .. (value ~= nil and ("=" .. tostring(value)) or ""))
+                        end
+                    end })
+                    table.insert(groups, group)
+                    return group
+                end
+            end
+            return function() end
+        end })
+    end
+    local parent = setmetatable({}, { __index = function(_, method)
+        if method == "CreateTexture" then
+            return function() return texture() end
+        end
+        return function() end
+    end })
+    local glow = button.ui:Glow(parent, 8, 2)
+    test.assertEqual(2, #groups)
+
+    glow:Flash(true)
+    test.assertEqual("Stop,SetLooping=REPEAT,Play", table.concat(groups[1].calls, ","))
+    test.assertEqual("Stop,SetLooping=REPEAT,Play", table.concat(groups[2].calls, ","))
+    groups[1].calls = {}
+    glow:Flash(false)
+    test.assertEqual("Stop,SetLooping=NONE", table.concat(groups[1].calls, ","))
+    test.assertFalse(glow.flashing)
+end)

@@ -158,6 +158,9 @@ local lfgJoin = {
     -- The role the player chose for themself in someone else's party, until
     -- the lister's listing shows it.
     myRole = nil,
+    -- A listing heard this long after the player chose their role answers
+    -- it (one sent before it was heard can't be that late).
+    roleAnswerSeconds = 2,
     -- For /agf probe lfg: board messages sent (and refused by the add-on
     -- channel), heard, and ignored, by reason, since login.
     stats = { sent = 0, refused = 0, heard = 0, ignored = {} },
@@ -3328,6 +3331,7 @@ if clientProfile.supported then
             -- The lister's listing shows it once they hear it.
             local listing = lfgJoin.partyListing()
             lfgJoin.myRole = role
+            lfgJoin.myRoleAt = client:Timestamp()
             if listing ~= nil then
                 comm:WhisperLfg(addon.LfgProtocol.Role(role), listing.sender)
             end
@@ -3467,6 +3471,14 @@ if clientProfile.supported then
                 -- The player's choice shows until the listing has it; after
                 -- that the listing's role does (the lister may change it).
                 if lfgJoin.myRole ~= nil and listed == lfgJoin.myRole then
+                    lfgJoin.myRole = nil
+                elseif lfgJoin.myRole ~= nil and type(listing.heardAt) == "number"
+                    and listing.heardAt >= (lfgJoin.myRoleAt or 0) + lfgJoin.roleAnswerSeconds
+                then
+                    -- The lister sends the listing as soon as they hear the
+                    -- choice; heard since without it, the role wasn't open.
+                    rosterController:Print("Your role change to " .. (addon.Widgets.ROLE_LABELS[lfgJoin.myRole]
+                        or lfgJoin.myRole) .. " didn't go through: that role isn't open.")
                     lfgJoin.myRole = nil
                 end
                 return { role = lfgJoin.myRole or listed, classToken = client:GetPlayerClass() }
@@ -3620,8 +3632,10 @@ if clientProfile.supported then
                     end
                     if allowed then
                         lfgJoin.roleChoices[member.key] = message.r
-                        announceListing()
                     end
+                    -- Either way the listing goes out now: the member's
+                    -- board shows whether their choice took.
+                    announceListing()
                 end
             end
         elseif message.t == addon.LfgProtocol.TYPE_ANSWER then
