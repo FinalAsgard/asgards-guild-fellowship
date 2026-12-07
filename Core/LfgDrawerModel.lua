@@ -30,6 +30,8 @@ local LfgDrawerModel = {
     GATE = "gate",
     -- Someone left the player's full party: fill the empty slot?
     SLOT = "slot",
+    -- The keep-alive check: still looking?
+    CHECK = "check",
 }
 addon.LfgDrawerModel = LfgDrawerModel
 
@@ -169,10 +171,13 @@ end
 --   player    { level?, zone? } for Start a group's line
 --   isFriend  function(name) -> true for a starred friend, for the cards'
 --             stars
+--   check     the keep-alive check while it waits for an answer ({ text }:
+--             "You're in Westfall, listed for Duskwood."), or nil
 -- The party's `members` ({ name, role?, classToken?, you?, key? }) give
 -- its tiles; `listed` marks a party on the board, and `canList` one the
 -- player may list (List your party).
--- Returns { count, glow = nil | "gold" | "orange", fresh = the relevant
+-- Returns { count, glow = nil | "gold" | "orange", flash = true while the
+-- check waits (the icon flashes gold), fresh = the relevant
 -- listings new since the last Update that may pulse, top = { kind,
 -- party?, tiles?, player? }, cards = { { listing, tiles, friends,
 -- request } } for the relevant groups, requests = the requests to the
@@ -218,6 +223,8 @@ function Model:Update(facts)
     local glow
     if facts.slotOpen then
         glow = "orange"
+    elseif facts.check ~= nil then
+        glow = "gold"
     elseif not hidden and next(self.unseen) ~= nil then
         glow = "gold"
     end
@@ -228,6 +235,8 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.ASK, party = facts.party }
     elseif facts.slotOpen and facts.party ~= nil then
         top = { kind = LfgDrawerModel.SLOT, party = facts.party }
+    elseif facts.check ~= nil and facts.party ~= nil then
+        top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
     elseif facts.party ~= nil then
         top = { kind = LfgDrawerModel.PARTY, party = facts.party }
     else
@@ -243,7 +252,8 @@ function Model:Update(facts)
             friends = friendsIn(listing, facts.isFriend),
             request = facts.requestOf and facts.requestOf(listing.id) or nil }
     end
-    return { count = #relevant, glow = glow, fresh = fresh, top = top, cards = cards,
+    return { count = #relevant, glow = glow, flash = facts.check ~= nil or nil, fresh = fresh, top = top,
+        cards = cards,
         requests = facts.requests or {} }
 end
 

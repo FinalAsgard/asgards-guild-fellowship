@@ -1,9 +1,10 @@
 local _, addon = ...
 
 -- One party's Guild LFG Board listing, as its leader sees it: what it's
--- for, the note, and what the guild is told. For now a listing is a solo
--- player's group of one, started with Start a group; it expires after
--- SOLO_SECONDS with nobody joining. Pure: members and times are handed in.
+-- for, the note, and what the guild is told. It never runs out on its own:
+-- LfgKeepAlive asks now and then whether the leader's still looking, and
+-- it ends on Stop looking, logging out or the party ending. Pure: members
+-- and times are handed in.
 --
 -- A purpose is one of:
 --   { kind = "dungeon", dungeon = { id, name, minLevel, maxLevel } }
@@ -14,7 +15,6 @@ local _, addon = ...
 local Protocol = addon.LfgProtocol
 
 local LfgListing = {
-    SOLO_SECONDS = 30 * 60,
     NOTE_LETTERS = Protocol.TEXT_LETTERS,
     -- Ask in guild's line: one guild chat message, and what goes before the
     -- listing's note in it.
@@ -136,8 +136,8 @@ local function purposeText(purpose)
 end
 
 -- Lists the player for `purpose`, with `note`, at `now`: as a group of one,
--- or for their party when `party` is true (it then never runs out the solo
--- way). True, or false and why it can't be listed.
+-- or for their party (`party` true). True, or false and why it can't be
+-- listed.
 -- `guessed` marks a purpose the add-on guessed rather than the leader set.
 function Listing:Start(purpose, note, now, party, guessed)
     local cleaned, reason = LfgListing.CleanPurpose(purpose)
@@ -148,7 +148,6 @@ function Listing:Start(purpose, note, now, party, guessed)
     self.purpose = cleaned
     self.note = cleanNote(note)
     self.startedAt = now
-    self.joined = party == true
     self.guessed = guessed == true
     self.held = nil
     self.openRole = nil
@@ -274,18 +273,9 @@ function Listing:Note()
     return self.note
 end
 
--- Whether the listing has run out at `now`: a group of one nobody joined
--- for SOLO_SECONDS. Once the group is bigger than one (`size`), it never
--- runs out this way.
-function Listing:Expired(now, size)
-    if not self.active then
-        return false
-    end
-    if type(size) == "number" and size > 1 then
-        self.joined = true
-    end
-    return not self.joined and type(now) == "number" and type(self.startedAt) == "number"
-        and now - self.startedAt >= LfgListing.SOLO_SECONDS
+-- When the listing started, or nil when it isn't listed.
+function Listing:StartedAt()
+    return self.active and self.startedAt or nil
 end
 
 -- A dungeon party's open roles, given its `members`' roles; none once it's

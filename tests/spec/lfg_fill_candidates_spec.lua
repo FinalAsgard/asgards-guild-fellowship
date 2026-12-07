@@ -149,3 +149,126 @@ test.test("lfg fill: starred friends are marked and go first among the online ro
     -- Without tiers, nobody is.
     test.assertEqual("Bolt, Busy, Cleric, Hammer, Zap, Boltalt (alt)", names(list(listing, {})))
 end)
+
+-- LfgWhoMightJoin -------------------------------------------------------------
+
+-- The same guild as newGuild's, with zones: Bolt and Cleric in Duskwood,
+-- Zap and Busy in Stormwind City, the rest in Westfall. Returns a function
+-- giving Who might join's sections for a listing.
+local function whoGuild()
+    local addon = test.newAddon("Core/FellowshipStore.lua", "Core/GroupFriends.lua", "Core/LfgRelevance.lua",
+        "Core/LfgFillCandidates.lua", "Core/MajorCities.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua",
+        "Core/LfgWhoMightJoin.lua")
+    local partition = addon.FellowshipStore.Create({ schemaVersion = 3, guilds = {} }):Partition(GUILD)
+    local function add(key, class, level)
+        partition:RecordCharacter(key, { name = key:gsub("^%l", string.upper) .. "-Camelot", classToken = class,
+            level = level })
+    end
+    add("bolt", "SHAMAN", 22)
+    add("hammer", "PALADIN", 24)
+    partition:JoinPlayerOf("hammer", "bolt", "manual")
+    add("cleric", "PRIEST", 20)
+    add("zap", "MAGE", 22)
+    add("busy", "WARRIOR", 25)
+    add("sleepy", "ROGUE", 22)
+    add("sleepier", "MAGE", 23)
+    partition:JoinPlayerOf("sleepier", "sleepy", "manual")
+    add("me", "WARRIOR", 24)
+    local zones = { bolt = "Duskwood", cleric = "Duskwood", zap = "Stormwind City", busy = "Stormwind City" }
+    local members = {}
+    local _, key
+    for _, key in ipairs({ "bolt", "cleric", "zap", "busy", "sleepy", "me" }) do
+        members[key] = { online = true, level = partition:GetCharacter(key).level,
+            name = key:gsub("^%l", string.upper), zone = zones[key] or "Westfall" }
+    end
+    members.hammer = { online = false, level = 24, name = "Hammer" }
+    members.sleepier = { online = false, level = 23, name = "Sleepier" }
+    local roles = { cleric = { "healer" }, bolt = { "healer", "dps" }, hammer = { "tank" }, busy = { "tank" } }
+    return function(listing, extra)
+        local inputs = {
+            partition = partition,
+            members = members,
+            rolesOf = function(key)
+                return roles[key] or { "dps" }
+            end,
+            listing = listing,
+            selfKey = "me",
+            partyKeys = {},
+            grouped = { busy = true },
+            clientId = "forever",
+            hasAddon = function(key)
+                return key == "cleric"
+            end,
+            tierOf = function(key)
+                return key == "zap" and addon.GroupFriends.TOP or nil
+            end,
+        }
+        local name, value
+        for name, value in pairs(extra or {}) do
+            inputs[name] = value
+        end
+        return addon.LfgWhoMightJoin.Sections(inputs), addon
+    end
+end
+
+-- Sections as "Title: A, B | Title: C".
+local function sectionText(sections)
+    local parts = {}
+    local index
+    for index = 1, #sections do
+        parts[index] = sections[index].title .. ": " .. names(sections[index].rows)
+    end
+    return table.concat(parts, " | ")
+end
+
+test.test("who might join: questing lists the zone, then a city at the right level, never alts", function()
+    local who = whoGuild()
+    local questing = { kind = "questing", purpose = "Duskwood", minLevel = 20, maxLevel = 30, size = 1, maxSize = 5,
+        label = "Questing in Duskwood" }
+
+    local sections = who(questing)
+    -- Sleepy is in Westfall (neither); Hammer and Sleepier are alts.
+    test.assertEqual("In Duskwood: Bolt, Cleric | In a city, level 20\226\128\14730: Zap*, Busy (in a group)",
+        sectionText(sections))
+    test.assertEqual("zone", sections[1].id)
+    test.assertEqual("Stormwind City", sections[2].rows[1].zone)
+    -- The add-on, asked and replies ride on each row.
+    test.assertTrue(sections[1].rows[2].hasAddon)
+    test.assertFalse(sections[1].rows[1].hasAddon)
+    sections = who(questing, { asked = { bolt = true }, replyOf = function(key)
+        return key == "cleric" and "busy" or nil
+    end })
+    test.assertTrue(sections[1].rows[1].asked)
+    test.assertEqual("busy", sections[1].rows[2].reply)
+    -- Out of range: a level 40 zone has nobody.
+    test.assertEqual("", sectionText(who({ kind = "questing", purpose = "Duskwood", minLevel = 40, maxLevel = 50,
+        size = 1, maxSize = 5 })))
+end)
+
+test.test("who might join: a dungeon lists those online now, then those on an alt; other groups list nobody",
+    function()
+        local who = whoGuild()
+        local dungeon = { kind = "dungeon", purpose = "Shadowfang Keep", minLevel = 18, maxLevel = 26, size = 2,
+            maxSize = 5, openRoles = { "tank", "healer" }, label = "Shadowfang Keep" }
+
+        local sections = who(dungeon)
+        -- Tank or healer: Bolt and Cleric heal, Busy tanks (in a group, last);
+        -- Hammer, Bolt's alt, tanks.
+        test.assertEqual("Online now: Bolt, Cleric, Busy (in a group) | Online on an alt: Hammer (alt)",
+            sectionText(sections))
+        test.assertEqual("healer,dps", table.concat(sections[1].rows[1].roles, ","))
+
+        test.assertEqual(0, #who({ kind = "other", purpose = "Ony first", size = 1, maxSize = 5 }))
+        test.assertEqual(0, #who({ kind = "raid", size = 1, maxSize = 40 }))
+    end)
+
+test.test("who might join: the whisper asks about the group, or to log over to an alt", function()
+    local _, addon = whoGuild()({ kind = "other", size = 1, maxSize = 5 })
+    local WhoMightJoin = addon.LfgWhoMightJoin
+    test.assertEqual("Hey! I'm questing in Duskwood, want to group up?",
+        WhoMightJoin.Whisper({ kind = "questing", purpose = "Duskwood" }, { kind = "online", name = "Bolt" }))
+    test.assertEqual("Hey! We're putting together a group for Shadowfang Keep, want to join?",
+        WhoMightJoin.Whisper({ kind = "dungeon", purpose = "Shadowfang Keep" }, { kind = "online", name = "Bolt" }))
+    test.assertContains(WhoMightJoin.Whisper({ kind = "dungeon", purpose = "Shadowfang Keep" },
+        { kind = "alt", name = "Hammer" }), "log over to Hammer")
+end)

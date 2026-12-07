@@ -203,6 +203,7 @@ end
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
         "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
+        "Core/LfgFillCandidates.lua", "Core/LfgWhoMightJoin.lua",
         "Core/LfgBoard.lua")
     local environment = fakeFrames.install({})
     environment.GameTooltip = recordingTooltip()
@@ -215,7 +216,12 @@ local function newButton()
         onDrawerOpened = function() state.seen = state.seen + 1 end,
         onOpenEditor = function(kind) table.insert(state.editors, tostring(kind)) end,
         onEndListing = function() state.ended = (state.ended or 0) + 1 end,
-        onWhoMightJoin = function() state.who = (state.who or 0) + 1 end,
+        whoMightJoin = function() return state.whoView end,
+        onWhoWhisper = function(row)
+            state.whispered = row.name
+            row.asked = true
+        end,
+        onStillLooking = function() state.still = (state.still or 0) + 1 end,
         quickStart = function()
             return state.choices or { level = 21, questing = { zone = "Duskwood", minLevel = 20, maxLevel = 30 },
                 dungeons = { { id = "dm", name = "The Deadmines", minLevel = 17, maxLevel = 26 },
@@ -422,7 +428,8 @@ test.test("lfg button: your listed party shows its tiles, yours glowing, and Edi
     test.assertEqual("Your party stays together but shows as Playing.", button.endListingButton.hint)
 
     button.whoButton.scripts.OnClick(button.whoButton)
-    test.assertEqual(1, state.who)
+    test.assertTrue(button:WhoMightJoinOpen())
+    test.assertTrue(button.who.shown)
     button.askGuildButton.scripts.OnClick(button.askGuildButton)
     test.assertEqual("LF healer and DPS", state.asked)
     button:OpenDrawer()
@@ -559,6 +566,115 @@ test.test("lfg button: the quick start lists Questing here, or a dungeon that fi
     button:OpenDrawer()
     button.startButton.scripts.OnClick(button.startButton)
     test.assertEqual("Can't list: your zone isn't known yet", quick.questing.detail.text)
+end)
+
+test.test("lfg button: Who might join lists its sections, greys guildmates in a group, and marks the add-on," ..
+    " friends, replies and who was asked", function()
+    local button, state = newButton()
+    button.options.classColor = function() return nil end
+    state.whoView = { kind = "questing", title = "Questing in Duskwood", details = "20\226\128\14730 \194\183 1/5",
+        sections = {
+            { id = "zone", title = "In Duskwood", rows = {
+                { key = "a", kind = "online", name = "Legolash", level = 22, className = "Hunter", hasAddon = true,
+                    starred = true },
+                { key = "b", kind = "online", name = "Arwenna", level = 24, className = "Druid", reply = "busy",
+                    asked = true },
+                { key = "c", kind = "online", name = "Merrybuck", level = 23, className = "Rogue", inGroup = true },
+            } },
+            { id = "city", title = "In a city, level 20\226\128\14730", rows = {
+                { key = "d", kind = "online", name = "Elrondia", level = 26, className = "Priest",
+                    zone = "Stormwind City", reply = "ignored" },
+            } },
+        } }
+    button:Update(startView())
+    button:OpenDrawer()
+    button:OpenWhoMightJoin()
+    local who = button.who
+
+    test.assertEqual("WHO MIGHT JOIN", who.heading.text)
+    test.assertEqual("Questing in Duskwood", who.title.text)
+    test.assertEqual("IN DUSKWOOD (3)", who.labels[1].text)
+    test.assertEqual("IN A CITY, LEVEL 20\226\128\14730 (1)", who.labels[2].text)
+    -- The add-on's tree and a friend's star by the name.
+    test.assertContains(who.rows[1].name.text, "Legolash")
+    test.assertContains(who.rows[1].name.text, "Tree")
+    test.assertContains(who.rows[1].name.text, "*")
+    test.assertEqual("22 \194\183 Hunter", who.rows[1].sub.text)
+    test.assertEqual("Whisper", who.rows[1].whisper.label.text)
+    -- Busy (never "Snoozed") and asked already.
+    test.assertContains(who.rows[2].name.text, "Busy")
+    test.assertEqual("Asked", who.rows[2].whisper.label.text)
+    test.assertFalse(who.rows[2].whisper.active)
+    -- In a group: greyed.
+    test.assertEqual(0.5, who.rows[3].alpha)
+    test.assertContains(who.rows[3].sub.text, "In a group")
+    test.assertEqual(1, who.rows[1].alpha)
+    -- A city row says which, and an Ignored tag.
+    test.assertContains(who.rows[4].sub.text, "Stormwind City")
+    test.assertContains(who.rows[4].name.text, "Ignored")
+    test.assertContains(who.legend.text, "has the add-on")
+    test.assertContains(who.legend.text, "in a group")
+
+    -- Whisper asks, and the row turns to Asked.
+    who.rows[1].whisper.scripts.OnClick(who.rows[1].whisper)
+    test.assertEqual("Legolash", state.whispered)
+    test.assertEqual("Asked", who.rows[1].whisper.label.text)
+
+    -- Other groups: no sections, and why.
+    state.whoView = { kind = "other", title = "Ony first", details = "1/5", sections = {} }
+    button:Update(startView())
+    test.assertFalse(who.labels[1].shown)
+    test.assertFalse(who.rows[1].shown)
+    test.assertEqual("Who might join is for questing and dungeon groups.", who.empty.text)
+    test.assertTrue(who.empty.shown)
+end)
+
+test.test("lfg button: Questing or a dungeon from the quick start opens Who might join", function()
+    local button, state = newButton()
+    state.whoView = { kind = "questing", title = "Questing in Duskwood", details = "", sections = {} }
+    button:Update(startView())
+    button:OpenDrawer()
+    button.startButton.scripts.OnClick(button.startButton)
+    button.quick.questing.scripts.OnClick(button.quick.questing)
+    test.assertTrue(button:WhoMightJoinOpen())
+    -- The drawer closing takes it along.
+    button:CloseDrawer()
+    test.assertFalse(button:WhoMightJoinOpen())
+end)
+
+test.test("lfg button: the keep-alive check flashes the icon and asks Still looking", function()
+    local button, state, addon = newButton()
+    button.options.onAskInGuild = function(line) state.asked = line end
+    button:OpenDrawer()
+    local party = { kind = "questing", label = "Questing in Duskwood", size = 1, maxSize = 5, own = true, listed = true,
+        solo = true, guildLine = "LF4M questing in Duskwood" }
+    local view = partyView(addon, party)
+    view.top = { kind = "check", party = party, check = { text = "You're in Westfall, listed for Duskwood." } }
+    view.glow, view.flash = "gold", true
+    button:Update(view)
+
+    test.assertTrue(button.glow.flashing)
+    local drawer = button.drawer
+    test.assertEqual("STILL LOOKING?", drawer.heading.text)
+    test.assertEqual("You're in Westfall, listed for Duskwood.", drawer.question.text)
+    test.assertTrue(button.stillButton.shown)
+    test.assertTrue(button.checkStopButton.shown)
+    test.assertTrue(button.checkWhoButton.shown)
+    test.assertTrue(button.checkAskButton.shown)
+    test.assertFalse(button.listButton.shown)
+    test.assertFalse(drawer.slot.shown)
+    button.stillButton.scripts.OnClick(button.stillButton)
+    test.assertEqual(1, state.still)
+    button.checkWhoButton.scripts.OnClick(button.checkWhoButton)
+    test.assertTrue(button:WhoMightJoinOpen())
+    button.checkAskButton.scripts.OnClick(button.checkAskButton)
+    test.assertEqual("LF4M questing in Duskwood", state.asked)
+    -- Closing the drawer isn't an answer: it still flashes.
+    test.assertTrue(button.glow.flashing)
+
+    button:Update(partyView(addon, party))
+    test.assertFalse(button.glow.flashing)
+    test.assertFalse(button.stillButton.shown)
 end)
 
 test.test("lfg button: the slot's buttons draw their words again each time they show", function()
@@ -746,14 +862,30 @@ test.test("Forever after Start a group with no party, the drawer shows my listin
     -- Tool's own tile glows.
     test.assertEqual("white", button.drawer.slot.tileSlots[1].glow.color)
 
-    -- Who might join opens the board on Find guildmates, for now.
+    -- Who might join lists who could fill it: Hammer, online now on a
+    -- character that fits. Whisper types a line to him, unsent, then
+    -- reads Asked.
     tool.addon.agfWindow:Close()
     test.assertTrue(button.whoButton.shown)
     button.whoButton.scripts.OnClick(button.whoButton)
-    test.assertTrue(tool.addon.agfWindow:IsOpen())
-    test.assertTrue(tool.addon.lfgPage.fill.shown)
-    test.assertContains(tool.addon.lfgPage.fill.rows[1].name.text, "Hammer")
-    tool.addon.lfgPage:CloseFill()
+    test.assertFalse(tool.addon.agfWindow:IsOpen())
+    local who = button.who
+    test.assertTrue(who.shown)
+    test.assertEqual("Stratholme", who.title.text)
+    test.assertEqual("ONLINE NOW (1)", who.labels[1].text)
+    test.assertContains(who.rows[1].name.text, "Hammer")
+    test.assertContains(who.rows[1].sub.text, "Tank, Healer, DPS")
+    local typed
+    tool.environment.ChatFrameUtil = nil
+    tool.environment.ChatFrame_OpenChat = function(line) typed = line end
+    who.rows[1].whisper.scripts.OnClick(who.rows[1].whisper)
+    test.assertContains(typed, "/w Hammer")
+    test.assertContains(typed, "Stratholme")
+    test.assertEqual("Asked", who.rows[1].whisper.label.text)
+    test.assertFalse(who.rows[1].whisper.active)
+    -- Nothing is sent: the whisper only opens.
+    test.assertEqual(nil, hammer.whispers and hammer.whispers[1])
+    button:CloseWhoMightJoin()
     button:OpenDrawer()
 
     -- Edit opens the board's editor on it.

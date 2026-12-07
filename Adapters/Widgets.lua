@@ -1737,6 +1737,21 @@ function UI:Glow(parent, spread, layers)
             end
         end
     end
+    -- Flash(true) pulses it over and over until Flash(false).
+    function holder.Flash(_, on)
+        holder.flashing = on == true
+        local index
+        for index = 1, #holder.layers do
+            local pulse = holder.layers[index].pulse
+            if pulse ~= nil then
+                pulse:Stop()
+                pcall(pulse.SetLooping, pulse, holder.flashing and "REPEAT" or "NONE")
+                if holder.flashing then
+                    pulse:Play()
+                end
+            end
+        end
+    end
     function holder.Pulse()
         if holder.color == nil then
             return

@@ -187,22 +187,42 @@ test.test("lfg listing: the note holds 60 characters, trimmed, and an empty one 
     test.assertEqual(nil, listing:Note())
 end)
 
-test.test("lfg listing: a group of one runs out after 30 minutes with nobody joining", function()
+test.test("lfg keep-alive: questing asks every 30 minutes once out of its zone; the rest every hour", function()
+    local KeepAlive = test.newAddon("Core/LfgKeepAlive.lua").LfgKeepAlive
+    local function due(kind, zone, minutes)
+        return KeepAlive.Due({ kind = kind, listedZone = "Duskwood", zone = zone, since = 1000,
+            now = 1000 + minutes * 60 })
+    end
+
+    -- Questing: only after 30 minutes, and only when the leader left the
+    -- zone (or never, while where they are isn't known).
+    test.assertFalse(due("questing", "Westfall", 29))
+    test.assertTrue(due("questing", "Westfall", 30))
+    test.assertFalse(due("questing", "Duskwood", 30))
+    test.assertFalse(due("questing", "Duskwood", 600))
+    test.assertFalse(due("questing", nil, 90))
+    -- Dungeon, raid and other: every hour, wherever they are.
+    test.assertFalse(due("dungeon", "Duskwood", 59))
+    test.assertTrue(due("dungeon", "Duskwood", 60))
+    test.assertTrue(due("raid", nil, 60))
+    test.assertTrue(due("other", "Ironforge", 61))
+    test.assertEqual(60 * 60, KeepAlive.OCCASIONAL_SECONDS)
+    test.assertFalse(KeepAlive.Due({ kind = "dungeon", now = 5000 }))
+
+    test.assertEqual("You're in Westfall, listed for Duskwood.", KeepAlive.Text("Westfall", "Duskwood"))
+    test.assertEqual("You're listed for Stratholme.", KeepAlive.Text(nil, "Stratholme"))
+end)
+
+test.test("lfg listing: a listing never runs out on its own, and says when it started", function()
     local addon = load()
     local listing = addon.LfgListing.Create()
+    test.assertEqual(nil, listing:StartedAt())
     listing:Start({ kind = "raid" }, nil, 1000)
-
-    test.assertFalse(listing:Expired(1000 + 30 * 60 - 1, 1))
-    test.assertTrue(listing:Expired(1000 + 30 * 60, 1))
-
-    -- Once someone joins, it never runs out this way.
-    listing:Start({ kind = "raid" }, nil, 1000)
-    test.assertFalse(listing:Expired(1100, 2))
-    test.assertFalse(listing:Expired(1000 + 60 * 60, 1))
-
+    test.assertEqual(1000, listing:StartedAt())
+    test.assertEqual(nil, addon.LfgListing.SOLO_SECONDS)
+    test.assertEqual(nil, listing.Expired)
     listing:End()
-    test.assertFalse(listing:IsActive())
-    test.assertFalse(listing:Expired(1000 + 60 * 60, 1))
+    test.assertEqual(nil, listing:StartedAt())
 end)
 
 -- LfgBoard ----------------------------------------------------------------------
@@ -574,7 +594,8 @@ local function registerProfileTests(profile)
         test.assertEqual(0, #hammer.addon.lfgBoard:Listings(hammer.time))
     end)
 
-    test.test(profile .. " a listing is re-sent every minute and runs out after 30 minutes alone", function()
+    test.test(profile .. " a listing is re-sent every minute and lives past 30 minutes alone; an hour on, the" ..
+        " leader is asked", function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, "Tool Box")
         local hammer = login(profile, channel, "Hammer Smith")
@@ -586,22 +607,40 @@ local function registerProfileTests(profile)
         fixtures.deliver(channel)
         -- Heard every minute, it never goes stale on Hammer's board.
         local minute
-        for minute = 2, 29 do
+        for minute = 2, 59 do
             fixtures.runTimers(tool, 60)
             fixtures.runTimers(hammer, 60)
             fixtures.deliver(channel)
         end
+        test.assertTrue(tool.addon.lfgListing:IsActive())
+        test.assertEqual(1, #hammer.addon.lfgBoard:Listings(hammer.time))
+        test.assertEqual(nil, tool.addon.lfgButton.view.flash)
+
+        -- An hour in: still looking? The icon flashes until answered, and
+        -- the listing stays up meanwhile.
+        fixtures.runTimers(tool, 60)
+        local button = tool.addon.lfgButton
+        test.assertTrue(button.view.flash)
+        test.assertEqual("gold", button.view.glow)
+        test.assertEqual("check", button.view.top.kind)
+        local index
+        for index = 1, 30 do
+            fixtures.runTimers(tool, 60)
+            fixtures.runTimers(hammer, 60)
+            fixtures.deliver(channel)
+        end
+        test.assertTrue(tool.addon.lfgListing:IsActive())
+        test.assertTrue(button.view.flash)
         test.assertEqual(1, #hammer.addon.lfgBoard:Listings(hammer.time))
 
+        -- Still looking: the flashing stops, and the next check is an hour
+        -- away.
+        button.options.onStillLooking()
+        test.assertEqual(nil, button.view.flash)
+        fixtures.runTimers(tool, 59 * 60)
+        test.assertEqual(nil, button.view.flash)
         fixtures.runTimers(tool, 60)
-        fixtures.deliver(channel)
-
-        test.assertFalse(tool.addon.lfgListing:IsActive())
-        test.assertContains(tool.messages[#tool.messages], "nobody joined in 30 minutes")
-        test.assertEqual(0, #hammer.addon.lfgBoard:Listings(hammer.time))
-        -- Nothing more is sent.
-        fixtures.runTimers(tool, 600)
-        test.assertEqual(0, lfgQueued(channel))
+        test.assertTrue(button.view.flash)
     end)
 
     test.test(profile .. " nothing is sent in combat; the listing goes out after", function()

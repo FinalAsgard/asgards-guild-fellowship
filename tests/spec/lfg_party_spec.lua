@@ -182,8 +182,6 @@ test.test("lfg listing: a dungeon party is 1 tank, 1 healer, 3 DPS; questing 5 o
     test.assertEqual(12, fields.s)
     test.assertEqual(40, fields.x)
     test.assertTrue(addon.LfgProtocol.IsValid(addon.LfgProtocol.Listing(fields)))
-    -- A party's listing never runs out the solo way.
-    test.assertFalse(listing:Expired(60 * 60, 1))
 end)
 
 -- The composed add-on ----------------------------------------------------------------
@@ -1728,7 +1726,10 @@ test.test("Forever someone leaving a full party glows orange and asks to fill th
         local heard = addon.lfgBoard:Listings(hammer.time)[1]
         test.assertEqual(4, heard.size)
         test.assertEqual("healer", table.concat(heard.openRoles, ","))
-        test.assertEqual(nil, button.view.glow)
+        -- The slot's orange is gone; an hour on, the keep-alive check
+        -- flashes gold instead.
+        test.assertEqual("gold", button.view.glow)
+        test.assertTrue(button.view.flash)
     end)
 
 test.test("Forever no slot is posted when another member leaves while it's open", function()

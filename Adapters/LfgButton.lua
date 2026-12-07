@@ -75,6 +75,18 @@ local LfgButton = {
     QUICK_ROWS = 10,
     QUICK_ROW_HEIGHT = 26,
     OTHER_DUNGEON_TEXT = "Other\226\128\166 search all dungeons on the LFG Board",
+    -- Who might join: its width, each row's height, and the rows it lists
+    -- (more are counted).
+    WHO_WIDTH = 300,
+    WHO_ROW_HEIGHT = 34,
+    WHO_ROWS = 14,
+    WHO_NONE_TEXT = "Nobody online fits right now.",
+    WHO_OTHER_TEXT = "Who might join is for questing and dungeon groups.",
+    -- The tags on a row whose guildmate answered a nudge, in the greet
+    -- prompts' light blue and light purple. Snoozed reads as Busy.
+    REPLY_TAGS = { busy = "|cff4da6ffBusy|r", ignored = "|cffa335eeIgnored|r" },
+    TREE_TAG = "|T" .. Theme.TEXTURES.tree .. ":12|t",
+    CHECK_HEIGHT = 140,
 }
 addon.LfgButton = LfgButton
 
@@ -131,7 +143,11 @@ end
 --   onOpenEditor    function(kind): opens the full board's editor: on the
 --                   player's listing (nil, the pencil), the dungeon search
 --                   ("dungeon", Other…) or Other ("other")
---   onWhoMightJoin  function(): the party's Who might join
+--   whoMightJoin    function() -> { title, details, sections } for the
+--                   player's listing (LfgWhoMightJoin.Sections), or nil
+--   onWhoWhisper    function(row): whispers `row`'s guildmate, pre-filled
+--                   and unsent, and marks them asked
+--   onStillLooking  function(): the keep-alive check's Still looking
 --   canSetRole      function(member) -> whether the player may change
 --                   party member `member`'s role
 --   roleChoices     function(member) -> LfgRoleChange.Choices for them
@@ -363,9 +379,7 @@ function Button:buildDrawer()
     -- on a listed party; List your party on one that isn't.
     local third = (inner - 2 * Theme.SPACING.s - 2 * Theme.SPACING.xs) / 3
     self.whoButton = ui:Button(slot, LfgButton.WHO_TEXT, "primary", function()
-        if owner.options.onWhoMightJoin ~= nil then
-            owner.options.onWhoMightJoin()
-        end
+        owner:OpenWhoMightJoin()
     end)
     self.whoButton:SetWidth(third)
     self.askGuildButton = ui:Button(slot, LfgButton.ASK_GUILD_TEXT, "secondary", function(button)
@@ -436,6 +450,37 @@ function Button:buildDrawer()
     end)
     self.snoozeButton:SetPoint("TOPLEFT", self.notLookingButton, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     self.snoozeButton:SetPoint("RIGHT", drawer, "RIGHT", -pad, 0)
+    -- The keep-alive check: Still looking and Stop looking, then Who might
+    -- join and Ask in guild, two by two.
+    local half = (inner - Theme.SPACING.xs) / 2
+    self.stillButton = ui:Button(drawer, "Still looking", "primary", function()
+        if owner.options.onStillLooking ~= nil then
+            owner.options.onStillLooking()
+        end
+    end)
+    self.stillButton:SetWidth(half)
+    self.stillButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.checkStopButton = ui:Button(drawer, LfgButton.STOP_TEXT, "secondary", function()
+        owner:CloseDrawer()
+        if owner.options.onEndListing ~= nil then
+            owner.options.onEndListing()
+        end
+    end)
+    self.checkStopButton:SetWidth(half)
+    self.checkStopButton:SetPoint("LEFT", self.stillButton, "RIGHT", Theme.SPACING.xs, 0)
+    self.checkWhoButton = ui:Button(drawer, LfgButton.WHO_TEXT, "secondary", function()
+        owner:OpenWhoMightJoin()
+    end)
+    self.checkWhoButton:SetWidth(half)
+    self.checkWhoButton:SetPoint("TOPLEFT", self.stillButton, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    self.checkAskButton = ui:Button(drawer, LfgButton.ASK_GUILD_TEXT, "secondary", function(button)
+        if button.line ~= nil and owner.options.onAskInGuild ~= nil then
+            owner:CloseDrawer()
+            owner.options.onAskInGuild(button.line)
+        end
+    end)
+    self.checkAskButton:SetWidth(half)
+    self.checkAskButton:SetPoint("LEFT", self.checkWhoButton, "RIGHT", Theme.SPACING.xs, 0)
     -- Someone left: what the open slot would be posted as.
     drawer.slotDetails = ui:Text(drawer, "", "regular", "small", "muted")
     drawer.slotDetails:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
@@ -678,7 +723,7 @@ end
 -- in place of the player's slot and the groups.
 local function asks(kind)
     return kind == addon.LfgDrawerModel.ASK or kind == addon.LfgDrawerModel.GATE
-        or kind == addon.LfgDrawerModel.SLOT
+        or kind == addon.LfgDrawerModel.SLOT or kind == addon.LfgDrawerModel.CHECK
 end
 
 -- Redraws the drawer from the last view.
@@ -701,19 +746,33 @@ function Button:refreshDrawer()
     local gate = kind == addon.LfgDrawerModel.GATE or slot
     local headings = { [addon.LfgDrawerModel.PARTY] = top.party ~= nil and top.party.solo and "Open to the guild"
         or "Your party", [addon.LfgDrawerModel.ASK] = "Open to the guild?",
-        [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party" }
+        [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party",
+        [addon.LfgDrawerModel.CHECK] = "Still looking?" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "Guild LFG"))
     drawer.forYou:SetText((view.count or 0) > 0 and (view.count .. " for you") or "")
     -- Asking whether to list a party with outsiders, or to fill an empty
     -- slot, is a plain yes or no.
-    drawer.question:SetText(slot and LfgButton.SLOT_TEXT or kind == addon.LfgDrawerModel.GATE and LfgButton.GATE_TEXT
-        or LfgButton.ASK_TEXT)
+    local check = kind == addon.LfgDrawerModel.CHECK
+    drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT
+        or kind == addon.LfgDrawerModel.GATE and LfgButton.GATE_TEXT or LfgButton.ASK_TEXT)
     setShown(drawer.question, asking)
     setShown(drawer.slotDetails, slot)
-    setShown(self.listButton, asking)
-    setShown(self.notLookingButton, asking)
-    setShown(self.snoozeButton, asking and not gate)
-    if asking then
+    setShown(self.listButton, asking and not check)
+    setShown(self.notLookingButton, asking and not check)
+    setShown(self.snoozeButton, asking and not gate and not check)
+    setShown(self.stillButton, check)
+    setShown(self.checkStopButton, check)
+    setShown(self.checkWhoButton, check)
+    setShown(self.checkAskButton, check)
+    if check then
+        local line = top.party and top.party.guildLine or nil
+        self.checkAskButton.line = line
+        self.checkAskButton:SetActive(line ~= nil)
+        self.stillButton:SetLabel("Still looking")
+        self.checkStopButton:SetLabel(LfgButton.STOP_TEXT)
+        self.checkWhoButton:SetLabel(LfgButton.WHO_TEXT)
+        self.checkAskButton:SetLabel(LfgButton.ASK_GUILD_TEXT)
+    elseif asking then
         self.listButton:SetLabel(gate and "Yes" or "Choose what it's for")
         self.notLookingButton:SetLabel(gate and "No" or "Not looking")
         self.listButton:ClearAllPoints()
@@ -733,7 +792,8 @@ function Button:refreshDrawer()
     if asking then
         drawer.empty:Hide()
         drawer.fade:Hide()
-        drawer:SetHeight(LfgButton.DRAWER_HEIGHTS[kind] + extraHeight(drawer.question, 2))
+        drawer:SetHeight((check and LfgButton.CHECK_HEIGHT or LfgButton.DRAWER_HEIGHTS[kind])
+            + extraHeight(drawer.question, 2))
         self:refreshToasts()
         return
     end
@@ -893,6 +953,247 @@ function Button:openRoleMenu(tile)
     end
     self.roleMenu:Open(tile, items, (data.who or "") .. (data.you and " (you)" or ""))
     return true
+end
+
+-- Who might join -------------------------------------------------------------------
+
+-- The Who might join panel, made on first use: the listing on top, then
+-- its sections (LfgWhoMightJoin) of guildmates, each row their name (a tree
+-- when they have the add-on, a star for a friend, Busy or Ignored when
+-- they answered a nudge), their level, class and where they are, and
+-- Whisper (Ask, to log over to an alt); greyed when they're in a group,
+-- "Asked" once whispered. A legend explains the marks.
+function Button:whoPanel()
+    if self.who ~= nil then
+        return self.who
+    end
+    local ui, owner = self.ui, self
+    local pad = Theme.SPACING.m
+    local inner = LfgButton.WHO_WIDTH - 2 * pad
+    local who = ui:Panel(self.environment.UIParent, { fill = "background" })
+    who:SetFrameStrata("HIGH")
+    who:SetWidth(LfgButton.WHO_WIDTH)
+    who:SetClampedToScreen(true)
+    who:EnableMouse(true)
+    who.heading = ui:SectionLabel(who, LfgButton.WHO_TEXT)
+    who.heading:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -pad)
+    who.close = ui:IconButton(who, Theme.TEXTURES.close, 20, function()
+        owner:CloseWhoMightJoin()
+    end)
+    who.close:SetPoint("TOPRIGHT", who, "TOPRIGHT", -Theme.SPACING.xs, -Theme.SPACING.xs)
+    who.title = ui:Text(who, "", "semibold", "body", "text")
+    who.title:SetPoint("TOPLEFT", who.heading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    who.details = ui:Text(who, "", "regular", "small", "muted")
+    who.details:SetPoint("TOPLEFT", who.title, "BOTTOMLEFT", 0, -2)
+    -- The pencil: change the listing on the full board.
+    who.edit = ui:IconButton(who, Theme.TEXTURES.pencil, 22, function()
+        owner:CloseWhoMightJoin()
+        owner:CloseDrawer()
+        if owner.options.onOpenEditor ~= nil then
+            owner.options.onOpenEditor(nil)
+        end
+    end)
+    who.edit:SetPoint("TOPRIGHT", who, "TOPRIGHT", -Theme.SPACING.xs - 24, -Theme.SPACING.xs)
+    ui:Hint(who.edit, "Change it on the LFG Board")
+    who.empty = ui:Text(who, "", "regular", "body", "muted")
+    wrapAtWords(who.empty, inner)
+    who.labels = {}
+    who.rows = {}
+    who.more = ui:Text(who, "", "regular", "small", "label")
+    who.legend = ui:Text(who, "", "regular", "small", "muted")
+    wrapAtWords(who.legend, inner)
+    who:Hide()
+    self.who = who
+    return who
+end
+
+-- Section heading `index` of the panel, made on first use.
+function Button:whoLabel(index)
+    local who = self.who
+    if who.labels[index] == nil then
+        who.labels[index] = self.ui:SectionLabel(who, "")
+    end
+    return who.labels[index]
+end
+
+-- Row `index` of the panel, made on first use.
+function Button:whoRow(index)
+    local who = self.who
+    if who.rows[index] ~= nil then
+        return who.rows[index]
+    end
+    local ui, owner = self.ui, self
+    local inner = LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m
+    local row = ui:frame("Frame", who)
+    row:SetSize(inner, LfgButton.WHO_ROW_HEIGHT)
+    row.name = ui:Text(row, "", "semibold", "body", "text")
+    row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -3)
+    row.sub = ui:Text(row, "", "regular", "small", "muted")
+    row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
+    row.whisper = ui:Button(row, "Whisper", "secondary", function(button)
+        if button.row ~= nil and not button.row.asked and owner.options.onWhoWhisper ~= nil then
+            owner.options.onWhoWhisper(button.row)
+            owner:refreshWho()
+        end
+    end)
+    row.whisper:SetWidth(74)
+    row.whisper:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    who.rows[index] = row
+    return row
+end
+
+-- A row's name line: the name in class color, a tree when they have the
+-- add-on, a star for a friend, and Busy or Ignored.
+function Button:whoName(row)
+    local color = self.options.classColor and self.options.classColor(row.class) or nil
+    local parts = { type(color) == "string" and ("|c" .. color .. row.name .. "|r") or row.name }
+    if row.hasAddon then
+        table.insert(parts, LfgButton.TREE_TAG)
+    end
+    if row.starred then
+        table.insert(parts, "|cffd9b038*|r")
+    end
+    if row.reply ~= nil and LfgButton.REPLY_TAGS[row.reply] ~= nil then
+        table.insert(parts, LfgButton.REPLY_TAGS[row.reply])
+    end
+    return table.concat(parts, " ")
+end
+
+-- A row's second line: level and class, then what they play (a dungeon),
+-- where they are (a city), who they're on (an alt), or that they're in a
+-- group.
+local function whoDetails(row, sectionId)
+    local parts = { join({ row.level and tostring(row.level) or nil, row.className }) }
+    if row.kind == addon.LfgFillCandidates.ALT then
+        table.insert(parts, "alt of " .. tostring(row.label or row.onlineName) .. ", on " ..
+            tostring(row.onlineName) .. " now")
+    elseif sectionId == addon.LfgWhoMightJoin.CITY then
+        table.insert(parts, row.zone)
+    elseif sectionId == addon.LfgWhoMightJoin.ONLINE and row.roles ~= nil and row.roles[1] ~= nil then
+        local names = {}
+        local index
+        for index = 1, #row.roles do
+            names[index] = addon.Widgets.ROLE_LABELS[row.roles[index]] or row.roles[index]
+        end
+        table.insert(parts, table.concat(names, ", "))
+    end
+    if row.inGroup then
+        table.insert(parts, "In a group")
+    end
+    return join(parts)
+end
+
+-- Opens Who might join beside the drawer, on the player's listing.
+function Button:OpenWhoMightJoin()
+    if self.drawer == nil then
+        return
+    end
+    local who = self:whoPanel()
+    self:CloseQuickStart()
+    who:ClearAllPoints()
+    if self:DrawerOpen() then
+        who:SetPoint("TOPRIGHT", self.drawer, "TOPLEFT", -LfgButton.DRAWER_GAP, 0)
+    else
+        who:SetPoint("TOPRIGHT", self.button, "TOPLEFT", -LfgButton.DRAWER_GAP, 0)
+    end
+    self.whoOpen = true
+    self:refreshWho()
+    who:Show()
+end
+
+function Button:CloseWhoMightJoin()
+    self.whoOpen = false
+    if self.who ~= nil then
+        self.who:Hide()
+    end
+end
+
+function Button:WhoMightJoinOpen()
+    return self.whoOpen == true
+end
+
+-- Redraws Who might join from `whoMightJoin()`.
+function Button:refreshWho()
+    local who = self.who
+    if who == nil or not self.whoOpen then
+        return
+    end
+    local view = self.options.whoMightJoin and self.options.whoMightJoin() or nil
+    local pad = Theme.SPACING.m
+    who.title:SetText(view and view.title or "")
+    who.details:SetText(view and view.details or "")
+    setShown(who.edit, view ~= nil)
+    local sections = view and view.sections or {}
+    local y = pad + 14 + Theme.SPACING.s + 16 + 2 + 14 + Theme.SPACING.m
+    local used, labels = 0, 0
+    local hidden = 0
+    local index
+    for index = 1, #sections do
+        local section = sections[index]
+        labels = labels + 1
+        local label = self:whoLabel(labels)
+        label:SetText(Theme.Label(section.title .. " (" .. #section.rows .. ")"))
+        label:ClearAllPoints()
+        label:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+        label:Show()
+        y = y + 14 + Theme.SPACING.xs
+        local position
+        for position = 1, #section.rows do
+            local entry = section.rows[position]
+            if used >= LfgButton.WHO_ROWS then
+                hidden = hidden + 1
+            else
+                used = used + 1
+                local row = self:whoRow(used)
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+                row.name:SetText(self:whoName(entry))
+                row.sub:SetText(whoDetails(entry, section.id))
+                row:SetAlpha(entry.inGroup and 0.5 or 1)
+                row.whisper.row = entry
+                if entry.asked then
+                    row.whisper:SetLabel("Asked")
+                    row.whisper:SetActive(false)
+                else
+                    row.whisper:SetLabel(entry.kind == addon.LfgFillCandidates.ALT and "Ask" or "Whisper")
+                    row.whisper:SetActive(true)
+                end
+                row:Show()
+                y = y + LfgButton.WHO_ROW_HEIGHT
+            end
+        end
+        y = y + Theme.SPACING.s
+    end
+    for index = labels + 1, #who.labels do
+        who.labels[index]:Hide()
+    end
+    for index = used + 1, #who.rows do
+        who.rows[index].whisper.row = false
+        who.rows[index]:Hide()
+    end
+    who.more:ClearAllPoints()
+    who.more:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+    who.more:SetText(hidden > 0 and ("and " .. hidden .. " more on the LFG Board") or "")
+    if hidden > 0 then
+        y = y + 16
+    end
+    -- Nobody: why.
+    local none = sections[1] == nil
+    who.empty:SetText(view == nil and "You're not listed." or (view.kind ~= "questing" and view.kind ~= "dungeon")
+        and LfgButton.WHO_OTHER_TEXT or LfgButton.WHO_NONE_TEXT)
+    setShown(who.empty, none)
+    if none then
+        who.empty:ClearAllPoints()
+        who.empty:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+        y = y + 32
+    end
+    who.legend:ClearAllPoints()
+    who.legend:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+    who.legend:SetText(LfgButton.TREE_TAG .. " has the add-on   |cffd9b038*|r friend   " .. LfgButton.REPLY_TAGS.busy ..
+        "   " .. LfgButton.REPLY_TAGS.ignored .. "\nGreyed: in a group. Whisper opens the chat box filled in," ..
+        " not sent.")
+    y = y + 34 + pad
+    who:SetHeight(y)
 end
 
 -- The quick start ------------------------------------------------------------------
@@ -1108,6 +1409,10 @@ function Button:quickList(purpose, reason)
     end
     if listed then
         self:CloseQuickStart()
+        -- Questing and dungeon groups go straight on to who might join.
+        if purpose.kind == "questing" or purpose.kind == "dungeon" then
+            self:OpenWhoMightJoin()
+        end
         return true
     end
     self.quick.error:SetText("Can't list: " .. tostring(reason or addon.LfgQuickStart.NO_ZONE) .. ".")
@@ -1255,8 +1560,9 @@ function Button:CloseDrawer(answered)
         self.nameMenu:Close()
         self.roleMenu:Close()
     end
-    -- The quick start goes with it.
+    -- The quick start and Who might join go with it.
     self:CloseQuickStart()
+    self:CloseWhoMightJoin()
     if self.drawer ~= nil then
         self.drawer:Hide()
         self:refreshToasts()
@@ -1279,6 +1585,10 @@ function Button:Update(view)
     end
     self.count:SetCount(view.count)
     self.glow:SetGlow(view.glow)
+    -- The keep-alive check flashes the icon until it's answered.
+    if (view.flash == true) ~= (self.glow.flashing == true) then
+        self.glow:Flash(view.flash == true)
+    end
     if view.glow == "gold" then
         local index
         for index = 1, #(view.fresh or {}) do
@@ -1286,6 +1596,7 @@ function Button:Update(view)
         end
     end
     self:refreshDrawer()
+    self:refreshWho()
 end
 
 -- The rest --------------------------------------------------------------------------

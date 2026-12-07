@@ -165,6 +165,8 @@ local lfgJoin = {
     standInSlot = false,
     -- The guildmates in the player's zone, for the button's Show Nearby.
     nearby = function() return nil end,
+    -- The characters whose add-on was heard this session.
+    heardAddon = {},
 }
 local LFG_HAND_OFF_SECONDS = 5
 -- A guildmate's group-friend tier by character key (set up with the group
@@ -1802,13 +1804,18 @@ if clientProfile.supported then
                 lfgPage:StartEditing(kind)
             end
         end,
-        -- Who might join: the board's Find guildmates, until it has its own
-        -- list.
-        onWhoMightJoin = function()
-            openBoard()
-            if lfgPage ~= nil then
-                lfgPage:OpenFill()
-            end
+        whoMightJoin = function()
+            return lfgJoin.whoMightJoin()
+        end,
+        onWhoWhisper = function(row)
+            lfgJoin.whoWhisper(row)
+        end,
+        -- The keep-alive check: still looking, so ask again later.
+        onStillLooking = function()
+            local state = lfgJoin.listingState()
+            state.checking = false
+            state.since = client:Timestamp()
+            lfgRefresh()
         end,
         quickStart = function()
             return lfgJoin.quickStart()
@@ -2107,15 +2114,58 @@ if clientProfile.supported then
         end
         return key and lfgBoard:Get(key, client:Timestamp()) or nil
     end
+    -- What's kept for the player's listing while it lasts, fresh for each
+    -- new listing: when keep-alive last checked (or it started), whether
+    -- a check waits for an answer, and who Who might join has asked.
+    lfgJoin.listingState = function()
+        local startedAt = lfgListing:StartedAt()
+        local state = lfgJoin.keepAlive
+        if state == nil or state.listing ~= startedAt then
+            state = { listing = startedAt, since = startedAt, checking = false, asked = {} }
+            lfgJoin.keepAlive = state
+        end
+        return state
+    end
+    -- What the listing is for, as the keep-alive check says it: the zone,
+    -- the dungeon, "a raid" or the free text.
+    local function lfgListedFor()
+        local purpose = lfgListing:Purpose()
+        if purpose == nil then
+            return nil
+        end
+        if purpose.kind == "questing" then
+            return purpose.zone
+        elseif purpose.kind == "dungeon" then
+            return purpose.dungeon.name
+        elseif purpose.kind == "other" then
+            return purpose.text
+        end
+        return "a raid"
+    end
+    -- The keep-alive check waiting on the player, for the drawer, or nil.
+    lfgJoin.check = function()
+        if not lfgListing:IsActive() or not lfgJoin.listingState().checking then
+            return nil
+        end
+        local zone = client:GetZone()
+        return { text = addon.LfgKeepAlive.Text(zone and zone.name, lfgListedFor()) }
+    end
     local function lfgTick()
         lfgHeartbeat = false
         if not lfgListing:IsActive() then
             return
         end
-        if lfgListing:Expired(client:Timestamp() or 0, #lfgMembers()) then
-            endListing()
-            rosterController:Print("Your Guild LFG Board listing ended: nobody joined in 30 minutes.")
-            return
+        -- The listing never runs out: now and then the leader is asked
+        -- whether they're still looking, and the icon flashes until they
+        -- answer.
+        local state = lfgJoin.listingState()
+        local purpose = lfgListing:Purpose()
+        local zone = client:GetZone()
+        if not state.checking and addon.LfgKeepAlive.Due({ kind = purpose.kind, listedZone = purpose.zone,
+            zone = zone and zone.name, since = state.since, now = client:Timestamp() })
+        then
+            state.checking = true
+            lfgRefresh()
         end
         announceListing()
         lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgTick)
@@ -2233,6 +2283,86 @@ if clientProfile.supported then
     lfgJoin.nearby = lfgNearby
     -- Find guildmates: online guildmates who could fill a slot in the
     -- player's listing, those in a listed group on the board marked.
+    -- The keys of guildmates in a group: in a listed group on the board, or
+    -- in a party a guildmate's add-on said is Playing (so even those
+    -- without the add-on show as grouped).
+    lfgJoin.groupedKeys = function()
+        local grouped = {}
+        local now = client:Timestamp()
+        local groups = { lfgBoard:Listings(now), lfgBoard:Parties(now) }
+        local list, index, position
+        for list = 1, #groups do
+            for index = 1, #groups[list] do
+                local group = groups[list][index]
+                grouped[group.id] = true
+                for position = 1, #(group.members or {}) do
+                    local key = rosterController:RosterKeyFor(group.members[position].name)
+                    if key ~= nil then
+                        grouped[key] = true
+                    end
+                end
+            end
+        end
+        return grouped
+    end
+    -- Who might join the player's listing: its line, and LfgWhoMightJoin's
+    -- sections. Nil when they're not listed.
+    lfgJoin.whoMightJoin = function()
+        local fields = lfgListing:IsActive() and lfgListing:Announcement(lfgMembers()) or nil
+        local guild, partition, normalizer = rosterController:QuietContext()
+        if fields == nil or guild == nil then
+            return nil
+        end
+        local listing = { kind = fields.k, purpose = fields.p, minLevel = fields.lo, maxLevel = fields.hi,
+            openRoles = fields.r, size = fields.s, maxSize = fields.x, label = addon.LfgListing.Label(fields.k, fields.p) }
+        local partyKeys = {}
+        local members = lfgMembers()
+        local index
+        for index = 1, #members do
+            table.insert(partyKeys, lfgKeyOf(members[index]))
+        end
+        local state = lfgJoin.listingState()
+        local range = fields.lo and (fields.lo .. "\226\128\147" .. fields.hi) or nil
+        return {
+            kind = fields.k,
+            title = listing.label,
+            details = (range and (range .. " \194\183 ") or "") .. fields.s .. "/" .. fields.x,
+            listing = listing,
+            sections = addon.LfgWhoMightJoin.Sections({
+                partition = partition,
+                members = rosterController:LiveMembers(normalizer),
+                rolesOf = rolesOf,
+                listing = listing,
+                selfKey = rosterController:SelfKey(),
+                partyKeys = partyKeys,
+                grouped = lfgJoin.groupedKeys(),
+                display = function(name)
+                    return normalizer:Display(name)
+                end,
+                className = function(classToken)
+                    return client:GetClassName(classToken)
+                end,
+                tierOf = function(key)
+                    return lfgFriendTier(key)
+                end,
+                clientId = clientProfile.id,
+                hasAddon = function(key)
+                    return lfgJoin.heardAddon[key] == true
+                end,
+                asked = state.asked,
+            }),
+        }
+    end
+    -- Whispers a Who might join row's guildmate, the message typed in and
+    -- unsent, and marks them asked for this listing.
+    lfgJoin.whoWhisper = function(row)
+        local view = lfgJoin.whoMightJoin()
+        if view == nil then
+            return
+        end
+        client:OpenWhisper(row.whisper, addon.LfgWhoMightJoin.Whisper(view.listing, row))
+        lfgJoin.listingState().asked[row.key] = true
+    end
     lfgJoin.fillCandidates = function()
         local fields = lfgListing:Announcement(lfgMembers())
         local guild, partition, normalizer = rosterController:QuietContext()
@@ -2247,17 +2377,7 @@ if clientProfile.supported then
         for index = 1, #members do
             table.insert(partyKeys, lfgKeyOf(members[index]))
         end
-        local grouped = {}
-        local listings = lfgBoard:Listings(client:Timestamp())
-        for index = 1, #listings do
-            grouped[listings[index].id] = true
-            for position = 1, #(listings[index].members or {}) do
-                local key = rosterController:RosterKeyFor(listings[index].members[position].name)
-                if key ~= nil then
-                    grouped[key] = true
-                end
-            end
-        end
+        local grouped = lfgJoin.groupedKeys()
         local rows = addon.LfgFillCandidates.List({
             partition = partition,
             members = rosterController:LiveMembers(normalizer),
@@ -2506,6 +2626,7 @@ if clientProfile.supported then
             end,
             -- Start a group's line: the player's level and zone.
             player = { level = client:GetPlayerLevel(), zone = (client:GetZone() or {}).name },
+            check = lfgJoin.check(),
             -- A group's star: starred friends in it (Top 5 or pinned).
             isFriend = function(name)
                 local key = keyOfSender(name)
@@ -3526,6 +3647,8 @@ if clientProfile.supported then
     -- Every character heard since loading, kept even before a scan has
     -- stored them (Guild Greet counts add-on users online by it).
     local heardThisSession = {}
+    -- Who might join marks who has the add-on by it.
+    lfgJoin.heardAddon = heardThisSession
     local heardKeys, heardFlushing = {}, false
     local function flushHeard()
         heardFlushing = false
