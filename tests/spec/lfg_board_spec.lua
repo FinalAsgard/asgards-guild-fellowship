@@ -223,6 +223,13 @@ test.test("lfg listing: a listing never runs out on its own, and says when it st
     test.assertEqual(nil, listing.Expired)
     listing:End()
     test.assertEqual(nil, listing:StartedAt())
+    test.assertEqual(nil, listing:Instance())
+    -- Two starts in one second are two listings.
+    listing:Start({ kind = "raid" }, nil, 1000)
+    local first = listing:Instance()
+    listing:End()
+    listing:Start({ kind = "raid" }, nil, 1000)
+    test.assertTrue(listing:Instance() ~= nil and listing:Instance() ~= first)
 end)
 
 -- LfgBoard ----------------------------------------------------------------------

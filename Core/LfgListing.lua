@@ -148,6 +148,8 @@ function Listing:Start(purpose, note, now, party, guessed)
     self.purpose = cleaned
     self.note = cleanNote(note)
     self.startedAt = now
+    -- Each start counts, so two in one second are still two listings.
+    self.starts = (self.starts or 0) + 1
     self.guessed = guessed == true
     self.held = nil
     self.openRole = nil
@@ -278,6 +280,15 @@ function Listing:StartedAt()
     return self.active and self.startedAt or nil
 end
 
+-- Which listing this is, different on every start ("<started>.<count>"),
+-- or nil when it isn't listed. A nudged guildmate's reply names it.
+function Listing:Instance()
+    if not self.active then
+        return nil
+    end
+    return tostring(self.startedAt) .. "." .. tostring(self.starts or 0)
+end
+
 -- A dungeon party's open roles, given its `members`' roles; none once it's
 -- full.
 local function openRoles(members)
@@ -338,8 +349,8 @@ function Listing:Announcement(members, accepts)
         no = self.note,
         mb = listed,
         ct = members[1] ~= nil and members[1].isPlayer == false or nil,
-        -- When it started: a nudged guildmate's reply names it.
-        st = self.startedAt,
+        -- Which listing it is: a nudged guildmate's reply names it.
+        li = self:Instance(),
     }
     fields.aj = accepts ~= false and not fields.ct
     if purpose.kind == "dungeon" then

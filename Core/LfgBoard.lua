@@ -68,9 +68,8 @@ function Board:OnListing(message, leader, sender, now)
         -- The sender is the contact, not the party's leader.
         contact = message.ct == true,
         listedAt = known ~= nil and known.listedAt or now,
-        -- When its lister started it, by their clock (a nudge's reply
-        -- names it).
-        startedAt = message.st,
+        -- Which of its lister's listings it is (a nudge's reply names it).
+        instance = message.li,
         heardAt = now,
     }
 end

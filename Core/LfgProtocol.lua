@@ -14,8 +14,8 @@ local LfgProtocol = {
     -- r = open roles (dungeon only), s = size, x = most players, no = note?,
     -- mb = the members, each { n = name, c = class token?, l = level?,
     -- r = role? }, aj = accepts Ask to join, ct = true when the sender is
-    -- the contact for a party whose leader isn't in the guild, st = when
-    -- the sender started it, by their clock? }: the
+    -- the contact for a party whose leader isn't in the guild, li = which
+    -- of the sender's listings it is? }: the
     -- sender's party listing, re-sent every HEARTBEAT_SECONDS while it
     -- lasts. The sender leads it, or is its contact.
     TYPE_LISTING = "lfg-listing",
@@ -49,7 +49,7 @@ local LfgProtocol = {
     -- choosing their own role in the party (on the board, not the game's
     -- party menu). The lister's listing then shows it.
     TYPE_ROLE = "lfg-role",
-    -- { v, t, a = one of REPLIES, st }: whispered to a listing's leader by a
+    -- { v, t, a = one of REPLIES, li }: whispered to a listing's leader by a
     -- guildmate it nudged who chose Snooze ("busy") or Ignore ("ignored"),
     -- for Who might join. An add-on that doesn't know it ignores it.
     TYPE_REPLY = "lfg-reply",
@@ -157,7 +157,7 @@ local CHECKS = {
             and (message.no == nil or isShortText(message.no))
             and type(message.aj) == "boolean"
             and (message.ct == nil or message.ct == true)
-            and (message.st == nil or type(message.st) == "number")
+            and (message.li == nil or isShortText(message.li))
     end,
     [LfgProtocol.TYPE_END] = function(message)
         return message.lf == nil or message.lf == true
@@ -183,7 +183,7 @@ local CHECKS = {
         return ROLES[message.r] == true
     end,
     [LfgProtocol.TYPE_REPLY] = function(message)
-        return LfgProtocol.REPLIES[message.a] == true and (message.st == nil or type(message.st) == "number")
+        return LfgProtocol.REPLIES[message.a] == true and (message.li == nil or isShortText(message.li))
     end,
 }
 
@@ -319,10 +319,10 @@ function LfgProtocol.Role(role)
 end
 
 -- A nudged guildmate's reply, `reply` ("busy" or "ignored"), for the
--- listing's leader, naming the listing by when it started (`startedAt`,
--- its announcement's `st`).
-function LfgProtocol.Reply(reply, startedAt)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_REPLY, a = reply, st = startedAt }
+-- listing's leader, naming the listing it answers (`instance`, its
+-- announcement's `li`).
+function LfgProtocol.Reply(reply, instance)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_REPLY, a = reply, li = instance }
 end
 
 -- Whether `message` is a Guild LFG Board message this version understands.

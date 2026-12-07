@@ -2173,9 +2173,10 @@ if clientProfile.supported then
     -- a check waits for an answer, and who Who might join has asked.
     lfgJoin.listingState = function()
         local startedAt = lfgListing:StartedAt()
+        local instance = lfgListing:Instance()
         local state = lfgJoin.keepAlive
-        if state == nil or state.listing ~= startedAt then
-            state = { listing = startedAt, since = startedAt, checking = false, asked = {}, replies = {} }
+        if state == nil or state.listing ~= instance then
+            state = { listing = instance, since = startedAt, checking = false, asked = {}, replies = {} }
             lfgJoin.keepAlive = state
         end
         return state
@@ -2726,7 +2727,7 @@ if clientProfile.supported then
             lfgJoin.nudges:Snooze(client:Timestamp())
         end
         lfgJoin.nudge = nil
-        comm:WhisperLfg(addon.LfgProtocol.Reply(reply, listing.startedAt), listing.sender)
+        comm:WhisperLfg(addon.LfgProtocol.Reply(reply, listing.instance), listing.sender)
         lfgRefresh()
     end
     -- Redraws the button (count, glow, drawer) and the board. New groups for
@@ -3269,7 +3270,9 @@ if clientProfile.supported then
     end
     -- The party's members as role changes count them: the lister's own
     -- (their choices included); a member's, the roles their lister's
-    -- listing shows, where there is one.
+    -- listing shows, where there is one and it names the player once (two
+    -- of their name, from two realms, can't be told apart: the party's
+    -- own then).
     lfgJoin.roleMembers = function()
         local listing = not lfgLister() and lfgJoin.partyListing() or nil
         if listing == nil or listing.members == nil then
@@ -3278,11 +3281,19 @@ if clientProfile.supported then
         local fullName = client:GetPlayerFullName()
         local name = fullName and string.match(fullName, "^[^%-]+") or fullName
         local members = {}
+        local mine = 0
         local index
         for index = 1, #listing.members do
             local member = listing.members[index]
+            local isPlayer = member.name == name
+            if isPlayer then
+                mine = mine + 1
+            end
             members[index] = { name = member.name, role = member.role, classToken = member.classToken,
-                isPlayer = member.name == name or nil }
+                isPlayer = isPlayer or nil }
+        end
+        if mine ~= 1 then
+            return lfgMembers()
         end
         return members
     end
@@ -3586,7 +3597,7 @@ if clientProfile.supported then
             -- A guildmate the player's listing nudged is busy, or ignored
             -- it: Who might join shows it, for this listing only (a reply
             -- to one the player has since ended is dropped).
-            if lfgListing:IsActive() and senderKey ~= nil and message.st == lfgListing:StartedAt() then
+            if lfgListing:IsActive() and senderKey ~= nil and message.li == lfgListing:Instance() then
                 lfgJoin.listingState().replies[senderKey] = message.a
                 lfgRefresh()
             end

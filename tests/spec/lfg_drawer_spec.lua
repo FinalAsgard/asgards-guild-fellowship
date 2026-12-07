@@ -1092,9 +1092,9 @@ test.test("lfg protocol: a nudge's reply is busy or ignored, and nothing else", 
     test.assertFalse(protocol.IsValid(protocol.Reply("snoozed")))
     test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY }))
     -- It names the listing by when it started.
-    test.assertEqual(1234, protocol.Reply("busy", 1234).st)
-    test.assertTrue(protocol.IsValid(protocol.Reply("busy", 1234)))
-    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY, a = "busy", st = "soon" }))
+    test.assertEqual("1234.2", protocol.Reply("busy", "1234.2").li)
+    test.assertTrue(protocol.IsValid(protocol.Reply("busy", "1234.2")))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY, a = "busy", li = 1234 }))
 end)
 
 test.test("Forever the nudge switches are on by default, in the LFG gear popup, and saved", function()
