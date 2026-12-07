@@ -566,6 +566,33 @@ test.test("lfg button: the quick start lists Questing here, or a dungeon that fi
     button:OpenDrawer()
     button.startButton.scripts.OnClick(button.startButton)
     test.assertEqual("Can't list: your zone isn't known yet", quick.questing.detail.text)
+
+    -- Moved while it's open: the next redraw shows the new zone; a click
+    -- before then shows it first, and the next lists it.
+    state.choices = nil
+    button.startButton.scripts.OnClick(button.startButton)
+    state.choices = { level = 21, questing = { zone = "Westfall", minLevel = 10, maxLevel = 20 }, dungeons = {} }
+    button:Update(startView())
+    test.assertEqual("Lists now: Westfall \194\183 10\226\128\14720", quick.questing.detail.text)
+    state.choices = { level = 21, questing = { zone = "Redridge Mountains", minLevel = 15, maxLevel = 25 },
+        dungeons = {} }
+    local listed = #state.listed
+    quick.questing.scripts.OnClick(quick.questing)
+    test.assertEqual(listed, #state.listed)
+    test.assertContains(quick.questing.detail.text, "Redridge Mountains")
+    quick.questing.scripts.OnClick(quick.questing)
+    test.assertEqual("Redridge Mountains", state.listed[listed + 1].zone)
+end)
+
+test.test("lfg button: an unlisted raid's List your party opens the board's raid editor", function()
+    local button, state, addon = newButton()
+    button:OpenDrawer()
+    button:Update(partyView(addon, { kind = "raid", size = 8, maxSize = 40, canList = true }))
+    test.assertTrue(button.listPartyButton.shown)
+    button.listPartyButton.scripts.OnClick(button.listPartyButton)
+    test.assertEqual("raid", state.editors[1])
+    test.assertFalse(button:QuickStartOpen())
+    test.assertFalse(button:DrawerOpen())
 end)
 
 test.test("lfg button: Who might join lists its sections, greys guildmates in a group, and marks the add-on," ..
@@ -671,6 +698,16 @@ test.test("lfg button: the keep-alive check flashes the icon and asks Still look
     test.assertEqual("LF4M questing in Duskwood", state.asked)
     -- Closing the drawer isn't an answer: it still flashes.
     test.assertTrue(button.glow.flashing)
+
+    -- Show Nearby hides the check and its answers.
+    button:OpenDrawer()
+    button:ShowNearby()
+    local _, name
+    for _, name in ipairs({ "stillButton", "checkStopButton", "checkWhoButton", "checkAskButton" }) do
+        test.assertFalse(button[name].shown)
+    end
+    test.assertFalse(drawer.question.shown)
+    button:CloseDrawer()
 
     button:Update(partyView(addon, party))
     test.assertFalse(button.glow.flashing)
@@ -888,6 +925,65 @@ test.test("Forever a new group that fits opens the drawer with a sound, once; Ig
     test.assertContains(toolButton.who.rows[1].name.text, "Ignored")
 end)
 
+test.test("Forever a reply to a listing the leader has since ended doesn't mark their next one", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+    test.assertTrue(button:DrawerOpen())
+
+    -- Hammer ignores it, but Tool has listed again before the reply lands.
+    button.nudgeIgnoreButton.scripts.OnClick(button.nudgeIgnoreButton)
+    tool.addon.lfgButton.options.onEndListing()
+    fixtures.runTimers(tool, 60)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    test.assertContains(toolButton.who.rows[1].name.text, "Hammer")
+    test.assertFalse(string.find(toolButton.who.rows[1].name.text, "Ignored", 1, true) ~= nil)
+end)
+
+test.test("Forever Show Nearby hides the nudge; a new nudge leaves Nearby for its card", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local zap = login(channel, "Zap Arcane")
+    local hammer, addon = login(channel, "Hammer Smith")
+    listenForSounds(hammer)
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertTrue(button.nudgeAskButton.shown)
+    button:ShowNearby()
+    test.assertEqual("nearby", button.drawer.kind)
+    local _, name
+    for _, name in ipairs({ "nudgeAskButton", "nudgeIgnoreButton", "nudgeSnoozeButton" }) do
+        test.assertFalse(button[name].shown)
+    end
+    test.assertFalse(button.drawer.nudgeCard.shown)
+    test.assertFalse(button.drawer.nudgeNote.shown)
+
+    -- Closed from Nearby, the nudge is still there when the drawer opens.
+    button:CloseDrawer()
+    button:OpenDrawer()
+    test.assertEqual("nudge", button.drawer.kind)
+    button:CloseDrawer()
+
+    -- A new group while Nearby is open: the drawer turns to it, with its
+    -- sound.
+    button:ShowNearby()
+    toolLists(zap)
+    fixtures.deliver(channel)
+    test.assertEqual("nudge", button.drawer.kind)
+    test.assertTrue(button.nudgeAskButton.shown)
+    test.assertEqual(2, #hammer.sounds)
+end)
+
 test.test("Forever Snooze holds every nudge for 30 minutes and tells the leader Busy; holds and settings count",
     function()
         local channel = fixtures.newChannel()
@@ -995,6 +1091,10 @@ test.test("lfg protocol: a nudge's reply is busy or ignored, and nothing else", 
     test.assertTrue(protocol.IsValid(protocol.Reply("ignored")))
     test.assertFalse(protocol.IsValid(protocol.Reply("snoozed")))
     test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY }))
+    -- It names the listing by when it started.
+    test.assertEqual(1234, protocol.Reply("busy", 1234).st)
+    test.assertTrue(protocol.IsValid(protocol.Reply("busy", 1234)))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY, a = "busy", st = "soon" }))
 end)
 
 test.test("Forever the nudge switches are on by default, in the LFG gear popup, and saved", function()

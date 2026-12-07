@@ -25,9 +25,13 @@ local function limits()
     return found
 end
 
--- Whether `target` (a party member) is `member`: by key when both have
--- one, else the same table.
+-- Whether `target` (a party member) is `member`: the player is the
+-- player (the board's My role keys them as "player"), else by key when
+-- both have one, else the same table.
 local function same(member, target)
+    if member.isPlayer == true and target.isPlayer == true then
+        return true
+    end
     if member.key ~= nil and target.key ~= nil then
         return member.key == target.key
     end

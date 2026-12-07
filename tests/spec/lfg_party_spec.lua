@@ -2064,6 +2064,19 @@ test.test("lfg role change: the lister changes anyone's role, a member their own
         -- tank's place).
         test.assertEqual("healer,dps*", choices({ key = "zap", role = "dps" }))
 
+        -- The board's My role names the player "player": still the
+        -- player, so their own place isn't counted as someone else's.
+        local priest = {
+            { key = "Player-1", classToken = "PRIEST", role = "healer", isPlayer = true },
+            { key = "zap", classToken = "MAGE", role = "dps" },
+        }
+        local found = {}
+        for _, choice in ipairs(RoleChange.Choices(priest, { key = "player", classToken = "PRIEST", role = "dps",
+            isPlayer = true }, rolesFor)) do
+            table.insert(found, choice.role .. (choice.current and "*" or ""))
+        end
+        test.assertEqual("healer,dps*", table.concat(found, ","))
+
         -- The lister changes anyone's; a member only their own.
         test.assertTrue(RoleChange.CanChange(members[3], true))
         test.assertFalse(RoleChange.CanChange(members[3], false))

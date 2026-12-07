@@ -338,6 +338,8 @@ function Listing:Announcement(members, accepts)
         no = self.note,
         mb = listed,
         ct = members[1] ~= nil and members[1].isPlayer == false or nil,
+        -- When it started: a nudged guildmate's reply names it.
+        st = self.startedAt,
     }
     fields.aj = accepts ~= false and not fields.ct
     if purpose.kind == "dungeon" then

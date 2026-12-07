@@ -403,7 +403,16 @@ function Button:buildDrawer()
     end)
     ui:Hint(self.endListingButton, "Your party stays together but shows as Playing.")
     self.endListingButton:SetWidth(third)
+    -- A raid lists in the full board's editor; a party through the quick
+    -- start.
     self.listPartyButton = ui:Button(slot, LfgButton.LIST_TEXT, "primary", function()
+        if owner.listPartyRaid then
+            owner:CloseDrawer()
+            if owner.options.onOpenEditor ~= nil then
+                owner.options.onOpenEditor("raid")
+            end
+            return
+        end
         owner:OpenQuickStart()
     end)
 
@@ -969,6 +978,7 @@ function Button:refreshSlot(top)
     setShown(self.askGuildButton, actions)
     local canList = party ~= nil and not listed and party.canList == true
     setShown(self.listPartyButton, canList)
+    self.listPartyRaid = canList and party.kind == "raid"
     if party == nil then
         local player = top.player or {}
         drawer.party:SetText(LfgButton.SOLO_TEXT)
@@ -1385,7 +1395,12 @@ function Button:quickStartPanel()
         button:SetScript("OnClick", onClick)
         return button
     end
+    -- Questing lists where the player is now: moved since the choice
+    -- showed, the new one shows first.
     quick.questing = choice("Questing", function()
+        if owner:freshQuickChoices() then
+            return
+        end
         owner:quickList(addon.LfgQuickStart.Questing(owner.quickChoices and owner.quickChoices.questing))
     end)
     quick.questing:SetPoint("TOPLEFT", quick.title, "BOTTOMLEFT", 0, -Theme.SPACING.s)
@@ -1464,6 +1479,27 @@ function Button:OpenQuickStart()
     self:showQuickPage("main")
     quick:Show()
     self.quickOpen = true
+end
+
+-- The quick start's choices again, shown when Questing's zone or range
+-- changed (the player moved) while its first page is up. Returns whether
+-- they changed.
+local function questingText(choices)
+    local questing = choices and choices.questing
+    return questing and join({ questing.zone, rangeText(questing) }) or ""
+end
+
+function Button:freshQuickChoices()
+    if not self.quickOpen or self.quick == nil or self.quick.page ~= "main" or self.options.quickStart == nil then
+        return false
+    end
+    local choices = self.options.quickStart() or {}
+    if questingText(choices) == questingText(self.quickChoices) then
+        return false
+    end
+    self.quickChoices = choices
+    self:showQuickPage("main")
+    return true
 end
 
 function Button:CloseQuickStart()
@@ -1561,6 +1597,19 @@ function Button:quickList(purpose, reason)
     return false
 end
 
+-- A new nudge: the drawer opens on it, leaving Show Nearby.
+function Button:ShowNudge()
+    if self.drawer == nil then
+        return
+    end
+    self.nearbyMode = false
+    if self:DrawerOpen() then
+        self:refreshDrawer()
+    else
+        self:OpenDrawer()
+    end
+end
+
 -- Show Nearby: the drawer lists the guildmates in the player's zone in
 -- place of its usual contents, until it's closed.
 function Button:ShowNearby()
@@ -1582,7 +1631,9 @@ function Button:refreshNearby()
     local drawer, options, ui, owner = self.drawer, self.options, self.ui, self
     drawer.kind = "nearby"
     local hidden = { drawer.slot, drawer.groupsLabel, drawer.groupsArea, drawer.fade, drawer.empty, drawer.question,
-        drawer.slotDetails, self.listButton, self.notLookingButton, self.snoozeButton }
+        drawer.slotDetails, self.listButton, self.notLookingButton, self.snoozeButton, self.stillButton,
+        self.checkStopButton, self.checkWhoButton, self.checkAskButton, drawer.nudgeCard, drawer.nudgeNote,
+        self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton }
     local index
     for index = 1, #hidden do
         hidden[index]:Hide()
@@ -1742,6 +1793,7 @@ function Button:Update(view)
         end
     end
     self:refreshDrawer()
+    self:freshQuickChoices()
     self:refreshWho()
 end
 

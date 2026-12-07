@@ -2131,6 +2131,8 @@ if clientProfile.supported then
             sendLfg(addon.LfgProtocol.End(left))
         end
         lfgJoin.requests:Clear()
+        -- Its keep-alive check, asked marks and replies go with it.
+        lfgJoin.keepAlive = nil
         -- Stopped looking: the party, if it goes on, is Playing.
         if lfgJoin.sharePlaying ~= nil then
             lfgJoin.sharePlaying()
@@ -2589,15 +2591,25 @@ if clientProfile.supported then
         local members = lfgMembers()
         -- A member as the drawer's tiles show it: by name, with the party's
         -- own record (its key, class, and whether it's the player) where
-        -- it's there.
+        -- the name is theirs alone. Two members of one name (from two
+        -- realms) can't be told apart, so neither tile is bound.
+        local function fromMember(member, role)
+            return { key = member.key, name = member.name, role = role, classToken = member.classToken,
+                isPlayer = member.isPlayer, you = member.isPlayer == true }
+        end
         local function tileMember(name, role, classToken)
+            local found
             local index
             for index = 1, #members do
                 if members[index].name == name then
-                    local member = members[index]
-                    return { key = member.key, name = member.name, role = role, classToken = member.classToken,
-                        isPlayer = member.isPlayer, you = member.isPlayer == true }
+                    if found ~= nil then
+                        return { name = name, role = role, classToken = classToken }
+                    end
+                    found = members[index]
                 end
+            end
+            if found ~= nil then
+                return fromMember(found, role)
             end
             return { name = name, role = role, classToken = classToken }
         end
@@ -2635,9 +2647,13 @@ if clientProfile.supported then
                 -- roles, as role tiles when they fit one tank, one healer
                 -- and three DPS. Its lister may list it.
                 for index = 1, #members do
-                    party.members[index] = tileMember(members[index].name, members[index].role)
+                    party.members[index] = fromMember(members[index], members[index].role)
                 end
                 party.tileKind = addon.LfgDrawerModel.FitsRoleRow(party.members) and "dungeon" or nil
+                party.canList = lfgLister()
+            else
+                -- An unlisted raid: its lister lists it in the editor, as a
+                -- raid (Questing and dungeons are for five).
                 party.canList = lfgLister()
             end
         end
@@ -2710,7 +2726,7 @@ if clientProfile.supported then
             lfgJoin.nudges:Snooze(client:Timestamp())
         end
         lfgJoin.nudge = nil
-        comm:WhisperLfg(addon.LfgProtocol.Reply(reply), listing.sender)
+        comm:WhisperLfg(addon.LfgProtocol.Reply(reply, listing.startedAt), listing.sender)
         lfgRefresh()
     end
     -- Redraws the button (count, glow, drawer) and the board. New groups for
@@ -2752,13 +2768,15 @@ if clientProfile.supported then
         })
         if lfgButton ~= nil then
             lfgButton:Update(view)
-            -- A new nudge opens the drawer, with a sound when wanted.
-            if lfgJoin.nudge ~= nil and lfgJoin.nudge.fresh then
+            -- A new nudge opens the drawer on its card (leaving Show
+            -- Nearby), with a sound when wanted. While a question of the
+            -- leader's holds the drawer, it waits.
+            if lfgJoin.nudge ~= nil and lfgJoin.nudge.fresh and view.top ~= nil
+                and view.top.kind == addon.LfgDrawerModel.NUDGE
+            then
                 lfgJoin.nudge.fresh = false
                 if lfgButton:IsShowing() then
-                    if not lfgButton:DrawerOpen() then
-                        lfgButton:OpenDrawer()
-                    end
+                    lfgButton:ShowNudge()
                     if settings:Get("lfgNudgeSound") ~= false then
                         client:PlayNudgeSound()
                     end
@@ -3247,12 +3265,32 @@ if clientProfile.supported then
     end
     -- The role menu's choices for `member` (LfgRoleChange.Choices).
     lfgJoin.roleOptions = function(member)
-        return addon.LfgRoleChange.Choices(lfgMembers(), member, lfgJoin.rolesFor)
+        return addon.LfgRoleChange.Choices(lfgJoin.roleMembers(), member, lfgJoin.rolesFor)
+    end
+    -- The party's members as role changes count them: the lister's own
+    -- (their choices included); a member's, the roles their lister's
+    -- listing shows, where there is one.
+    lfgJoin.roleMembers = function()
+        local listing = not lfgLister() and lfgJoin.partyListing() or nil
+        if listing == nil or listing.members == nil then
+            return lfgMembers()
+        end
+        local fullName = client:GetPlayerFullName()
+        local name = fullName and string.match(fullName, "^[^%-]+") or fullName
+        local members = {}
+        local index
+        for index = 1, #listing.members do
+            local member = listing.members[index]
+            members[index] = { name = member.name, role = member.role, classToken = member.classToken,
+                isPlayer = member.name == name or nil }
+        end
+        return members
     end
     -- Sets `member`'s role, when LfgRoleChange allows it: the lister's
     -- listing republishes; a member's own choice goes to the lister.
     lfgJoin.setRole = function(member, role)
-        local changed, reason = addon.LfgRoleChange.Change(lfgMembers(), member, role, lfgLister(), lfgJoin.rolesFor)
+        local changed, reason = addon.LfgRoleChange.Change(lfgJoin.roleMembers(), member, role, lfgLister(),
+            lfgJoin.rolesFor)
         if changed == nil then
             rosterController:Print("Can't change the role: " .. reason .. ".")
             return false
@@ -3546,8 +3584,9 @@ if clientProfile.supported then
             return
         elseif message.t == addon.LfgProtocol.TYPE_REPLY then
             -- A guildmate the player's listing nudged is busy, or ignored
-            -- it: Who might join shows it, for this listing only.
-            if lfgListing:IsActive() and senderKey ~= nil then
+            -- it: Who might join shows it, for this listing only (a reply
+            -- to one the player has since ended is dropped).
+            if lfgListing:IsActive() and senderKey ~= nil and message.st == lfgListing:StartedAt() then
                 lfgJoin.listingState().replies[senderKey] = message.a
                 lfgRefresh()
             end
