@@ -78,7 +78,7 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
         onWhisper = function(name) table.insert(whispered, name) end,
     })
     button:Refresh()
-    button:Update({ count = 0, fresh = {}, top = { kind = "none" } })
+    button:Update({ count = 0, fresh = {}, top = { kind = "start" } })
 
     rightClick(button)
     button.menu.rows[4].scripts.OnClick(button.menu.rows[4])
@@ -86,7 +86,8 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
     test.assertTrue(button:DrawerOpen())
     test.assertEqual("NEARBY IN IRONFORGE", drawer.heading.text)
     test.assertTrue(drawer.nearby.shown)
-    test.assertFalse(button.startButton.shown)
+    test.assertFalse(drawer.slot.shown)
+    test.assertFalse(drawer.groupsArea.shown)
     test.assertFalse(drawer.nearby.empty.shown)
     -- A guildmate per line, the level left of the name in class color.
     local rows = drawer.nearby.rows
@@ -114,7 +115,8 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
     button:CloseDrawer()
     button:OpenDrawer()
     test.assertFalse(drawer.nearby.shown)
-    test.assertEqual("NEW FOR YOU", drawer.heading.text)
+    test.assertEqual("GUILD LFG", drawer.heading.text)
+    test.assertTrue(drawer.slot.shown)
     test.assertTrue(button.startButton.shown)
 
     -- Nobody nearby: one line.

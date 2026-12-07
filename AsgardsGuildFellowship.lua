@@ -1793,20 +1793,37 @@ if clientProfile.supported then
         onAskInGuild = function(line)
             client:OpenGuildChat(line)
         end,
-        -- The drawer's Edit and End listing on the player's own listing, as
-        -- the board's Your listing card has them.
-        onEditListing = function()
+        -- The drawer's pencil (`kind` nil: the listing), the quick start's
+        -- Other… ("dungeon": the dungeon search) and Other ("other") open
+        -- the full board's editor.
+        onOpenEditor = function(kind)
             openBoard()
-            if lfgPage ~= nil and lfgListing:IsActive() then
-                lfgPage:StartEditing()
+            if lfgPage ~= nil and (kind ~= nil or lfgListing:IsActive()) then
+                lfgPage:StartEditing(kind)
             end
         end,
-        -- Opens the board on Find guildmates.
-        onFindGuildmates = function()
+        -- Who might join: the board's Find guildmates, until it has its own
+        -- list.
+        onWhoMightJoin = function()
             openBoard()
             if lfgPage ~= nil then
                 lfgPage:OpenFill()
             end
+        end,
+        quickStart = function()
+            return lfgJoin.quickStart()
+        end,
+        onQuickList = function(purpose)
+            return lfgJoin.quickList(purpose)
+        end,
+        canSetRole = function(member)
+            return lfgJoin.canSetRole(member)
+        end,
+        roleChoices = function(member)
+            return lfgJoin.roleOptions(member)
+        end,
+        onSetRole = function(member, role)
+            lfgJoin.setRole(member, role)
         end,
         onEndListing = function()
             lfgTrigger:NotLooking()
@@ -1816,25 +1833,15 @@ if clientProfile.supported then
             lfgDrawer:Seen()
             lfgRefresh()
         end,
-        onStartGroup = function()
-            openBoard()
-            if lfgPage ~= nil and not lfgListing:IsActive() then
-                lfgPage:StartEditing()
-            end
-        end,
-        -- The leader's question: what it's for goes through the board's
-        -- card; Not looking (or no answer) and the snooze ask nothing more.
-        -- Yes to listing a party led from outside the guild makes the
+        -- The leader's question: what it's for goes through the quick
+        -- start; Not looking (or no answer) and the snooze ask nothing
+        -- more. Yes to listing a party led from outside the guild makes the
         -- player its contact first.
         onListParty = function()
             if lfgTrigger:Gating() and client:IsInGroup() and not client:IsGroupLeader() then
                 lfgClaim()
             else
                 lfgTrigger:Answered()
-            end
-            openBoard()
-            if lfgPage ~= nil and not lfgListing:IsActive() then
-                lfgPage:StartEditing()
             end
             lfgRefresh()
         end,
@@ -2404,39 +2411,60 @@ if clientProfile.supported then
         local party = { kind = raid and "raid" or "other", size = math.max(size, 1),
             maxSize = raid and addon.LfgListing.RAID_SIZE or addon.LfgListing.PARTY_SIZE, solo = not grouped or nil }
         local fields = lfgListing:IsActive() and lfgListing:Announcement(lfgMembers()) or nil
+        local members = lfgMembers()
+        -- A member as the drawer's tiles show it: by name, with the party's
+        -- own record (its key, class, and whether it's the player) where
+        -- it's there.
+        local function tileMember(name, role, classToken)
+            local index
+            for index = 1, #members do
+                if members[index].name == name then
+                    local member = members[index]
+                    return { key = member.key, name = member.name, role = role, classToken = member.classToken,
+                        isPlayer = member.isPlayer, you = member.isPlayer == true }
+                end
+            end
+            return { name = name, role = role, classToken = classToken }
+        end
+        local index
         if fields ~= nil then
             party.own = true
+            party.listed = true
             if not grouped then
                 party.maxSize = fields.x or party.maxSize
             end
             party.kind, party.label, party.note = fields.k, addon.LfgListing.Label(fields.k, fields.p), fields.no
+            party.minLevel, party.maxLevel = fields.lo, fields.hi
             party.openRoles = fields.r
             -- What the drawer's Ask in guild types, while slots are open.
             party.guildLine = addon.LfgListing.GuildLine(fields)
-            -- Find guildmates, for its lister: while there's room.
-            if lfgLister() then
-                party.find = { reason = fields.s >= fields.x and addon.LfgBoardPage.FILL_FULL or nil }
-            end
             -- The roster as announced, for the drawer's role tiles.
             party.members = {}
-            local index
             for index = 1, #fields.mb do
-                party.members[index] = { role = fields.mb[index].r }
+                party.members[index] = tileMember(fields.mb[index].n, fields.mb[index].r, fields.mb[index].c)
             end
-        end
-        -- An unlisted party (Playing): who's in it and their roles, for
-        -- the drawer's role tiles.
-        if fields == nil and grouped and not raid then
-            local members = lfgMembers()
+        elseif grouped then
+            -- In a party someone else lists: its listing, read-only.
+            local listing = lfgJoin.partyListing()
             party.members = {}
-            local index
-            for index = 1, #members do
-                party.members[index] = { role = members[index].role }
+            if listing ~= nil then
+                party.listed = true
+                party.kind, party.label = listing.kind, addon.LfgListing.Label(listing.kind, listing.purpose)
+                party.minLevel, party.maxLevel, party.openRoles = listing.minLevel, listing.maxLevel, listing.openRoles
+                for index = 1, #(listing.members or {}) do
+                    local member = listing.members[index]
+                    party.members[index] = tileMember(member.name, member.role, member.classToken)
+                end
+            elseif not raid then
+                -- An unlisted party (Playing): who's in it and their
+                -- roles, as role tiles when they fit one tank, one healer
+                -- and three DPS. Its lister may list it.
+                for index = 1, #members do
+                    party.members[index] = tileMember(members[index].name, members[index].role)
+                end
+                party.tileKind = addon.LfgDrawerModel.FitsRoleRow(party.members) and "dungeon" or nil
+                party.canList = lfgLister()
             end
-        end
-        -- A leader's unlisted party: Find guildmates, greyed out.
-        if fields == nil and grouped and client:IsGroupLeader() then
-            party.find = { reason = addon.LfgBoardPage.FILL_UNLISTED }
         end
         -- Fill the empty slot? What it would be posted as: the party's
         -- purpose (from the board when a guildmate lists it) and, for a
@@ -2475,6 +2503,13 @@ if clientProfile.supported then
             requests = lfgJoin.sweep(),
             requestOf = function(id)
                 return lfgBoard:Request(id, client:Timestamp())
+            end,
+            -- Start a group's line: the player's level and zone.
+            player = { level = client:GetPlayerLevel(), zone = (client:GetZone() or {}).name },
+            -- A group's star: starred friends in it (Top 5 or pinned).
+            isFriend = function(name)
+                local key = keyOfSender(name)
+                return key ~= nil and addon.GroupFriends.IsStarred(lfgFriendTier(key))
             end,
         })
         if lfgButton ~= nil then
@@ -2932,6 +2967,75 @@ if clientProfile.supported then
             end
         end)
     end
+    -- The roles a party member's class plays, for LfgRoleChange.
+    lfgJoin.rolesFor = function(classToken)
+        return roleCatalog:RolesFor(classToken)
+    end
+    -- The quick start's choices: questing here (in the zone's range from
+    -- the game or the table; else the listing takes the party's levels),
+    -- and the dungeons that fit the player's level.
+    lfgJoin.quickStart = function()
+        local zone = client:GetZone()
+        local levels = zone and lfgZoneLevels() or nil
+        local range = levels ~= nil and levels.source ~= addon.ZoneLevels.FALLBACK and levels or nil
+        return addon.LfgQuickStart.Choices({
+            level = client:GetPlayerLevel(),
+            zone = zone and { name = zone.name, minLevel = range and range.minLevel or nil,
+                maxLevel = range and range.maxLevel or nil } or nil,
+            dungeons = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()),
+        })
+    end
+    -- Lists the party for a quick start purpose, Open to guild at once,
+    -- keeping a listing's note.
+    lfgJoin.quickList = function(purpose)
+        return saveListing(purpose, lfgListing:IsActive() and lfgListing:Note() or nil)
+    end
+    -- Whether the player may change party member `member`'s role: the
+    -- lister anyone's, a member only their own.
+    lfgJoin.canSetRole = function(member)
+        return addon.LfgRoleChange.CanChange(member, lfgLister())
+    end
+    -- The role menu's choices for `member` (LfgRoleChange.Choices).
+    lfgJoin.roleOptions = function(member)
+        return addon.LfgRoleChange.Choices(lfgMembers(), member, lfgJoin.rolesFor)
+    end
+    -- Sets `member`'s role, when LfgRoleChange allows it: the lister's
+    -- listing republishes; a member's own choice goes to the lister.
+    lfgJoin.setRole = function(member, role)
+        local changed, reason = addon.LfgRoleChange.Change(lfgMembers(), member, role, lfgLister(), lfgJoin.rolesFor)
+        if changed == nil then
+            rosterController:Print("Can't change the role: " .. reason .. ".")
+            return false
+        end
+        if lfgLister() then
+            -- The player's own choice goes under their key in the
+            -- party (My role may have been opened before they
+            -- became the lister).
+            local key = member.key
+            if member.isPlayer then
+                local members = lfgMembers()
+                local index
+                for index = 1, #members do
+                    if members[index].isPlayer then
+                        key = members[index].key
+                    end
+                end
+            end
+            lfgJoin.roleChoices[key] = role
+            if lfgListing:IsActive() then
+                announceListing()
+            end
+        else
+            -- The lister's listing shows it once they hear it.
+            local listing = lfgJoin.partyListing()
+            lfgJoin.myRole = role
+            if listing ~= nil then
+                comm:WhisperLfg(addon.LfgProtocol.Role(role), listing.sender)
+            end
+        end
+        lfgRefresh()
+        return true
+    end
     drawLfgBoard = function(content, ui)
         lfgPage = addon.LfgBoardPage.Create(content, ui, {
             listing = lfgListing,
@@ -3028,41 +3132,22 @@ if clientProfile.supported then
                 end
                 return rows
             end,
+            -- The roles still open that their class plays, and their own.
             roleChoices = function(member)
-                return roleCatalog:RolesFor(member.classToken)
+                local roles = {}
+                local choices = lfgJoin.roleOptions(member)
+                local index
+                for index = 1, #choices do
+                    roles[index] = choices[index].role
+                end
+                return roles
             end,
             -- The lister sets anyone's role; a member only their own.
             canSetRole = function(member)
-                return lfgLister() or member.isPlayer == true
+                return lfgJoin.canSetRole(member)
             end,
             onSetRole = function(member, role)
-                if lfgLister() then
-                    -- The player's own choice goes under their key in the
-                    -- party (My role may have been opened before they
-                    -- became the lister).
-                    local key = member.key
-                    if member.isPlayer then
-                        local members = lfgMembers()
-                        local index
-                        for index = 1, #members do
-                            if members[index].isPlayer then
-                                key = members[index].key
-                            end
-                        end
-                    end
-                    lfgJoin.roleChoices[key] = role
-                    if lfgListing:IsActive() then
-                        announceListing()
-                    end
-                else
-                    -- The lister's listing shows it once they hear it.
-                    local listing = lfgJoin.partyListing()
-                    lfgJoin.myRole = role
-                    if listing ~= nil then
-                        comm:WhisperLfg(addon.LfgProtocol.Role(role), listing.sender)
-                    end
-                end
-                lfgRefresh()
+                lfgJoin.setRole(member, role)
             end,
             -- In someone else's party: the player's role as its listing shows
             -- it (or as they just chose it).
@@ -3219,11 +3304,12 @@ if clientProfile.supported then
             for index = 1, #members do
                 local member = members[index]
                 if not member.isPlayer and lfgKeyOf(member) == senderKey then
-                    local playable = roleCatalog:RolesFor(member.classToken) or {}
-                    local allowed = member.classToken == nil
+                    -- Their own role, still open and one their class plays.
+                    local choices = addon.LfgRoleChange.Choices(members, member, lfgJoin.rolesFor)
+                    local allowed = false
                     local position
-                    for position = 1, #playable do
-                        allowed = allowed or playable[position] == message.r
+                    for position = 1, #choices do
+                        allowed = allowed or choices[position].role == message.r
                     end
                     if allowed then
                         lfgJoin.roleChoices[member.key] = message.r

@@ -118,7 +118,7 @@ end)
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
         "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua", "Core/LfgBoard.lua",
-        "Core/LfgDrawerModel.lua")
+        "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua")
     local environment = fakeFrames.install({})
     local state = { asked = {}, whispered = {}, invited = {}, declined = {}, roles = { "healer", "dps" } }
     local button = addon.LfgButton.Create({ environment = environment }, {
@@ -127,7 +127,6 @@ local function newButton()
         onOpenBoard = function() end,
         onHide = function() end,
         onDrawerOpened = function() end,
-        onStartGroup = function() end,
         askRoles = function() return state.roles end,
         onAsk = function(listing, role) table.insert(state.asked, listing.id .. ":" .. tostring(role)) end,
         onWhisper = function(name) table.insert(state.whispered, name) end,
@@ -144,6 +143,14 @@ local function click(button)
     button.scripts.OnClick(button, "LeftButton")
 end
 
+-- Shows `listing` as the drawer's one group for the player, with their
+-- `request` to it. Returns its Ask to join button.
+local function showGroup(button, listing, request)
+    button:Update({ count = 1, fresh = {}, top = { kind = "start" }, cards = { { listing = listing, tiles = {},
+        friends = {}, request = request } } })
+    return button.drawer.cards[1].ask
+end
+
 local DUNGEON = {
     id = "tool", kind = "dungeon", purpose = "Stratholme", leader = "Tool", sender = "Tool-Camelot", size = 1,
     maxSize = 5, openRoles = { "healer", "dps" }, acceptsAsk = true,
@@ -152,11 +159,11 @@ local DUNGEON = {
 test.test("lfg button: Ask to join picks a role for a dungeon; Whisper when the leader takes no asks", function()
     local button, state = newButton()
     button:OpenDrawer()
-    button:Update({ count = 1, fresh = {}, top = { kind = "newest", listing = DUNGEON } })
-    test.assertEqual("Ask to join", button.askButton.label.text)
+    local ask = showGroup(button, DUNGEON)
+    test.assertEqual("Ask to join", ask.label.text)
 
     -- Two roles the character could fill: a menu picks one.
-    click(button.askButton)
+    click(ask)
     test.assertTrue(button.menu:IsOpen())
     test.assertEqual("Ask as Healer", button.menu.rows[1].label.text)
     test.assertEqual("Ask as DPS", button.menu.rows[2].label.text)
@@ -165,21 +172,20 @@ test.test("lfg button: Ask to join picks a role for a dungeon; Whisper when the 
 
     -- One: asked at once.
     state.roles = { "dps" }
-    click(button.askButton)
+    click(ask)
     test.assertEqual("tool:dps", state.asked[2])
 
     -- A raid carries no role.
     local raid = { id = "zap", kind = "raid", purpose = nil, leader = "Zap", sender = "Zap", size = 9, maxSize = 40,
         acceptsAsk = true }
-    button:Update({ count = 1, fresh = {}, top = { kind = "newest", listing = raid } })
-    click(button.askButton)
+    ask = showGroup(button, raid)
+    click(ask)
     test.assertEqual("zap:nil", state.asked[3])
 
     -- Pending: the button says so and can't be clicked.
-    button:Update({ count = 1, fresh = {}, top = { kind = "newest", listing = DUNGEON,
-        request = { state = "pending" } } })
-    test.assertEqual("Asked \194\183 pending", button.askButton.label.text)
-    test.assertFalse(button.askButton.active)
+    ask = showGroup(button, DUNGEON, { state = "pending" })
+    test.assertEqual("Asked \194\183 pending", ask.label.text)
+    test.assertFalse(ask.active)
 
     -- No asks taken: Whisper <leader>.
     local whisperOnly = {}
@@ -188,9 +194,9 @@ test.test("lfg button: Ask to join picks a role for a dungeon; Whisper when the 
         whisperOnly[name] = value
     end
     whisperOnly.acceptsAsk = false
-    button:Update({ count = 1, fresh = {}, top = { kind = "newest", listing = whisperOnly } })
-    test.assertEqual("Whisper Tool", button.askButton.label.text)
-    click(button.askButton)
+    ask = showGroup(button, whisperOnly)
+    test.assertEqual("Whisper", ask.label.text)
+    click(ask)
     test.assertEqual("Tool-Camelot", state.whispered[1])
     test.assertEqual(3, #state.asked)
 end)
@@ -230,15 +236,15 @@ test.test("lfg button: requests stack under the open drawer with Invite and Decl
     test.assertFalse(first.shown)
 end)
 
-test.test("lfg drawer model: passes the requests on, and the newest group's own request", function()
-    local addon = test.newAddon("Core/LfgDrawerModel.lua")
+test.test("lfg drawer model: passes the requests on, and each group's own request", function()
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua")
     local model = addon.LfgDrawerModel.Create()
     local listing = { id = "tool", listedAt = 0 }
     local requests = { { key = "hammer" } }
     local view = model:Update({ groups = { relevant = { listing } }, requests = requests, requestOf = function(id)
         return id == "tool" and { state = "pending" } or nil
     end })
-    test.assertEqual("pending", view.top.request.state)
+    test.assertEqual("pending", view.cards[1].request.state)
     test.assertEqual(requests, view.requests)
     test.assertEqual(0, #model:Update({}).requests)
 end)

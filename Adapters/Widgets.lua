@@ -1685,52 +1685,69 @@ end
 
 -- A soft glow around `parent`, hidden until SetGlow(color) (a COLORS name:
 -- "gold" or "orange"); SetGlow(nil) hides it. Pulse() flashes it once,
--- where the client can animate.
-function UI:Glow(parent, spread)
+-- where the client can animate. `layers` (default 1) copies of it are
+-- stacked for a brighter glow.
+function UI:Glow(parent, spread, layers)
     spread = spread or 10
-    local glow = parent:CreateTexture(nil, "BACKGROUND", nil, -8)
-    glow:SetTexture(Theme.TEXTURES.glow)
-    glow:SetBlendMode("ADD")
-    glow:SetPoint("TOPLEFT", parent, "TOPLEFT", -spread, spread)
-    glow:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", spread, -spread)
-    glow:Hide()
-    local pulse
-    if type(glow.CreateAnimationGroup) == "function" then
-        local ok, group = pcall(glow.CreateAnimationGroup, glow)
-        if ok and type(group) == "table" and type(group.CreateAnimation) == "function" then
-            -- One pulse: dim, then back to full.
-            local dim = group:CreateAnimation("Alpha")
-            local back = group:CreateAnimation("Alpha")
-            if type(dim) == "table" and type(back) == "table" then
-                dim:SetFromAlpha(1)
-                dim:SetToAlpha(0.3)
-                dim:SetDuration(0.35)
-                dim:SetOrder(1)
-                back:SetFromAlpha(0.3)
-                back:SetToAlpha(1)
-                back:SetDuration(0.35)
-                back:SetOrder(2)
-                pulse = group
+    local holder = { layers = {} }
+    local layer
+    for layer = 1, layers or 1 do
+        local glow = parent:CreateTexture(nil, "BACKGROUND", nil, -8)
+        glow:SetTexture(Theme.TEXTURES.glow)
+        glow:SetBlendMode("ADD")
+        glow:SetPoint("TOPLEFT", parent, "TOPLEFT", -spread, spread)
+        glow:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", spread, -spread)
+        glow:Hide()
+        local pulse
+        if type(glow.CreateAnimationGroup) == "function" then
+            local ok, group = pcall(glow.CreateAnimationGroup, glow)
+            if ok and type(group) == "table" and type(group.CreateAnimation) == "function" then
+                -- One pulse: dim, then back to full.
+                local dim = group:CreateAnimation("Alpha")
+                local back = group:CreateAnimation("Alpha")
+                if type(dim) == "table" and type(back) == "table" then
+                    dim:SetFromAlpha(1)
+                    dim:SetToAlpha(0.3)
+                    dim:SetDuration(0.35)
+                    dim:SetOrder(1)
+                    back:SetFromAlpha(0.3)
+                    back:SetToAlpha(1)
+                    back:SetDuration(0.35)
+                    back:SetOrder(2)
+                    pulse = group
+                end
             end
         end
+        holder.layers[layer] = { texture = glow, pulse = pulse }
     end
-    local holder = { texture = glow }
+    holder.texture = holder.layers[1].texture
     function holder.SetGlow(_, color)
         holder.color = color
-        if color == nil then
-            glow:Hide()
-            if pulse ~= nil then
-                pulse:Stop()
+        local index
+        for index = 1, #holder.layers do
+            local glow, pulse = holder.layers[index].texture, holder.layers[index].pulse
+            if color == nil then
+                glow:Hide()
+                if pulse ~= nil then
+                    pulse:Stop()
+                end
+            else
+                glow:SetVertexColor(Theme.Color(color))
+                glow:Show()
             end
-            return
         end
-        glow:SetVertexColor(Theme.Color(color))
-        glow:Show()
     end
     function holder.Pulse()
-        if pulse ~= nil and holder.color ~= nil then
-            pulse:Stop()
-            pulse:Play()
+        if holder.color == nil then
+            return
+        end
+        local index
+        for index = 1, #holder.layers do
+            local pulse = holder.layers[index].pulse
+            if pulse ~= nil then
+                pulse:Stop()
+                pulse:Play()
+            end
         end
     end
     return holder

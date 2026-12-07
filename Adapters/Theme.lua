@@ -38,6 +38,8 @@ local Theme = {
         healer = { 0.30, 0.74, 0.40, 1 },
         dps = { 0.86, 0.29, 0.27, 1 },
         filled = { 0.34, 0.36, 0.35, 1 },
+        -- Your own role tile's glow in the LFG drawer.
+        white = { 1, 1, 1, 1 },
     },
     RADIUS = {
         window = 12,
@@ -91,6 +93,10 @@ local Theme = {
         sword = MEDIA .. "Textures\\Sword",
         -- For a dungeon the game gives no icon for.
         dungeon = MEDIA .. "Textures\\Dungeon",
+        -- Edit, e.g. the LFG drawer's listing.
+        pencil = MEDIA .. "Textures\\Pencil",
+        -- Clear at the top to solid at the bottom: a scrolling list's fade.
+        fade = MEDIA .. "Textures\\Fade",
         -- Delete, e.g. on a greeting's row.
         trash = MEDIA .. "Textures\\Trash",
         -- The Discord bubble: a player the Discord bridge verified.

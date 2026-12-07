@@ -497,12 +497,14 @@ end
 
 -- The player's own card -------------------------------------------------------
 
--- Opens the inline editor, filled from the listing when there is one.
-function Page:StartEditing()
+-- Opens the inline editor, filled from the listing when there is one, on
+-- `kind` when given (the drawer's quick start: "dungeon" for its search,
+-- "other" for Other).
+function Page:StartEditing(kind)
     local listing = self.options.listing
     local purpose = listing:IsActive() and listing:Purpose() or nil
     self.draft = {
-        kind = purpose and purpose.kind or "dungeon",
+        kind = kind or purpose and purpose.kind or "dungeon",
         dungeon = purpose and purpose.dungeon or nil,
         zone = self:startingZone(purpose),
         text = purpose and purpose.text or "",

@@ -283,6 +283,22 @@ write("Trash.tga", 32, 32, function(x, y)
     return 1, 1, 1, inside(lid or handle or (can and not slit))
 end)
 
+-- A white pencil, for Edit: a diagonal shaft from a pointed tip at the
+-- bottom left to a square end at the top right.
+write("Pencil.tga", 32, 32, function(x, y)
+    local shaft = nearSegment(x, y, 11, 21, 23, 9, 3.4)
+    -- The tip: a triangle from the shaft's end to a point.
+    local tx, ty = x - 5, 27 - y
+    local tip = tx >= 0 and ty >= 0 and tx + ty <= 9 and math.abs(tx - ty) <= (9 - tx - ty) * 0.9
+    return 1, 1, 1, inside(shaft or tip)
+end)
+
+-- White from clear at the top to solid at the bottom, tinted to fade a
+-- scrolling list's last row into the panel under it.
+write("Fade.tga", 8, 32, function(_, y)
+    return 1, 1, 1, y / 32
+end)
+
 -- White diagonal stripes that tile, for a hatched region (the guild's
 -- minimum wait on a timer's track).
 write("Hatch.tga", 16, 16, function(x, y)
