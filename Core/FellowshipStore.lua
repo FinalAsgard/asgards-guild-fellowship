@@ -584,6 +584,42 @@ function Store:SetLfgAskSound(enabled)
     return true
 end
 
+-- Whether a new Guild LFG Board group that fits opens the LFG drawer (a
+-- nudge); on unless turned off. Account-wide.
+function Store:LfgNudgeOpen()
+    return type(self.database) ~= "table" or self.database.lfgNudgeOpen ~= false
+end
+
+-- Turns nudges on or off. An unusable existing value is left alone.
+function Store:SetLfgNudgeOpen(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.lfgNudgeOpen ~= nil and type(self.database.lfgNudgeOpen) ~= "boolean" then
+        return false
+    end
+    self.database.lfgNudgeOpen = enabled
+    return true
+end
+
+-- Whether a nudge plays a sound; on unless turned off. Account-wide.
+function Store:LfgNudgeSound()
+    return type(self.database) ~= "table" or self.database.lfgNudgeSound ~= false
+end
+
+-- Turns the nudge sound on or off. An unusable existing value is left
+-- alone.
+function Store:SetLfgNudgeSound(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.lfgNudgeSound ~= nil and type(self.database.lfgNudgeSound) ~= "boolean" then
+        return false
+    end
+    self.database.lfgNudgeSound = enabled
+    return true
+end
+
 -- Whether a chat line announces each new Guild LFG Board group the
 -- character could join; off unless turned on. Account-wide.
 function Store:LfgChatLine()

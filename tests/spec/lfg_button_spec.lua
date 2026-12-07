@@ -289,7 +289,7 @@ local function registerProfileTests(profile)
             return false
         end
         test.assertTrue(shown("Do Not Disturb"))
-        test.assertTrue(shown("No group requests reach you, on every character."))
+        test.assertTrue(shown("No group requests or nudges reach you, on every character."))
         local switch = addon.agfWindow:Switches("dnd")[1]
         test.assertFalse(switch:IsOn())
 

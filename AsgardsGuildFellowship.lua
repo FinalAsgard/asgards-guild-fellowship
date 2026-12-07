@@ -167,6 +167,10 @@ local lfgJoin = {
     nearby = function() return nil end,
     -- The characters whose add-on was heard this session.
     heardAddon = {},
+    -- Nudges: what's been nudged, ignored and snoozed this session, and the
+    -- group the drawer is nudging about now, if any.
+    nudges = addon.LfgNudgePolicy.Create(),
+    nudge = nil,
 }
 local LFG_HAND_OFF_SECONDS = 5
 -- A guildmate's group-friend tier by character key (set up with the group
@@ -483,6 +487,40 @@ if clientProfile.supported then
         set = function(enabled)
             local store = rosterController:Store()
             if store == nil or not store:SetLfgAskSound(enabled) then
+                return nil, "saved data is unavailable"
+            end
+            return true
+        end,
+    })
+    -- Account-wide: a new group that fits opens the LFG drawer (a nudge),
+    -- and plays a sound; both on unless turned off.
+    settings:Add("general", {
+        id = "lfgNudgeOpen",
+        kind = "toggle",
+        label = "Open the drawer for new groups",
+        get = function()
+            local store = rosterController:Store()
+            return store == nil or store:LfgNudgeOpen()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil or not store:SetLfgNudgeOpen(enabled) then
+                return nil, "saved data is unavailable"
+            end
+            return true
+        end,
+    })
+    settings:Add("general", {
+        id = "lfgNudgeSound",
+        kind = "toggle",
+        label = "Sound for new groups",
+        get = function()
+            local store = rosterController:Store()
+            return store == nil or store:LfgNudgeSound()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil or not store:SetLfgNudgeSound(enabled) then
                 return nil, "saved data is unavailable"
             end
             return true
@@ -1377,13 +1415,17 @@ if clientProfile.supported then
                     { id = "lfgButton", label = "Show LFG button" },
                     { id = "lfgAutoList", label = "Auto-list my parties", info = true },
                     { id = "lfgShareParty", label = "Show my party on the guild's board", info = true },
+                    { id = "lfgNudgeOpen", label = "Open the drawer for new groups",
+                        description = "Off: new groups that fit you only glow on the button." },
+                    { id = "lfgNudgeSound", label = "Sound for new groups",
+                        description = "Off: the drawer still opens, quietly." },
                     { id = "lfgChatLine", label = "Chat line for new groups",
                         info = "A line in chat for each new group you could join." },
                     { id = "lfgAskSound", label = "Play a sound for Ask to join requests",
                         info = "The ready-check sound, when a guildmate asks to join your group." },
                     -- The same account-wide setting as /agf dnd.
                     { id = "dnd", label = "Do Not Disturb", divider = true,
-                        description = "No group requests reach you, on every character." },
+                        description = "No group requests or nudges reach you, on every character." },
                 },
                 draw = function(content, ui)
                     drawLfgBoard(content, ui)
@@ -1810,6 +1852,16 @@ if clientProfile.supported then
         onWhoWhisper = function(row)
             lfgJoin.whoWhisper(row)
         end,
+        onNudgeIgnore = function(listing)
+            lfgJoin.replyToNudge(listing, "ignored")
+        end,
+        onNudgeSnooze = function(listing)
+            lfgJoin.replyToNudge(listing, "busy")
+        end,
+        onNudgeDone = function()
+            lfgJoin.nudge = nil
+            lfgRefresh()
+        end,
         -- The keep-alive check: still looking, so ask again later.
         onStillLooking = function()
             local state = lfgJoin.listingState()
@@ -2121,7 +2173,7 @@ if clientProfile.supported then
         local startedAt = lfgListing:StartedAt()
         local state = lfgJoin.keepAlive
         if state == nil or state.listing ~= startedAt then
-            state = { listing = startedAt, since = startedAt, checking = false, asked = {} }
+            state = { listing = startedAt, since = startedAt, checking = false, asked = {}, replies = {} }
             lfgJoin.keepAlive = state
         end
         return state
@@ -2350,6 +2402,9 @@ if clientProfile.supported then
                     return lfgJoin.heardAddon[key] == true
                 end,
                 asked = state.asked,
+                replyOf = function(key)
+                    return state.replies[key]
+                end,
             }),
         }
     end
@@ -2598,6 +2653,66 @@ if clientProfile.supported then
         end
         return party
     end
+    -- Nudges: the group the drawer is nudging about stays until it's
+    -- answered or gone from the board; then the first group that fits the
+    -- player and LfgNudgePolicy says to nudge now becomes the next.
+    -- `relevant` is the board's groups for the current character.
+    lfgJoin.pickNudge = function(relevant)
+        -- With nothing on the board, there's nothing to nudge about (and
+        -- the guild's saved data isn't touched).
+        if relevant[1] == nil then
+            lfgJoin.nudge = nil
+            return
+        end
+        local facts = {
+            fits = true,
+            enabled = settings:Get("lfgNudgeOpen") ~= false and settings:Get("lfgButton") == true,
+            now = client:Timestamp(),
+            combat = comm:IsBusy(),
+            instance = client:IsInInstance(),
+            party = client:IsInGroup(),
+            dnd = settings:Get("dnd") == true,
+        }
+        local current = lfgJoin.nudge
+        -- Joining a party or turning on Do Not Disturb puts a nudge away.
+        if current ~= nil and (facts.party or facts.dnd or not facts.enabled) then
+            lfgJoin.nudge = nil
+            current = nil
+        end
+        if current ~= nil then
+            local index
+            for index = 1, #relevant do
+                if relevant[index].id == current.listing.id then
+                    current.listing = relevant[index]
+                    return
+                end
+            end
+            lfgJoin.nudge = nil
+        end
+        local selfKey = rosterController:SelfKey()
+        local index
+        for index = 1, #relevant do
+            local listing = relevant[index]
+            facts.own = listing.id == selfKey
+            if lfgJoin.nudges:Decide(listing, facts) == addon.LfgNudgePolicy.NOW then
+                lfgJoin.nudges:Nudged(listing)
+                lfgJoin.nudge = { listing = listing, fresh = true }
+                return
+            end
+        end
+    end
+    -- Answers a nudge: Ignore ("ignored") or Snooze ("busy") tells its
+    -- leader, for their Who might join.
+    lfgJoin.replyToNudge = function(listing, reply)
+        if reply == "ignored" then
+            lfgJoin.nudges:Ignore(listing)
+        else
+            lfgJoin.nudges:Snooze(client:Timestamp())
+        end
+        lfgJoin.nudge = nil
+        comm:WhisperLfg(addon.LfgProtocol.Reply(reply), listing.sender)
+        lfgRefresh()
+    end
     -- Redraws the button (count, glow, drawer) and the board. New groups for
     -- the player get a chat line when they asked for one.
     lfgRefresh = function()
@@ -2611,8 +2726,10 @@ if clientProfile.supported then
             local current, alts = lfgCharacters()
             groups = lfgBoard:Groups(client:Timestamp(), current, alts)
         end
+        lfgJoin.pickNudge(groups.relevant)
         local view = lfgDrawer:Update({
             groups = groups,
+            nudge = lfgJoin.nudge and lfgJoin.nudge.listing or nil,
             party = lfgJoin.standInSlot and addon.LfgStandIns.Party() or lfgParty(),
             combat = comm:IsBusy(),
             instance = client:IsInInstance(),
@@ -2635,6 +2752,18 @@ if clientProfile.supported then
         })
         if lfgButton ~= nil then
             lfgButton:Update(view)
+            -- A new nudge opens the drawer, with a sound when wanted.
+            if lfgJoin.nudge ~= nil and lfgJoin.nudge.fresh then
+                lfgJoin.nudge.fresh = false
+                if lfgButton:IsShowing() then
+                    if not lfgButton:DrawerOpen() then
+                        lfgButton:OpenDrawer()
+                    end
+                    if settings:Get("lfgNudgeSound") ~= false then
+                        client:PlayNudgeSound()
+                    end
+                end
+            end
         end
         if settings:Get("lfgChatLine") == true then
             local index
@@ -3415,6 +3544,13 @@ if clientProfile.supported then
                 lfgButton:OpenDrawer()
             end
             return
+        elseif message.t == addon.LfgProtocol.TYPE_REPLY then
+            -- A guildmate the player's listing nudged is busy, or ignored
+            -- it: Who might join shows it, for this listing only.
+            if lfgListing:IsActive() and senderKey ~= nil then
+                lfgJoin.listingState().replies[senderKey] = message.a
+                lfgRefresh()
+            end
         elseif message.t == addon.LfgProtocol.TYPE_ROLE then
             -- A member of the player's listed party chose their own role.
             if not lfgListing:IsActive() or not lfgLister() then
@@ -7193,8 +7329,9 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             guildRecruit:OnMessage(message, sender)
         elseif addon.LfgProtocol.TYPES[message.t] ~= nil and message.t ~= addon.LfgProtocol.TYPE_ASK
             and message.t ~= addon.LfgProtocol.TYPE_ANSWER and message.t ~= addon.LfgProtocol.TYPE_ROLE
+            and message.t ~= addon.LfgProtocol.TYPE_REPLY
         then
-            -- Asks, answers and roles are only ever whispered.
+            -- Asks, answers, roles and replies are only ever whispered.
             onLfgMessage(message, sender, prefix)
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
@@ -7208,7 +7345,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         if addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
         elseif message.t == addon.LfgProtocol.TYPE_ASK or message.t == addon.LfgProtocol.TYPE_ANSWER
-            or message.t == addon.LfgProtocol.TYPE_ROLE
+            or message.t == addon.LfgProtocol.TYPE_ROLE or message.t == addon.LfgProtocol.TYPE_REPLY
         then
             onLfgMessage(message, sender, prefix)
         elseif addon.CardSync.IsMessage(message) then

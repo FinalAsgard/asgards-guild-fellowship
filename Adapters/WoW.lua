@@ -638,6 +638,22 @@ function Client:PlayReadyCheckSound()
     return ok and willPlay ~= false
 end
 
+-- The nudge sound, quieter than the ready check: the whisper chime
+-- (SOUNDKIT.TELL_MESSAGE where the client names it, else its long-standing
+-- id), on the Master channel.
+local TELL_MESSAGE_KIT = 3081
+
+-- Plays the nudge sound. Returns true when the client said it would play.
+function Client:PlayNudgeSound()
+    local environment = self.environment
+    local kit = type(environment.SOUNDKIT) == "table" and environment.SOUNDKIT.TELL_MESSAGE or nil
+    if type(kit) ~= "number" then
+        kit = TELL_MESSAGE_KIT
+    end
+    local ok, willPlay = callFunction(environment.PlaySound, kit, "Master")
+    return ok and willPlay ~= false
+end
+
 -- Opens the game's chat box on a whisper to the character `name`, for the
 -- player to type and send. The game's own "send tell" call is used where
 -- there is one (it copes with names that have spaces); otherwise the chat

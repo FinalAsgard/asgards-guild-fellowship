@@ -48,6 +48,11 @@ local LfgProtocol = {
     -- choosing their own role in the party (on the board, not the game's
     -- party menu). The lister's listing then shows it.
     TYPE_ROLE = "lfg-role",
+    -- { v, t, a = one of REPLIES }: whispered to a listing's leader by a
+    -- guildmate it nudged who chose Snooze ("busy") or Ignore ("ignored"),
+    -- for Who might join. An add-on that doesn't know it ignores it.
+    TYPE_REPLY = "lfg-reply",
+    REPLIES = { busy = true, ignored = true },
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -174,6 +179,9 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_ROLE] = function(message)
         return ROLES[message.r] == true
+    end,
+    [LfgProtocol.TYPE_REPLY] = function(message)
+        return LfgProtocol.REPLIES[message.a] == true
     end,
 }
 
@@ -306,6 +314,12 @@ end
 -- A party member's own role, `role`, for the lister.
 function LfgProtocol.Role(role)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ROLE, r = role }
+end
+
+-- A nudged guildmate's reply, `reply` ("busy" or "ignored"), for the
+-- listing's leader.
+function LfgProtocol.Reply(reply)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_REPLY, a = reply }
 end
 
 -- Whether `message` is a Guild LFG Board message this version understands.

@@ -87,6 +87,7 @@ local LfgButton = {
     REPLY_TAGS = { busy = "|cff4da6ffBusy|r", ignored = "|cffa335eeIgnored|r" },
     TREE_TAG = "|T" .. Theme.TEXTURES.tree .. ":12|t",
     CHECK_HEIGHT = 140,
+    SNOOZE_TEXT = "Snooze 30 min",
 }
 addon.LfgButton = LfgButton
 
@@ -148,6 +149,11 @@ end
 --   onWhoWhisper    function(row): whispers `row`'s guildmate, pre-filled
 --                   and unsent, and marks them asked
 --   onStillLooking  function(): the keep-alive check's Still looking
+--   onNudgeIgnore   function(listing): a nudge's Ignore (that listing only)
+--   onNudgeSnooze   function(listing): a nudge's Snooze (every nudge, 30
+--                   minutes)
+--   onNudgeDone     function(): a nudge was answered with Ask to join, or
+--                   closed
 --   canSetRole      function(member) -> whether the player may change
 --                   party member `member`'s role
 --   roleChoices     function(member) -> LfgRoleChange.Choices for them
@@ -481,6 +487,50 @@ function Button:buildDrawer()
     end)
     self.checkAskButton:SetWidth(half)
     self.checkAskButton:SetPoint("LEFT", self.checkWhoButton, "RIGHT", Theme.SPACING.xs, 0)
+
+    -- A nudge: the new group's card, its note, Ask to join as the role the
+    -- player would take, then Ignore and Snooze.
+    drawer.nudgeCard = self:newCard(drawer)
+    drawer.nudgeCard:SetPoint("TOPLEFT", drawer.heading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    drawer.nudgeCard:SetWidth(inner)
+    drawer.nudgeCard.ask:Hide()
+    drawer.nudgeNote = ui:Text(drawer, "", "italic", "small", "muted")
+    drawer.nudgeNote:SetPoint("TOPLEFT", drawer.nudgeCard, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    wrapAtWords(drawer.nudgeNote, inner)
+    self.nudgeAskButton = ui:Button(drawer, "Ask to join", "primary", function(button)
+        local listing, role = button.listing, button.role
+        if not listing then
+            return
+        end
+        owner:CloseDrawer(true)
+        if listing.acceptsAsk then
+            owner.options.onAsk(listing, role)
+        else
+            owner.options.onWhisper(listing.sender)
+        end
+        if owner.options.onNudgeDone ~= nil then
+            owner.options.onNudgeDone()
+        end
+    end)
+    self.nudgeAskButton:SetWidth(inner)
+    self.nudgeIgnoreButton = ui:Button(drawer, "Ignore", "secondary", function()
+        local listing = owner.nudgeAskButton.listing
+        owner:CloseDrawer(true)
+        if listing and owner.options.onNudgeIgnore ~= nil then
+            owner.options.onNudgeIgnore(listing)
+        end
+    end)
+    self.nudgeIgnoreButton:SetWidth(half)
+    self.nudgeIgnoreButton:SetPoint("TOPLEFT", self.nudgeAskButton, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    self.nudgeSnoozeButton = ui:Button(drawer, LfgButton.SNOOZE_TEXT, "secondary", function()
+        local listing = owner.nudgeAskButton.listing
+        owner:CloseDrawer(true)
+        if listing and owner.options.onNudgeSnooze ~= nil then
+            owner.options.onNudgeSnooze(listing)
+        end
+    end)
+    self.nudgeSnoozeButton:SetWidth(half)
+    self.nudgeSnoozeButton:SetPoint("LEFT", self.nudgeIgnoreButton, "RIGHT", Theme.SPACING.xs, 0)
     -- Someone left: what the open slot would be posted as.
     drawer.slotDetails = ui:Text(drawer, "", "regular", "small", "muted")
     drawer.slotDetails:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
@@ -517,21 +567,29 @@ function Button:buildDrawer()
     self.toasts = {}
 end
 
--- A group card in Groups for you, made on first use: the dungeon's icon (a
--- gate, or a pin for questing), what it is with a gold star when friends
--- are in it, "leader · size · range", Ask to join, and its role tiles.
+-- A group card in Groups for you, made on first use and placed in the
+-- list.
 function Button:card(index)
     local drawer = self.drawer
     local card = drawer.cards[index]
     if card ~= nil then
         return card
     end
-    local ui, owner = self.ui, self
     local list = drawer.groupsList
-    card = ui:Panel(list, { fill = "raised" })
-    card:SetHeight(LfgButton.CARD_HEIGHT)
+    card = self:newCard(list)
     card:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(index - 1) * (LfgButton.CARD_HEIGHT + LfgButton.CARD_GAP))
     card:SetPoint("RIGHT", list, "RIGHT", 0, 0)
+    drawer.cards[index] = card
+    return card
+end
+
+-- A group card on `parent`: the dungeon's icon (the tree for any other
+-- group), what it is with a gold star when friends are in it, "leader ·
+-- size · range", Ask to join, and its role tiles.
+function Button:newCard(parent)
+    local ui, owner = self.ui, self
+    local card = ui:Panel(parent, { fill = "raised" })
+    card:SetHeight(LfgButton.CARD_HEIGHT)
     local pad = Theme.SPACING.s
     card.icon = card:CreateTexture(nil, "ARTWORK")
     card.icon:SetSize(24, 24)
@@ -572,9 +630,9 @@ function Button:card(index)
         end
     end
     card:Hide()
-    drawer.cards[index] = card
     return card
 end
+
 
 -- One Ask to join request under the drawer, made on first use: who, their
 -- role and level, and Invite and Decline.
@@ -712,6 +770,19 @@ local function join(parts)
     return table.concat(kept, DOT)
 end
 
+-- "needs Healer, DPS" for a dungeon's open roles, or nil.
+local function needs(listing)
+    if listing.kind ~= "dungeon" or listing.openRoles == nil or listing.openRoles[1] == nil then
+        return nil
+    end
+    local names = {}
+    local index
+    for index = 1, #listing.openRoles do
+        names[index] = addon.Widgets.ROLE_LABELS[listing.openRoles[index]] or listing.openRoles[index]
+    end
+    return "needs " .. table.concat(names, ", ")
+end
+
 local function sizeText(listing)
     if listing.kind == "raid" then
         return listing.size .. " players"
@@ -747,9 +818,34 @@ function Button:refreshDrawer()
     local headings = { [addon.LfgDrawerModel.PARTY] = top.party ~= nil and top.party.solo and "Open to the guild"
         or "Your party", [addon.LfgDrawerModel.ASK] = "Open to the guild?",
         [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party",
-        [addon.LfgDrawerModel.CHECK] = "Still looking?" }
+        [addon.LfgDrawerModel.CHECK] = "Still looking?", [addon.LfgDrawerModel.NUDGE] = "New group for you" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "Guild LFG"))
     drawer.forYou:SetText((view.count or 0) > 0 and (view.count .. " for you") or "")
+    local nudge = kind == addon.LfgDrawerModel.NUDGE
+    setShown(drawer.nudgeCard, nudge)
+    setShown(drawer.nudgeNote, nudge)
+    setShown(self.nudgeAskButton, nudge)
+    setShown(self.nudgeIgnoreButton, nudge)
+    setShown(self.nudgeSnoozeButton, nudge)
+    if nudge then
+        self:refreshNudge(top.card)
+        setShown(drawer.question, false)
+        setShown(drawer.slotDetails, false)
+        setShown(self.listButton, false)
+        setShown(self.notLookingButton, false)
+        setShown(self.snoozeButton, false)
+        setShown(self.stillButton, false)
+        setShown(self.checkStopButton, false)
+        setShown(self.checkWhoButton, false)
+        setShown(self.checkAskButton, false)
+        drawer.slot:Hide()
+        drawer.groupsLabel:Hide()
+        drawer.groupsArea:Hide()
+        drawer.empty:Hide()
+        drawer.fade:Hide()
+        self:refreshToasts()
+        return
+    end
     -- Asking whether to list a party with outsiders, or to fill an empty
     -- slot, is a plain yes or no.
     local check = kind == addon.LfgDrawerModel.CHECK
@@ -811,6 +907,46 @@ function Button:refreshDrawer()
     drawer.groupsArea:SetHeight(math.max(listed, 1))
     drawer:SetHeight(y + math.max(listed, 16) + pad)
     self:refreshToasts()
+end
+
+-- The nudge from `card` (LfgDrawerModel's): the group, its note, and Ask
+-- to join as the role the player would take (the first open one they
+-- play), or Whisper when the leader takes no asks.
+function Button:refreshNudge(card)
+    local drawer = self.drawer
+    local listing = card.listing
+    self:fillCard(drawer.nudgeCard, card)
+    drawer.nudgeCard.ask:Hide()
+    drawer.nudgeCard.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing), needs(listing) }))
+    local note = type(listing.note) == "string" and listing.note ~= "" and ("\"" .. listing.note .. "\"") or ""
+    drawer.nudgeNote:SetText(note)
+    local role
+    if listing.kind == "dungeon" and self.options.askRoles ~= nil then
+        role = self.options.askRoles(listing)[1]
+    end
+    self.nudgeAskButton.listing = listing
+    self.nudgeAskButton.role = role
+    local label
+    if not listing.acceptsAsk then
+        label = "Whisper " .. tostring(listing.leader)
+    elseif role ~= nil then
+        label = "Ask to join as " .. (addon.Widgets.ROLE_LABELS[role] or role)
+    else
+        label = "Ask to join"
+    end
+    self.nudgeAskButton:SetLabel(label)
+    self.nudgeAskButton:SetActive(card.request == nil or card.request.state ~= "pending")
+    self.nudgeIgnoreButton:SetLabel("Ignore")
+    self.nudgeSnoozeButton:SetLabel(LfgButton.SNOOZE_TEXT)
+    local pad = Theme.SPACING.m
+    local y = pad + 14 + Theme.SPACING.s + LfgButton.CARD_HEIGHT + Theme.SPACING.s
+    if note ~= "" then
+        y = y + 14 + Theme.SPACING.s
+    end
+    self.nudgeAskButton:ClearAllPoints()
+    self.nudgeAskButton:SetPoint("TOPLEFT", drawer, "TOPLEFT", pad, -y)
+    y = y + 2 * addon.Widgets.BUTTON_HEIGHT + Theme.SPACING.xs + pad
+    drawer:SetHeight(y)
 end
 
 -- The player's slot from `top`: Start a group, or their party with its
@@ -876,11 +1012,37 @@ function Button:refreshSlot(top)
     return height
 end
 
+-- Shows `entry` ({ listing, tiles, friends, request }) on `card`.
+function Button:fillCard(card, entry)
+    local options = self.options
+    local listing = entry.listing
+    local icon = listing.kind == "dungeon"
+        and (options.dungeonIcon and options.dungeonIcon(listing.purpose) or Theme.TEXTURES.dungeon)
+        or Theme.TEXTURES.tree
+    card.icon:SetTexture(icon)
+    card.iconTexture = icon
+    card.name:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
+    card.star.friends = entry.friends or {}
+    setShown(card.star, card.star.friends[1] ~= nil)
+    card.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing) }))
+    card.ask.listing = listing
+    if listing.acceptsAsk then
+        local label, active = addon.LfgBoard.AskButton(entry.request)
+        card.ask:SetLabel(label)
+        card.ask:SetActive(active)
+    else
+        card.ask:SetLabel("Whisper")
+        card.ask:SetActive(true)
+    end
+    showTiles(card.tileSlots, entry.tiles or {})
+    card:Show()
+end
+
 -- Groups for you: a card per group that fits the player. Returns the
 -- list's height: every card while one fits, else one card and a peek of
 -- the next, faded at the bottom.
 function Button:refreshCards(cards)
-    local drawer, options = self.drawer, self.options
+    local drawer = self.drawer
     local index
     for index = 1, math.max(#cards, #drawer.cards) do
         local entry = cards[index]
@@ -890,28 +1052,7 @@ function Button:refreshCards(cards)
                 drawer.cards[index]:Hide()
             end
         else
-            local card = self:card(index)
-            local listing = entry.listing
-            local icon = listing.kind == "dungeon"
-                and (options.dungeonIcon and options.dungeonIcon(listing.purpose) or Theme.TEXTURES.dungeon)
-                or Theme.TEXTURES.tree
-            card.icon:SetTexture(icon)
-            card.iconTexture = icon
-            card.name:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
-            card.star.friends = entry.friends or {}
-            setShown(card.star, card.star.friends[1] ~= nil)
-            card.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing) }))
-            card.ask.listing = listing
-            if listing.acceptsAsk then
-                local label, active = addon.LfgBoard.AskButton(entry.request)
-                card.ask:SetLabel(label)
-                card.ask:SetActive(active)
-            else
-                card.ask:SetLabel("Whisper")
-                card.ask:SetActive(true)
-            end
-            showTiles(card.tileSlots, entry.tiles or {})
-            card:Show()
+            self:fillCard(self:card(index), entry)
         end
     end
     setShown(drawer.empty, #cards == 0)
@@ -1553,6 +1694,7 @@ end
 function Button:CloseDrawer(answered)
     local wasAsking = self:DrawerOpen() and self.drawer ~= nil
         and (self.drawer.kind == addon.LfgDrawerModel.ASK or self.drawer.kind == addon.LfgDrawerModel.GATE)
+    local wasNudging = self:DrawerOpen() and self.drawer ~= nil and self.drawer.kind == addon.LfgDrawerModel.NUDGE
     self.drawerOpen = false
     -- Show Nearby lasts until the drawer closes.
     self.nearbyMode = false
@@ -1569,6 +1711,10 @@ function Button:CloseDrawer(answered)
     end
     if wasAsking and not answered and self.options.onNotLooking ~= nil then
         self.options.onNotLooking()
+    end
+    -- Closing a nudge is done with it (it was shown once).
+    if wasNudging and not answered and self.options.onNudgeDone ~= nil then
+        self.options.onNudgeDone()
     end
 end
 

@@ -757,10 +757,12 @@ local function toolLists(tool)
     test.assertTrue(page:Save())
 end
 
-test.test("Forever a guildmate's group lights the button: count, gold glow, and the drawer shows it", function()
+test.test("Forever with nudges off, a guildmate's group lights the button: count, gold glow, and the drawer shows it",
+    function()
     local channel = fixtures.newChannel()
     local tool = login(channel, "Tool Box")
     local hammer, addon = login(channel, "Hammer Smith")
+    test.assertTrue(addon.settings:Set("lfgNudgeOpen", false))
     fixtures.deliver(channel)
 
     toolLists(tool)
@@ -826,6 +828,191 @@ test.test("Forever Auto-list my parties is off by default, in the LFG popup", fu
     test.assertTrue(addon.agfWindow.infoIcons.lfgAutoList ~= nil)
     switch.scripts.OnClick(switch)
     test.assertTrue(addon.settings:Get("lfgAutoList"))
+end)
+
+-- `world`'s player stops looking, and lists again a minute later: a new
+-- listing.
+local function relist(channel, world)
+    world.addon.lfgButton.options.onEndListing()
+    fixtures.deliver(channel)
+    fixtures.runTimers(world, 60)
+    toolLists(world)
+end
+
+-- Records the sounds `world` plays.
+local function listenForSounds(world)
+    world.sounds = {}
+    world.environment.PlaySound = function(kit, channel)
+        table.insert(world.sounds, tostring(kit) .. "@" .. tostring(channel))
+        return true
+    end
+end
+
+test.test("Forever a new group that fits opens the drawer with a sound, once; Ignore tells the leader", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    listenForSounds(hammer)
+    fixtures.deliver(channel)
+
+    toolLists(tool)
+    fixtures.deliver(channel)
+
+    local button = addon.lfgButton
+    test.assertTrue(button:DrawerOpen())
+    test.assertEqual("NEW GROUP FOR YOU", button.drawer.heading.text)
+    test.assertEqual("Stratholme", button.drawer.nudgeCard.name.text)
+    test.assertContains(button.drawer.nudgeCard.sub.text, "needs")
+    test.assertContains(button.nudgeAskButton.label.text, "Ask to join as ")
+    test.assertEqual("Snooze 30 min", button.nudgeSnoozeButton.label.text)
+    -- The whisper chime, once.
+    test.assertEqual("3081@Master", table.concat(hammer.sounds, ","))
+
+    -- Closed, it doesn't come back for the same listing.
+    button:CloseDrawer()
+    fixtures.runTimers(hammer, 60)
+    fixtures.deliver(channel)
+    test.assertFalse(button:DrawerOpen())
+    test.assertEqual(1, #hammer.sounds)
+
+    -- Ignore: Tool's Who might join shows Hammer as Ignored.
+    relist(channel, tool)
+    fixtures.deliver(channel)
+    test.assertTrue(button:DrawerOpen())
+    button.nudgeIgnoreButton.scripts.OnClick(button.nudgeIgnoreButton)
+    test.assertFalse(button:DrawerOpen())
+    fixtures.deliver(channel)
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    test.assertContains(toolButton.who.rows[1].name.text, "Hammer")
+    test.assertContains(toolButton.who.rows[1].name.text, "Ignored")
+end)
+
+test.test("Forever Snooze holds every nudge for 30 minutes and tells the leader Busy; holds and settings count",
+    function()
+        local channel = fixtures.newChannel()
+        local tool = login(channel, "Tool Box")
+        local zap = login(channel, "Zap Arcane")
+        local hammer, addon = login(channel, "Hammer Smith")
+        listenForSounds(hammer)
+        fixtures.deliver(channel)
+        local button = addon.lfgButton
+
+        toolLists(tool)
+        fixtures.deliver(channel)
+        test.assertTrue(button:DrawerOpen())
+        button.nudgeSnoozeButton.scripts.OnClick(button.nudgeSnoozeButton)
+        fixtures.deliver(channel)
+        tool.addon.lfgButton:OpenWhoMightJoin()
+        test.assertContains(tool.addon.lfgButton.who.rows[1].name.text, "Busy")
+        test.assertFalse(string.find(tool.addon.lfgButton.who.rows[1].name.text, "Snoozed", 1, true) ~= nil)
+
+        -- Zap's group, during the snooze: held.
+        toolLists(zap)
+        fixtures.deliver(channel)
+        test.assertFalse(button:DrawerOpen())
+        -- Once it's over, it shows, if the group is still there.
+        local minute
+        for minute = 1, 30 do
+            fixtures.runTimers(zap, 60)
+            fixtures.runTimers(hammer, 60)
+            fixtures.deliver(channel)
+        end
+        test.assertTrue(button:DrawerOpen())
+        test.assertEqual("NEW GROUP FOR YOU", button.drawer.heading.text)
+        test.assertEqual(2, #hammer.sounds)
+
+        -- Sound off: the drawer still opens, quietly; Open off: no nudge.
+        button.nudgeIgnoreButton.scripts.OnClick(button.nudgeIgnoreButton)
+        addon.settings:Set("lfgNudgeSound", false)
+        relist(channel, tool)
+        fixtures.deliver(channel)
+        test.assertTrue(button:DrawerOpen())
+        test.assertEqual(2, #hammer.sounds)
+        button:CloseDrawer()
+        addon.settings:Set("lfgNudgeOpen", false)
+        relist(channel, zap)
+        fixtures.deliver(channel)
+        test.assertFalse(button:DrawerOpen())
+        test.assertEqual("gold", button.glow.color)
+    end)
+
+test.test("Forever no nudge in a party or on Do Not Disturb", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    addon.settings:Set("dnd", true)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertFalse(addon.lfgButton:DrawerOpen())
+    hammer.grouped = true
+    addon.settings:Set("dnd", false)
+    fixtures.fire(hammer, "GROUP_ROSTER_UPDATE")
+    test.assertFalse(addon.lfgButton:DrawerOpen())
+end)
+
+test.test("lfg nudges: now for a fitting group, later while held or snoozed, never twice, ignored or off", function()
+    local Policy = test.newAddon("Core/LfgNudgePolicy.lua").LfgNudgePolicy
+    local policy = Policy.Create()
+    local strat = { id = "tool", listedAt = 100 }
+    local function decide(listing, changes)
+        local facts = { fits = true, enabled = true, now = 1000 }
+        local name, value
+        for name, value in pairs(changes or {}) do
+            facts[name] = value
+        end
+        return policy:Decide(listing, facts)
+    end
+
+    test.assertEqual(Policy.NEVER, decide(strat, { fits = false }))
+    test.assertEqual(Policy.NEVER, decide(strat, { own = true }))
+    test.assertEqual(Policy.NEVER, decide(strat, { enabled = false }))
+    test.assertEqual(Policy.LATER, decide(strat, { combat = true }))
+    test.assertEqual(Policy.LATER, decide(strat, { instance = true }))
+    test.assertEqual(Policy.LATER, decide(strat, { party = true }))
+    test.assertEqual(Policy.LATER, decide(strat, { dnd = true }))
+    test.assertEqual(Policy.NOW, decide(strat))
+    -- Once per listing, even when it's edited; listed again, it's new.
+    policy:Nudged(strat)
+    test.assertEqual(Policy.NEVER, decide(strat))
+    test.assertEqual(Policy.NOW, decide({ id = "tool", listedAt = 900 }))
+
+    -- Snooze: every group, for 30 minutes.
+    local zap = { id = "zap", listedAt = 200 }
+    policy:Snooze(1000)
+    test.assertTrue(policy:Snoozed(1000 + 30 * 60 - 1))
+    test.assertEqual(Policy.LATER, decide(zap, { now = 1000 + 30 * 60 - 1 }))
+    test.assertEqual(Policy.NOW, decide(zap, { now = 1000 + 30 * 60 }))
+    -- Ignore: that listing only.
+    policy:Ignore(zap)
+    test.assertEqual(Policy.NEVER, decide(zap, { now = 5000 }))
+    test.assertEqual(Policy.NOW, decide({ id = "bolt", listedAt = 1 }, { now = 5000 }))
+end)
+
+test.test("lfg protocol: a nudge's reply is busy or ignored, and nothing else", function()
+    local protocol = test.newAddon("Core/LfgProtocol.lua").LfgProtocol
+    test.assertTrue(protocol.IsValid(protocol.Reply("busy")))
+    test.assertTrue(protocol.IsValid(protocol.Reply("ignored")))
+    test.assertFalse(protocol.IsValid(protocol.Reply("snoozed")))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY }))
+end)
+
+test.test("Forever the nudge switches are on by default, in the LFG gear popup, and saved", function()
+    local channel = fixtures.newChannel()
+    local hammer, addon = login(channel, "Hammer Smith")
+    test.assertTrue(addon.settings:Get("lfgNudgeOpen"))
+    test.assertTrue(addon.settings:Get("lfgNudgeSound"))
+    addon.agfWindow:Open("lfg")
+    addon.agfWindow:ToggleSettingsPopup()
+    local open = addon.agfWindow:Switches("lfgNudgeOpen")[1]
+    local sound = addon.agfWindow:Switches("lfgNudgeSound")[1]
+    test.assertTrue(open:IsOn())
+    test.assertTrue(sound:IsOn())
+    open.scripts.OnClick(open)
+    sound.scripts.OnClick(sound)
+    test.assertFalse(addon.settings:Get("lfgNudgeOpen"))
+    test.assertEqual(false, hammer.database.lfgNudgeOpen, "saved, so it survives a reload")
+    test.assertEqual(false, hammer.database.lfgNudgeSound)
 end)
 
 test.test("Forever no glow in a party or in Do Not Disturb, and the drawer shows the party", function()

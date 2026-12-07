@@ -734,3 +734,20 @@ test.test("the Ask to join sound is on by default, saved account-wide, and an un
     test.assertFalse(store:SetLfgAskSound(false))
     test.assertEqual("corrupt", database.lfgAskSound)
 end)
+
+test.test("the nudge switches are on by default, saved account-wide, and an unusable value is kept", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertTrue(store:LfgNudgeOpen())
+    test.assertTrue(store:LfgNudgeSound())
+    test.assertTrue(store:SetLfgNudgeOpen(false))
+    test.assertTrue(store:SetLfgNudgeSound(false))
+    test.assertFalse(newStore(database):LfgNudgeOpen(), "kept across a reload")
+    test.assertFalse(newStore(database):LfgNudgeSound())
+
+    database.lfgNudgeOpen = "corrupt"
+    test.assertTrue(store:LfgNudgeOpen())
+    test.assertFalse(store:SetLfgNudgeOpen(false))
+    test.assertEqual("corrupt", database.lfgNudgeOpen)
+end)

@@ -32,6 +32,8 @@ local LfgDrawerModel = {
     SLOT = "slot",
     -- The keep-alive check: still looking?
     CHECK = "check",
+    -- A nudge: a new group that fits the player.
+    NUDGE = "nudge",
 }
 addon.LfgDrawerModel = LfgDrawerModel
 
@@ -173,6 +175,7 @@ end
 --             stars
 --   check     the keep-alive check while it waits for an answer ({ text }:
 --             "You're in Westfall, listed for Duskwood."), or nil
+--   nudge     the listing the player is being nudged about, or nil
 -- The party's `members` ({ name, role?, classToken?, you?, key? }) give
 -- its tiles; `listed` marks a party on the board, and `canList` one the
 -- player may list (List your party).
@@ -237,6 +240,11 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.SLOT, party = facts.party }
     elseif facts.check ~= nil and facts.party ~= nil then
         top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
+    elseif facts.nudge ~= nil then
+        local listing = facts.nudge
+        top = { kind = LfgDrawerModel.NUDGE, card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
+            friends = friendsIn(listing, facts.isFriend),
+            request = facts.requestOf and facts.requestOf(listing.id) or nil } }
     elseif facts.party ~= nil then
         top = { kind = LfgDrawerModel.PARTY, party = facts.party }
     else

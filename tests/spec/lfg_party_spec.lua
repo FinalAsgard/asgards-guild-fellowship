@@ -1788,6 +1788,8 @@ test.test("Forever a posted open slot reaches a guildmate who fits it with the c
     local channel = fixtures.newChannel()
     local tool, toolAddon = fullStrat(channel)
     local zap, zapAddon = login(channel, "Zap Arcane")
+    -- Nudges off: the glow is the only signal.
+    zapAddon.settings:Set("lfgNudgeOpen", false)
     fixtures.deliver(channel)
     test.assertEqual(0, zapAddon.lfgButton.view.count)
     -- Spark, a mage, leaves: a DPS slot, which Zap fits.
