@@ -692,11 +692,16 @@ test.test("lfg button: the keep-alive check flashes the icon and asks Still look
     test.assertFalse(drawer.slot.shown)
     button.stillButton.scripts.OnClick(button.stillButton)
     test.assertEqual(1, state.still)
+    -- Who might join and Ask in guild answer it too.
     button.checkWhoButton.scripts.OnClick(button.checkWhoButton)
     test.assertTrue(button:WhoMightJoinOpen())
+    test.assertEqual(2, state.still)
     button.checkAskButton.scripts.OnClick(button.checkAskButton)
     test.assertEqual("LF4M questing in Duskwood", state.asked)
-    -- Closing the drawer isn't an answer: it still flashes.
+    test.assertEqual(3, state.still)
+    -- Closing the drawer isn't an answer: until the view drops the
+    -- check, it still flashes.
+    button:CloseDrawer()
     test.assertTrue(button.glow.flashing)
 
     -- Show Nearby hides the check and its answers.

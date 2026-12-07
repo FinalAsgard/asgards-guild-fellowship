@@ -13,8 +13,6 @@ local LfgWhoMightJoin = {
     CITY = "city",
     ONLINE = "online",
     ALT = "alt",
-    BUSY = "busy",
-    IGNORED = "ignored",
 }
 addon.LfgWhoMightJoin = LfgWhoMightJoin
 

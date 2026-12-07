@@ -466,7 +466,8 @@ function Button:buildDrawer()
     self.snoozeButton:SetPoint("TOPLEFT", self.notLookingButton, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     self.snoozeButton:SetPoint("RIGHT", drawer, "RIGHT", -pad, 0)
     -- The keep-alive check: Still looking and Stop looking, then Who might
-    -- join and Ask in guild, two by two.
+    -- join and Ask in guild, two by two. Who might join and Ask in guild
+    -- answer it too: whoever's filling the group is still looking.
     local half = (inner - Theme.SPACING.xs) / 2
     self.stillButton = ui:Button(drawer, "Still looking", "primary", function()
         if owner.options.onStillLooking ~= nil then
@@ -484,12 +485,18 @@ function Button:buildDrawer()
     self.checkStopButton:SetWidth(half)
     self.checkStopButton:SetPoint("LEFT", self.stillButton, "RIGHT", Theme.SPACING.xs, 0)
     self.checkWhoButton = ui:Button(drawer, LfgButton.WHO_TEXT, "secondary", function()
+        if owner.options.onStillLooking ~= nil then
+            owner.options.onStillLooking()
+        end
         owner:OpenWhoMightJoin()
     end)
     self.checkWhoButton:SetWidth(half)
     self.checkWhoButton:SetPoint("TOPLEFT", self.stillButton, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     self.checkAskButton = ui:Button(drawer, LfgButton.ASK_GUILD_TEXT, "secondary", function(button)
         if button.line ~= nil and owner.options.onAskInGuild ~= nil then
+            if owner.options.onStillLooking ~= nil then
+                owner.options.onStillLooking()
+            end
             owner:CloseDrawer()
             owner.options.onAskInGuild(button.line)
         end

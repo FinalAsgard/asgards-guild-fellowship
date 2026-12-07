@@ -7,9 +7,6 @@ local _, addon = ...
 -- included, hands off to the full board. Its purposes are ready for the
 -- listing to start. Pure: the zone, level and dungeons are handed in.
 local LfgQuickStart = {
-    QUESTING = "questing",
-    DUNGEON = "dungeon",
-    OTHER = "other",
     NO_ZONE = "your zone isn't known yet",
 }
 addon.LfgQuickStart = LfgQuickStart
