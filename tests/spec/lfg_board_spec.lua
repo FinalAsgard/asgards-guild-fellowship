@@ -1459,6 +1459,88 @@ test.test("Forever questing is listed in the zone's levels, and the probe says w
     test.assertContains(table.concat(tool.messages, "\n"), "Zone levels in Ironforge: 25-35, from the game.")
 end)
 
+test.test("Forever questing in Duskwood uses the table's 20-30; the probe prints the raw API and the source", function()
+    local channel = fixtures.newChannel()
+    local tool = login("Forever", channel, "Tool Box")
+    local zap = login("Forever", channel, "Zap Arcane", 25)
+    tool.zone = { mapID = 1431, name = "Duskwood" }
+    tool.environment.WorldMapFrame = {
+        GetMapID = function()
+            return 1431
+        end,
+    }
+    local page = openBoard(tool)
+    click(page.startButton)
+    click(page.kindSelector.buttons[2])
+    click(page.saveButton)
+    fixtures.deliver(channel)
+
+    -- The game gives no levels here, so the table's range is used.
+    local listing = zap.addon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual("Duskwood", listing.purpose)
+    test.assertEqual(20, listing.minLevel)
+    test.assertEqual(30, listing.maxLevel)
+    fixtures.slash(tool, "probe lfg")
+    local printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "Zone levels in Duskwood: 20-30, from the add-on's table")
+    test.assertContains(printed, "C_Map.GetMapLevels: missing.")
+    test.assertContains(printed, "Our map: 1431.")
+    test.assertContains(printed, "World map (WorldMapFrame:GetMapID()): 1431.")
+    test.assertContains(printed, "Major city: no.")
+    -- This client can't check files, so only the Dungeon Finder's own art
+    -- is used, and it has none here.
+    test.assertContains(printed, "Dungeon icons: 0 of ")
+    test.assertContains(printed, "the client can't check files")
+
+    -- With GetMapLevels, its raw returns for both maps; the game's range
+    -- comes first.
+    tool.environment.C_Map.GetMapLevels = function(mapId)
+        if mapId == 1431 then
+            return 18, 30, 0
+        end
+        error("no levels")
+    end
+    tool.environment.WorldMapFrame.GetMapID = function()
+        return 1429
+    end
+    tool.messages = {}
+    fixtures.slash(tool, "probe lfg")
+    printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "Zone levels in Duskwood: 18-30, from the game.")
+    test.assertContains(printed, "C_Map.GetMapLevels: exists.")
+    test.assertContains(printed, "Our map: 1431, GetMapLevels returns 18, 30, 0.")
+    test.assertContains(printed, "World map (WorldMapFrame:GetMapID()): 1429, GetMapLevels returns error: ")
+
+    -- A city: no range anywhere, so the party's levels; the probe says
+    -- it's a city.
+    tool.environment.C_Map.GetMapLevels = nil
+    tool.zone = { mapID = 1455, name = "Ironforge" }
+    tool.messages = {}
+    fixtures.slash(tool, "probe lfg")
+    printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "the fallback")
+    test.assertContains(printed, "Major city: yes.")
+end)
+
+test.test("Forever dungeon cards show the game's art where it loads, else the generic icon", function()
+    local channel = fixtures.newChannel()
+    local tool = login("Forever", channel, "Tool Box")
+    tool.environment.GetFileIDFromPath = function(path)
+        if path == "Interface\\LFGFrame\\LFGIcon-Stratholme" then
+            return 12345
+        end
+        return nil
+    end
+
+    local options = tool.addon.lfgButton.options
+    test.assertEqual("Interface\\LFGFrame\\LFGIcon-Stratholme", options.dungeonIcon("Stratholme"))
+    test.assertEqual(nil, options.dungeonIcon("Scholomance"))
+    fixtures.slash(tool, "probe lfg")
+    local printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "Dungeon icons: 1 of ")
+    test.assertContains(printed, "generic for ")
+end)
+
 -- Greetings ---------------------------------------------------------------------
 
 test.test("greetings: the module sits after LFG, with the Greet prompts switch and the category list", function()

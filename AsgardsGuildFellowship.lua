@@ -1853,8 +1853,7 @@ if clientProfile.supported then
             return lfgJoin.nearby()
         end,
         dungeonIcon = function(name)
-            local dungeon = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()):Named(name)
-            return dungeon and dungeon.icon or nil
+            return lfgJoin.dungeonIcon(name)
         end,
         askRoles = function(listing)
             return lfgJoin.askRoles(listing)
@@ -2115,8 +2114,9 @@ if clientProfile.supported then
         lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgTick)
     end
     -- A zone's level range (ZoneLevels): the game's (`game`, else the
-    -- player's zone's), else the party's levels ± ZoneLevels.MARGIN. `game`
-    -- false skips the game's.
+    -- player's zone's), else the table's for the player's zone, else the
+    -- party's levels ± ZoneLevels.MARGIN. `game` false (a chosen zone with
+    -- no range) skips both the game's and the table's.
     local function lfgZoneLevels(game)
         local levels = {}
         local members = lfgMembers()
@@ -2127,22 +2127,33 @@ if clientProfile.supported then
                 table.insert(levels, members[index].level)
             end
         end
+        local zoneTable
         if game == nil then
             game = client:GetZoneLevels()
+            local zone = client:GetZone()
+            zoneTable = zone and addon.ZoneLevels.Table(clientProfile.id, zone.name)
         end
-        return addon.ZoneLevels.For(game or nil, levels)
+        return addon.ZoneLevels.For(game or nil, levels, zoneTable)
+    end
+    -- The art for the dungeon named `name`: the game's where it loads, else
+    -- nil for the generic icon.
+    lfgJoin.dungeonIcon = function(name)
+        local dungeon = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()):Named(name)
+        return addon.DungeonCatalog.Icon(dungeon, function(path)
+            return client:TextureLoads(path)
+        end)
     end
     -- The zones a questing listing can be in (a ZoneCatalog): the client's
-    -- zone list, read once it has one, and the player's zone with the
-    -- game's range for it.
+    -- zone list, read once it has one, and the player's zone, each with the
+    -- game's range, else the table's.
     lfgJoin.zones = function()
         if lfgJoin.zoneList == nil or #lfgJoin.zoneList == 0 then
-            lfgJoin.zoneList = client:GetZoneList()
+            lfgJoin.zoneList = addon.ZoneLevels.Fill(clientProfile.id, client:GetZoneList())
         end
         local zone = client:GetZone()
         local current = zone and { name = zone.name } or nil
         if current ~= nil then
-            local game = client:GetZoneLevels()
+            local game = client:GetZoneLevels() or addon.ZoneLevels.Table(clientProfile.id, zone.name)
             current.minLevel = game and game.minLevel or nil
             current.maxLevel = game and game.maxLevel or nil
         end
@@ -2277,10 +2288,38 @@ if clientProfile.supported then
             client:Print(zoneLine .. "unknown.")
         elseif levels.source == addon.ZoneLevels.GAME then
             client:Print(zoneLine .. levels.minLevel .. "-" .. levels.maxLevel .. ", from the game.")
+        elseif levels.source == addon.ZoneLevels.TABLE then
+            client:Print(zoneLine .. levels.minLevel .. "-" .. levels.maxLevel .. ", from the add-on's table;" ..
+                " the game gives none here.")
         else
             client:Print(zoneLine .. levels.minLevel .. "-" .. levels.maxLevel .. ", the fallback (your party's" ..
-                " levels, " .. addon.ZoneLevels.MARGIN .. " either way); the game gives none here.")
+                " levels, " .. addon.ZoneLevels.MARGIN .. " either way); the game and the table give none here.")
         end
+        -- The zone-level API as the client has it, raw, to settle whether
+        -- it can replace the table.
+        local raw = client:ProbeZoneLevels()
+        client:Print("  C_Map.GetMapLevels: " .. (raw.hasMapLevels and "exists" or "missing") .. ".")
+        client:Print("  Our map: " .. tostring(raw.mapId) .. (raw.mapRaw and (", GetMapLevels returns " ..
+            raw.mapRaw) or "") .. ".")
+        client:Print("  World map (WorldMapFrame:GetMapID()): " .. tostring(raw.worldMapId) ..
+            (raw.worldRaw and (", GetMapLevels returns " .. raw.worldRaw) or "") .. ".")
+        client:Print("  Major city: " .. (zone and addon.MajorCities.IsCity(zone.name, clientProfile.id)
+            and "yes" or "no") .. ".")
+        -- Whether the game's dungeon art loads, dungeon by dungeon.
+        local dungeons = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()).dungeons
+        local drawn, missing = 0, {}
+        local position
+        for position = 1, #dungeons do
+            if lfgJoin.dungeonIcon(dungeons[position].name) ~= nil then
+                drawn = drawn + 1
+            else
+                table.insert(missing, dungeons[position].name)
+            end
+        end
+        local loads = client:TextureLoads(addon.DungeonCatalog.IconGuess("Deadmines"))
+        client:Print("  Dungeon icons: " .. drawn .. " of " .. #dungeons .. " load" ..
+            (loads == nil and " (the client can't check files, so only the Dungeon Finder's own are used)" or "") ..
+            (missing[1] and ("; generic for " .. table.concat(missing, ", ")) or "") .. ".")
         -- Questing's zone list: how many zones the map tree gave, and how
         -- many came with levels.
         local list = client:GetZoneList()
@@ -2943,8 +2982,7 @@ if clientProfile.supported then
                 return client:FormatDate(at)
             end,
             dungeonIcon = function(name)
-                local dungeon = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()):Named(name)
-                return dungeon and dungeon.icon or nil
+                return lfgJoin.dungeonIcon(name)
             end,
             onWhisper = function(name)
                 client:OpenWhisper(name)

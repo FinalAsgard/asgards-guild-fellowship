@@ -738,6 +738,44 @@ function Client:GetZoneLevels()
     return { minLevel = minLevel, maxLevel = maxLevel }
 end
 
+-- Raw GetMapLevels returns for `mapId` as text ("18, 30"; "error: ..."
+-- when it raises), for `/agf probe lfg`.
+function Client:rawMapLevels(mapId)
+    local results = { callFunction(self.environment.C_Map.GetMapLevels, mapId) }
+    if not results[1] then
+        return "error: " .. tostring(results[2])
+    end
+    local parts = {}
+    local index
+    for index = 2, math.max(table.maxn(results), 2) do
+        table.insert(parts, tostring(results[index]))
+    end
+    return table.concat(parts, ", ")
+end
+
+-- What `/agf probe lfg` digs up about zone levels, all as the client
+-- reports it: { hasMapLevels (C_Map.GetMapLevels exists), mapId (our zone
+-- map) and mapRaw (its raw GetMapLevels returns), worldMapId
+-- (WorldMapFrame:GetMapID()) and worldRaw }. Fields the client can't give
+-- are nil.
+function Client:ProbeZoneLevels()
+    local maps = self.environment.C_Map
+    local probe = { hasMapLevels = type(maps) == "table" and type(maps.GetMapLevels) == "function" }
+    probe.mapId = self:zoneMapId()
+    local frame = self.environment.WorldMapFrame
+    if type(frame) == "table" then
+        local ok, mapId = callFunction(frame.GetMapID, frame)
+        if ok and type(mapId) == "number" then
+            probe.worldMapId = mapId
+        end
+    end
+    if probe.hasMapLevels then
+        probe.mapRaw = probe.mapId and self:rawMapLevels(probe.mapId)
+        probe.worldRaw = probe.worldMapId and self:rawMapLevels(probe.worldMapId)
+    end
+    return probe
+end
+
 -- The name of the map `mapID`, as the client shows it, or nil.
 function Client:GetMapName(mapID)
     local maps = self.environment.C_Map

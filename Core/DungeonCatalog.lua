@@ -182,3 +182,57 @@ function Catalog:Search(text, level)
     end
     return matching(fitting), matching(others)
 end
+
+-- The game's dungeon art folder; each dungeon's is LFGIcon-<name>.
+DungeonCatalog.ICON_FOLDER = "Interface\\LFGFrame\\LFGIcon-"
+
+-- Dungeons whose art goes by another name than their own (a wing shares
+-- its dungeon's art).
+DungeonCatalog.ICON_NAMES = {
+    ["The Stockade"] = "StormwindStockades",
+    ["The Temple of Atal'Hakkar"] = "SunkenTemple",
+    ["Lower Blackrock Spire"] = "BlackrockSpire",
+    ["Upper Blackrock Spire"] = "BlackrockSpire",
+}
+
+-- A best guess at the path of the game's art for the dungeon named
+-- `name`: its ICON_NAMES name, else its name before any ": " (the wing),
+-- without a leading "The " and with only its letters and digits
+-- ("Scarlet Monastery: Library" is LFGIcon-ScarletMonastery). Nil for no
+-- name.
+function DungeonCatalog.IconGuess(name)
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    local short = DungeonCatalog.ICON_NAMES[name]
+    if short == nil then
+        short = string.gsub(string.gsub(string.match(name, "^([^:]*)"), "^The ", ""), "[^%w]", "")
+    end
+    if short == "" then
+        return nil
+    end
+    return DungeonCatalog.ICON_FOLDER .. short
+end
+
+-- The art for `dungeon` ({ name, icon? }): the first of its own icon (the
+-- game's Dungeon Finder names it) and IconGuess's that loads (`loads`,
+-- function(path) -> true, false, or nil when the client can't say), or nil
+-- for the generic icon. Where the client can't say, only its own icon is
+-- trusted.
+function DungeonCatalog.Icon(dungeon, loads)
+    if type(dungeon) ~= "table" then
+        return nil
+    end
+    local candidates = { dungeon.icon, DungeonCatalog.IconGuess(dungeon.name) }
+    local index
+    for index = 1, 2 do
+        local path = candidates[index]
+        if type(path) == "string" and path ~= "" then
+            local loaded = loads(path)
+            if loaded == true or (loaded == nil and index == 1) then
+                return path
+            end
+        end
+    end
+    return nil
+end

@@ -88,6 +88,7 @@ local MANIFEST_FILES = {
     "Core/LfgProtocol.lua",
     "Core/LfgListing.lua",
     "Core/ZoneLevels.lua",
+    "Core/MajorCities.lua",
     "Core/LfgRelevance.lua",
     "Core/LfgBoard.lua",
     "Core/LfgRequests.lua",
