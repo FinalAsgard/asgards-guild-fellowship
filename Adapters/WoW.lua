@@ -57,6 +57,15 @@ function Client:GetAddOnMetadata(field)
     )
 end
 
+-- A new font object named `name` (the game's CreateFont), or nil.
+function Client:CreateFont(name)
+    local ok, font = callFunction(self.environment.CreateFont, name)
+    if not ok then
+        return nil
+    end
+    return font
+end
+
 function Client:CreateEventFrame()
     local ok, frame = callFunction(self.environment.CreateFrame, "Frame")
     if not ok or frame == nil then

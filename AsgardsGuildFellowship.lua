@@ -1375,6 +1375,11 @@ if clientProfile.supported then
     -- LibSharedMedia. It's made on first open, and its place is saved per
     -- character.
     addon.Theme.Register(client:GetLibrary("LibSharedMedia-3.0"))
+    -- The fonts load now, long before a window draws, so no text in them
+    -- is drawn blank.
+    addon.Theme.Preload(function(name)
+        return client:CreateFont(name)
+    end)
     agfWindow = addon.AgfWindow.Create(client, {
         frameName = addon.Identity.addonName .. "Window",
         modules = {

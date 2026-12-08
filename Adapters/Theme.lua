@@ -124,6 +124,40 @@ function Theme.Register(media)
     return true
 end
 
+-- The bundled font as the game's font objects, by style and height, once
+-- Preload has made them.
+Theme.fontObjects = {}
+
+-- Makes a font object (`makeFont`, function(name) -> a new font object, or
+-- nil) for each style at each FONT_SIZE, as the add-on loads. The game
+-- loads a font file the first time something asks for it and may not have
+-- it yet when a window first draws: text set in it then stays blank until
+-- set again (blank buttons until a reload). Asked for early, the files are
+-- ready by then; and text drawn in a font object is redrawn by the game
+-- when the object's font arrives. Returns how many were made.
+function Theme.Preload(makeFont)
+    if type(makeFont) ~= "function" then
+        return 0
+    end
+    local made = 0
+    local style, path
+    for style, path in pairs(Theme.FONTS) do
+        local name, height
+        for name, height in pairs(Theme.FONT_SIZE) do
+            local object = makeFont(addonName .. "Font" .. style .. name)
+            if type(object) == "table" or type(object) == "userdata" then
+                local ok, set = pcall(object.SetFont, object, path, height, "")
+                if ok and set ~= false then
+                    Theme.fontObjects[style] = Theme.fontObjects[style] or {}
+                    Theme.fontObjects[style][height] = object
+                    made = made + 1
+                end
+            end
+        end
+    end
+    return made
+end
+
 -- The color `name` as r, g, b, a.
 function Theme.Color(name)
     local color = Theme.COLORS[name] or Theme.COLORS.text
@@ -145,10 +179,15 @@ end
 function Theme.Font(text, style, size, color)
     local height = Theme.FONT_SIZE[size] or size or Theme.FONT_SIZE.body
     local path = Theme.FONTS[style] or Theme.FONTS.regular
-    -- SetFont can fail by raising or by returning false.
-    local ok, set = pcall(text.SetFont, text, path, height, "")
-    if not ok or set == false then
-        pcall(text.SetFontObject, text, "GameFontHighlight")
+    -- The preloaded font object, where there's one for this style and
+    -- height; else the file itself.
+    local object = (Theme.fontObjects[style] or Theme.fontObjects.regular or {})[height]
+    if object == nil or not pcall(text.SetFontObject, text, object) then
+        -- SetFont can fail by raising or by returning false.
+        local ok, set = pcall(text.SetFont, text, path, height, "")
+        if not ok or set == false then
+            pcall(text.SetFontObject, text, "GameFontHighlight")
+        end
     end
     if color ~= nil then
         text:SetTextColor(Theme.Color(color))
