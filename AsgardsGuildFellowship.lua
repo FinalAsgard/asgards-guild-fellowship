@@ -3627,15 +3627,19 @@ if clientProfile.supported then
                 lfgRefresh()
             end
         elseif message.t == addon.LfgProtocol.TYPE_ROLE and message.rf == true then
-            -- The lister refused the role the player chose: the listing's
-            -- shows again.
+            -- The lister refused the player's latest role request: the
+            -- listing's role shows again, and the player hears why unless
+            -- the listing has that role after all.
             local listing = lfgJoin.partyListing()
-            if lfgJoin.myRole == message.r and message.q == lfgJoin.roleRequest and listing ~= nil
-                and listing.id == senderKey
-            then
-                lfgJoin.myRole = nil
-                rosterController:Print("Your role change to " .. (addon.Widgets.ROLE_LABELS[message.r]
-                    or message.r) .. " didn't go through: that role isn't open.")
+            if message.q == lfgJoin.roleRequest and listing ~= nil and listing.id == senderKey then
+                if lfgJoin.myRole == message.r then
+                    lfgJoin.myRole = nil
+                end
+                local _, listed = lfgJoin.listedRole()
+                if listed ~= message.r then
+                    rosterController:Print("Your role change to " .. (addon.Widgets.ROLE_LABELS[message.r]
+                        or message.r) .. " didn't go through: that role isn't open.")
+                end
             end
         elseif message.t == addon.LfgProtocol.TYPE_ROLE then
             -- A member of the player's listed party chose their own role.

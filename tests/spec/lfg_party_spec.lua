@@ -2047,13 +2047,16 @@ end)
 test.test("Forever a role choice the listing showed gives way to the leader's later change, board open or not",
     function()
         local channel = fixtures.newChannel()
-        local _, toolAddon, _, addon = partyStrat(channel)
+        local _, toolAddon, _, addon, zap, zapAddon = partyStrat(channel)
         -- From the drawer, with the board never opened.
         test.assertEqual(nil, addon.lfgPage)
-        test.assertTrue(addon.lfgButton.options.onSetRole({ key = "player", isPlayer = true,
-            classToken = "PALADIN", role = "dps" }, "healer") ~= false)
+        addon.lfgButton.options.onSetRole({ key = "player", isPlayer = true, classToken = "PALADIN",
+            role = "dps" }, "healer")
         fixtures.deliver(channel)
         fixtures.deliver(channel)
+        -- The listing took it, with the board still never built.
+        test.assertEqual(nil, addon.lfgPage)
+        test.assertEqual("healer", heardRole(zap, zapAddon, "Hammer"))
 
         -- The leader moves Hammer to DPS.
         local toolPage = toolAddon.lfgPage
