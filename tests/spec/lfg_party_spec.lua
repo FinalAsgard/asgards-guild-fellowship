@@ -1875,6 +1875,11 @@ test.test("lfg protocol: a member's own role is understood, and nothing else in 
     test.assertEqual(nil, protocol.Role("healer").rf)
     test.assertTrue(protocol.IsValid(protocol.Role("healer", true)))
     test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE, r = "healer", rf = "no" }))
+    -- Each request is numbered, and its refusal names it.
+    test.assertEqual(3, protocol.Role("healer", true, 3).q)
+    test.assertTrue(protocol.IsValid(protocol.Role("healer", false, 3)))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE, r = "healer", q = 0 }))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE, r = "healer", q = "3" }))
 end)
 
 -- Tool leads Tool and Hammer, listed for Stratholme by hand; Hammer's add-on
@@ -1997,6 +2002,75 @@ test.test("Forever a member's role choice the leader refuses falls back to the l
     local said = table.concat(hammer.messages, "\n")
     test.assertContains(said, "didn't go through")
 end)
+
+-- Picks `label` on `page`'s My role menu.
+local function pickMyRole(page, label)
+    click(page.myRoleButton)
+    local index
+    for index = 1, #page.roleMenu.items do
+        if page.roleMenu.items[index].label == label then
+            click(page.roleMenu.rows[index])
+            return
+        end
+    end
+    page.roleMenu:Close()
+end
+
+test.test("Forever a refusal of an older role request doesn't undo the newer one", function()
+    local channel = fixtures.newChannel()
+    local _, toolAddon, hammer, addon = partyStrat(channel)
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+    local page = addon.lfgPage
+
+    -- Hammer asks Healer, DPS, then Healer again before any lands; the
+    -- leader refuses the first and takes the others. The first's refusal
+    -- names Healer, but not the latest request.
+    pickMyRole(page, "Healer")
+    pickMyRole(page, "DPS")
+    pickMyRole(page, "Healer")
+    local choices = toolAddon.LfgRoleChange.Choices
+    local calls = 0
+    toolAddon.LfgRoleChange.Choices = function(...)
+        calls = calls + 1
+        if calls == 1 then
+            return {}
+        end
+        return choices(...)
+    end
+    fixtures.deliver(channel)
+    fixtures.deliver(channel)
+    toolAddon.LfgRoleChange.Choices = choices
+    test.assertEqual("My role: Healer", page.myRoleButton.label.text)
+    test.assertFalse(string.find(table.concat(hammer.messages, "\n"), "didn't go through", 1, true) ~= nil)
+end)
+
+test.test("Forever a role choice the listing showed gives way to the leader's later change, board open or not",
+    function()
+        local channel = fixtures.newChannel()
+        local _, toolAddon, _, addon = partyStrat(channel)
+        -- From the drawer, with the board never opened.
+        test.assertEqual(nil, addon.lfgPage)
+        test.assertTrue(addon.lfgButton.options.onSetRole({ key = "player", isPlayer = true,
+            classToken = "PALADIN", role = "dps" }, "healer") ~= false)
+        fixtures.deliver(channel)
+        fixtures.deliver(channel)
+
+        -- The leader moves Hammer to DPS.
+        local toolPage = toolAddon.lfgPage
+        toolPage:StartEditing()
+        click(roleRow(toolPage, "Hammer"))
+        local index
+        for index = 1, #toolPage.roleMenu.items do
+            if toolPage.roleMenu.items[index].label == "DPS" then
+                click(toolPage.roleMenu.rows[index])
+            end
+        end
+        test.assertTrue(toolPage:Save())
+        fixtures.deliver(channel)
+
+        test.assertTrue(addon.agfWindow:Open("lfg"))
+        test.assertEqual("My role: DPS", addon.lfgPage.myRoleButton.label.text)
+    end)
 
 -- The drawer's tile slot showing `name`, or nil.
 local function drawerTile(addon, name)

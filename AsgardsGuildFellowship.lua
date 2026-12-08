@@ -158,6 +158,12 @@ local lfgJoin = {
     -- The role the player chose for themself in someone else's party, until
     -- the lister's listing shows it.
     myRole = nil,
+    -- The number of the player's latest role request, so a refusal of an
+    -- older one doesn't undo it.
+    roleRequest = 0,
+    -- Drops the player's role choice once their lister's listing shows it;
+    -- set once the board's wiring is.
+    settleMyRole = function() end,
     -- For /agf probe lfg: board messages sent (and refused by the add-on
     -- channel), heard, and ignored, by reason, since login.
     stats = { sent = 0, refused = 0, heard = 0, ignored = {} },
@@ -2733,6 +2739,7 @@ if clientProfile.supported then
     -- Redraws the button (count, glow, drawer) and the board. New groups for
     -- the player get a chat line when they asked for one.
     lfgRefresh = function()
+        lfgJoin.settleMyRole()
         if lfgPage ~= nil then
             lfgPage:Refresh()
         end
@@ -3297,6 +3304,36 @@ if clientProfile.supported then
         end
         return members
     end
+    -- In someone else's listed party: true and the player's role as its
+    -- listing shows it; false with no such listing.
+    lfgJoin.listedRole = function()
+        local listing = lfgJoin.partyListing()
+        if listing == nil then
+            return false, nil
+        end
+        local fullName = client:GetPlayerFullName()
+        local name = fullName and string.match(fullName, "^[^%-]+") or fullName
+        local listed
+        local index
+        for index = 1, #(listing.members or {}) do
+            if listing.members[index].name == name then
+                listed = listing.members[index].role
+            end
+        end
+        return true, listed
+    end
+    -- The player's choice shows until the listing has it; after that the
+    -- listing's role does (the lister may change it). Checked whenever
+    -- anything's heard, board open or not.
+    lfgJoin.settleMyRole = function()
+        if lfgJoin.myRole == nil then
+            return
+        end
+        local found, listed = lfgJoin.listedRole()
+        if found and listed == lfgJoin.myRole then
+            lfgJoin.myRole = nil
+        end
+    end
     -- Sets `member`'s role, when LfgRoleChange allows it: the lister's
     -- listing republishes; a member's own choice goes to the lister.
     lfgJoin.setRole = function(member, role)
@@ -3328,8 +3365,9 @@ if clientProfile.supported then
             -- The lister's listing shows it once they hear it.
             local listing = lfgJoin.partyListing()
             lfgJoin.myRole = role
+            lfgJoin.roleRequest = lfgJoin.roleRequest + 1
             if listing ~= nil then
-                comm:WhisperLfg(addon.LfgProtocol.Role(role), listing.sender)
+                comm:WhisperLfg(addon.LfgProtocol.Role(role, false, lfgJoin.roleRequest), listing.sender)
             end
         end
         lfgRefresh()
@@ -3451,24 +3489,11 @@ if clientProfile.supported then
             -- In someone else's party: the player's role as its listing shows
             -- it (or as they just chose it).
             myRole = function()
-                local listing = lfgJoin.partyListing()
-                if listing == nil then
+                local found, listed = lfgJoin.listedRole()
+                if not found then
                     return nil
                 end
-                local fullName = client:GetPlayerFullName()
-                local name = fullName and string.match(fullName, "^[^%-]+") or fullName
-                local listed
-                local index
-                for index = 1, #(listing.members or {}) do
-                    if listing.members[index].name == name then
-                        listed = listing.members[index].role
-                    end
-                end
-                -- The player's choice shows until the listing has it; after
-                -- that the listing's role does (the lister may change it).
-                if lfgJoin.myRole ~= nil and listed == lfgJoin.myRole then
-                    lfgJoin.myRole = nil
-                end
+                lfgJoin.settleMyRole()
                 return { role = lfgJoin.myRole or listed, classToken = client:GetPlayerClass() }
             end,
             onSave = saveListing,
@@ -3605,7 +3630,9 @@ if clientProfile.supported then
             -- The lister refused the role the player chose: the listing's
             -- shows again.
             local listing = lfgJoin.partyListing()
-            if lfgJoin.myRole == message.r and listing ~= nil and listing.id == senderKey then
+            if lfgJoin.myRole == message.r and message.q == lfgJoin.roleRequest and listing ~= nil
+                and listing.id == senderKey
+            then
                 lfgJoin.myRole = nil
                 rosterController:Print("Your role change to " .. (addon.Widgets.ROLE_LABELS[message.r]
                     or message.r) .. " didn't go through: that role isn't open.")
@@ -3632,7 +3659,7 @@ if clientProfile.supported then
                         announceListing()
                     else
                         -- Not open: the member hears it was refused.
-                        comm:WhisperLfg(addon.LfgProtocol.Role(message.r, true), sender)
+                        comm:WhisperLfg(addon.LfgProtocol.Role(message.r, true, message.q), sender)
                     end
                 end
             end
