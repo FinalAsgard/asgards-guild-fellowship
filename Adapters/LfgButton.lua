@@ -299,6 +299,14 @@ function Button:tileSlot(parent, size, onClick)
         end
         local tile = slot.tiles[data.role] or slot.tiles.any
         tile:SetFilled(data.filled)
+        -- The player's own: a white outline, a pixel past the edge, and a
+        -- white icon, so it stands out from the grey filled ones.
+        tile.edgeShape:Place(data.you and -1 or 0, Theme.RADIUS.small + (data.you and 1 or 0))
+        tile:SetBorder(data.you and "white" or nil)
+        if data.you then
+            tile.icon:SetVertexColor(Theme.Color("white"))
+        end
+        tile.you = data.you == true
         tile:Show()
         slot.glow:SetGlow(data.you and "white" or nil)
         slot:Show()

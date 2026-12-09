@@ -419,6 +419,9 @@ test.test("lfg button: your listed party shows its tiles, yours glowing, and Edi
     test.assertEqual("tank+,dps+,dps+,healer-,dps-", tileText(drawer.slot.tileSlots))
     test.assertEqual("white", drawer.slot.tileSlots[1].glow.color)
     test.assertEqual(nil, drawer.slot.tileSlots[2].glow.color)
+    -- Yours has a white outline too; the others none.
+    test.assertEqual("white", drawer.slot.tileSlots[1].tiles.tank.borderColor)
+    test.assertEqual(nil, rawget(drawer.slot.tileSlots[2].tiles.dps, "borderColor"))
     test.assertFalse(button.startButton.shown)
     test.assertFalse(button.listPartyButton.shown)
     test.assertEqual("Edit on the LFG Board", button.editListingButton.hint)
