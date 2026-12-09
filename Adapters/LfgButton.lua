@@ -79,6 +79,8 @@ local LfgButton = {
     -- Who might join: its width, each row's height, and the rows it lists
     -- (more are counted).
     WHO_WIDTH = 300,
+    -- The party card's "Your role: Healer".
+    MY_ROLE_WIDTH = 140,
     -- Each guildmate is a small card, WHO_CARD_GAP apart.
     WHO_ROW_HEIGHT = 38,
     WHO_CARD_GAP = 4,
@@ -366,7 +368,7 @@ function Button:buildDrawer()
     drawer.party = ui:Text(slot, "", "semibold", "body", "text")
     drawer.party:SetPoint("TOPLEFT", slot, "TOPLEFT", Theme.SPACING.s + 2, -Theme.SPACING.s - 2)
     drawer.partyDetails = ui:Text(slot, "", "regular", "small", "muted")
-    drawer.partyDetails:SetPoint("TOPLEFT", drawer.party, "BOTTOMLEFT", 0, -2)
+    drawer.partyDetails:SetPoint("TOPLEFT", drawer.party, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     self.startButton = ui:Button(slot, "Start a group", "primary", function()
         owner:OpenQuickStart()
     end)
@@ -381,6 +383,17 @@ function Button:buildDrawer()
     end)
     self.editListingButton:SetPoint("TOPRIGHT", slot, "TOPRIGHT", -Theme.SPACING.xs, -Theme.SPACING.xs)
     ui:Hint(self.editListingButton, "Edit on the LFG Board")
+    -- "Your role: Healer" over a dungeon party's tiles: a click changes it,
+    -- as a click on the player's own tile does.
+    self.myRoleButton = ui:TextButton(slot, "", LfgButton.MY_ROLE_WIDTH, function()
+        local mine = owner:ownTileSlot()
+        if mine ~= nil then
+            owner:openRoleMenu(mine)
+        end
+    end)
+    self.myRoleButton.label:ClearAllPoints()
+    self.myRoleButton.label:SetPoint("LEFT", self.myRoleButton, "LEFT", Theme.SPACING.xs, 0)
+    ui:Hint(self.myRoleButton, "Change your role")
     -- The party's role tiles: a click changes a role, as the player may.
     slot.tileSlots = {}
     local index
@@ -1004,6 +1017,7 @@ function Button:refreshSlot(top)
         drawer.party:SetText(LfgButton.SOLO_TEXT)
         drawer.partyDetails:SetText(join({ player.level and ("Level " .. player.level) or nil, player.zone }))
         showTiles(slot.tileSlots, {})
+        setShown(self.myRoleButton, false)
         self.startButton:SetLabel("Start a group")
         slot:SetHeight(LfgButton.START_HEIGHT)
         return LfgButton.START_HEIGHT
@@ -1013,8 +1027,26 @@ function Button:refreshSlot(top)
     drawer.partyDetails:SetText(join({ rangeText(party), sizeText(party), state }))
     self.partyTiles = top.tiles or {}
     showTiles(slot.tileSlots, self.partyTiles)
-    local height = pad + 2 + 16 + 2 + 14 + pad + LfgButton.TILE_SIZE + pad
-    local below = -(height - pad)
+    -- Down the card: the title, its details, the player's role (a dungeon),
+    -- the tiles, then the actions.
+    local left = Theme.SPACING.s + 2
+    local y = pad + 2 + 16 + Theme.SPACING.xs + 14
+    local mine = self:ownTileSlot()
+    local myRole = mine ~= nil and mine.data.role ~= "any" and mine.data.role or nil
+    setShown(self.myRoleButton, myRole ~= nil)
+    if myRole ~= nil then
+        y = y + Theme.SPACING.s
+        self.myRoleButton:ClearAllPoints()
+        self.myRoleButton:SetPoint("TOPLEFT", slot, "TOPLEFT", left - Theme.SPACING.xs, -y)
+        self.myRoleButton.label:SetText("Your role: |cffffffff" .. (addon.Widgets.ROLE_LABELS[myRole] or myRole) .. "|r")
+        y = y + addon.Widgets.BUTTON_HEIGHT - 4
+    end
+    y = y + Theme.SPACING.s
+    slot.tileSlots[1]:ClearAllPoints()
+    slot.tileSlots[1]:SetPoint("TOPLEFT", slot, "TOPLEFT", left, -y)
+    y = y + LfgButton.TILE_SIZE
+    local height = y + pad
+    local below = -(y + Theme.SPACING.m)
     if actions then
         self.whoButton:ClearAllPoints()
         self.whoButton:SetPoint("TOPLEFT", slot, "TOPLEFT", pad, below)
@@ -1028,13 +1060,13 @@ function Button:refreshSlot(top)
         self.askGuildButton:SetLabel(LfgButton.ASK_GUILD_TEXT)
         self.askGuildButton:SetActive(guildLine ~= nil)
         self.endListingButton:SetLabel(LfgButton.STOP_TEXT)
-        height = height + addon.Widgets.BUTTON_HEIGHT + pad
+        height = y + Theme.SPACING.m + addon.Widgets.BUTTON_HEIGHT + pad
     elseif canList then
         self.listPartyButton:ClearAllPoints()
         self.listPartyButton:SetPoint("TOPLEFT", slot, "TOPLEFT", pad, below)
         self.listPartyButton:SetPoint("RIGHT", slot, "RIGHT", -pad, 0)
         self.listPartyButton:SetLabel(LfgButton.LIST_TEXT)
-        height = height + addon.Widgets.BUTTON_HEIGHT + pad
+        height = y + Theme.SPACING.m + addon.Widgets.BUTTON_HEIGHT + pad
     end
     slot:SetHeight(height)
     return height
@@ -1095,6 +1127,19 @@ end
 
 -- The role menu on party tile `tile`: the roles the member may take, their
 -- current one greyed, when the player may change it.
+-- The party's tile slot showing the player's own role, or nil.
+function Button:ownTileSlot()
+    local slots = self.drawer and self.drawer.slot.tileSlots or {}
+    local index
+    for index = 1, #slots do
+        local data = rawget(slots[index], "data")
+        if type(data) == "table" and data.you then
+            return slots[index]
+        end
+    end
+    return nil
+end
+
 function Button:openRoleMenu(tile)
     local options = self.options
     local data = tile.data

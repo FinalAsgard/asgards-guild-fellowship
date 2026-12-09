@@ -474,6 +474,15 @@ test.test("lfg button: a click on your role opens the roles you can take; others
         test.assertEqual("Harrydor=healer", table.concat(state.roles, ","))
         menu:Close()
 
+        -- "Your role: Tank" over the tiles opens the same menu.
+        test.assertTrue(button.myRoleButton.shown)
+        test.assertEqual("Your role: |cffffffffTank|r", button.myRoleButton.label.text)
+        test.assertEqual("Change your role", button.myRoleButton.hint)
+        button.myRoleButton.scripts.OnClick(button.myRoleButton)
+        test.assertTrue(menu:IsOpen())
+        test.assertEqual("Harrydor (you)", menu.titleText)
+        menu:Close()
+
         -- Bobmage's role isn't the player's to change here.
         local dps = slots[2].tiles.dps
         dps.scripts.OnMouseUp(dps)
@@ -482,6 +491,14 @@ test.test("lfg button: a click on your role opens the roles you can take; others
         local open = slots[3].tiles.healer
         open.scripts.OnMouseUp(open)
         test.assertFalse(menu:IsOpen())
+
+        -- Not in a party, or no role tile of the player's: no line.
+        button:Update(startView())
+        test.assertFalse(button.myRoleButton.shown)
+        button:Update(partyView(addon, { kind = "questing", label = "Questing in Duskwood", size = 2, maxSize = 5,
+            own = true, listed = true, members = { { name = "Harrydor", you = true, isPlayer = true },
+                { name = "Bobmage" } } }))
+        test.assertFalse(button.myRoleButton.shown)
     end)
 
 test.test("lfg button: a party not on the board offers List your party, which opens the quick start", function()
