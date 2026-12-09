@@ -74,7 +74,8 @@ local LfgButton = {
     CHOICE_HEIGHT = 44,
     QUICK_ROWS = 10,
     QUICK_ROW_HEIGHT = 26,
-    OTHER_DUNGEON_TEXT = "Other\226\128\166 search all dungeons on the LFG Board",
+    OTHER_DUNGEON_TEXT = "Other\226\128\166",
+    OTHER_DUNGEON_HINT = "Search all dungeons on the LFG Board",
     -- Who might join: its width, each row's height, and the rows it lists
     -- (more are counted).
     WHO_WIDTH = 300,
@@ -1465,6 +1466,7 @@ function Button:quickStartPanel()
         end
     end)
     quick.otherDungeon:SetWidth(inner)
+    ui:Hint(quick.otherDungeon, LfgButton.OTHER_DUNGEON_HINT)
     -- Why a choice couldn't list.
     quick.error = ui:Text(quick, "", "regular", "small", "red")
     wrapAtWords(quick.error, inner)

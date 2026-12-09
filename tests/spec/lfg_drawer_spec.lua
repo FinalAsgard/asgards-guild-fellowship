@@ -542,6 +542,9 @@ test.test("lfg button: the quick start lists Questing here, or a dungeon that fi
     test.assertTrue(quick.rows[2].shown)
     test.assertFalse(quick.rows[3].shown)
     test.assertFalse(quick.questing.shown)
+    -- Other… says what it does on hover, not on the button.
+    test.assertEqual("Other\226\128\166", quick.otherDungeon.label.text)
+    test.assertEqual("Search all dungeons on the LFG Board", quick.otherDungeon.hint)
     quick.rows[2].scripts.OnClick(quick.rows[2])
     test.assertEqual("Wailing Caverns", state.listed[3].dungeon.name)
     test.assertFalse(button:QuickStartOpen())
