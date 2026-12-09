@@ -424,6 +424,13 @@ test.test("lfg button: your listed party shows its tiles, yours glowing, and Edi
     test.assertEqual("Edit on the LFG Board", button.editListingButton.hint)
     -- Who might join is an icon, named on hover.
     test.assertEqual("Who might join", button.whoButton.hint)
+    -- It looks like a button to press: raised and edged, lighter on hover.
+    test.assertEqual("raised", button.whoButton.fillColor)
+    test.assertEqual("border", button.whoButton.borderColor)
+    button.whoButton.scripts.OnEnter(button.whoButton)
+    test.assertEqual("hover", button.whoButton.fillColor)
+    button.whoButton.scripts.OnLeave(button.whoButton)
+    test.assertEqual("raised", button.whoButton.fillColor)
     test.assertEqual("Ask in guild", button.askGuildButton.label.text)
     test.assertEqual("Stop looking", button.endListingButton.label.text)
     test.assertEqual("Your party stays together but shows as Playing.", button.endListingButton.hint)

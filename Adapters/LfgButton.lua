@@ -389,7 +389,7 @@ function Button:buildDrawer()
     -- The party's actions: Who might join (an icon), Ask in guild and Stop
     -- looking on a listed party; List your party on one that isn't.
     local half = (inner - 2 * Theme.SPACING.s - addon.Widgets.BUTTON_HEIGHT - 2 * Theme.SPACING.xs) / 2
-    self.whoButton = ui:IconButton(slot, Theme.TEXTURES.person, addon.Widgets.BUTTON_HEIGHT, function()
+    self.whoButton = ui:BoxedIconButton(slot, Theme.TEXTURES.person, addon.Widgets.BUTTON_HEIGHT, function()
         owner:OpenWhoMightJoin()
     end)
     ui:Hint(self.whoButton, LfgButton.WHO_TEXT)

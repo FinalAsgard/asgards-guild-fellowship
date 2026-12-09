@@ -367,6 +367,31 @@ function UI:IconButton(parent, texture, size, onClick)
     return button
 end
 
+-- An icon on a button's face, `size` square: raised and edged like a
+-- secondary Button, lighter on mouseover, so it reads as one to press.
+function UI:BoxedIconButton(parent, texture, size, onClick)
+    local button = self:frame("Button", parent)
+    button:SetSize(size, size)
+    round(button, Theme.RADIUS.button, "raised", "border")
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetTexture(texture)
+    button.icon:SetPoint("TOPLEFT", button, "TOPLEFT", 6, -6)
+    button.icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -6, 6)
+    button.icon:SetVertexColor(Theme.Color("text"))
+    button:SetScript("OnEnter", function(self)
+        self:SetFill("hover")
+    end)
+    button:SetScript("OnLeave", function(self)
+        self:SetFill("raised")
+    end)
+    button:SetScript("OnClick", function(self)
+        if onClick ~= nil then
+            onClick(self)
+        end
+    end)
+    return button
+end
+
 -- A small text-only button, `label` in grey that turns white with a
 -- rounded backdrop on mouseover, like IconButton, `width` wide.
 function UI:TextButton(parent, label, width, onClick)
