@@ -1201,16 +1201,37 @@ function Button:whoRow(index)
         end
     end)
     row.whisper:SetWidth(74)
+    -- Both lines stop short of Whisper, cut with "..." rather than running
+    -- under it or out of the panel.
+    local textWidth = inner - Theme.SPACING.s - 74 - 2 * Theme.SPACING.xs
+    row.name:SetWidth(textWidth)
+    row.name:SetJustifyH("LEFT")
+    row.name:SetWordWrap(false)
+    row.sub:SetWidth(textWidth)
+    row.sub:SetJustifyH("LEFT")
+    row.sub:SetWordWrap(false)
     row.whisper:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.xs, 0)
     who.rows[index] = row
     return row
 end
 
--- A row's name line: the name in class color, a tree when they have the
--- add-on, a star for a friend, and Busy or Ignored.
+-- `name` in class `class`'s color, where the client gives one.
+function Button:classNamed(name, class)
+    local color = self.options.classColor and self.options.classColor(class) or nil
+    return type(color) == "string" and ("|c" .. color .. name .. "|r") or name
+end
+
+-- A row's name line: the name in class color (for an alt, the player's
+-- alias in plain text: who they are matters more than which alt), a tree
+-- when they have the add-on, a star for a friend, and Busy or Ignored.
 function Button:whoName(row)
-    local color = self.options.classColor and self.options.classColor(row.class) or nil
-    local parts = { type(color) == "string" and ("|c" .. color .. row.name .. "|r") or row.name }
+    local title
+    if row.kind == addon.LfgFillCandidates.ALT then
+        title = tostring(row.label or row.onlineName or row.name)
+    else
+        title = self:classNamed(row.name, row.class)
+    end
+    local parts = { title }
     if row.hasAddon then
         table.insert(parts, LfgButton.TREE_TAG)
     end
@@ -1224,14 +1245,15 @@ function Button:whoName(row)
 end
 
 -- A row's second line: level and class, then what they play (a dungeon),
--- where they are (a city), who they're on (an alt), or that they're in a
--- group.
-local function whoDetails(row, sectionId)
-    local parts = { join({ row.level and tostring(row.level) or nil, row.className }) }
+-- where they are (a city), or that they're in a group. An alt's is its
+-- level and name, in class color.
+function Button:whoDetails(row, sectionId)
     if row.kind == addon.LfgFillCandidates.ALT then
-        table.insert(parts, "alt of " .. tostring(row.label or row.onlineName) .. ", on " ..
-            tostring(row.onlineName) .. " now")
-    elseif sectionId == addon.LfgWhoMightJoin.CITY then
+        return join({ row.level and tostring(row.level) or nil, self:classNamed(row.name, row.class),
+            row.inGroup and "In a group" or nil })
+    end
+    local parts = { join({ row.level and tostring(row.level) or nil, row.className }) }
+    if sectionId == addon.LfgWhoMightJoin.CITY then
         table.insert(parts, row.zone)
     elseif sectionId == addon.LfgWhoMightJoin.ONLINE and row.roles ~= nil and row.roles[1] ~= nil then
         local names = {}
@@ -1312,7 +1334,7 @@ function Button:refreshWho()
                 row:ClearAllPoints()
                 row:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
                 row.name:SetText(self:whoName(entry))
-                row.sub:SetText(whoDetails(entry, section.id))
+                row.sub:SetText(self:whoDetails(entry, section.id))
                 row:SetAlpha(entry.inGroup and 0.5 or 1)
                 row.whisper.row = entry
                 if entry.asked then

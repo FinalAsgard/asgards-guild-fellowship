@@ -661,6 +661,24 @@ test.test("lfg button: Who might join lists its sections, greys guildmates in a 
     test.assertEqual("Asked", who.rows[1].whisper.label.text)
 
     -- Other groups: no sections, and why.
+    -- A dungeon's alt row: the player's alias on top in plain text, then
+    -- the alt's level and name in class color; nothing about who they're
+    -- on.
+    button.options.classColor = function(class) return class == "MAGE" and "ff3fc7eb" or nil end
+    state.whoView = { kind = "dungeon", title = "Stratholme", details = "58\226\128\14760 \194\183 2/5",
+        sections = {
+            { id = "alt", title = "Online on an alt", rows = {
+                { key = "e", kind = "alt", name = "Zapsworthalt", class = "MAGE", level = 58,
+                    className = "Mage", label = "Zap", onlineName = "Zapmain", hasAddon = true },
+            } },
+        } }
+    button:Update(startView())
+    test.assertContains(who.rows[1].name.text, "Zap")
+    test.assertFalse(string.find(who.rows[1].name.text, "Zapsworthalt", 1, true) ~= nil)
+    test.assertFalse(string.find(who.rows[1].name.text, "|c", 1, true) ~= nil)
+    test.assertEqual("58 \194\183 |cff3fc7ebZapsworthalt|r", who.rows[1].sub.text)
+    test.assertEqual("Ask", who.rows[1].whisper.label.text)
+
     state.whoView = { kind = "other", title = "Ony first", details = "1/5", sections = {} }
     button:Update(startView())
     test.assertFalse(who.labels[1].shown)
