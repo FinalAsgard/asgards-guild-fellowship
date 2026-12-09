@@ -674,17 +674,25 @@ test.test("lfg button: Who might join lists its sections, greys guildmates in a 
     button.options.classColor = function(class) return class == "MAGE" and "ff3fc7eb" or nil end
     state.whoView = { kind = "dungeon", title = "Stratholme", details = "58\226\128\14760 \194\183 2/5",
         sections = {
+            { id = "online", title = "Online now", rows = {
+                { key = "f", kind = "online", name = "Hammerhand", class = "MAGE", level = 59,
+                    className = "Mage", label = "Hammer", roles = { "dps" } },
+            } },
             { id = "alt", title = "Online on an alt", rows = {
                 { key = "e", kind = "alt", name = "Zapsworthalt", class = "MAGE", level = 58,
                     className = "Mage", label = "Zap", onlineName = "Zapmain", hasAddon = true },
             } },
         } }
     button:Update(startView())
-    test.assertContains(who.rows[1].name.text, "Zap")
-    test.assertFalse(string.find(who.rows[1].name.text, "Zapsworthalt", 1, true) ~= nil)
-    test.assertFalse(string.find(who.rows[1].name.text, "|c", 1, true) ~= nil)
-    test.assertEqual("58 \194\183 |cff3fc7ebZapsworthalt|r", who.rows[1].sub.text)
-    test.assertEqual("Ask", who.rows[1].whisper.label.text)
+    -- Online now: the same, then what they play.
+    test.assertEqual("Hammer", who.rows[1].name.text)
+    test.assertEqual("59 \194\183 |cff3fc7ebHammerhand|r \194\183 DPS", who.rows[1].sub.text)
+    test.assertEqual("Whisper", who.rows[1].whisper.label.text)
+    test.assertContains(who.rows[2].name.text, "Zap")
+    test.assertFalse(string.find(who.rows[2].name.text, "Zapsworthalt", 1, true) ~= nil)
+    test.assertFalse(string.find(who.rows[2].name.text, "|c", 1, true) ~= nil)
+    test.assertEqual("58 \194\183 |cff3fc7ebZapsworthalt|r", who.rows[2].sub.text)
+    test.assertEqual("Ask", who.rows[2].whisper.label.text)
 
     state.whoView = { kind = "other", title = "Ony first", details = "1/5", sections = {} }
     button:Update(startView())

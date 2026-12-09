@@ -1221,12 +1221,13 @@ function Button:classNamed(name, class)
     return type(color) == "string" and ("|c" .. color .. name .. "|r") or name
 end
 
--- A row's name line: the name in class color (for an alt, the player's
--- alias in plain text: who they are matters more than which alt), a tree
+-- A row's name line: the name in class color (for a dungeon's rows, the
+-- player's alias in plain text: who they are matters more than which
+-- character), a tree
 -- when they have the add-on, a star for a friend, and Busy or Ignored.
-function Button:whoName(row)
+function Button:whoName(row, sectionId)
     local title
-    if row.kind == addon.LfgFillCandidates.ALT then
+    if row.kind == addon.LfgFillCandidates.ALT or sectionId == addon.LfgWhoMightJoin.ONLINE then
         title = tostring(row.label or row.onlineName or row.name)
     else
         title = self:classNamed(row.name, row.class)
@@ -1244,24 +1245,32 @@ function Button:whoName(row)
     return table.concat(parts, " ")
 end
 
--- A row's second line: level and class, then what they play (a dungeon),
--- where they are (a city), or that they're in a group. An alt's is its
--- level and name, in class color.
+-- A row's second line: level and class, then where they are (a city), or
+-- that they're in a group. A dungeon's rows (online now or on an alt) give
+-- the level and character name in class color under the alias, and what
+-- an online one plays.
 function Button:whoDetails(row, sectionId)
     if row.kind == addon.LfgFillCandidates.ALT then
         return join({ row.level and tostring(row.level) or nil, self:classNamed(row.name, row.class),
             row.inGroup and "In a group" or nil })
     end
+    if sectionId == addon.LfgWhoMightJoin.ONLINE then
+        -- As an alt's: the character under the alias, then what they play.
+        local roles
+        if row.roles ~= nil and row.roles[1] ~= nil then
+            local names = {}
+            local index
+            for index = 1, #row.roles do
+                names[index] = addon.Widgets.ROLE_LABELS[row.roles[index]] or row.roles[index]
+            end
+            roles = table.concat(names, ", ")
+        end
+        return join({ row.level and tostring(row.level) or nil, self:classNamed(row.name, row.class), roles,
+            row.inGroup and "In a group" or nil })
+    end
     local parts = { join({ row.level and tostring(row.level) or nil, row.className }) }
     if sectionId == addon.LfgWhoMightJoin.CITY then
         table.insert(parts, row.zone)
-    elseif sectionId == addon.LfgWhoMightJoin.ONLINE and row.roles ~= nil and row.roles[1] ~= nil then
-        local names = {}
-        local index
-        for index = 1, #row.roles do
-            names[index] = addon.Widgets.ROLE_LABELS[row.roles[index]] or row.roles[index]
-        end
-        table.insert(parts, table.concat(names, ", "))
     end
     if row.inGroup then
         table.insert(parts, "In a group")
@@ -1333,7 +1342,7 @@ function Button:refreshWho()
                 local row = self:whoRow(used)
                 row:ClearAllPoints()
                 row:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
-                row.name:SetText(self:whoName(entry))
+                row.name:SetText(self:whoName(entry, section.id))
                 row.sub:SetText(self:whoDetails(entry, section.id))
                 row:SetAlpha(entry.inGroup and 0.5 or 1)
                 row.whisper.row = entry
