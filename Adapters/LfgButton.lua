@@ -345,8 +345,10 @@ function Button:buildDrawer()
     drawer.forYou = ui:Text(drawer, "", "semibold", "small", "gold")
     drawer.forYou:SetPoint("RIGHT", self.drawerClose, "LEFT", -Theme.SPACING.xs, 0)
 
-    -- The player's slot, always on top: Start a group, or their party.
-    local slot = ui:Panel(drawer, { fill = "greenSoft", border = "green" })
+    -- The player's slot, always on top: Start a group, or their party. A
+    -- plain card like the groups below it, so its one green button stands
+    -- out.
+    local slot = ui:Panel(drawer, { fill = "surface", border = "border" })
     slot:SetPoint("TOPLEFT", drawer.heading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     slot:SetWidth(inner)
     drawer.slot = slot
@@ -381,20 +383,20 @@ function Button:buildDrawer()
             slot.tileSlots[index]:SetPoint("LEFT", slot.tileSlots[index - 1], "RIGHT", 6, 0)
         end
     end
-    -- The party's actions: Who might join, Ask in guild and Stop looking
-    -- on a listed party; List your party on one that isn't.
-    local third = (inner - 2 * Theme.SPACING.s - 2 * Theme.SPACING.xs) / 3
-    self.whoButton = ui:Button(slot, LfgButton.WHO_TEXT, "primary", function()
+    -- The party's actions: Who might join (an icon), Ask in guild and Stop
+    -- looking on a listed party; List your party on one that isn't.
+    local half = (inner - 2 * Theme.SPACING.s - addon.Widgets.BUTTON_HEIGHT - 2 * Theme.SPACING.xs) / 2
+    self.whoButton = ui:IconButton(slot, Theme.TEXTURES.person, addon.Widgets.BUTTON_HEIGHT, function()
         owner:OpenWhoMightJoin()
     end)
-    self.whoButton:SetWidth(third)
+    ui:Hint(self.whoButton, LfgButton.WHO_TEXT)
     self.askGuildButton = ui:Button(slot, LfgButton.ASK_GUILD_TEXT, "secondary", function(button)
         if button.line ~= nil and owner.options.onAskInGuild ~= nil then
             owner:CloseDrawer()
             owner.options.onAskInGuild(button.line)
         end
     end)
-    self.askGuildButton:SetWidth(third)
+    self.askGuildButton:SetWidth(half)
     self.endListingButton = ui:Button(slot, LfgButton.STOP_TEXT, "secondary", function()
         owner:CloseDrawer()
         if owner.options.onEndListing ~= nil then
@@ -402,7 +404,7 @@ function Button:buildDrawer()
         end
     end)
     ui:Hint(self.endListingButton, "Your party stays together but shows as Playing.")
-    self.endListingButton:SetWidth(third)
+    self.endListingButton:SetWidth(half)
     -- A raid lists in the full board's editor; a party through the quick
     -- start.
     self.listPartyButton = ui:Button(slot, LfgButton.LIST_TEXT, "primary", function()
@@ -1001,7 +1003,6 @@ function Button:refreshSlot(top)
     self.partyTiles = top.tiles or {}
     showTiles(slot.tileSlots, self.partyTiles)
     local height = pad + 2 + 16 + 2 + 14 + pad + LfgButton.TILE_SIZE + pad
-    local third = (inner - 2 * pad - 2 * Theme.SPACING.xs) / 3
     local below = -(height - pad)
     if actions then
         self.whoButton:ClearAllPoints()
@@ -1013,7 +1014,6 @@ function Button:refreshSlot(top)
         -- Each button's words are set each time it shows: set only at
         -- build, before the drawer had a size, they showed blank in game
         -- (see Widgets' SetLabel).
-        self.whoButton:SetLabel(LfgButton.WHO_TEXT)
         self.askGuildButton:SetLabel(LfgButton.ASK_GUILD_TEXT)
         self.askGuildButton:SetActive(guildLine ~= nil)
         self.endListingButton:SetLabel(LfgButton.STOP_TEXT)
@@ -1347,10 +1347,8 @@ function Button:refreshWho()
     end
     who.legend:ClearAllPoints()
     who.legend:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
-    who.legend:SetText(LfgButton.TREE_TAG .. " has the add-on   |cffd9b038*|r friend   " .. LfgButton.REPLY_TAGS.busy ..
-        "   " .. LfgButton.REPLY_TAGS.ignored .. "\nGreyed: in a group. Whisper opens the chat box filled in," ..
-        " not sent.")
-    y = y + 34 + pad
+    who.legend:SetText(LfgButton.TREE_TAG .. " add-on   |cffd9b038*|r friend   greyed: in a group")
+    y = y + 18 + pad
     who:SetHeight(y)
 end
 

@@ -422,7 +422,8 @@ test.test("lfg button: your listed party shows its tiles, yours glowing, and Edi
     test.assertFalse(button.startButton.shown)
     test.assertFalse(button.listPartyButton.shown)
     test.assertEqual("Edit on the LFG Board", button.editListingButton.hint)
-    test.assertEqual("Who might join", button.whoButton.label.text)
+    -- Who might join is an icon, named on hover.
+    test.assertEqual("Who might join", button.whoButton.hint)
     test.assertEqual("Ask in guild", button.askGuildButton.label.text)
     test.assertEqual("Stop looking", button.endListingButton.label.text)
     test.assertEqual("Your party stays together but shows as Playing.", button.endListingButton.hint)
@@ -639,8 +640,10 @@ test.test("lfg button: Who might join lists its sections, greys guildmates in a 
     -- A city row says which, and an Ignored tag.
     test.assertContains(who.rows[4].sub.text, "Stormwind City")
     test.assertContains(who.rows[4].name.text, "Ignored")
-    test.assertContains(who.legend.text, "has the add-on")
+    -- A one-line legend.
+    test.assertContains(who.legend.text, "add-on")
     test.assertContains(who.legend.text, "in a group")
+    test.assertFalse(string.find(who.legend.text, "\n", 1, true) ~= nil)
 
     -- Whisper asks, and the row turns to Asked.
     who.rows[1].whisper.scripts.OnClick(who.rows[1].whisper)
@@ -725,7 +728,7 @@ test.test("lfg button: the slot's buttons draw their words again each time they 
     -- What each label is told, in order.
     local said = {}
     local _, name
-    for _, name in ipairs({ "whoButton", "endListingButton", "askGuildButton", "startButton" }) do
+    for _, name in ipairs({ "endListingButton", "askGuildButton", "startButton" }) do
         local label = button[name].label
         said[name] = {}
         rawset(label, "SetText", function(self, text)
@@ -738,7 +741,7 @@ test.test("lfg button: the slot's buttons draw their words again each time they 
     button:Update(partyView(addon, { kind = "questing", label = "Questing in Westfall", size = 1, maxSize = 5,
         own = true, listed = true, guildLine = "LF4M questing in Westfall" }))
 
-    local expected = { whoButton = "Who might join", endListingButton = "Stop looking",
+    local expected = { endListingButton = "Stop looking",
         askGuildButton = "Ask in guild", startButton = "Start a group" }
     local field, words
     for field, words in pairs(expected) do

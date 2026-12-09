@@ -620,7 +620,7 @@ Click the button to slide a small drawer out to its left; click again, or its **
 **Your slot** is always on top:
 
 - **Not in a party:** "You're not in a party", your level and zone, and **Start a group**.
-- **In a party:** its purpose, level range, size and whether it's **Open to guild** or "not on the board", with its role tiles: a dungeon's Tank, Healer and DPS (open roles in color, filled ones grey), a person tile per player for anything else. Your own tile glows white, and hovering a filled tile shows who's in it. A listed party you lead has a pencil (**Edit** on the full board), **Who might join**, **Ask in guild** and **Stop looking**; one that isn't listed has **List your party**.
+- **In a party:** its purpose, level range, size and whether it's **Open to guild** or "not on the board", with its role tiles: a dungeon's Tank, Healer and DPS (open roles in color, filled ones grey), a person tile per player for anything else. Your own tile glows white, and hovering a filled tile shows who's in it. A listed party you lead has a pencil (**Edit** on the full board), a person icon (**Who might join**), **Ask in guild** and **Stop looking**; one that isn't listed has **List your party**.
 - **Roles:** click a role tile to change it. The leader (or contact) can change anyone's; a member only their own. The menu offers the roles still open that the member's class plays, and guildmates' boards show the change.
 
 Under it, **Groups for you** lists the groups you could join, a short list that scrolls (one card and the top of the next). Each card shows what it is, its leader, size and level range, its role tiles, and **Ask to join** (or **Whisper** when the leader takes no asks). A gold star after the name means a [friend](#friends) is in it; hover the star for their names. The header shows how many groups there are for you.
@@ -637,7 +637,7 @@ Listing a questing or dungeon group opens [Who might join](#who-might-join).
 
 ### Who might join
 
-**Who might join** opens beside the drawer after you list a questing or dungeon group, and from **Who might join** on your party.
+**Who might join** opens beside the drawer after you list a questing or dungeon group, and from the person icon on your party.
 
 - **Questing:** guildmates **In <your zone>**, then **In a city** at the right level. Alts are never suggested.
 - **Dungeon:** guildmates **Online now** on a character that fits, then **Online on an alt** with an alt that fits.
