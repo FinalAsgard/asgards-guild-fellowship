@@ -17,6 +17,8 @@ local Theme = {
         -- The faint 1px edge around panels and cards.
         border = { 0.24, 0.26, 0.25, 1 },
         text = { 0.93, 0.94, 0.93, 1 },
+        -- A card's soft shadow, under its edge.
+        shadow = { 0, 0, 0, 0.35 },
         muted = { 0.62, 0.64, 0.63, 1 },
         -- Small uppercase section labels.
         label = { 0.52, 0.55, 0.54, 1 },

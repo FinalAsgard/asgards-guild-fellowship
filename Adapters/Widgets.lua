@@ -231,6 +231,18 @@ end
 
 -- Panels and cards ----------------------------------------------------------
 
+-- A soft shadow around `frame`'s rounded edge (corner `radius`): two dark
+-- rounded shapes just past it, fainter outside, behind its own fill.
+function UI:Shadow(frame, radius)
+    local outer = newShape(frame, "BACKGROUND", -8):Place(-2, radius + 2)
+    local inner = newShape(frame, "BACKGROUND", -7):Place(-1, radius + 1)
+    local r, g, b, a = Theme.Color("shadow")
+    outer:SetColor(r, g, b, a * 0.5)
+    inner:SetColor(r, g, b, a)
+    frame.shadowShapes = { outer, inner }
+    return frame
+end
+
 -- Gives an existing `frame` a rounded fill (a COLORS name) and an optional
 -- 1px border, with SetFill and SetBorder, as a panel has.
 function UI:Round(frame, radius, fill, border)

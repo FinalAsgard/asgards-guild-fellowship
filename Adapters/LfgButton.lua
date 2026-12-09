@@ -78,8 +78,10 @@ local LfgButton = {
     -- Who might join: its width, each row's height, and the rows it lists
     -- (more are counted).
     WHO_WIDTH = 300,
-    WHO_ROW_HEIGHT = 34,
-    WHO_ROWS = 14,
+    -- Each guildmate is a small card, WHO_CARD_GAP apart.
+    WHO_ROW_HEIGHT = 38,
+    WHO_CARD_GAP = 4,
+    WHO_ROWS = 12,
     WHO_NONE_TEXT = "Nobody online fits right now.",
     WHO_OTHER_TEXT = "Who might join is for questing and dungeon groups.",
     -- The tags on a row whose guildmate answered a nudge, in the greet
@@ -1184,8 +1186,11 @@ function Button:whoRow(index)
     local inner = LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m
     local row = ui:frame("Frame", who)
     row:SetSize(inner, LfgButton.WHO_ROW_HEIGHT)
+    -- A small card with a soft shadow.
+    ui:Round(row, Theme.RADIUS.button, "surface", "border")
+    ui:Shadow(row, Theme.RADIUS.button)
     row.name = ui:Text(row, "", "semibold", "body", "text")
-    row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -3)
+    row.name:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.s, -4)
     row.sub = ui:Text(row, "", "regular", "small", "muted")
     row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
     row.whisper = ui:Button(row, "Whisper", "secondary", function(button)
@@ -1195,7 +1200,7 @@ function Button:whoRow(index)
         end
     end)
     row.whisper:SetWidth(74)
-    row.whisper:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    row.whisper:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.xs, 0)
     who.rows[index] = row
     return row
 end
@@ -1317,7 +1322,7 @@ function Button:refreshWho()
                     row.whisper:SetActive(true)
                 end
                 row:Show()
-                y = y + LfgButton.WHO_ROW_HEIGHT
+                y = y + LfgButton.WHO_ROW_HEIGHT + LfgButton.WHO_CARD_GAP
             end
         end
         y = y + Theme.SPACING.s

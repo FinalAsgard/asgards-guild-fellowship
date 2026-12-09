@@ -640,6 +640,9 @@ test.test("lfg button: Who might join lists its sections, greys guildmates in a 
     -- A city row says which, and an Ignored tag.
     test.assertContains(who.rows[4].sub.text, "Stormwind City")
     test.assertContains(who.rows[4].name.text, "Ignored")
+    -- Each guildmate is a small card with a soft shadow.
+    test.assertEqual("surface", who.rows[1].fillColor)
+    test.assertEqual(2, #who.rows[1].shadowShapes)
     -- A one-line legend.
     test.assertContains(who.legend.text, "add-on")
     test.assertContains(who.legend.text, "in a group")
