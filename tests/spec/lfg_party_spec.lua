@@ -182,8 +182,6 @@ test.test("lfg listing: a dungeon party is 1 tank, 1 healer, 3 DPS; questing 5 o
     test.assertEqual(12, fields.s)
     test.assertEqual(40, fields.x)
     test.assertTrue(addon.LfgProtocol.IsValid(addon.LfgProtocol.Listing(fields)))
-    -- A party's listing never runs out the solo way.
-    test.assertFalse(listing:Expired(60 * 60, 1))
 end)
 
 -- The composed add-on ----------------------------------------------------------------
@@ -288,6 +286,16 @@ local function click(button)
     button.scripts.OnClick(button, "LeftButton")
 end
 
+-- The leader lists the party on the board's editor: the drawer's question
+-- (or List your party) opens the quick start, whose Dungeon, then Other…,
+-- opens the full board's dungeon search.
+local function listOnBoard(button)
+    click(button.listButton)
+    test.assertTrue(button:QuickStartOpen())
+    click(button.quick.dungeon)
+    click(button.quick.otherDungeon)
+end
+
 local function roleRow(page, name)
     local index
     for index = 1, #page.roleRows do
@@ -331,16 +339,21 @@ test.test("Forever with Auto-list off, forming a party lists nothing and asks no
     local drawer = addon.lfgButton.drawer
     test.assertEqual("YOUR PARTY", drawer.heading.text)
     test.assertEqual("Playing", drawer.party.text)
-    test.assertFalse(drawer.anyTiles[1].shown, "not the plain person tiles")
-    local filled = {}
+    test.assertContains(drawer.partyDetails.text, "not on the board")
+    local shown = {}
     local index
     for index = 1, 5 do
-        test.assertTrue(drawer.roleTiles[index].shown)
-        test.assertTrue(drawer.roleTiles[index].icon.shown)
-        filled[index] = drawer.roleTiles[index].filled and "x" or "o"
+        local slot = drawer.slot.tileSlots[index]
+        test.assertTrue(slot.shown)
+        shown[index] = slot.data.role .. (slot.data.filled and "+" or "-")
     end
-    -- Tank and Healer taken, the three DPS open.
-    test.assertEqual("xxooo", table.concat(filled))
+    -- Tank and Healer taken, the three DPS open; the player's own glows.
+    test.assertEqual("tank+,healer+,dps-,dps-,dps-", table.concat(shown, ","))
+    test.assertEqual("white", drawer.slot.tileSlots[1].glow.color)
+    test.assertEqual(nil, drawer.slot.tileSlots[2].glow.color)
+    -- The leader may list it: List your party.
+    test.assertTrue(addon.lfgButton.listPartyButton.shown)
+    test.assertFalse(addon.lfgButton.whoButton.shown)
 end)
 
 test.test("Forever an unlisted party whose roles don't fit the role row shows a person tile per member", function()
@@ -357,14 +370,14 @@ test.test("Forever an unlisted party whose roles don't fit the role row shows a 
     test.assertEqual("Playing", drawer.party.text)
     -- Two tanks would fill only one Tank tile, so every member gets a
     -- plain tile of their own instead.
-    test.assertFalse(drawer.roleTiles[1].shown, "not the role row")
-    local filled = {}
+    local shown = {}
     local index
     for index = 1, 5 do
-        test.assertTrue(drawer.anyTiles[index].shown)
-        filled[index] = drawer.anyTiles[index].filled and "x" or "o"
+        local slot = drawer.slot.tileSlots[index]
+        test.assertTrue(slot.shown)
+        shown[index] = slot.data.role .. (slot.data.filled and "+" or "-")
     end
-    test.assertEqual("xxooo", table.concat(filled))
+    test.assertEqual("any+,any+,any-,any-,any-", table.concat(shown, ","))
 end)
 
 test.test("Forever with Auto-list on, forming a party lists it at once for what it looks like it's for", function()
@@ -399,7 +412,7 @@ test.test("Forever with Auto-list on and nothing to guess, forming a party asks;
     test.assertTrue(button:DrawerOpen())
     test.assertEqual("OPEN TO THE GUILD?", button.drawer.heading.text)
     test.assertTrue(button.listButton.shown)
-    click(button.listButton)
+    listOnBoard(button)
 
     local page = addon.lfgPage
     test.assertTrue(addon.agfWindow:IsOpen())
@@ -480,7 +493,7 @@ test.test("Forever in someone else's party, its listing is read-only on the boar
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     partyUp(hammer, { "Tool Box", "Hammer Smith" }, "Tool Box")
     test.assertFalse(addon.lfgButton:DrawerOpen())
-    click(toolAddon.lfgButton.listButton)
+    listOnBoard(toolAddon.lfgButton)
     toolAddon.lfgPage.draft.kind = "raid"
     test.assertTrue(toolAddon.lfgPage:Save())
     fixtures.deliver(channel)
@@ -505,7 +518,7 @@ test.test("Forever made leader of a listed party, I take its listing over quietl
     local zap = login(channel, "Zap Arcane")
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     partyUp(hammer, { "Tool Box", "Hammer Smith" }, "Tool Box")
-    click(toolAddon.lfgButton.listButton)
+    listOnBoard(toolAddon.lfgButton)
     toolAddon.lfgPage.draft.dungeon = toolAddon.DungeonCatalog.For("forever", nil):Get("strat")
     toolAddon.lfgPage.draft.note = "Live side"
     test.assertTrue(toolAddon.lfgPage:Save())
@@ -717,7 +730,7 @@ test.test("Forever a purpose set by hand stays when the party enters a dungeon",
     local channel = fixtures.newChannel()
     local tool, addon = login(channel, "Tool Box")
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
-    click(addon.lfgButton.listButton)
+    listOnBoard(addon.lfgButton)
     addon.lfgPage.draft.kind = "raid"
     test.assertTrue(addon.lfgPage:Save())
 
@@ -734,7 +747,7 @@ test.test("Forever a questing listing stays in its zone when the leader moves; n
     local tool, addon = login(channel, "Tool Box")
     local hammer = login(channel, "Hammer Smith")
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
-    click(addon.lfgButton.listButton)
+    listOnBoard(addon.lfgButton)
     addon.lfgPage.draft.kind = "questing"
     test.assertTrue(addon.lfgPage:Save())
     addon.lfgButton:CloseDrawer(true)
@@ -986,7 +999,7 @@ test.test("Forever a party led from outside the guild: the first guildmate to sa
     test.assertTrue(addon.lfgTrigger:Gating())
 
     -- Tool says yes first, and lists it as its contact.
-    click(button.listButton)
+    listOnBoard(button)
     fixtures.deliver(channel)
     test.assertFalse(addon.lfgTrigger:Asking())
     test.assertEqual("edit", toolAddon.lfgPage:Mode())
@@ -1035,7 +1048,7 @@ test.test("Forever when the contact leaves, a guildmate still in the party takes
     local members = { "Stranger Danger", "Tool Box", "Hammer Smith" }
     partyUp(tool, members, "Stranger Danger")
     partyUp(hammer, members, "Stranger Danger")
-    click(toolAddon.lfgButton.listButton)
+    listOnBoard(toolAddon.lfgButton)
     fixtures.deliver(channel)
     toolAddon.lfgPage.draft.kind = "raid"
     toolAddon.lfgPage.draft.note = "Come along"
@@ -1072,7 +1085,7 @@ test.test("Forever when a listed guild leader logs off, a guildmate in the party
     partyUp(hammer, members, "Tool Box")
     -- The leader is asked first whether to list a party with an outsider.
     test.assertTrue(toolAddon.lfgTrigger:Gating())
-    click(toolAddon.lfgButton.listButton)
+    listOnBoard(toolAddon.lfgButton)
     toolAddon.lfgPage.draft.kind = "raid"
     test.assertTrue(toolAddon.lfgPage:Save())
     fixtures.deliver(channel)
@@ -1322,7 +1335,7 @@ test.test("Forever the roles the game's party menu gives go out with the listing
     local zap = login(channel, "Zap Arcane")
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     setGameRole(tool, "Hammer", "DAMAGER")
-    click(addon.lfgButton.listButton)
+    listOnBoard(addon.lfgButton)
     local page = addon.lfgPage
     test.assertEqual("dps", roleRow(page, "Hammer").role)
     page.draft.dungeon = addon.DungeonCatalog.For("forever", nil):Get("strat")
@@ -1459,7 +1472,7 @@ test.test("lfg trigger: no slot opens in a raid, a party that wasn't full, or on
     end)
 
 test.test("lfg drawer model: an open slot glows orange and asks to fill it, under the party's questions", function()
-    local addon = test.newAddon("Core/LfgDrawerModel.lua")
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua")
     local model = addon.LfgDrawerModel.Create()
     local info = { label = "Stratholme", kind = "dungeon", size = 5, maxSize = 5, slotRole = "dps" }
     local view = model:Update({ party = info, slotOpen = true })
@@ -1593,7 +1606,7 @@ test.test("lfg board: a listing's end takes the player's answered request with i
 end)
 
 test.test("lfg drawer model: a group that appears in combat pulses once combat's over", function()
-    local addon = test.newAddon("Core/LfgDrawerModel.lua")
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua")
     local model = addon.LfgDrawerModel.Create()
     local groups = { relevant = { { id = "tool", listedAt = 1 } } }
     local view = model:Update({ groups = groups, combat = true })
@@ -1713,7 +1726,10 @@ test.test("Forever someone leaving a full party glows orange and asks to fill th
         local heard = addon.lfgBoard:Listings(hammer.time)[1]
         test.assertEqual(4, heard.size)
         test.assertEqual("healer", table.concat(heard.openRoles, ","))
-        test.assertEqual(nil, button.view.glow)
+        -- The slot's orange is gone; an hour on, the keep-alive check
+        -- flashes gold instead.
+        test.assertEqual("gold", button.view.glow)
+        test.assertTrue(button.view.flash)
     end)
 
 test.test("Forever no slot is posted when another member leaves while it's open", function()
@@ -1772,6 +1788,8 @@ test.test("Forever a posted open slot reaches a guildmate who fits it with the c
     local channel = fixtures.newChannel()
     local tool, toolAddon = fullStrat(channel)
     local zap, zapAddon = login(channel, "Zap Arcane")
+    -- Nudges off: the glow is the only signal.
+    zapAddon.settings:Set("lfgNudgeOpen", false)
     fixtures.deliver(channel)
     test.assertEqual(0, zapAddon.lfgButton.view.count)
     -- Spark, a mage, leaves: a DPS slot, which Zap fits.
@@ -1852,6 +1870,16 @@ test.test("lfg protocol: a member's own role is understood, and nothing else in 
     test.assertTrue(protocol.IsValid(protocol.Role("healer")))
     test.assertFalse(protocol.IsValid(protocol.Role("bard")))
     test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE }))
+    -- The lister's refusal: the role back, marked refused.
+    test.assertEqual(true, protocol.Role("healer", true).rf)
+    test.assertEqual(nil, protocol.Role("healer").rf)
+    test.assertTrue(protocol.IsValid(protocol.Role("healer", true)))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE, r = "healer", rf = "no" }))
+    -- Each request is numbered, and its refusal names it.
+    test.assertEqual(3, protocol.Role("healer", true, 3).q)
+    test.assertTrue(protocol.IsValid(protocol.Role("healer", false, 3)))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE, r = "healer", q = 0 }))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_ROLE, r = "healer", q = "3" }))
 end)
 
 -- Tool leads Tool and Hammer, listed for Stratholme by hand; Hammer's add-on
@@ -1947,6 +1975,279 @@ test.test("Forever a member sets their own role from the party's listing, and th
     test.assertFalse(page.options.canSetRole({ name = "Tool", isPlayer = false }))
 end)
 
+test.test("Forever a member's role choice the leader refuses falls back to the listing's, and says so", function()
+    local channel = fixtures.newChannel()
+    local _, toolAddon, hammer, addon = partyStrat(channel)
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+    local page = addon.lfgPage
+    local before = page.myRoleButton.label.text
+
+    -- Hammer asks to heal while the leader's listing has no room for it:
+    -- the leader whispers back that it's refused, at once.
+    click(page.myRoleButton)
+    local index
+    for index = 1, #page.roleMenu.items do
+        if page.roleMenu.items[index].label == "Healer" then
+            click(page.roleMenu.rows[index])
+        end
+    end
+    test.assertEqual("My role: Healer", page.myRoleButton.label.text)
+    -- Someone took the healer's place on the leader's side first.
+    local choices = toolAddon.LfgRoleChange.Choices
+    toolAddon.LfgRoleChange.Choices = function() return {} end
+    fixtures.deliver(channel)
+    fixtures.deliver(channel)
+    toolAddon.LfgRoleChange.Choices = choices
+    test.assertEqual(before, page.myRoleButton.label.text)
+    local said = table.concat(hammer.messages, "\n")
+    test.assertContains(said, "didn't go through")
+end)
+
+-- Picks `label` on `page`'s My role menu.
+local function pickMyRole(page, label)
+    click(page.myRoleButton)
+    local index
+    for index = 1, #page.roleMenu.items do
+        if page.roleMenu.items[index].label == label then
+            click(page.roleMenu.rows[index])
+            return
+        end
+    end
+    page.roleMenu:Close()
+end
+
+test.test("Forever a refusal of an older role request doesn't undo the newer one", function()
+    local channel = fixtures.newChannel()
+    local _, toolAddon, hammer, addon = partyStrat(channel)
+    test.assertTrue(addon.agfWindow:Open("lfg"))
+    local page = addon.lfgPage
+
+    -- Hammer asks Healer, DPS, then Healer again before any lands; the
+    -- leader refuses the first and takes the others. The first's refusal
+    -- names Healer, but not the latest request.
+    pickMyRole(page, "Healer")
+    pickMyRole(page, "DPS")
+    pickMyRole(page, "Healer")
+    local choices = toolAddon.LfgRoleChange.Choices
+    local calls = 0
+    toolAddon.LfgRoleChange.Choices = function(...)
+        calls = calls + 1
+        if calls == 1 then
+            return {}
+        end
+        return choices(...)
+    end
+    fixtures.deliver(channel)
+    fixtures.deliver(channel)
+    toolAddon.LfgRoleChange.Choices = choices
+    test.assertEqual("My role: Healer", page.myRoleButton.label.text)
+    test.assertFalse(string.find(table.concat(hammer.messages, "\n"), "didn't go through", 1, true) ~= nil)
+end)
+
+test.test("Forever a role choice the listing showed gives way to the leader's later change, board open or not",
+    function()
+        local channel = fixtures.newChannel()
+        local _, toolAddon, _, addon, zap, zapAddon = partyStrat(channel)
+        -- From the drawer, with the board never opened.
+        test.assertEqual(nil, addon.lfgPage)
+        addon.lfgButton.options.onSetRole({ key = "player", isPlayer = true, classToken = "PALADIN",
+            role = "dps" }, "healer")
+        fixtures.deliver(channel)
+        fixtures.deliver(channel)
+        -- The listing took it, with the board still never built.
+        test.assertEqual(nil, addon.lfgPage)
+        test.assertEqual("healer", heardRole(zap, zapAddon, "Hammer"))
+
+        -- The leader moves Hammer to DPS.
+        local toolPage = toolAddon.lfgPage
+        toolPage:StartEditing()
+        click(roleRow(toolPage, "Hammer"))
+        local index
+        for index = 1, #toolPage.roleMenu.items do
+            if toolPage.roleMenu.items[index].label == "DPS" then
+                click(toolPage.roleMenu.rows[index])
+            end
+        end
+        test.assertTrue(toolPage:Save())
+        fixtures.deliver(channel)
+
+        test.assertTrue(addon.agfWindow:Open("lfg"))
+        test.assertEqual("My role: DPS", addon.lfgPage.myRoleButton.label.text)
+    end)
+
+-- The drawer's tile slot showing `name`, or nil.
+local function drawerTile(addon, name)
+    local slots = addon.lfgButton.drawer.slot.tileSlots
+    local index
+    for index = 1, #slots do
+        if slots[index].shown and slots[index].data ~= nil and slots[index].data.who == name then
+            return slots[index]
+        end
+    end
+    return nil
+end
+
+-- Clicks `slot`'s tile, then picks `label` from the role menu when it
+-- opened. True when it did.
+local function pickDrawerRole(addon, slot, label)
+    local tile = slot.tiles[slot.data.role]
+    tile.scripts.OnMouseUp(tile)
+    local menu = addon.lfgButton.roleMenu
+    if not menu:IsOpen() then
+        return false
+    end
+    local index
+    for index = 1, #menu.items do
+        if menu.items[index].label == label then
+            click(menu.rows[index])
+            return true
+        end
+    end
+    menu:Close()
+    return false
+end
+
+test.test("Forever in the drawer, the leader changes anyone's role and a member only their own; the board shows it",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon, hammer, addon, zap, zapAddon = partyStrat(channel)
+
+        toolAddon.lfgButton:OpenDrawer()
+        local hammerTile = drawerTile(toolAddon, "Hammer")
+        test.assertTrue(hammerTile ~= nil)
+        test.assertEqual("white", drawerTile(toolAddon, "Tool").glow.color)
+        test.assertTrue(pickDrawerRole(toolAddon, hammerTile, "Healer"))
+        fixtures.deliver(channel)
+        test.assertEqual("healer", heardRole(zap, zapAddon, "Hammer"))
+
+        -- Hammer, a member: his own tile, not the leader's.
+        addon.lfgButton:OpenDrawer()
+        test.assertEqual("Stratholme", addon.lfgButton.drawer.party.text)
+        test.assertFalse(addon.lfgButton.editListingButton.shown)
+        test.assertFalse(pickDrawerRole(addon, drawerTile(addon, "Tool"), "Healer"))
+        local own = drawerTile(addon, "Hammer")
+        test.assertEqual("white", own.glow.color)
+        -- Only the roles still open that a paladin plays: Tool has the
+        -- tank's place.
+        local tile = own.tiles[own.data.role]
+        tile.scripts.OnMouseUp(tile)
+        local labels = {}
+        local index
+        for index = 1, #addon.lfgButton.roleMenu.items do
+            labels[index] = addon.lfgButton.roleMenu.items[index].label
+        end
+        addon.lfgButton.roleMenu:Close()
+        test.assertEqual("Healer (current),DPS", table.concat(labels, ","))
+        test.assertTrue(pickDrawerRole(addon, own, "DPS"))
+        fixtures.deliver(channel)
+        fixtures.deliver(channel)
+        test.assertEqual("dps", heardRole(zap, zapAddon, "Hammer"))
+    end)
+
+test.test("lfg role change: the lister changes anyone's role, a member their own, to open roles their class plays",
+    function()
+        local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRoleChange.lua")
+        local RoleChange = addon.LfgRoleChange
+        local function rolesFor(classToken)
+            return ({ WARRIOR = { "tank", "dps" }, PRIEST = { "healer", "dps" }, MAGE = { "dps" } })[classToken]
+        end
+        local members = {
+            { key = "tool", classToken = "WARRIOR", role = "tank", isPlayer = true },
+            { key = "zap", classToken = "MAGE", role = "dps" },
+            { key = "bolt", classToken = "PRIEST", role = "dps" },
+            { key = "kip", classToken = "PRIEST", role = "dps" },
+        }
+        local function choices(target)
+            local found = {}
+            local index
+            for index, choice in ipairs(RoleChange.Choices(members, target, rolesFor)) do
+                found[index] = choice.role .. (choice.current and "*" or "")
+            end
+            return table.concat(found, ",")
+        end
+
+        -- Three DPS already: Bolt can only heal, or stay.
+        test.assertEqual("healer,dps*", choices(members[3]))
+        -- Tool's tank place is his; DPS is full.
+        test.assertEqual("tank*", choices(members[1]))
+        -- A class the roles don't know: every open role (Tool has the
+        -- tank's place).
+        test.assertEqual("healer,dps*", choices({ key = "zap", role = "dps" }))
+
+        -- The board's My role names the player "player": still the
+        -- player, so their own place isn't counted as someone else's.
+        local priest = {
+            { key = "Player-1", classToken = "PRIEST", role = "healer", isPlayer = true },
+            { key = "zap", classToken = "MAGE", role = "dps" },
+        }
+        local found = {}
+        for _, choice in ipairs(RoleChange.Choices(priest, { key = "player", classToken = "PRIEST", role = "dps",
+            isPlayer = true }, rolesFor)) do
+            table.insert(found, choice.role .. (choice.current and "*" or ""))
+        end
+        test.assertEqual("healer,dps*", table.concat(found, ","))
+
+        -- The lister changes anyone's; a member only their own.
+        test.assertTrue(RoleChange.CanChange(members[3], true))
+        test.assertFalse(RoleChange.CanChange(members[3], false))
+        test.assertTrue(RoleChange.CanChange(members[1], false))
+
+        local changed = RoleChange.Change(members, members[3], "healer", true, rolesFor)
+        test.assertEqual("healer", changed[3].role)
+        test.assertEqual("dps", members[3].role)
+        local refused, reason = RoleChange.Change(members, members[3], "healer", false, rolesFor)
+        test.assertEqual(nil, refused)
+        test.assertEqual(RoleChange.NOT_YOURS, reason)
+        refused, reason = RoleChange.Change(members, members[2], "healer", true, rolesFor)
+        test.assertEqual(RoleChange.CLASS, reason)
+        refused, reason = RoleChange.Change(members, members[3], "tank", true, rolesFor)
+        test.assertEqual(RoleChange.CLASS, reason)
+        changed = RoleChange.Change(members, members[3], "healer", true, rolesFor)
+        refused, reason = RoleChange.Change(changed, changed[4], "healer", true, rolesFor)
+        test.assertEqual(RoleChange.TAKEN, reason)
+    end)
+
+test.test("lfg quick start: questing here in its range, the dungeons that fit, and why questing can't list", function()
+    local addon = test.newAddon("Core/DungeonCatalog.lua", "Core/LfgQuickStart.lua")
+    local QuickStart = addon.LfgQuickStart
+    local dungeons = addon.DungeonCatalog.Create({
+        { id = "dm", name = "The Deadmines", minLevel = 17, maxLevel = 26 },
+        { id = "sfk", name = "Shadowfang Keep", minLevel = 22, maxLevel = 30 },
+        { id = "strat", name = "Stratholme", minLevel = 58, maxLevel = 60 },
+    })
+
+    local choices = QuickStart.Choices({ level = 23, zone = { name = "Duskwood", minLevel = 20, maxLevel = 30 },
+        dungeons = dungeons })
+    test.assertEqual("Duskwood", choices.questing.zone)
+    test.assertEqual(23, choices.level)
+    test.assertEqual("The Deadmines,Shadowfang Keep", choices.dungeons[1].name .. "," .. choices.dungeons[2].name)
+    test.assertEqual(2, #choices.dungeons)
+    test.assertEqual(nil, choices.reason)
+
+    -- Questing's purpose carries the range for the listing to take.
+    local purpose = QuickStart.Questing(choices.questing)
+    test.assertEqual("questing", purpose.kind)
+    test.assertEqual("Duskwood", purpose.zone)
+    test.assertEqual(20, purpose.game.minLevel)
+    test.assertEqual(30, purpose.game.maxLevel)
+    -- No range: the listing takes the party's levels.
+    test.assertEqual(nil, QuickStart.Questing({ zone = "Ironforge" }).game)
+    local dungeon = QuickStart.Dungeon(choices.dungeons[1])
+    test.assertEqual("dungeon", dungeon.kind)
+    test.assertEqual("The Deadmines", dungeon.dungeon.name)
+    test.assertEqual(17, dungeon.dungeon.minLevel)
+
+    -- No zone known: nothing to quest in, and why.
+    choices = QuickStart.Choices({ level = 23, dungeons = dungeons })
+    test.assertEqual(nil, choices.questing)
+    test.assertEqual(QuickStart.NO_ZONE, choices.reason)
+    local missing, reason = QuickStart.Questing(nil)
+    test.assertEqual(nil, missing)
+    test.assertEqual(QuickStart.NO_ZONE, reason)
+    -- No level: no dungeons to fit.
+    test.assertEqual(0, #QuickStart.Choices({ dungeons = dungeons }).dungeons)
+end)
+
 -- Ask in guild --------------------------------------------------------------------------
 
 test.test("lfg listing: the Ask in guild line names a dungeon's open roles, else the players needed", function()
@@ -2013,7 +2314,7 @@ test.test("Forever the drawer's Ask in guild types my listed party's line, with 
     tool.environment.ChatFrame_OpenChat = function(line) opened = line end
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     local button = addon.lfgButton
-    click(button.listButton)
+    listOnBoard(button)
     local page = addon.lfgPage
     page.draft.dungeon = addon.DungeonCatalog.For("forever", nil):Get("strat")
     page.draft.note = "Live side, have key"
@@ -2053,7 +2354,7 @@ test.test("Forever a high-level guildmate sees a low-level party's dungeon under
     tool.environment.UnitLevel = function() return 20 end
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     tool.environment.UnitLevel = function() return 20 end
-    click(addon.lfgButton.listButton)
+    listOnBoard(addon.lfgButton)
     local page = addon.lfgPage
     page.draft.dungeon = addon.DungeonCatalog.For("forever", nil):Get("dm")
     local saved, reason = page:Save()

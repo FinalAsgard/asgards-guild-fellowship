@@ -12,14 +12,16 @@ local _, addon = ...
 -- instance glow once that's over, if they're still there. The orange glow
 -- (a slot opened in the player's party) wins over gold.
 --
--- The drawer's top section asks whether to list a party with outsiders in
--- it, or the leader what their party is for, while they're being asked;
--- then whether to fill a slot someone left open, then whether to move a
--- questing listing to the zone its leader went to; else it's the player's
--- party when they're in one, otherwise the newest relevant group, or none.
+-- The drawer's top section, the player's slot, asks whether to list a
+-- party with outsiders in it, or the leader what their party is for, while
+-- they're being asked; then whether to fill a slot someone left open; else
+-- it's the player's party (listed or not) when they're in one or listed,
+-- otherwise Start a group. Below it are the groups that fit the player, as
+-- cards: role tiles (who's in each filled one, which is the player) and
+-- the friends in the group, for its star.
 local LfgDrawerModel = {
-    NONE = "none",
-    NEWEST = "newest",
+    -- Not in a party and not listed: Start a group.
+    START = "start",
     PARTY = "party",
     -- The leader is asked what their party is for.
     ASK = "ask",
@@ -28,6 +30,10 @@ local LfgDrawerModel = {
     GATE = "gate",
     -- Someone left the player's full party: fill the empty slot?
     SLOT = "slot",
+    -- The keep-alive check: still looking?
+    CHECK = "check",
+    -- A nudge: a new group that fits the player.
+    NUDGE = "nudge",
 }
 addon.LfgDrawerModel = LfgDrawerModel
 
@@ -36,6 +42,107 @@ Model.__index = Model
 
 function LfgDrawerModel.Create()
     return setmetatable({ known = {}, unseen = {}, deferred = {} }, Model)
+end
+
+-- The role tiles of a group (a listing on the board, or the player's
+-- party), each { role, filled, who?, classToken?, you? }. A dungeon has
+-- one tile a slot: its members in their roles (a member whose role isn't
+-- known takes a person tile), then its open roles (those `group.openRoles`
+-- asks for, when given) in tank, healer, DPS order. A raid has one person
+-- tile, filled when full; any other group a person tile a slot, its
+-- members first. `group` is { kind, size, maxSize, members? = { { name?,
+-- role?, classToken?, you? } }, openRoles?, tileKind? ("dungeon" for an
+-- unlisted party whose members fit a dungeon's roles) }.
+function LfgDrawerModel.Tiles(group)
+    local tiles = {}
+    if type(group) ~= "table" then
+        return tiles
+    end
+    local members = group.members or {}
+    local size = math.max(group.size or #members, #members)
+    if group.kind == "raid" then
+        return { { role = "any", filled = size >= (group.maxSize or 0) } }
+    end
+    local dungeon = (group.tileKind or group.kind) == "dungeon"
+    local index
+    for index = 1, size do
+        local member = members[index] or {}
+        table.insert(tiles, { role = dungeon and member.role or "any", filled = true, who = member.name,
+            classToken = member.classToken, you = member.you == true, key = member.key, member = members[index] })
+    end
+    local open = math.max((group.maxSize or 0) - size, 0)
+    if not dungeon then
+        for index = 1, open do
+            table.insert(tiles, { role = "any", filled = false })
+        end
+        return tiles
+    end
+    local taken = {}
+    for index = 1, #members do
+        if members[index].role ~= nil then
+            taken[members[index].role] = (taken[members[index].role] or 0) + 1
+        end
+    end
+    local wanted
+    if group.openRoles ~= nil then
+        wanted = {}
+        for index = 1, #group.openRoles do
+            wanted[group.openRoles[index]] = true
+        end
+    end
+    local slots = addon.LfgListing.DUNGEON_ROLES
+    for index = 1, #slots do
+        local slot = slots[index]
+        local count
+        for count = (taken[slot.role] or 0) + 1, slot.count do
+            if open > 0 and (wanted == nil or wanted[slot.role]) then
+                table.insert(tiles, { role = slot.role, filled = false })
+                open = open - 1
+            end
+        end
+    end
+    return tiles
+end
+
+-- Whether `members` (each { role }) fit a dungeon's role tiles: one tank,
+-- one healer and three DPS. Five DPS don't, and neither does a member
+-- whose role isn't known yet: they're shown as person tiles instead, so
+-- every member still fills one.
+function LfgDrawerModel.FitsRoleRow(members)
+    local limits = {}
+    local index
+    for index = 1, #addon.LfgListing.DUNGEON_ROLES do
+        limits[addon.LfgListing.DUNGEON_ROLES[index].role] = addon.LfgListing.DUNGEON_ROLES[index].count
+    end
+    local counts = {}
+    for index = 1, #(members or {}) do
+        local role = members[index].role
+        if role == nil then
+            return false
+        end
+        counts[role] = (counts[role] or 0) + 1
+        if counts[role] > (limits[role] or 0) then
+            return false
+        end
+    end
+    return true
+end
+
+-- The friends in `listing` (by `isFriend`, function(name) -> true for a
+-- starred friend), by name in member order.
+local function friendsIn(listing, isFriend)
+    local friends = {}
+    if type(isFriend) ~= "function" then
+        return friends
+    end
+    local index
+    for index = 1, #(listing.members or {}) do
+        local name = listing.members[index].name
+        if type(name) == "string" and isFriend(name) then
+            table.insert(friends, name)
+        end
+    end
+    return friends
 end
 
 -- A listing as one appearance: a leader listing again later is new again.
@@ -63,9 +170,20 @@ end
 --   requests  the Ask to join requests to the player's listing (LfgRequests)
 --   requestOf function(id) -> the player's own request to join leader
 --             `id`'s listing (LfgBoard:Request), or nil
--- Returns { count, glow = nil | "gold" | "orange", fresh = the relevant
+--   player    { level?, zone? } for Start a group's line
+--   isFriend  function(name) -> true for a starred friend, for the cards'
+--             stars
+--   check     the keep-alive check while it waits for an answer ({ text }:
+--             "You're in Westfall, listed for Duskwood."), or nil
+--   nudge     the listing the player is being nudged about, or nil
+-- The party's `members` ({ name, role?, classToken?, you?, key? }) give
+-- its tiles; `listed` marks a party on the board, and `canList` one the
+-- player may list (List your party).
+-- Returns { count, glow = nil | "gold" | "orange", flash = true while the
+-- check waits (the icon flashes gold), fresh = the relevant
 -- listings new since the last Update that may pulse, top = { kind,
--- listing?, request?, party? }, requests = the requests to the
+-- party?, tiles?, player? }, cards = { { listing, tiles, friends,
+-- request } } for the relevant groups, requests = the requests to the
 -- player }.
 function Model:Update(facts)
     local relevant = facts.groups and facts.groups.relevant or {}
@@ -108,6 +226,8 @@ function Model:Update(facts)
     local glow
     if facts.slotOpen then
         glow = "orange"
+    elseif facts.check ~= nil then
+        glow = "gold"
     elseif not hidden and next(self.unseen) ~= nil then
         glow = "gold"
     end
@@ -118,15 +238,31 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.ASK, party = facts.party }
     elseif facts.slotOpen and facts.party ~= nil then
         top = { kind = LfgDrawerModel.SLOT, party = facts.party }
+    elseif facts.check ~= nil and facts.party ~= nil then
+        top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
+    elseif facts.nudge ~= nil then
+        local listing = facts.nudge
+        top = { kind = LfgDrawerModel.NUDGE, card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
+            friends = friendsIn(listing, facts.isFriend),
+            request = facts.requestOf and facts.requestOf(listing.id) or nil } }
     elseif facts.party ~= nil then
         top = { kind = LfgDrawerModel.PARTY, party = facts.party }
-    elseif relevant[1] ~= nil then
-        top = { kind = LfgDrawerModel.NEWEST, listing = relevant[1],
-            request = facts.requestOf and facts.requestOf(relevant[1].id) or nil }
     else
-        top = { kind = LfgDrawerModel.NONE }
+        top = { kind = LfgDrawerModel.START, player = facts.player or {} }
     end
-    return { count = #relevant, glow = glow, fresh = fresh, top = top, requests = facts.requests or {} }
+    if top.party ~= nil then
+        top.tiles = LfgDrawerModel.Tiles(top.party)
+    end
+    local cards = {}
+    for index = 1, #relevant do
+        local listing = relevant[index]
+        cards[index] = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
+            friends = friendsIn(listing, facts.isFriend),
+            request = facts.requestOf and facts.requestOf(listing.id) or nil }
+    end
+    return { count = #relevant, glow = glow, flash = facts.check ~= nil or nil, fresh = fresh, top = top,
+        cards = cards,
+        requests = facts.requests or {} }
 end
 
 -- The drawer was opened: everything on the board has been seen.

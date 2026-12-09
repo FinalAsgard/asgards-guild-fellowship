@@ -187,22 +187,49 @@ test.test("lfg listing: the note holds 60 characters, trimmed, and an empty one 
     test.assertEqual(nil, listing:Note())
 end)
 
-test.test("lfg listing: a group of one runs out after 30 minutes with nobody joining", function()
+test.test("lfg keep-alive: questing asks every 30 minutes once out of its zone; the rest every hour", function()
+    local KeepAlive = test.newAddon("Core/LfgKeepAlive.lua").LfgKeepAlive
+    local function due(kind, zone, minutes)
+        return KeepAlive.Due({ kind = kind, listedZone = "Duskwood", zone = zone, since = 1000,
+            now = 1000 + minutes * 60 })
+    end
+
+    -- Questing: only after 30 minutes, and only when the leader left the
+    -- zone (or never, while where they are isn't known).
+    test.assertFalse(due("questing", "Westfall", 29))
+    test.assertTrue(due("questing", "Westfall", 30))
+    test.assertFalse(due("questing", "Duskwood", 30))
+    test.assertFalse(due("questing", "Duskwood", 600))
+    test.assertFalse(due("questing", nil, 90))
+    -- Dungeon, raid and other: every hour, wherever they are.
+    test.assertFalse(due("dungeon", "Duskwood", 59))
+    test.assertTrue(due("dungeon", "Duskwood", 60))
+    test.assertTrue(due("raid", nil, 60))
+    test.assertTrue(due("other", "Ironforge", 61))
+    test.assertEqual(60 * 60, KeepAlive.OCCASIONAL_SECONDS)
+    test.assertFalse(KeepAlive.Due({ kind = "dungeon", now = 5000 }))
+
+    test.assertEqual("You're in Westfall, listed for Duskwood.", KeepAlive.Text("Westfall", "Duskwood"))
+    test.assertEqual("You're listed for Stratholme.", KeepAlive.Text(nil, "Stratholme"))
+end)
+
+test.test("lfg listing: a listing never runs out on its own, and says when it started", function()
     local addon = load()
     local listing = addon.LfgListing.Create()
+    test.assertEqual(nil, listing:StartedAt())
     listing:Start({ kind = "raid" }, nil, 1000)
-
-    test.assertFalse(listing:Expired(1000 + 30 * 60 - 1, 1))
-    test.assertTrue(listing:Expired(1000 + 30 * 60, 1))
-
-    -- Once someone joins, it never runs out this way.
-    listing:Start({ kind = "raid" }, nil, 1000)
-    test.assertFalse(listing:Expired(1100, 2))
-    test.assertFalse(listing:Expired(1000 + 60 * 60, 1))
-
+    test.assertEqual(1000, listing:StartedAt())
+    test.assertEqual(nil, addon.LfgListing.SOLO_SECONDS)
+    test.assertEqual(nil, listing.Expired)
     listing:End()
-    test.assertFalse(listing:IsActive())
-    test.assertFalse(listing:Expired(1000 + 60 * 60, 1))
+    test.assertEqual(nil, listing:StartedAt())
+    test.assertEqual(nil, listing:Instance())
+    -- Two starts in one second are two listings.
+    listing:Start({ kind = "raid" }, nil, 1000)
+    local first = listing:Instance()
+    listing:End()
+    listing:Start({ kind = "raid" }, nil, 1000)
+    test.assertTrue(listing:Instance() ~= nil and listing:Instance() ~= first)
 end)
 
 -- LfgBoard ----------------------------------------------------------------------
@@ -574,7 +601,8 @@ local function registerProfileTests(profile)
         test.assertEqual(0, #hammer.addon.lfgBoard:Listings(hammer.time))
     end)
 
-    test.test(profile .. " a listing is re-sent every minute and runs out after 30 minutes alone", function()
+    test.test(profile .. " a listing is re-sent every minute and lives past 30 minutes alone; an hour on, the" ..
+        " leader is asked", function()
         local channel = fixtures.newChannel()
         local tool = login(profile, channel, "Tool Box")
         local hammer = login(profile, channel, "Hammer Smith")
@@ -586,22 +614,40 @@ local function registerProfileTests(profile)
         fixtures.deliver(channel)
         -- Heard every minute, it never goes stale on Hammer's board.
         local minute
-        for minute = 2, 29 do
+        for minute = 2, 59 do
             fixtures.runTimers(tool, 60)
             fixtures.runTimers(hammer, 60)
             fixtures.deliver(channel)
         end
+        test.assertTrue(tool.addon.lfgListing:IsActive())
+        test.assertEqual(1, #hammer.addon.lfgBoard:Listings(hammer.time))
+        test.assertEqual(nil, tool.addon.lfgButton.view.flash)
+
+        -- An hour in: still looking? The icon flashes until answered, and
+        -- the listing stays up meanwhile.
+        fixtures.runTimers(tool, 60)
+        local button = tool.addon.lfgButton
+        test.assertTrue(button.view.flash)
+        test.assertEqual("gold", button.view.glow)
+        test.assertEqual("check", button.view.top.kind)
+        local index
+        for index = 1, 30 do
+            fixtures.runTimers(tool, 60)
+            fixtures.runTimers(hammer, 60)
+            fixtures.deliver(channel)
+        end
+        test.assertTrue(tool.addon.lfgListing:IsActive())
+        test.assertTrue(button.view.flash)
         test.assertEqual(1, #hammer.addon.lfgBoard:Listings(hammer.time))
 
+        -- Still looking: the flashing stops, and the next check is an hour
+        -- away.
+        button.options.onStillLooking()
+        test.assertEqual(nil, button.view.flash)
+        fixtures.runTimers(tool, 59 * 60)
+        test.assertEqual(nil, button.view.flash)
         fixtures.runTimers(tool, 60)
-        fixtures.deliver(channel)
-
-        test.assertFalse(tool.addon.lfgListing:IsActive())
-        test.assertContains(tool.messages[#tool.messages], "nobody joined in 30 minutes")
-        test.assertEqual(0, #hammer.addon.lfgBoard:Listings(hammer.time))
-        -- Nothing more is sent.
-        fixtures.runTimers(tool, 600)
-        test.assertEqual(0, lfgQueued(channel))
+        test.assertTrue(button.view.flash)
     end)
 
     test.test(profile .. " nothing is sent in combat; the listing goes out after", function()
@@ -1457,6 +1503,88 @@ test.test("Forever questing is listed in the zone's levels, and the probe says w
     tool.messages = {}
     fixtures.slash(tool, "probe lfg")
     test.assertContains(table.concat(tool.messages, "\n"), "Zone levels in Ironforge: 25-35, from the game.")
+end)
+
+test.test("Forever questing in Duskwood uses the table's 20-30; the probe prints the raw API and the source", function()
+    local channel = fixtures.newChannel()
+    local tool = login("Forever", channel, "Tool Box")
+    local zap = login("Forever", channel, "Zap Arcane", 25)
+    tool.zone = { mapID = 1431, name = "Duskwood" }
+    tool.environment.WorldMapFrame = {
+        GetMapID = function()
+            return 1431
+        end,
+    }
+    local page = openBoard(tool)
+    click(page.startButton)
+    click(page.kindSelector.buttons[2])
+    click(page.saveButton)
+    fixtures.deliver(channel)
+
+    -- The game gives no levels here, so the table's range is used.
+    local listing = zap.addon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual("Duskwood", listing.purpose)
+    test.assertEqual(20, listing.minLevel)
+    test.assertEqual(30, listing.maxLevel)
+    fixtures.slash(tool, "probe lfg")
+    local printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "Zone levels in Duskwood: 20-30, from the add-on's table")
+    test.assertContains(printed, "C_Map.GetMapLevels: missing.")
+    test.assertContains(printed, "Our map: 1431.")
+    test.assertContains(printed, "World map (WorldMapFrame:GetMapID()): 1431.")
+    test.assertContains(printed, "Major city: no.")
+    -- This client can't check files, so only the Dungeon Finder's own art
+    -- is used, and it has none here.
+    test.assertContains(printed, "Dungeon icons: 0 of ")
+    test.assertContains(printed, "the client can't check files")
+
+    -- With GetMapLevels, its raw returns for both maps; the game's range
+    -- comes first.
+    tool.environment.C_Map.GetMapLevels = function(mapId)
+        if mapId == 1431 then
+            return 18, 30, 0
+        end
+        error("no levels")
+    end
+    tool.environment.WorldMapFrame.GetMapID = function()
+        return 1429
+    end
+    tool.messages = {}
+    fixtures.slash(tool, "probe lfg")
+    printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "Zone levels in Duskwood: 18-30, from the game.")
+    test.assertContains(printed, "C_Map.GetMapLevels: exists.")
+    test.assertContains(printed, "Our map: 1431, GetMapLevels returns 18, 30, 0.")
+    test.assertContains(printed, "World map (WorldMapFrame:GetMapID()): 1429, GetMapLevels returns error: ")
+
+    -- A city: no range anywhere, so the party's levels; the probe says
+    -- it's a city.
+    tool.environment.C_Map.GetMapLevels = nil
+    tool.zone = { mapID = 1455, name = "Ironforge" }
+    tool.messages = {}
+    fixtures.slash(tool, "probe lfg")
+    printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "the fallback")
+    test.assertContains(printed, "Major city: yes.")
+end)
+
+test.test("Forever dungeon cards show the game's art where it loads, else the generic icon", function()
+    local channel = fixtures.newChannel()
+    local tool = login("Forever", channel, "Tool Box")
+    tool.environment.GetFileIDFromPath = function(path)
+        if path == "Interface\\LFGFrame\\LFGIcon-Stratholme" then
+            return 12345
+        end
+        return nil
+    end
+
+    local options = tool.addon.lfgButton.options
+    test.assertEqual("Interface\\LFGFrame\\LFGIcon-Stratholme", options.dungeonIcon("Stratholme"))
+    test.assertEqual(nil, options.dungeonIcon("Scholomance"))
+    fixtures.slash(tool, "probe lfg")
+    local printed = table.concat(tool.messages, "\n")
+    test.assertContains(printed, "Dungeon icons: 1 of ")
+    test.assertContains(printed, "generic for ")
 end)
 
 -- Greetings ---------------------------------------------------------------------

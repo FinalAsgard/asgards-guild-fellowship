@@ -231,6 +231,18 @@ end
 
 -- Panels and cards ----------------------------------------------------------
 
+-- A soft shadow around `frame`'s rounded edge (corner `radius`): two dark
+-- rounded shapes just past it, fainter outside, behind its own fill.
+function UI:Shadow(frame, radius)
+    local outer = newShape(frame, "BACKGROUND", -8):Place(-2, radius + 2)
+    local inner = newShape(frame, "BACKGROUND", -7):Place(-1, radius + 1)
+    local r, g, b, a = Theme.Color("shadow")
+    outer:SetColor(r, g, b, a * 0.5)
+    inner:SetColor(r, g, b, a)
+    frame.shadowShapes = { outer, inner }
+    return frame
+end
+
 -- Gives an existing `frame` a rounded fill (a COLORS name) and an optional
 -- 1px border, with SetFill and SetBorder, as a panel has.
 function UI:Round(frame, radius, fill, border)
@@ -352,6 +364,31 @@ function UI:IconButton(parent, texture, size, onClick)
         button.selected = selected == true
         backdrop(button.selected)
     end
+    return button
+end
+
+-- An icon on a button's face, `size` square: raised and edged like a
+-- secondary Button, lighter on mouseover, so it reads as one to press.
+function UI:BoxedIconButton(parent, texture, size, onClick)
+    local button = self:frame("Button", parent)
+    button:SetSize(size, size)
+    round(button, Theme.RADIUS.button, "raised", "border")
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetTexture(texture)
+    button.icon:SetPoint("TOPLEFT", button, "TOPLEFT", 6, -6)
+    button.icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -6, 6)
+    button.icon:SetVertexColor(Theme.Color("text"))
+    button:SetScript("OnEnter", function(self)
+        self:SetFill("hover")
+    end)
+    button:SetScript("OnLeave", function(self)
+        self:SetFill("raised")
+    end)
+    button:SetScript("OnClick", function(self)
+        if onClick ~= nil then
+            onClick(self)
+        end
+    end)
     return button
 end
 
@@ -1685,52 +1722,84 @@ end
 
 -- A soft glow around `parent`, hidden until SetGlow(color) (a COLORS name:
 -- "gold" or "orange"); SetGlow(nil) hides it. Pulse() flashes it once,
--- where the client can animate.
-function UI:Glow(parent, spread)
+-- where the client can animate. `layers` (default 1) copies of it are
+-- stacked for a brighter glow.
+function UI:Glow(parent, spread, layers)
     spread = spread or 10
-    local glow = parent:CreateTexture(nil, "BACKGROUND", nil, -8)
-    glow:SetTexture(Theme.TEXTURES.glow)
-    glow:SetBlendMode("ADD")
-    glow:SetPoint("TOPLEFT", parent, "TOPLEFT", -spread, spread)
-    glow:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", spread, -spread)
-    glow:Hide()
-    local pulse
-    if type(glow.CreateAnimationGroup) == "function" then
-        local ok, group = pcall(glow.CreateAnimationGroup, glow)
-        if ok and type(group) == "table" and type(group.CreateAnimation) == "function" then
-            -- One pulse: dim, then back to full.
-            local dim = group:CreateAnimation("Alpha")
-            local back = group:CreateAnimation("Alpha")
-            if type(dim) == "table" and type(back) == "table" then
-                dim:SetFromAlpha(1)
-                dim:SetToAlpha(0.3)
-                dim:SetDuration(0.35)
-                dim:SetOrder(1)
-                back:SetFromAlpha(0.3)
-                back:SetToAlpha(1)
-                back:SetDuration(0.35)
-                back:SetOrder(2)
-                pulse = group
+    local holder = { layers = {} }
+    local layer
+    for layer = 1, layers or 1 do
+        local glow = parent:CreateTexture(nil, "BACKGROUND", nil, -8)
+        glow:SetTexture(Theme.TEXTURES.glow)
+        glow:SetBlendMode("ADD")
+        glow:SetPoint("TOPLEFT", parent, "TOPLEFT", -spread, spread)
+        glow:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", spread, -spread)
+        glow:Hide()
+        local pulse
+        if type(glow.CreateAnimationGroup) == "function" then
+            local ok, group = pcall(glow.CreateAnimationGroup, glow)
+            if ok and type(group) == "table" and type(group.CreateAnimation) == "function" then
+                -- One pulse: dim, then back to full.
+                local dim = group:CreateAnimation("Alpha")
+                local back = group:CreateAnimation("Alpha")
+                if type(dim) == "table" and type(back) == "table" then
+                    dim:SetFromAlpha(1)
+                    dim:SetToAlpha(0.3)
+                    dim:SetDuration(0.35)
+                    dim:SetOrder(1)
+                    back:SetFromAlpha(0.3)
+                    back:SetToAlpha(1)
+                    back:SetDuration(0.35)
+                    back:SetOrder(2)
+                    pulse = group
+                end
             end
         end
+        holder.layers[layer] = { texture = glow, pulse = pulse }
     end
-    local holder = { texture = glow }
+    holder.texture = holder.layers[1].texture
     function holder.SetGlow(_, color)
         holder.color = color
-        if color == nil then
-            glow:Hide()
+        local index
+        for index = 1, #holder.layers do
+            local glow, pulse = holder.layers[index].texture, holder.layers[index].pulse
+            if color == nil then
+                glow:Hide()
+                if pulse ~= nil then
+                    pulse:Stop()
+                end
+            else
+                glow:SetVertexColor(Theme.Color(color))
+                glow:Show()
+            end
+        end
+    end
+    -- Flash(true) pulses it over and over until Flash(false).
+    function holder.Flash(_, on)
+        holder.flashing = on == true
+        local index
+        for index = 1, #holder.layers do
+            local pulse = holder.layers[index].pulse
             if pulse ~= nil then
                 pulse:Stop()
+                pcall(pulse.SetLooping, pulse, holder.flashing and "REPEAT" or "NONE")
+                if holder.flashing then
+                    pulse:Play()
+                end
             end
-            return
         end
-        glow:SetVertexColor(Theme.Color(color))
-        glow:Show()
     end
     function holder.Pulse()
-        if pulse ~= nil and holder.color ~= nil then
-            pulse:Stop()
-            pulse:Play()
+        if holder.color == nil then
+            return
+        end
+        local index
+        for index = 1, #holder.layers do
+            local pulse = holder.layers[index].pulse
+            if pulse ~= nil then
+                pulse:Stop()
+                pulse:Play()
+            end
         end
     end
     return holder

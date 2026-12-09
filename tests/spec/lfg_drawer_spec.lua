@@ -5,7 +5,7 @@ local fakeFrames = require("tests.fake_frames")
 -- LfgDrawerModel ---------------------------------------------------------------------
 
 local function newModel()
-    return test.newAddon("Core/LfgDrawerModel.lua").LfgDrawerModel
+    return test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua").LfgDrawerModel
 end
 
 local function listing(id, listedAt)
@@ -96,17 +96,74 @@ test.test("lfg drawer model: a group gone from the board stops glowing; orange w
     test.assertEqual("gold", model:Update({ groups = groups(listing("b")) }).glow)
 end)
 
-test.test("lfg drawer model: the drawer shows the party, else the newest group, else none", function()
+test.test("lfg drawer model: the slot is Start a group, else the party; each fitting group is a card", function()
     local Model = newModel()
     local model = Model.Create()
 
-    test.assertEqual(Model.NONE, model:Update({ groups = groups() }).top.kind)
-    local view = model:Update({ groups = groups(listing("new"), listing("old")) })
-    test.assertEqual(Model.NEWEST, view.top.kind)
-    test.assertEqual("new", view.top.listing.id)
-    view = model:Update({ groups = groups(listing("new")), party = { size = 3, maxSize = 5, label = "Stratholme" } })
+    local view = model:Update({ groups = groups(), player = { level = 21, zone = "Duskwood" } })
+    test.assertEqual(Model.START, view.top.kind)
+    test.assertEqual(21, view.top.player.level)
+    test.assertEqual(0, #view.cards)
+
+    local friendly = listing("new")
+    friendly.members = { { name = "Thorgrim", role = "tank" }, { name = "Bobmage", role = "dps" } }
+    view = model:Update({ groups = groups(friendly, listing("old")),
+        isFriend = function(name) return name == "Bobmage" end,
+        requestOf = function(id) return id == "old" and { state = "pending" } or nil end })
+    test.assertEqual(Model.START, view.top.kind)
+    test.assertEqual(2, #view.cards)
+    test.assertEqual("new", view.cards[1].listing.id)
+    -- The star's friends, and the player's own request to each group.
+    test.assertEqual("Bobmage", table.concat(view.cards[1].friends, ","))
+    test.assertEqual(0, #view.cards[2].friends)
+    test.assertEqual("pending", view.cards[2].request.state)
+
+    view = model:Update({ groups = groups(listing("new")), party = { kind = "dungeon", size = 3, maxSize = 5,
+        label = "Stratholme", members = { { name = "Harry", role = "tank", you = true } } } })
     test.assertEqual(Model.PARTY, view.top.kind)
     test.assertEqual("Stratholme", view.top.party.label)
+    -- The party's tiles, the player's marked.
+    test.assertTrue(view.top.tiles[1].you)
+    test.assertEqual("Harry", view.top.tiles[1].who)
+    -- Groups for you still show under a party.
+    test.assertEqual(1, #view.cards)
+end)
+
+test.test("lfg drawer model: a dungeon's tiles are its members' roles, then the roles it asks for", function()
+    local Model = newModel()
+    local function tiles(group)
+        local shown = {}
+        local index
+        for index, tile in ipairs(Model.Tiles(group)) do
+            shown[index] = tile.role .. (tile.filled and "+" or "-")
+        end
+        return table.concat(shown, ",")
+    end
+
+    -- A tank and two DPS in: the healer and a DPS are open.
+    local dungeon = { kind = "dungeon", size = 3, maxSize = 5, members = { { name = "Thorgrim", role = "tank" },
+        { name = "Bobmage", role = "dps" }, { name = "Gimlison", role = "dps" } } }
+    test.assertEqual("tank+,dps+,dps+,healer-,dps-", tiles(dungeon))
+    test.assertEqual("Bobmage", Model.Tiles(dungeon)[2].who)
+    -- A posted slot asks for one role only.
+    dungeon.size, dungeon.openRoles = 4, { "healer" }
+    table.insert(dungeon.members, { name = "Kettlebrew", role = "dps" })
+    test.assertEqual("tank+,dps+,dps+,dps+,healer-", tiles(dungeon))
+    -- A member whose role isn't known takes a person tile.
+    test.assertEqual("any+,tank-,healer-,dps-,dps-", tiles({ kind = "dungeon", size = 1, maxSize = 5,
+        members = { { name = "Tool" } } }))
+    -- Questing (and Other): a person tile a slot, the members first; a
+    -- raid: one, filled when full.
+    test.assertEqual("any+,any+,any-,any-,any-", tiles({ kind = "questing", size = 2, maxSize = 5 }))
+    test.assertEqual("any-", tiles({ kind = "raid", size = 12, maxSize = 40 }))
+    test.assertEqual("any+", tiles({ kind = "raid", size = 40, maxSize = 40 }))
+    -- An unlisted party whose members fit a dungeon's roles shows them.
+    local playing = { kind = "other", tileKind = "dungeon", size = 2, maxSize = 5,
+        members = { { role = "dps" }, { role = "healer" } } }
+    test.assertEqual("dps+,healer+,tank-,dps-,dps-", tiles(playing))
+    test.assertTrue(Model.FitsRoleRow(playing.members))
+    test.assertFalse(Model.FitsRoleRow({ { role = "tank" }, { role = "tank" } }))
+    test.assertFalse(Model.FitsRoleRow({ { role = "dps" }, {} }))
 end)
 
 test.test("lfg drawer model: a solo listing is the drawer's top, and still lets groups glow and pulse", function()
@@ -133,51 +190,114 @@ end)
 
 -- The button and its drawer ----------------------------------------------------------
 
+-- A tooltip that records what it shows.
+local function recordingTooltip()
+    local tooltip = { shown = false }
+    function tooltip.SetOwner(self, owner) self.owner = owner end
+    function tooltip.SetText(self, text) self.text = text end
+    function tooltip.Show(self) self.shown = true end
+    function tooltip.Hide(self) self.shown = false end
+    return tooltip
+end
+
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
-        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua")
+        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
+        "Core/LfgFillCandidates.lua", "Core/LfgWhoMightJoin.lua",
+        "Core/LfgBoard.lua")
     local environment = fakeFrames.install({})
-    local state = { opened = 0, started = 0, seen = 0 }
+    environment.GameTooltip = recordingTooltip()
+    local state = { opened = 0, seen = 0, editors = {}, listed = {}, roles = {} }
     local button = addon.LfgButton.Create({ environment = environment }, {
         frameName = "AgfTestLfgButton",
         shown = function() return true end,
         onOpenBoard = function() state.opened = state.opened + 1 end,
         onHide = function() end,
         onDrawerOpened = function() state.seen = state.seen + 1 end,
-        onStartGroup = function() state.started = state.started + 1 end,
-        onEditListing = function() state.edited = (state.edited or 0) + 1 end,
+        onOpenEditor = function(kind) table.insert(state.editors, tostring(kind)) end,
         onEndListing = function() state.ended = (state.ended or 0) + 1 end,
-        onFindGuildmates = function() state.found = (state.found or 0) + 1 end,
+        whoMightJoin = function() return state.whoView end,
+        onWhoWhisper = function(row)
+            state.whispered = row.name
+            row.asked = true
+        end,
+        onStillLooking = function() state.still = (state.still or 0) + 1 end,
+        quickStart = function()
+            return state.choices or { level = 21, questing = { zone = "Duskwood", minLevel = 20, maxLevel = 30 },
+                dungeons = { { id = "dm", name = "The Deadmines", minLevel = 17, maxLevel = 26 },
+                    { id = "wc", name = "Wailing Caverns", minLevel = 17, maxLevel = 24 } } }
+        end,
+        onQuickList = function(purpose)
+            table.insert(state.listed, purpose)
+            return state.listFails == nil, state.listFails
+        end,
+        canSetRole = function(member) return member.isPlayer == true end,
+        roleChoices = function()
+            return { { role = "tank", current = true }, { role = "healer", current = false },
+                { role = "dps", current = false } }
+        end,
+        onSetRole = function(member, role) table.insert(state.roles, member.name .. "=" .. role) end,
         dungeonIcon = function() return nil end,
     })
     button:Refresh()
     return button, state, addon
 end
 
-local NEWEST = {
+local STRAT = {
     id = "tool", kind = "dungeon", purpose = "Stratholme", leader = "Tool", size = 1, maxSize = 5,
-    openRoles = { "healer", "dps" },
+    openRoles = { "healer", "dps" }, minLevel = 58, maxLevel = 60,
+    members = { { name = "Tool", role = "tank" } },
 }
 
-test.test("lfg button: shows the count and the glow it's given, pulsing for each new group", function()
+-- A view with the player alone and `cards` (each { listing, tiles?,
+-- friends?, request? }).
+local function startView(cards, count)
+    return { count = count or #(cards or {}), fresh = {}, top = { kind = "start", player = { level = 21,
+        zone = "Duskwood" } }, cards = cards or {} }
+end
+
+-- `party` (LfgDrawerModel's) on top, with its tiles.
+local function partyView(addon, party)
+    return { count = 0, fresh = {}, top = { kind = "party", party = party,
+        tiles = addon.LfgDrawerModel.Tiles(party) }, cards = {} }
+end
+
+-- What tile slots show: "tank+" for a filled tank, "dps-" for an open DPS.
+local function tileText(slots)
+    local shown = {}
+    local index
+    for index = 1, #slots do
+        if slots[index].shown and slots[index].data ~= nil then
+            table.insert(shown, slots[index].data.role .. (slots[index].data.filled and "+" or "-"))
+        end
+    end
+    return table.concat(shown, ",")
+end
+
+test.test("lfg button: shows the count and a strong glow, pulsing for each new group", function()
     local button = newButton()
     local pulses = 0
     button.glow.Pulse = function() pulses = pulses + 1 end
 
-    button:Update({ count = 2, glow = "gold", fresh = { NEWEST, NEWEST }, top = { kind = "newest", listing = NEWEST } })
+    local view = startView({}, 2)
+    view.glow, view.fresh = "gold", { STRAT, STRAT }
+    button:Update(view)
 
     test.assertEqual(2, button.count.count)
     test.assertTrue(button.count.shown)
     test.assertEqual("gold", button.glow.color)
     test.assertEqual(2, pulses)
-    button:Update({ count = 0, fresh = {}, top = { kind = "none" } })
+    -- About 3x today's glow: three layers.
+    test.assertEqual(3, #button.glow.layers)
+    test.assertTrue(button.glow.layers[3].texture.shown)
+    button:Update(startView({}, 0))
     test.assertFalse(button.count.shown)
     test.assertEqual(nil, button.glow.color)
 end)
 
 test.test("lfg button: left-click slides the drawer out and back; its X closes only the drawer", function()
     local button, state = newButton()
-    button:Update({ count = 0, fresh = {}, top = { kind = "none" } })
+    button:Update(startView())
 
     button.button.scripts.OnClick(button.button, "LeftButton")
     test.assertTrue(button:DrawerOpen())
@@ -193,262 +313,508 @@ test.test("lfg button: left-click slides the drawer out and back; its X closes o
     test.assertEqual(0, state.opened)
 end)
 
-test.test("lfg button: a click in the drawer that isn't a button opens the board", function()
+test.test("lfg button: a click in the drawer that isn't a button opens the board; Start a group doesn't", function()
     local button, state = newButton()
-    button:Update({ count = 0, fresh = {}, top = { kind = "none" } })
+    button:Update(startView())
     button:OpenDrawer()
 
     button.drawer.scripts.OnMouseUp(button.drawer, "LeftButton")
     test.assertEqual(1, state.opened)
 
+    -- Start a group opens the quick start, never the board.
     button.startButton.scripts.OnClick(button.startButton)
-    test.assertEqual(1, state.started)
+    test.assertTrue(button:QuickStartOpen())
+    test.assertTrue(button.quick.shown)
     test.assertEqual(1, state.opened)
+    test.assertEqual(0, #state.editors)
 end)
 
-test.test("lfg button: the drawer's newest group, none, and the party", function()
-    local button, _, addon = newButton()
+test.test("lfg button: alone, the slot offers Start a group over the groups for you", function()
+    local button = newButton()
     button:OpenDrawer()
-
-    button:Update({ count = 1, fresh = {}, top = { kind = "newest", listing = NEWEST } })
     local drawer = button.drawer
-    test.assertEqual("NEW FOR YOU", drawer.heading.text)
-    test.assertEqual("Stratholme", drawer.purpose.text)
-    test.assertEqual("Tool \194\183 1/5 \194\183 needs Healer, DPS", drawer.details.text)
-    test.assertEqual(addon.Theme.TEXTURES.dungeon, drawer.iconTexture)
-    test.assertTrue(button.askButton.shown)
-    -- This leader takes no asks: Whisper instead.
-    test.assertEqual("Whisper Tool", button.askButton.label.text)
-    test.assertTrue(button.askButton.active)
-    test.assertTrue(button.startButton.shown)
-    test.assertFalse(drawer.empty.shown)
 
-    button:Update({ count = 0, fresh = {}, top = { kind = "none" } })
+    button:Update(startView())
+    test.assertEqual("GUILD LFG", drawer.heading.text)
+    test.assertEqual("You're not in a party", drawer.party.text)
+    test.assertEqual("Level 21 \194\183 Duskwood", drawer.partyDetails.text)
+    test.assertTrue(button.startButton.shown)
+    test.assertFalse(button.editListingButton.shown)
+    test.assertFalse(button.whoButton.shown)
+    test.assertFalse(button.listPartyButton.shown)
+    test.assertEqual("GROUPS FOR YOU", drawer.groupsLabel.text)
     test.assertTrue(drawer.empty.shown)
     test.assertEqual("No groups for you right now", drawer.empty.text)
-    test.assertFalse(drawer.purpose.shown)
-    test.assertTrue(button.startButton.shown)
-
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
-        kind = "dungeon", label = "Stratholme", size = 3, maxSize = 5, openRoles = { "healer", "dps" },
-        note = "Live side", members = { { role = "tank" }, { role = "dps" }, { role = "dps" } },
-    } } })
-    test.assertEqual("YOUR PARTY", drawer.heading.text)
-    test.assertEqual("Stratholme", drawer.party.text)
-    test.assertEqual("3/5 \194\183 needs Healer, DPS", drawer.partyDetails.text)
-    test.assertEqual("Live side", drawer.note.text)
-    -- The slots as the Your listing card shows them: role tiles with their
-    -- icons, filled grey, open in color.
-    local filled = {}
-    local index
-    for index = 1, 5 do
-        test.assertTrue(drawer.roleTiles[index].shown)
-        test.assertTrue(drawer.roleTiles[index].icon.shown)
-        filled[index] = drawer.roleTiles[index].filled and "x" or "o"
-    end
-    test.assertEqual("xoxxo", table.concat(filled))
-    test.assertFalse(drawer.anyTiles[1].shown)
-    test.assertFalse(button.startButton.shown)
-
-    -- An unlisted party (Playing) shows its members' roles.
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
-        kind = "other", size = 3, maxSize = 5, members = { { role = "dps" }, { role = "healer" }, { role = "dps" } },
-    } } })
-    filled = {}
-    for index = 1, 5 do
-        test.assertTrue(drawer.roleTiles[index].shown)
-        filled[index] = drawer.roleTiles[index].filled and "x" or "o"
-    end
-    test.assertEqual("oxxxo", table.concat(filled))
-    test.assertFalse(drawer.anyTiles[1].shown)
-
-    -- A member whose role isn't known yet: a person tile each, both filled.
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
-        kind = "other", size = 2, maxSize = 5, members = { { role = "dps" }, {} },
-    } } })
-    test.assertFalse(drawer.roleTiles[1].shown)
-    filled = {}
-    for index = 1, 5 do
-        test.assertTrue(drawer.anyTiles[index].shown)
-        filled[index] = drawer.anyTiles[index].filled and "x" or "o"
-    end
-    test.assertEqual("xxooo", table.concat(filled))
-
-    -- Questing: person tiles, the first `size` filled; a raid: one tile.
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
-        kind = "questing", label = "Questing in Duskwood", size = 2, maxSize = 5,
-    } } })
-    test.assertFalse(drawer.roleTiles[1].shown)
-    test.assertTrue(drawer.anyTiles[2].filled)
-    test.assertFalse(drawer.anyTiles[3].filled)
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
-        kind = "raid", label = "Raid", size = 12, maxSize = 40,
-    } } })
-    test.assertTrue(drawer.raidTile.shown)
-    test.assertFalse(drawer.raidTile.filled)
-    test.assertFalse(drawer.anyTiles[1].shown)
-
-    -- A title too long for one line wraps (at words, within the drawer)
-    -- and the drawer grows by the extra line.
-    local oneLine = drawer.height
-    rawset(drawer.party, "GetNumLines", function() return 2 end)
-    rawset(drawer.party, "GetStringHeight", function() return 36 end)
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = {
-        kind = "questing", label = "Questing in Stranglethorn Vale", size = 2, maxSize = 5,
-    } } })
-    test.assertEqual(oneLine + 18, drawer.height)
-    test.assertTrue(drawer.party.wordWrap)
+    test.assertEqual("", drawer.forYou.text)
 end)
 
-test.test("lfg button: a solo listing shows as Open to the guild, with Edit and Stop looking", function()
-    local button, state = newButton()
+test.test("lfg button: a group card shows what it is, its leader, size and range, its tiles and the friends' star",
+    function()
+        local button, _, addon = newButton()
+        button:OpenDrawer()
+        local drawer = button.drawer
+        local tooltip = button.environment.GameTooltip
+
+        local questing = { id = "elrondia", kind = "questing", purpose = "Duskwood", leader = "Elrondia", size = 2,
+            maxSize = 5, minLevel = 20, maxLevel = 30, acceptsAsk = true }
+        button:Update(startView({
+            { listing = STRAT, tiles = addon.LfgDrawerModel.Tiles(STRAT), friends = { "Tool" } },
+            { listing = questing, tiles = addon.LfgDrawerModel.Tiles(questing), friends = {} },
+        }))
+        test.assertEqual("2 for you", drawer.forYou.text)
+        test.assertFalse(drawer.empty.shown)
+        local card = drawer.cards[1]
+        test.assertTrue(card.shown)
+        test.assertEqual("Stratholme", card.name.text)
+        test.assertEqual("Tool \194\183 1/5 \194\183 58\226\128\14760", card.sub.text)
+        test.assertEqual(addon.Theme.TEXTURES.dungeon, card.iconTexture)
+        test.assertEqual("tank+,healer-,dps-,dps-,dps-", tileText(card.tileSlots))
+        -- This leader takes no asks: Whisper instead.
+        test.assertEqual("Whisper", card.ask.label.text)
+        -- The star: hovering it names the friends in the group.
+        test.assertTrue(card.star.shown)
+        card.star.scripts.OnEnter(card.star)
+        test.assertEqual("Friends here: Tool", tooltip.text)
+        -- Hovering a filled role names who's in it; an open one, nobody.
+        local tank = card.tileSlots[1].tiles.tank
+        tank.scripts.OnEnter(tank)
+        test.assertEqual("Tool \194\183 Tank", tooltip.text)
+        tooltip.text = nil
+        local healer = card.tileSlots[2].tiles.healer
+        healer.scripts.OnEnter(healer)
+        test.assertEqual(nil, tooltip.text)
+
+        local second = drawer.cards[2]
+        test.assertEqual("Questing in Duskwood", second.name.text)
+        test.assertEqual(addon.Theme.TEXTURES.tree, second.iconTexture)
+        test.assertEqual("any+,any+,any-,any-,any-", tileText(second.tileSlots))
+        test.assertFalse(second.star.shown)
+        test.assertEqual("Ask to join", second.ask.label.text)
+        -- Two cards: one and a peek of the next, faded at the bottom.
+        test.assertTrue(drawer.fade.shown)
+        test.assertEqual(addon.LfgButton.LIST_HEIGHT, drawer.groupsArea.height)
+
+        -- One card: all of it, no fade.
+        button:Update(startView({ { listing = questing, tiles = addon.LfgDrawerModel.Tiles(questing) } }))
+        test.assertFalse(drawer.fade.shown)
+        test.assertEqual(addon.LfgButton.CARD_HEIGHT, drawer.groupsArea.height)
+        test.assertFalse(drawer.cards[2].shown)
+    end)
+
+test.test("lfg button: your listed party shows its tiles, yours glowing, and Edit, Who might join, Ask in guild and" ..
+    " Stop looking", function()
+    local button, state, addon = newButton()
+    button.options.onAskInGuild = function(line) state.asked = line end
     button:OpenDrawer()
     local drawer = button.drawer
-    local party = { kind = "dungeon", label = "Stratholme", size = 1, maxSize = 5, openRoles = { "tank", "healer", "dps" },
-        note = "Bring a key", members = { { role = "dps" } }, solo = true, own = true }
+    local party = { kind = "dungeon", label = "The Deadmines", size = 3, maxSize = 5, minLevel = 17, maxLevel = 26,
+        openRoles = { "healer", "dps" }, own = true, listed = true, guildLine = "LF healer and DPS",
+        members = { { name = "Harrydor", role = "tank", you = true, isPlayer = true },
+            { name = "Bobmage", role = "dps" }, { name = "Gimlison", role = "dps" } } }
 
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = party } })
-    test.assertEqual("OPEN TO THE GUILD", drawer.heading.text)
-    test.assertEqual("Stratholme", drawer.party.text)
-    test.assertContains(drawer.partyDetails.text, "1/5")
-    test.assertEqual("Bring a key", drawer.note.text)
-    test.assertTrue(button.editListingButton.shown)
-    test.assertTrue(button.endListingButton.shown)
+    button:Update(partyView(addon, party))
+    test.assertEqual("YOUR PARTY", drawer.heading.text)
+    test.assertEqual("The Deadmines", drawer.party.text)
+    test.assertEqual("17\226\128\14726 \194\183 3/5 \194\183 Open to guild", drawer.partyDetails.text)
+    test.assertEqual("tank+,dps+,dps+,healer-,dps-", tileText(drawer.slot.tileSlots))
+    test.assertEqual("white", drawer.slot.tileSlots[1].glow.color)
+    test.assertEqual(nil, drawer.slot.tileSlots[2].glow.color)
+    -- Yours has a white outline too; the others none.
+    test.assertEqual("white", drawer.slot.tileSlots[1].tiles.tank.borderColor)
+    test.assertEqual(nil, rawget(drawer.slot.tileSlots[2].tiles.dps, "borderColor"))
+    test.assertFalse(button.startButton.shown)
+    test.assertFalse(button.listPartyButton.shown)
+    test.assertEqual("Edit on the LFG Board", button.editListingButton.hint)
+    -- Who might join is an icon, named on hover.
+    test.assertEqual("Who might join", button.whoButton.hint)
+    -- It looks like a button to press: raised and edged, lighter on hover.
+    test.assertEqual("raised", button.whoButton.fillColor)
+    test.assertEqual("border", button.whoButton.borderColor)
+    button.whoButton.scripts.OnEnter(button.whoButton)
+    test.assertEqual("hover", button.whoButton.fillColor)
+    button.whoButton.scripts.OnLeave(button.whoButton)
+    test.assertEqual("raised", button.whoButton.fillColor)
+    test.assertEqual("Ask in guild", button.askGuildButton.label.text)
     test.assertEqual("Stop looking", button.endListingButton.label.text)
     test.assertEqual("Your party stays together but shows as Playing.", button.endListingButton.hint)
-    test.assertFalse(button.startButton.shown)
 
+    button.whoButton.scripts.OnClick(button.whoButton)
+    test.assertTrue(button:WhoMightJoinOpen())
+    test.assertTrue(button.who.shown)
+    button.askGuildButton.scripts.OnClick(button.askGuildButton)
+    test.assertEqual("LF healer and DPS", state.asked)
+    button:OpenDrawer()
     button.editListingButton.scripts.OnClick(button.editListingButton)
-    test.assertEqual(1, state.edited)
+    test.assertEqual("nil", table.concat(state.editors, ","))
     test.assertFalse(button:DrawerOpen())
     button:OpenDrawer()
     button.endListingButton.scripts.OnClick(button.endListingButton)
     test.assertEqual(1, state.ended)
-
-    -- A party that isn't the player's own listing: neither button.
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = { kind = "other", size = 2, maxSize = 5 } } })
-    test.assertEqual("YOUR PARTY", drawer.heading.text)
-    test.assertFalse(button.editListingButton.shown)
-    test.assertFalse(button.endListingButton.shown)
 end)
 
-test.test("lfg button: Find guildmates shows for the lister's party, greyed out with the reason", function()
-    local button, state = newButton()
+test.test("lfg button: a click on your role opens the roles you can take; others' roles aren't yours to change",
+    function()
+        local button, state, addon = newButton()
+        button:OpenDrawer()
+        local party = { kind = "dungeon", label = "The Deadmines", size = 2, maxSize = 5, own = true, listed = true,
+            members = { { name = "Harrydor", role = "tank", you = true, isPlayer = true },
+                { name = "Bobmage", role = "dps" } } }
+        button:Update(partyView(addon, party))
+        local slots = button.drawer.slot.tileSlots
+
+        local tank = slots[1].tiles.tank
+        tank.scripts.OnMouseUp(tank)
+        local menu = button.roleMenu
+        test.assertTrue(menu:IsOpen())
+        test.assertEqual("Harrydor (you)", menu.titleText)
+        test.assertEqual("Tank (current)", menu.items[1].label)
+        test.assertTrue(menu.items[1].disabled)
+        test.assertEqual("Healer", menu.items[2].label)
+        menu.items[2].onClick()
+        test.assertEqual("Harrydor=healer", table.concat(state.roles, ","))
+        menu:Close()
+
+        -- "Your role: Tank" over the tiles opens the same menu.
+        test.assertTrue(button.myRoleButton.shown)
+        test.assertEqual("Your role: |cffffffffTank|r", button.myRoleButton.label.text)
+        test.assertEqual("Change your role", button.myRoleButton.hint)
+        button.myRoleButton.scripts.OnClick(button.myRoleButton)
+        test.assertTrue(menu:IsOpen())
+        test.assertEqual("Harrydor (you)", menu.titleText)
+        menu:Close()
+
+        -- Bobmage's role isn't the player's to change here.
+        local dps = slots[2].tiles.dps
+        dps.scripts.OnMouseUp(dps)
+        test.assertFalse(menu:IsOpen())
+        -- Nor is an open slot anyone's.
+        local open = slots[3].tiles.healer
+        open.scripts.OnMouseUp(open)
+        test.assertFalse(menu:IsOpen())
+
+        -- Not in a party, or no role tile of the player's: no line.
+        button:Update(startView())
+        test.assertFalse(button.myRoleButton.shown)
+        button:Update(partyView(addon, { kind = "questing", label = "Questing in Duskwood", size = 2, maxSize = 5,
+            own = true, listed = true, members = { { name = "Harrydor", you = true, isPlayer = true },
+                { name = "Bobmage" } } }))
+        test.assertFalse(button.myRoleButton.shown)
+    end)
+
+test.test("lfg button: a party not on the board offers List your party, which opens the quick start", function()
+    local button, _, addon = newButton()
     button:OpenDrawer()
     local drawer = button.drawer
-    local party = { kind = "dungeon", label = "Stratholme", size = 2, maxSize = 5, members = { { role = "dps" } },
-        own = true, find = {} }
+    button:Update(partyView(addon, { kind = "other", tileKind = "dungeon", size = 2, maxSize = 5, canList = true,
+        members = { { name = "Harrydor", role = "tank", you = true }, { name = "Bobmage", role = "dps" } } }))
 
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = party } })
-    test.assertTrue(button.findButton.shown)
-    test.assertTrue(button.findButton.active)
-    local withFind = drawer.height
-    button.findButton.scripts.OnClick(button.findButton)
-    test.assertEqual(1, state.found)
+    test.assertEqual("Playing", drawer.party.text)
+    test.assertEqual("2/5 \194\183 not on the board", drawer.partyDetails.text)
+    test.assertEqual("tank+,dps+,healer-,dps-,dps-", tileText(drawer.slot.tileSlots))
+    test.assertTrue(button.listPartyButton.shown)
+    test.assertEqual("List your party", button.listPartyButton.label.text)
+    test.assertFalse(button.whoButton.shown)
+    test.assertFalse(button.editListingButton.shown)
+    button.listPartyButton.scripts.OnClick(button.listPartyButton)
+    test.assertTrue(button:QuickStartOpen())
+
+    -- Someone else's party, listed by them: nothing to do here.
+    button:Update(partyView(addon, { kind = "questing", label = "Questing in Duskwood", size = 2, maxSize = 5,
+        listed = true }))
+    test.assertFalse(button.listPartyButton.shown)
+    test.assertFalse(button.whoButton.shown)
+    test.assertFalse(button.editListingButton.shown)
+    test.assertEqual("any+,any+,any-,any-,any-", tileText(drawer.slot.tileSlots))
+    -- A raid: one tile.
+    button:Update(partyView(addon, { kind = "raid", label = "Raid", size = 12, maxSize = 40, listed = true }))
+    test.assertEqual("any-", tileText(drawer.slot.tileSlots))
+end)
+
+test.test("lfg button: the quick start lists Questing here, or a dungeon that fits; Other opens the board", function()
+    local button, state = newButton()
+    button:Update(startView())
+    button:OpenDrawer()
+    button.startButton.scripts.OnClick(button.startButton)
+    local quick = button.quick
+
+    test.assertEqual("START A GROUP", quick.heading.text)
+    test.assertEqual("What's it for?", quick.title.text)
+    test.assertEqual("Lists now: Duskwood \194\183 20\226\128\14730", quick.questing.detail.text)
+    test.assertEqual("One that fits level 21", quick.dungeon.detail.text)
+    test.assertEqual("Raid or anything else: opens the LFG Board", quick.other.detail.text)
+
+    -- Questing lists here at once, in the zone's range.
+    quick.questing.scripts.OnClick(quick.questing)
+    test.assertEqual("questing", state.listed[1].kind)
+    test.assertEqual("Duskwood", state.listed[1].zone)
+    test.assertEqual(20, state.listed[1].game.minLevel)
+    test.assertFalse(button:QuickStartOpen())
+
+    -- A listing that fails says why and stays open.
+    state.listFails = "only your party's leader can list it"
+    button.startButton.scripts.OnClick(button.startButton)
+    quick.questing.scripts.OnClick(quick.questing)
+    test.assertTrue(button:QuickStartOpen())
+    test.assertEqual("Can't list: only your party's leader can list it.", quick.error.text)
+    state.listFails = nil
+
+    -- Dungeon: the ones that fit, and Other… for the board's search.
+    quick.dungeon.scripts.OnClick(quick.dungeon)
+    test.assertEqual("DUNGEON", quick.heading.text)
+    test.assertEqual("Which dungeon?", quick.title.text)
+    test.assertEqual("FITS LEVEL 21", quick.fits.text)
+    test.assertTrue(quick.rows[1].shown)
+    test.assertEqual("The Deadmines", quick.rows[1].name.text)
+    test.assertEqual("17\226\128\14726", quick.rows[1].range.text)
+    test.assertTrue(quick.rows[2].shown)
+    test.assertFalse(quick.rows[3].shown)
+    test.assertFalse(quick.questing.shown)
+    -- Other… says what it does on hover, not on the button.
+    test.assertEqual("Other\226\128\166", quick.otherDungeon.label.text)
+    test.assertEqual("Search all dungeons on the LFG Board", quick.otherDungeon.hint)
+    quick.rows[2].scripts.OnClick(quick.rows[2])
+    test.assertEqual("Wailing Caverns", state.listed[3].dungeon.name)
+    test.assertFalse(button:QuickStartOpen())
+
+    button.startButton.scripts.OnClick(button.startButton)
+    quick.dungeon.scripts.OnClick(quick.dungeon)
+    quick.back.scripts.OnClick(quick.back)
+    test.assertTrue(quick.questing.shown)
+    quick.dungeon.scripts.OnClick(quick.dungeon)
+    quick.otherDungeon.scripts.OnClick(quick.otherDungeon)
+    test.assertEqual("dungeon", state.editors[1])
+    test.assertFalse(button:QuickStartOpen())
     test.assertFalse(button:DrawerOpen())
 
-    -- An unlisted party's leader: greyed out, and clicking does nothing.
+    -- Other (and raids) open the board's editor.
     button:OpenDrawer()
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = { kind = "other", size = 2, maxSize = 5,
-        find = { reason = "List your party to find guildmates" } } } })
-    test.assertTrue(button.findButton.shown)
-    test.assertFalse(button.findButton.active)
-    test.assertEqual("List your party to find guildmates", button.findButton.reason)
-    button.findButton.scripts.OnClick(button.findButton)
-    test.assertEqual(1, state.found)
+    button.startButton.scripts.OnClick(button.startButton)
+    quick.other.scripts.OnClick(quick.other)
+    test.assertEqual("dungeon,other", table.concat(state.editors, ","))
 
-    -- Without `find` (not the lister), no button, and a shorter drawer.
-    party.find = nil
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = party } })
-    test.assertFalse(button.findButton.shown)
-    test.assertTrue(drawer.height < withFind)
+    -- Where the zone isn't known, Questing says why.
+    state.choices = { level = 21, reason = "your zone isn't known yet", dungeons = {} }
+    button:OpenDrawer()
+    button.startButton.scripts.OnClick(button.startButton)
+    test.assertEqual("Can't list: your zone isn't known yet", quick.questing.detail.text)
+
+    -- Moved while it's open: the next redraw shows the new zone; a click
+    -- before then shows it first, and the next lists it.
+    state.choices = nil
+    button.startButton.scripts.OnClick(button.startButton)
+    state.choices = { level = 21, questing = { zone = "Westfall", minLevel = 10, maxLevel = 20 }, dungeons = {} }
+    button:Update(startView())
+    test.assertEqual("Lists now: Westfall \194\183 10\226\128\14720", quick.questing.detail.text)
+    state.choices = { level = 21, questing = { zone = "Redridge Mountains", minLevel = 15, maxLevel = 25 },
+        dungeons = {} }
+    local listed = #state.listed
+    quick.questing.scripts.OnClick(quick.questing)
+    test.assertEqual(listed, #state.listed)
+    test.assertContains(quick.questing.detail.text, "Redridge Mountains")
+    quick.questing.scripts.OnClick(quick.questing)
+    test.assertEqual("Redridge Mountains", state.listed[listed + 1].zone)
 end)
 
-test.test("lfg button: the party drawer sits its buttons under the text it measures, Ask in guild labeled", function()
-    local button = newButton()
-    button.options.onAskInGuild = function() end
+test.test("lfg button: an unlisted raid's List your party opens the board's raid editor", function()
+    local button, state, addon = newButton()
     button:OpenDrawer()
+    button:Update(partyView(addon, { kind = "raid", size = 8, maxSize = 40, canList = true }))
+    test.assertTrue(button.listPartyButton.shown)
+    button.listPartyButton.scripts.OnClick(button.listPartyButton)
+    test.assertEqual("raid", state.editors[1])
+    test.assertFalse(button:QuickStartOpen())
+    test.assertFalse(button:DrawerOpen())
+end)
+
+test.test("lfg button: Who might join lists its sections, greys guildmates in a group, and marks the add-on," ..
+    " friends, replies and who was asked", function()
+    local button, state = newButton()
+    button.options.classColor = function() return nil end
+    state.whoView = { kind = "questing", title = "Questing in Duskwood", details = "20\226\128\14730 \194\183 1/5",
+        sections = {
+            { id = "zone", title = "In Duskwood", rows = {
+                { key = "a", kind = "online", name = "Legolash", level = 22, className = "Hunter", hasAddon = true,
+                    starred = true },
+                { key = "b", kind = "online", name = "Arwenna", level = 24, className = "Druid", reply = "busy",
+                    asked = true },
+                { key = "c", kind = "online", name = "Merrybuck", level = 23, className = "Rogue", inGroup = true },
+            } },
+            { id = "city", title = "In a city, level 20\226\128\14730", rows = {
+                { key = "d", kind = "online", name = "Elrondia", level = 26, className = "Priest",
+                    zone = "Stormwind City", reply = "ignored" },
+            } },
+        } }
+    button:Update(startView())
+    button:OpenDrawer()
+    button:OpenWhoMightJoin()
+    local who = button.who
+
+    test.assertEqual("WHO MIGHT JOIN", who.heading.text)
+    test.assertEqual("Questing in Duskwood", who.title.text)
+    test.assertEqual("IN DUSKWOOD (3)", who.labels[1].text)
+    test.assertEqual("IN A CITY, LEVEL 20\226\128\14730 (1)", who.labels[2].text)
+    -- The add-on's tree and a friend's star by the name.
+    test.assertContains(who.rows[1].name.text, "Legolash")
+    test.assertContains(who.rows[1].name.text, "Tree")
+    test.assertContains(who.rows[1].name.text, "*")
+    test.assertEqual("22 \194\183 Hunter", who.rows[1].sub.text)
+    test.assertEqual("Whisper", who.rows[1].whisper.label.text)
+    -- Busy (never "Snoozed") and asked already.
+    test.assertContains(who.rows[2].name.text, "Busy")
+    test.assertEqual("Asked", who.rows[2].whisper.label.text)
+    test.assertFalse(who.rows[2].whisper.active)
+    -- In a group: greyed.
+    test.assertEqual(0.5, who.rows[3].alpha)
+    test.assertContains(who.rows[3].sub.text, "In a group")
+    test.assertEqual(1, who.rows[1].alpha)
+    -- A city row says which, and an Ignored tag.
+    test.assertContains(who.rows[4].sub.text, "Stormwind City")
+    test.assertContains(who.rows[4].name.text, "Ignored")
+    -- Each guildmate is a small card with a soft shadow.
+    test.assertEqual("surface", who.rows[1].fillColor)
+    test.assertEqual(2, #who.rows[1].shadowShapes)
+    -- The city section's rows too.
+    test.assertContains(who.rows[4].sub.text, "Stormwind City")
+    test.assertEqual("surface", who.rows[4].fillColor)
+    test.assertEqual(2, #who.rows[4].shadowShapes)
+    -- A one-line legend.
+    test.assertContains(who.legend.text, "add-on")
+    test.assertContains(who.legend.text, "in a group")
+    test.assertFalse(string.find(who.legend.text, "\n", 1, true) ~= nil)
+
+    -- Whisper asks, and the row turns to Asked.
+    who.rows[1].whisper.scripts.OnClick(who.rows[1].whisper)
+    test.assertEqual("Legolash", state.whispered)
+    test.assertEqual("Asked", who.rows[1].whisper.label.text)
+
+    -- Other groups: no sections, and why.
+    -- A dungeon's alt row: the player's alias on top in plain text, then
+    -- the alt's level and name in class color; nothing about who they're
+    -- on.
+    button.options.classColor = function(class) return class == "MAGE" and "ff3fc7eb" or nil end
+    state.whoView = { kind = "dungeon", title = "Stratholme", details = "58\226\128\14760 \194\183 2/5",
+        sections = {
+            { id = "online", title = "Online now", rows = {
+                { key = "f", kind = "online", name = "Hammerhand", class = "MAGE", level = 59,
+                    className = "Mage", label = "Hammer", roles = { "dps" } },
+            } },
+            { id = "alt", title = "Online on an alt", rows = {
+                { key = "e", kind = "alt", name = "Zapsworthalt", class = "MAGE", level = 58,
+                    className = "Mage", label = "Zap", onlineName = "Zapmain", hasAddon = true },
+            } },
+        } }
+    button:Update(startView())
+    -- Online now: the same, then what they play.
+    test.assertEqual("Hammer", who.rows[1].name.text)
+    test.assertEqual("59 \194\183 |cff3fc7ebHammerhand|r \194\183 DPS", who.rows[1].sub.text)
+    test.assertEqual("Whisper", who.rows[1].whisper.label.text)
+    test.assertContains(who.rows[2].name.text, "Zap")
+    test.assertFalse(string.find(who.rows[2].name.text, "Zapsworthalt", 1, true) ~= nil)
+    test.assertFalse(string.find(who.rows[2].name.text, "|c", 1, true) ~= nil)
+    test.assertEqual("58 \194\183 |cff3fc7ebZapsworthalt|r", who.rows[2].sub.text)
+    test.assertEqual("Ask", who.rows[2].whisper.label.text)
+
+    state.whoView = { kind = "other", title = "Ony first", details = "1/5", sections = {} }
+    button:Update(startView())
+    test.assertFalse(who.labels[1].shown)
+    test.assertFalse(who.rows[1].shown)
+    test.assertEqual("Who might join is for questing and dungeon groups.", who.empty.text)
+    test.assertTrue(who.empty.shown)
+end)
+
+test.test("lfg button: Questing or a dungeon from the quick start opens Who might join", function()
+    local button, state = newButton()
+    state.whoView = { kind = "questing", title = "Questing in Duskwood", details = "", sections = {} }
+    button:Update(startView())
+    button:OpenDrawer()
+    button.startButton.scripts.OnClick(button.startButton)
+    button.quick.questing.scripts.OnClick(button.quick.questing)
+    test.assertTrue(button:WhoMightJoinOpen())
+    -- The drawer closing takes it along.
+    button:CloseDrawer()
+    test.assertFalse(button:WhoMightJoinOpen())
+end)
+
+test.test("lfg button: the keep-alive check flashes the icon and asks Still looking", function()
+    local button, state, addon = newButton()
+    button.options.onAskInGuild = function(line) state.asked = line end
+    button:OpenDrawer()
+    local party = { kind = "questing", label = "Questing in Duskwood", size = 1, maxSize = 5, own = true, listed = true,
+        solo = true, guildLine = "LF4M questing in Duskwood" }
+    local view = partyView(addon, party)
+    view.top = { kind = "check", party = party, check = { text = "You're in Westfall, listed for Duskwood." } }
+    view.glow, view.flash = "gold", true
+    button:Update(view)
+
+    test.assertTrue(button.glow.flashing)
     local drawer = button.drawer
-    -- The game measures the drawer's top at 500 and the details' bottom
-    -- at 440 (no note).
-    rawset(drawer, "GetTop", function() return 500 end)
-    rawset(drawer.partyDetails, "GetBottom", function() return 440 end)
-    rawset(drawer.note, "GetText", function() return "" end)
-    button.askGuildButton.label:SetText("")
-    button:Update({ count = 0, fresh = {}, top = { kind = "party", party = { kind = "questing",
-        label = "Questing in Alterac Mountains", size = 2, maxSize = 5, own = true, find = {},
-        guildLine = "LF3M questing in Alterac Mountains" } } })
+    test.assertEqual("STILL LOOKING?", drawer.heading.text)
+    test.assertEqual("You're in Westfall, listed for Duskwood.", drawer.question.text)
+    test.assertTrue(button.stillButton.shown)
+    test.assertTrue(button.checkStopButton.shown)
+    test.assertTrue(button.checkWhoButton.shown)
+    test.assertTrue(button.checkAskButton.shown)
+    test.assertFalse(button.listButton.shown)
+    test.assertFalse(drawer.slot.shown)
+    button.stillButton.scripts.OnClick(button.stillButton)
+    test.assertEqual(1, state.still)
+    -- Who might join and Ask in guild answer it too.
+    button.checkWhoButton.scripts.OnClick(button.checkWhoButton)
+    test.assertTrue(button:WhoMightJoinOpen())
+    test.assertEqual(2, state.still)
+    button.checkAskButton.scripts.OnClick(button.checkAskButton)
+    test.assertEqual("LF4M questing in Duskwood", state.asked)
+    test.assertEqual(3, state.still)
+    -- Closing the drawer isn't an answer: until the view drops the
+    -- check, it still flashes.
+    button:CloseDrawer()
+    test.assertTrue(button.glow.flashing)
 
-    test.assertTrue(button.askGuildButton.shown)
-    test.assertEqual("Ask in guild", button.askGuildButton.label.text)
-    -- 60 of text, 12 under it, then 3 buttons (26 each, 4 between), 8, the
-    -- tiles (22) and 12.
-    test.assertEqual(60 + 12 + 3 * 26 + 2 * 4 + 8 + 22 + 12, drawer.height)
+    -- Show Nearby hides the check and its answers.
+    button:OpenDrawer()
+    button:ShowNearby()
+    local _, name
+    for _, name in ipairs({ "stillButton", "checkStopButton", "checkWhoButton", "checkAskButton" }) do
+        test.assertFalse(button[name].shown)
+    end
+    test.assertFalse(drawer.question.shown)
+    button:CloseDrawer()
+
+    button:Update(partyView(addon, party))
+    test.assertFalse(button.glow.flashing)
+    test.assertFalse(button.stillButton.shown)
 end)
 
-test.test("lfg button: every button over the party's tiles is placed and its words redrawn each time it shows",
-    function()
-        local button = newButton()
-        button.options.onAskInGuild = function() end
-        button.options.onFindGuildmates = function() end
-        button:OpenDrawer()
-        -- What each label is told, in order.
-        local said = {}
-        local _, name
-        for _, name in ipairs({ "editListingButton", "endListingButton", "findButton", "askGuildButton" }) do
-            local label = button[name].label
-            said[name] = {}
-            rawset(label, "SetText", function(self, text)
-                rawset(self, "text", text)
-                table.insert(said[name], text)
-            end)
-            button[name]:ClearAllPoints()
-        end
+test.test("lfg button: the slot's buttons draw their words again each time they show", function()
+    local button, _, addon = newButton()
+    button:OpenDrawer()
+    -- What each label is told, in order.
+    local said = {}
+    local _, name
+    for _, name in ipairs({ "endListingButton", "askGuildButton", "startButton" }) do
+        local label = button[name].label
+        said[name] = {}
+        rawset(label, "SetText", function(self, text)
+            rawset(self, "text", text)
+            table.insert(said[name], text)
+        end)
+    end
 
-        button:Update({ count = 0, fresh = {}, top = { kind = "party", party = { kind = "questing",
-            label = "Questing in Westfall", size = 1, maxSize = 5, own = true, find = {},
-            guildLine = "LF4M questing in Westfall" } } })
+    button:Update(startView())
+    button:Update(partyView(addon, { kind = "questing", label = "Questing in Westfall", size = 1, maxSize = 5,
+        own = true, listed = true, guildLine = "LF4M questing in Westfall" }))
 
-        local expected = { editListingButton = "Edit", endListingButton = "Stop looking",
-            findButton = "Find guildmates", askGuildButton = "Ask in guild" }
-        local field, words
-        for field, words in pairs(expected) do
-            local target = button[field]
-            test.assertTrue(target.shown, field)
-            test.assertEqual(words, target.label.text, field)
-            -- Cleared first, so the game redraws the same words.
-            local calls = said[field]
-            test.assertEqual("", calls[#calls - 1], field)
-            test.assertTrue((rawget(target, "anchors") or 0) > 0, field .. " is placed")
-        end
-    end)
-
-test.test("lfg button: New for you's Ask to join and Start a group draw their words again each time they show",
-    function()
-        local button = newButton()
-        button:OpenDrawer()
-        local _, target
-        for _, target in ipairs({ button.askButton, button.startButton }) do
-            local words = target.labelText
-            test.assertTrue(words ~= "", "the button has words")
-            -- Blank in game, as Jedi saw them.
-            local calls = {}
-            rawset(target.label, "SetText", function(self, text)
-                rawset(self, "text", text)
-                table.insert(calls, text)
-            end)
-            target.label:SetText("")
-
-            target.hooks.OnShow(target)
-
-            test.assertEqual(words, target.label.text)
-            test.assertEqual("", calls[#calls - 1], "cleared first, so the game redraws them")
-        end
-        -- A relabeled button keeps its new words when it shows again.
-        button.askButton:SetLabel("Whisper Tool")
-        button.askButton.hooks.OnShow(button.askButton)
-        test.assertEqual("Whisper Tool", button.askButton.label.text)
-    end)
+    local expected = { endListingButton = "Stop looking",
+        askGuildButton = "Ask in guild", startButton = "Start a group" }
+    local field, words
+    for field, words in pairs(expected) do
+        local calls = said[field]
+        test.assertTrue(calls[1] ~= nil, field .. " was labeled")
+        -- Cleared first, so the game redraws the same words.
+        test.assertEqual(words, button[field].label.text, field)
+        test.assertEqual("", calls[#calls - 1], field)
+    end
+end)
 
 -- The composed add-on ----------------------------------------------------------------
 
@@ -499,10 +865,12 @@ local function toolLists(tool)
     test.assertTrue(page:Save())
 end
 
-test.test("Forever a guildmate's group lights the button: count, gold glow, and the drawer shows it", function()
+test.test("Forever with nudges off, a guildmate's group lights the button: count, gold glow, and the drawer shows it",
+    function()
     local channel = fixtures.newChannel()
     local tool = login(channel, "Tool Box")
     local hammer, addon = login(channel, "Hammer Smith")
+    test.assertTrue(addon.settings:Set("lfgNudgeOpen", false))
     fixtures.deliver(channel)
 
     toolLists(tool)
@@ -512,7 +880,9 @@ test.test("Forever a guildmate's group lights the button: count, gold glow, and 
     test.assertEqual(1, button.count.count)
     test.assertEqual("gold", button.glow.color)
     button.button.scripts.OnClick(button.button, "LeftButton")
-    test.assertEqual("Stratholme", button.drawer.purpose.text)
+    test.assertEqual("Stratholme", button.drawer.cards[1].name.text)
+    test.assertEqual("1 for you", button.drawer.forYou.text)
+    test.assertEqual("tank+,healer-,dps-,dps-,dps-", tileText(button.drawer.cards[1].tileSlots))
     -- Opening the drawer clears the glow, not the count.
     test.assertEqual(nil, button.glow.color)
     test.assertEqual(1, button.count.count)
@@ -568,6 +938,254 @@ test.test("Forever Auto-list my parties is off by default, in the LFG popup", fu
     test.assertTrue(addon.settings:Get("lfgAutoList"))
 end)
 
+-- `world`'s player stops looking, and lists again a minute later: a new
+-- listing.
+local function relist(channel, world)
+    world.addon.lfgButton.options.onEndListing()
+    fixtures.deliver(channel)
+    fixtures.runTimers(world, 60)
+    toolLists(world)
+end
+
+-- Records the sounds `world` plays.
+local function listenForSounds(world)
+    world.sounds = {}
+    world.environment.PlaySound = function(kit, channel)
+        table.insert(world.sounds, tostring(kit) .. "@" .. tostring(channel))
+        return true
+    end
+end
+
+test.test("Forever a new group that fits opens the drawer with a sound, once; Ignore tells the leader", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    listenForSounds(hammer)
+    fixtures.deliver(channel)
+
+    toolLists(tool)
+    fixtures.deliver(channel)
+
+    local button = addon.lfgButton
+    test.assertTrue(button:DrawerOpen())
+    test.assertEqual("NEW GROUP FOR YOU", button.drawer.heading.text)
+    test.assertEqual("Stratholme", button.drawer.nudgeCard.name.text)
+    test.assertContains(button.drawer.nudgeCard.sub.text, "needs")
+    test.assertContains(button.nudgeAskButton.label.text, "Ask to join as ")
+    test.assertEqual("Snooze 30 min", button.nudgeSnoozeButton.label.text)
+    -- The whisper chime, once.
+    test.assertEqual("3081@Master", table.concat(hammer.sounds, ","))
+
+    -- Closed, it doesn't come back for the same listing.
+    button:CloseDrawer()
+    fixtures.runTimers(hammer, 60)
+    fixtures.deliver(channel)
+    test.assertFalse(button:DrawerOpen())
+    test.assertEqual(1, #hammer.sounds)
+
+    -- Ignore: Tool's Who might join shows Hammer as Ignored.
+    relist(channel, tool)
+    fixtures.deliver(channel)
+    test.assertTrue(button:DrawerOpen())
+    button.nudgeIgnoreButton.scripts.OnClick(button.nudgeIgnoreButton)
+    test.assertFalse(button:DrawerOpen())
+    fixtures.deliver(channel)
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    test.assertContains(toolButton.who.rows[1].name.text, "Hammer")
+    test.assertContains(toolButton.who.rows[1].name.text, "Ignored")
+end)
+
+test.test("Forever a reply to a listing the leader has since ended doesn't mark their next one", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+    test.assertTrue(button:DrawerOpen())
+
+    -- Hammer ignores it, but Tool has listed again before the reply lands.
+    button.nudgeIgnoreButton.scripts.OnClick(button.nudgeIgnoreButton)
+    tool.addon.lfgButton.options.onEndListing()
+    fixtures.runTimers(tool, 60)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    test.assertContains(toolButton.who.rows[1].name.text, "Hammer")
+    test.assertFalse(string.find(toolButton.who.rows[1].name.text, "Ignored", 1, true) ~= nil)
+end)
+
+test.test("Forever Show Nearby hides the nudge; a new nudge leaves Nearby for its card", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local zap = login(channel, "Zap Arcane")
+    local hammer, addon = login(channel, "Hammer Smith")
+    listenForSounds(hammer)
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertTrue(button.nudgeAskButton.shown)
+    button:ShowNearby()
+    test.assertEqual("nearby", button.drawer.kind)
+    local _, name
+    for _, name in ipairs({ "nudgeAskButton", "nudgeIgnoreButton", "nudgeSnoozeButton" }) do
+        test.assertFalse(button[name].shown)
+    end
+    test.assertFalse(button.drawer.nudgeCard.shown)
+    test.assertFalse(button.drawer.nudgeNote.shown)
+
+    -- Closed from Nearby, the nudge is still there when the drawer opens.
+    button:CloseDrawer()
+    button:OpenDrawer()
+    test.assertEqual("nudge", button.drawer.kind)
+    button:CloseDrawer()
+
+    -- A new group while Nearby is open: the drawer turns to it, with its
+    -- sound.
+    button:ShowNearby()
+    toolLists(zap)
+    fixtures.deliver(channel)
+    test.assertEqual("nudge", button.drawer.kind)
+    test.assertTrue(button.nudgeAskButton.shown)
+    test.assertEqual(2, #hammer.sounds)
+end)
+
+test.test("Forever Snooze holds every nudge for 30 minutes and tells the leader Busy; holds and settings count",
+    function()
+        local channel = fixtures.newChannel()
+        local tool = login(channel, "Tool Box")
+        local zap = login(channel, "Zap Arcane")
+        local hammer, addon = login(channel, "Hammer Smith")
+        listenForSounds(hammer)
+        fixtures.deliver(channel)
+        local button = addon.lfgButton
+
+        toolLists(tool)
+        fixtures.deliver(channel)
+        test.assertTrue(button:DrawerOpen())
+        button.nudgeSnoozeButton.scripts.OnClick(button.nudgeSnoozeButton)
+        fixtures.deliver(channel)
+        tool.addon.lfgButton:OpenWhoMightJoin()
+        test.assertContains(tool.addon.lfgButton.who.rows[1].name.text, "Busy")
+        test.assertFalse(string.find(tool.addon.lfgButton.who.rows[1].name.text, "Snoozed", 1, true) ~= nil)
+
+        -- Zap's group, during the snooze: held.
+        toolLists(zap)
+        fixtures.deliver(channel)
+        test.assertFalse(button:DrawerOpen())
+        -- Once it's over, it shows, if the group is still there.
+        local minute
+        for minute = 1, 30 do
+            fixtures.runTimers(zap, 60)
+            fixtures.runTimers(hammer, 60)
+            fixtures.deliver(channel)
+        end
+        test.assertTrue(button:DrawerOpen())
+        test.assertEqual("NEW GROUP FOR YOU", button.drawer.heading.text)
+        test.assertEqual(2, #hammer.sounds)
+
+        -- Sound off: the drawer still opens, quietly; Open off: no nudge.
+        button.nudgeIgnoreButton.scripts.OnClick(button.nudgeIgnoreButton)
+        addon.settings:Set("lfgNudgeSound", false)
+        relist(channel, tool)
+        fixtures.deliver(channel)
+        test.assertTrue(button:DrawerOpen())
+        test.assertEqual(2, #hammer.sounds)
+        button:CloseDrawer()
+        addon.settings:Set("lfgNudgeOpen", false)
+        relist(channel, zap)
+        fixtures.deliver(channel)
+        test.assertFalse(button:DrawerOpen())
+        test.assertEqual("gold", button.glow.color)
+    end)
+
+test.test("Forever no nudge in a party or on Do Not Disturb", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    addon.settings:Set("dnd", true)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertFalse(addon.lfgButton:DrawerOpen())
+    hammer.grouped = true
+    addon.settings:Set("dnd", false)
+    fixtures.fire(hammer, "GROUP_ROSTER_UPDATE")
+    test.assertFalse(addon.lfgButton:DrawerOpen())
+end)
+
+test.test("lfg nudges: now for a fitting group, later while held or snoozed, never twice, ignored or off", function()
+    local Policy = test.newAddon("Core/LfgNudgePolicy.lua").LfgNudgePolicy
+    local policy = Policy.Create()
+    local strat = { id = "tool", listedAt = 100 }
+    local function decide(listing, changes)
+        local facts = { fits = true, enabled = true, now = 1000 }
+        local name, value
+        for name, value in pairs(changes or {}) do
+            facts[name] = value
+        end
+        return policy:Decide(listing, facts)
+    end
+
+    test.assertEqual(Policy.NEVER, decide(strat, { fits = false }))
+    test.assertEqual(Policy.NEVER, decide(strat, { own = true }))
+    test.assertEqual(Policy.NEVER, decide(strat, { enabled = false }))
+    test.assertEqual(Policy.LATER, decide(strat, { combat = true }))
+    test.assertEqual(Policy.LATER, decide(strat, { instance = true }))
+    test.assertEqual(Policy.LATER, decide(strat, { party = true }))
+    test.assertEqual(Policy.LATER, decide(strat, { dnd = true }))
+    test.assertEqual(Policy.NOW, decide(strat))
+    -- Once per listing, even when it's edited; listed again, it's new.
+    policy:Nudged(strat)
+    test.assertEqual(Policy.NEVER, decide(strat))
+    test.assertEqual(Policy.NOW, decide({ id = "tool", listedAt = 900 }))
+
+    -- Snooze: every group, for 30 minutes.
+    local zap = { id = "zap", listedAt = 200 }
+    policy:Snooze(1000)
+    test.assertTrue(policy:Snoozed(1000 + 30 * 60 - 1))
+    test.assertEqual(Policy.LATER, decide(zap, { now = 1000 + 30 * 60 - 1 }))
+    test.assertEqual(Policy.NOW, decide(zap, { now = 1000 + 30 * 60 }))
+    -- Ignore: that listing only.
+    policy:Ignore(zap)
+    test.assertEqual(Policy.NEVER, decide(zap, { now = 5000 }))
+    test.assertEqual(Policy.NOW, decide({ id = "bolt", listedAt = 1 }, { now = 5000 }))
+end)
+
+test.test("lfg protocol: a nudge's reply is busy or ignored, and nothing else", function()
+    local protocol = test.newAddon("Core/LfgProtocol.lua").LfgProtocol
+    test.assertTrue(protocol.IsValid(protocol.Reply("busy")))
+    test.assertTrue(protocol.IsValid(protocol.Reply("ignored")))
+    test.assertFalse(protocol.IsValid(protocol.Reply("snoozed")))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY }))
+    -- It names the listing by when it started.
+    test.assertEqual("1234.2", protocol.Reply("busy", "1234.2").li)
+    test.assertTrue(protocol.IsValid(protocol.Reply("busy", "1234.2")))
+    test.assertFalse(protocol.IsValid({ v = 1, t = protocol.TYPE_REPLY, a = "busy", li = 1234 }))
+end)
+
+test.test("Forever the nudge switches are on by default, in the LFG gear popup, and saved", function()
+    local channel = fixtures.newChannel()
+    local hammer, addon = login(channel, "Hammer Smith")
+    test.assertTrue(addon.settings:Get("lfgNudgeOpen"))
+    test.assertTrue(addon.settings:Get("lfgNudgeSound"))
+    addon.agfWindow:Open("lfg")
+    addon.agfWindow:ToggleSettingsPopup()
+    local open = addon.agfWindow:Switches("lfgNudgeOpen")[1]
+    local sound = addon.agfWindow:Switches("lfgNudgeSound")[1]
+    test.assertTrue(open:IsOn())
+    test.assertTrue(sound:IsOn())
+    open.scripts.OnClick(open)
+    sound.scripts.OnClick(sound)
+    test.assertFalse(addon.settings:Get("lfgNudgeOpen"))
+    test.assertEqual(false, hammer.database.lfgNudgeOpen, "saved, so it survives a reload")
+    test.assertEqual(false, hammer.database.lfgNudgeSound)
+end)
+
 test.test("Forever no glow in a party or in Do Not Disturb, and the drawer shows the party", function()
     local channel = fixtures.newChannel()
     local tool = login(channel, "Tool Box")
@@ -599,16 +1217,33 @@ test.test("Forever after Start a group with no party, the drawer shows my listin
     test.assertEqual("Stratholme", button.drawer.party.text)
     test.assertContains(button.drawer.partyDetails.text, "1/5")
     test.assertTrue(button.editListingButton.shown)
+    -- Tool's own tile glows.
+    test.assertEqual("white", button.drawer.slot.tileSlots[1].glow.color)
 
-    -- Find guildmates opens the board on its panel.
+    -- Who might join lists who could fill it: Hammer, online now on a
+    -- character that fits. Whisper types a line to him, unsent, then
+    -- reads Asked.
     tool.addon.agfWindow:Close()
-    test.assertTrue(button.findButton.shown)
-    test.assertTrue(button.findButton.active)
-    button.findButton.scripts.OnClick(button.findButton)
-    test.assertTrue(tool.addon.agfWindow:IsOpen())
-    test.assertTrue(tool.addon.lfgPage.fill.shown)
-    test.assertContains(tool.addon.lfgPage.fill.rows[1].name.text, "Hammer")
-    tool.addon.lfgPage:CloseFill()
+    test.assertTrue(button.whoButton.shown)
+    button.whoButton.scripts.OnClick(button.whoButton)
+    test.assertFalse(tool.addon.agfWindow:IsOpen())
+    local who = button.who
+    test.assertTrue(who.shown)
+    test.assertEqual("Stratholme", who.title.text)
+    test.assertEqual("ONLINE NOW (1)", who.labels[1].text)
+    test.assertContains(who.rows[1].name.text, "Hammer")
+    test.assertContains(who.rows[1].sub.text, "Tank, Healer, DPS")
+    local typed
+    tool.environment.ChatFrameUtil = nil
+    tool.environment.ChatFrame_OpenChat = function(line) typed = line end
+    who.rows[1].whisper.scripts.OnClick(who.rows[1].whisper)
+    test.assertContains(typed, "/w Hammer")
+    test.assertContains(typed, "Stratholme")
+    test.assertEqual("Asked", who.rows[1].whisper.label.text)
+    test.assertFalse(who.rows[1].whisper.active)
+    -- Nothing is sent: the whisper only opens.
+    test.assertEqual(nil, hammer.whispers and hammer.whispers[1])
+    button:CloseWhoMightJoin()
     button:OpenDrawer()
 
     -- Edit opens the board's editor on it.
@@ -627,18 +1262,72 @@ test.test("Forever after Start a group with no party, the drawer shows my listin
     fixtures.deliver(channel)
     test.assertEqual(0, addon.lfgButton.count.count)
     button:OpenDrawer()
-    test.assertEqual("NEW FOR YOU", button.drawer.heading.text)
+    test.assertEqual("GUILD LFG", button.drawer.heading.text)
+    test.assertTrue(button.startButton.shown)
 end)
 
-test.test("Forever the drawer's Start a group opens the board's editor", function()
+test.test("Forever the drawer's Start a group lists Questing here at once, without the window", function()
     local channel = fixtures.newChannel()
     local hammer, addon = login(channel, "Hammer Smith")
-    addon.lfgButton:OpenDrawer()
+    local zap = login(channel, "Tool Box")
+    local button = addon.lfgButton
+    button:OpenDrawer()
 
-    addon.lfgButton.startButton.scripts.OnClick(addon.lfgButton.startButton)
+    button.startButton.scripts.OnClick(button.startButton)
+    local quick = button.quick
+    test.assertTrue(button:QuickStartOpen())
+    test.assertEqual("Lists now: Ironforge", quick.questing.detail.text)
+    quick.questing.scripts.OnClick(quick.questing)
+    fixtures.deliver(channel)
 
-    test.assertFalse(addon.lfgButton:DrawerOpen())
-    test.assertTrue(addon.agfWindow:IsOpen())
-    test.assertEqual("edit", addon.lfgPage:Mode())
+    test.assertFalse(addon.agfWindow:IsOpen())
+    test.assertFalse(button:QuickStartOpen())
+    test.assertTrue(addon.lfgListing:IsActive())
+    test.assertEqual("Questing in Ironforge", button.drawer.party.text)
+    test.assertContains(button.drawer.partyDetails.text, "Open to guild")
+    local heard = zap.addon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual("questing", heard.kind)
+    test.assertEqual("Ironforge", heard.purpose)
     test.assertEqual(nil, hammer.messages[1])
 end)
+
+test.test("Forever the quick start's dungeons fit my level; picking one lists it, and Other… opens the board",
+    function()
+        local channel = fixtures.newChannel()
+        local hammer, addon = login(channel, "Hammer Smith")
+        local button = addon.lfgButton
+        button:OpenDrawer()
+        button.startButton.scripts.OnClick(button.startButton)
+        local quick = button.quick
+        quick.dungeon.scripts.OnClick(quick.dungeon)
+
+        -- Level 60: only the dungeons a 60 fits.
+        test.assertEqual("FITS LEVEL 60", quick.fits.text)
+        local index
+        for index = 1, #quick.rows do
+            if quick.rows[index].shown then
+                test.assertTrue(quick.rows[index].dungeon.maxLevel >= 60, quick.rows[index].name.text)
+            end
+        end
+        quick.rows[1].scripts.OnClick(quick.rows[1])
+        test.assertTrue(addon.lfgListing:IsActive())
+        test.assertEqual("dungeon", addon.lfgListing:Purpose().kind)
+        test.assertFalse(addon.agfWindow:IsOpen())
+
+        -- Other… opens the board's editor on its dungeon search.
+        addon.lfgListing:End()
+        button:OpenDrawer()
+        button.startButton.scripts.OnClick(button.startButton)
+        quick.dungeon.scripts.OnClick(quick.dungeon)
+        quick.otherDungeon.scripts.OnClick(quick.otherDungeon)
+        test.assertTrue(addon.agfWindow:IsOpen())
+        test.assertEqual("edit", addon.lfgPage:Mode())
+        test.assertEqual("dungeon", addon.lfgPage.draft.kind)
+        -- Other opens it on Other.
+        addon.agfWindow:Close()
+        button:OpenDrawer()
+        button.startButton.scripts.OnClick(button.startButton)
+        quick.other.scripts.OnClick(quick.other)
+        test.assertEqual("other", addon.lfgPage.draft.kind)
+        test.assertEqual(nil, hammer.messages[1])
+    end)

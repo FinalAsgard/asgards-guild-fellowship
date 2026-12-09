@@ -101,7 +101,12 @@ Core/DungeonCatalog.lua
 Core/ZoneCatalog.lua
 Core/LfgProtocol.lua
 Core/LfgListing.lua
+Core/LfgRoleChange.lua
+Core/LfgQuickStart.lua
+Core/LfgKeepAlive.lua
+Core/LfgNudgePolicy.lua
 Core/ZoneLevels.lua
+Core/MajorCities.lua
 Core/LfgRelevance.lua
 Core/LfgBoard.lua
 Core/LfgRequests.lua
@@ -111,6 +116,7 @@ Core/LfgTrigger.lua
 Core/RoleCatalog.lua
 Core/LfgNearby.lua
 Core/LfgFillCandidates.lua
+Core/LfgWhoMightJoin.lua
 Core/LfgStandIns.lua
 Core/RecruitStandIns.lua
 Core/GroupHistory.lua

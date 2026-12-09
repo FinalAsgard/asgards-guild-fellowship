@@ -78,7 +78,7 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
         onWhisper = function(name) table.insert(whispered, name) end,
     })
     button:Refresh()
-    button:Update({ count = 0, fresh = {}, top = { kind = "none" } })
+    button:Update({ count = 0, fresh = {}, top = { kind = "start" } })
 
     rightClick(button)
     button.menu.rows[4].scripts.OnClick(button.menu.rows[4])
@@ -86,7 +86,8 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
     test.assertTrue(button:DrawerOpen())
     test.assertEqual("NEARBY IN IRONFORGE", drawer.heading.text)
     test.assertTrue(drawer.nearby.shown)
-    test.assertFalse(button.startButton.shown)
+    test.assertFalse(drawer.slot.shown)
+    test.assertFalse(drawer.groupsArea.shown)
     test.assertFalse(drawer.nearby.empty.shown)
     -- A guildmate per line, the level left of the name in class color.
     local rows = drawer.nearby.rows
@@ -114,7 +115,8 @@ test.test("lfg button: Show Nearby opens the drawer on the guildmates nearby, ea
     button:CloseDrawer()
     button:OpenDrawer()
     test.assertFalse(drawer.nearby.shown)
-    test.assertEqual("NEW FOR YOU", drawer.heading.text)
+    test.assertEqual("GUILD LFG", drawer.heading.text)
+    test.assertTrue(drawer.slot.shown)
     test.assertTrue(button.startButton.shown)
 
     -- Nobody nearby: one line.
@@ -287,7 +289,7 @@ local function registerProfileTests(profile)
             return false
         end
         test.assertTrue(shown("Do Not Disturb"))
-        test.assertTrue(shown("No group requests reach you, on every character."))
+        test.assertTrue(shown("No group requests or nudges reach you, on every character."))
         local switch = addon.agfWindow:Switches("dnd")[1]
         test.assertFalse(switch:IsOn())
 
@@ -348,4 +350,49 @@ test.test("lfg button: its place and hidden state are saved per character", func
     test.assertEqual(nil, store:LfgButtonPosition("Player-2"))
     -- The window's place sits beside it, untouched.
     test.assertEqual(nil, store:WindowPosition("Player-1"))
+end)
+
+test.test("lfg button: the flashing glow plays a repeating pulse until it's turned off", function()
+    local button = newButton()
+    test.assertTrue(button:Refresh())
+    -- A parent whose textures record their animation group's calls.
+    local groups = {}
+    local function texture()
+        return setmetatable({}, { __index = function(self, method)
+            if method == "CreateAnimationGroup" then
+                return function()
+                    local group = { calls = {} }
+                    setmetatable(group, { __index = function(_, name)
+                        if name == "CreateAnimation" then
+                            return function()
+                                return setmetatable({}, { __index = function() return function() end end })
+                            end
+                        end
+                        return function(_, value)
+                            table.insert(group.calls, name .. (value ~= nil and ("=" .. tostring(value)) or ""))
+                        end
+                    end })
+                    table.insert(groups, group)
+                    return group
+                end
+            end
+            return function() end
+        end })
+    end
+    local parent = setmetatable({}, { __index = function(_, method)
+        if method == "CreateTexture" then
+            return function() return texture() end
+        end
+        return function() end
+    end })
+    local glow = button.ui:Glow(parent, 8, 2)
+    test.assertEqual(2, #groups)
+
+    glow:Flash(true)
+    test.assertEqual("Stop,SetLooping=REPEAT,Play", table.concat(groups[1].calls, ","))
+    test.assertEqual("Stop,SetLooping=REPEAT,Play", table.concat(groups[2].calls, ","))
+    groups[1].calls = {}
+    glow:Flash(false)
+    test.assertEqual("Stop,SetLooping=NONE", table.concat(groups[1].calls, ","))
+    test.assertFalse(glow.flashing)
 end)

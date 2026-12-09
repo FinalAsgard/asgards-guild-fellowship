@@ -57,6 +57,15 @@ function Client:GetAddOnMetadata(field)
     )
 end
 
+-- A new font object named `name` (the game's CreateFont), or nil.
+function Client:CreateFont(name)
+    local ok, font = callFunction(self.environment.CreateFont, name)
+    if not ok then
+        return nil
+    end
+    return font
+end
+
 function Client:CreateEventFrame()
     local ok, frame = callFunction(self.environment.CreateFrame, "Frame")
     if not ok or frame == nil then
@@ -638,6 +647,22 @@ function Client:PlayReadyCheckSound()
     return ok and willPlay ~= false
 end
 
+-- The nudge sound, quieter than the ready check: the whisper chime
+-- (SOUNDKIT.TELL_MESSAGE where the client names it, else its long-standing
+-- id), on the Master channel.
+local TELL_MESSAGE_KIT = 3081
+
+-- Plays the nudge sound. Returns true when the client said it would play.
+function Client:PlayNudgeSound()
+    local environment = self.environment
+    local kit = type(environment.SOUNDKIT) == "table" and environment.SOUNDKIT.TELL_MESSAGE or nil
+    if type(kit) ~= "number" then
+        kit = TELL_MESSAGE_KIT
+    end
+    local ok, willPlay = callFunction(environment.PlaySound, kit, "Master")
+    return ok and willPlay ~= false
+end
+
 -- Opens the game's chat box on a whisper to the character `name`, for the
 -- player to type and send. The game's own "send tell" call is used where
 -- there is one (it copes with names that have spaces); otherwise the chat
@@ -736,6 +761,44 @@ function Client:GetZoneLevels()
         return nil
     end
     return { minLevel = minLevel, maxLevel = maxLevel }
+end
+
+-- Raw GetMapLevels returns for `mapId` as text ("18, 30"; "error: ..."
+-- when it raises), for `/agf probe lfg`.
+function Client:rawMapLevels(mapId)
+    local results = { callFunction(self.environment.C_Map.GetMapLevels, mapId) }
+    if not results[1] then
+        return "error: " .. tostring(results[2])
+    end
+    local parts = {}
+    local index
+    for index = 2, math.max(table.maxn(results), 2) do
+        table.insert(parts, tostring(results[index]))
+    end
+    return table.concat(parts, ", ")
+end
+
+-- What `/agf probe lfg` digs up about zone levels, all as the client
+-- reports it: { hasMapLevels (C_Map.GetMapLevels exists), mapId (our zone
+-- map) and mapRaw (its raw GetMapLevels returns), worldMapId
+-- (WorldMapFrame:GetMapID()) and worldRaw }. Fields the client can't give
+-- are nil.
+function Client:ProbeZoneLevels()
+    local maps = self.environment.C_Map
+    local probe = { hasMapLevels = type(maps) == "table" and type(maps.GetMapLevels) == "function" }
+    probe.mapId = self:zoneMapId()
+    local frame = self.environment.WorldMapFrame
+    if type(frame) == "table" then
+        local ok, mapId = callFunction(frame.GetMapID, frame)
+        if ok and type(mapId) == "number" then
+            probe.worldMapId = mapId
+        end
+    end
+    if probe.hasMapLevels then
+        probe.mapRaw = probe.mapId and self:rawMapLevels(probe.mapId)
+        probe.worldRaw = probe.worldMapId and self:rawMapLevels(probe.worldMapId)
+    end
+    return probe
 end
 
 -- The name of the map `mapID`, as the client shows it, or nil.

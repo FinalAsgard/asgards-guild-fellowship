@@ -17,6 +17,8 @@ local Theme = {
         -- The faint 1px edge around panels and cards.
         border = { 0.24, 0.26, 0.25, 1 },
         text = { 0.93, 0.94, 0.93, 1 },
+        -- A card's soft shadow, under its edge.
+        shadow = { 0, 0, 0, 0.35 },
         muted = { 0.62, 0.64, 0.63, 1 },
         -- Small uppercase section labels.
         label = { 0.52, 0.55, 0.54, 1 },
@@ -38,6 +40,8 @@ local Theme = {
         healer = { 0.30, 0.74, 0.40, 1 },
         dps = { 0.86, 0.29, 0.27, 1 },
         filled = { 0.34, 0.36, 0.35, 1 },
+        -- Your own role tile's glow in the LFG drawer.
+        white = { 1, 1, 1, 1 },
     },
     RADIUS = {
         window = 12,
@@ -91,6 +95,10 @@ local Theme = {
         sword = MEDIA .. "Textures\\Sword",
         -- For a dungeon the game gives no icon for.
         dungeon = MEDIA .. "Textures\\Dungeon",
+        -- Edit, e.g. the LFG drawer's listing.
+        pencil = MEDIA .. "Textures\\Pencil",
+        -- Clear at the top to solid at the bottom: a scrolling list's fade.
+        fade = MEDIA .. "Textures\\Fade",
         -- Delete, e.g. on a greeting's row.
         trash = MEDIA .. "Textures\\Trash",
         -- The Discord bubble: a player the Discord bridge verified.
@@ -118,6 +126,40 @@ function Theme.Register(media)
     return true
 end
 
+-- The bundled font as the game's font objects, by style and height, once
+-- Preload has made them.
+Theme.fontObjects = {}
+
+-- Makes a font object (`makeFont`, function(name) -> a new font object, or
+-- nil) for each style at each FONT_SIZE, as the add-on loads. The game
+-- loads a font file the first time something asks for it and may not have
+-- it yet when a window first draws: text set in it then stays blank until
+-- set again (blank buttons until a reload). Asked for early, the files are
+-- ready by then; and text drawn in a font object is redrawn by the game
+-- when the object's font arrives. Returns how many were made.
+function Theme.Preload(makeFont)
+    if type(makeFont) ~= "function" then
+        return 0
+    end
+    local made = 0
+    local style, path
+    for style, path in pairs(Theme.FONTS) do
+        local name, height
+        for name, height in pairs(Theme.FONT_SIZE) do
+            local object = makeFont(addonName .. "Font" .. style .. name)
+            if type(object) == "table" or type(object) == "userdata" then
+                local ok, set = pcall(object.SetFont, object, path, height, "")
+                if ok and set ~= false then
+                    Theme.fontObjects[style] = Theme.fontObjects[style] or {}
+                    Theme.fontObjects[style][height] = object
+                    made = made + 1
+                end
+            end
+        end
+    end
+    return made
+end
+
 -- The color `name` as r, g, b, a.
 function Theme.Color(name)
     local color = Theme.COLORS[name] or Theme.COLORS.text
@@ -139,10 +181,15 @@ end
 function Theme.Font(text, style, size, color)
     local height = Theme.FONT_SIZE[size] or size or Theme.FONT_SIZE.body
     local path = Theme.FONTS[style] or Theme.FONTS.regular
-    -- SetFont can fail by raising or by returning false.
-    local ok, set = pcall(text.SetFont, text, path, height, "")
-    if not ok or set == false then
-        pcall(text.SetFontObject, text, "GameFontHighlight")
+    -- The preloaded font object, where there's one for this style and
+    -- height; else the file itself.
+    local object = (Theme.fontObjects[style] or Theme.fontObjects.regular or {})[height]
+    if object == nil or not pcall(text.SetFontObject, text, object) then
+        -- SetFont can fail by raising or by returning false.
+        local ok, set = pcall(text.SetFont, text, path, height, "")
+        if not ok or set == false then
+            pcall(text.SetFontObject, text, "GameFontHighlight")
+        end
     end
     if color ~= nil then
         text:SetTextColor(Theme.Color(color))

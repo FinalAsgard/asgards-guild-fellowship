@@ -30,6 +30,46 @@ test.test("agf window: the bundled fonts are registered with LibSharedMedia, fro
     test.assertFalse(addon.Theme.Register({}))
 end)
 
+test.test("agf window: the fonts load as font objects up front, and text uses them", function()
+    local addon = loadUi()
+    local Theme = addon.Theme
+    -- Font objects that record what they were given.
+    local made = {}
+    local function makeFont(name)
+        local object = { name = name }
+        function object.SetFont(self, path, height)
+            self.path, self.height = path, height
+            return true
+        end
+        made[name] = object
+        return object
+    end
+
+    -- Three styles at four sizes.
+    test.assertEqual(12, Theme.Preload(makeFont))
+    local body = Theme.fontObjects.semibold[Theme.FONT_SIZE.body]
+    test.assertEqual(Theme.FONTS.semibold, body.path)
+    test.assertEqual(12, body.height)
+    test.assertTrue(made.AsgardsGuildFellowshipFontsemiboldbody == body)
+
+    -- Text takes the font object, not the file.
+    local text = { calls = {} }
+    function text.SetFontObject(self, object) self.object = object end
+    function text.SetFont(self) table.insert(self.calls, "SetFont") end
+    function text.SetTextColor() end
+    Theme.Font(text, "semibold", "body", "text")
+    test.assertTrue(text.object == body)
+    test.assertEqual(0, #text.calls)
+    -- A height with no font object: the file, as before.
+    Theme.Font(text, "regular", 17)
+    test.assertEqual("SetFont", text.calls[1])
+
+    -- No CreateFont, or one that fails: nothing made, and text uses the
+    -- files.
+    test.assertEqual(0, Theme.Preload(nil))
+    test.assertEqual(0, Theme.Preload(function() return nil end))
+end)
+
 test.test("agf window: every font and texture the theme names ships in Media", function()
     local addon = loadUi()
     local function shipped(path, extension)

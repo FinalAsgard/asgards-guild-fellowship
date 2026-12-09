@@ -215,3 +215,43 @@ test.test("adapter reads the character's level, or nil when the client can't say
     test.assertEqual(nil, client:GetPlayerLevel())
 end)
 
+
+test.test("dungeon icons: a guess from the dungeon's name, wings sharing their dungeon's art", function()
+    local DungeonCatalog = newCatalogModule()
+    local folder = DungeonCatalog.ICON_FOLDER
+
+    test.assertEqual(folder .. "Deadmines", DungeonCatalog.IconGuess("The Deadmines"))
+    test.assertEqual(folder .. "ScarletMonastery", DungeonCatalog.IconGuess("Scarlet Monastery: Library"))
+    test.assertEqual(folder .. "ZulFarrak", DungeonCatalog.IconGuess("Zul'Farrak"))
+    test.assertEqual(folder .. "StormwindStockades", DungeonCatalog.IconGuess("The Stockade"))
+    test.assertEqual(folder .. "BlackrockSpire", DungeonCatalog.IconGuess("Upper Blackrock Spire"))
+    test.assertEqual(nil, DungeonCatalog.IconGuess(""))
+    test.assertEqual(nil, DungeonCatalog.IconGuess(nil))
+end)
+
+test.test("dungeon icons: the game's art where it loads, else nil for the generic icon", function()
+    local DungeonCatalog = newCatalogModule()
+    local folder = DungeonCatalog.ICON_FOLDER
+    local function only(path)
+        return function(asked)
+            return asked == path
+        end
+    end
+    local function unknown()
+        return nil
+    end
+
+    -- The Dungeon Finder's own icon, when it loads.
+    local finder = { name = "Windrunner Spire", icon = folder .. "Windrunner" }
+    test.assertEqual(folder .. "Windrunner", DungeonCatalog.Icon(finder, only(folder .. "Windrunner")))
+    -- Else the guess, when that loads.
+    local strat = { name = "Stratholme" }
+    test.assertEqual(folder .. "Stratholme", DungeonCatalog.Icon(strat, only(folder .. "Stratholme")))
+    -- Neither loads: the generic icon.
+    test.assertEqual(nil, DungeonCatalog.Icon(strat, only("elsewhere")))
+    test.assertEqual(nil, DungeonCatalog.Icon(finder, only("elsewhere")))
+    -- A client that can't check files: only the Dungeon Finder's own.
+    test.assertEqual(folder .. "Windrunner", DungeonCatalog.Icon(finder, unknown))
+    test.assertEqual(nil, DungeonCatalog.Icon(strat, unknown))
+    test.assertEqual(nil, DungeonCatalog.Icon(nil, unknown))
+end)
