@@ -18,6 +18,10 @@ local PlayerCards = {
     DOT_SIZE = 8,
     STAR_SIZE = 12,
     REMOVE_SIZE = 20,
+    GUILD_PILL_HEIGHT = 14,
+    GUILD_PILL_PAD = 10,
+    -- A character no longer in any linked guild.
+    GREYED_ALPHA = 0.7,
     -- What a long name leaves for the tag after it: the name yields, so a
     -- rank tag still shows.
     TAG_ROOM = 64,
@@ -68,7 +72,8 @@ end
 -- game's class icon in the initial's place, where the game has it), sub
 -- (may carry color codes), color (the initial's class color, "ffrrggbb"), star,
 -- online, count (text shown in the online dot's place), greyed, tag (quiet
--- text after the name and star), discord (the hover of the Discord mark
+-- text after the name and star), guildTag (linked guilds: a pill bottom
+-- right naming the guild of the character on display), discord (the hover of the Discord mark
 -- after the name, for a verified player; nil for none). ShowEmpty
 -- (text) makes it an empty slot that only shows `text`. SetSelected(on)
 -- borders it green.
@@ -114,6 +119,13 @@ function PlayerCards.Small(ui, parent, callbacks)
     card.dot:SetPoint("TOPRIGHT", card, "TOPRIGHT", -pad - 2, -pad - 2)
     card.count = ui:Text(card, "", "semibold", "small", "muted")
     card.count:SetPoint("TOPRIGHT", card, "TOPRIGHT", -pad, -pad)
+    -- Linked guilds: the guild tag pill, bottom right.
+    card.guild = ui:Panel(card, { radius = Theme.RADIUS.small, fill = "background", border = true })
+    card.guild:SetHeight(PlayerCards.GUILD_PILL_HEIGHT)
+    card.guild:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -pad, pad - 2)
+    card.guild.label = ui:Text(card.guild, "", "semibold", "small", "muted")
+    card.guild.label:SetPoint("CENTER", card.guild, "CENTER", 0, 0)
+    card.guild:Hide()
 
     -- An empty slot's one line.
     card.emptyText = ui:Text(card, "", "semibold", "body", "muted")
@@ -205,6 +217,20 @@ function PlayerCards.Small(ui, parent, callbacks)
             card.star:Hide()
         end
         card.tag:SetText(fields.tag or "")
+        -- The guild pill, with the sub line stopping short of it.
+        local guildTag = type(fields.guildTag) == "string" and fields.guildTag ~= "" and fields.guildTag or nil
+        card.guild.label:SetText(guildTag or "")
+        card.sub:ClearAllPoints()
+        card.sub:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -3)
+        if guildTag ~= nil then
+            local width = card.guild.label:GetStringWidth()
+            card.guild:SetWidth((type(width) == "number" and width > 0 and width or 24) + PlayerCards.GUILD_PILL_PAD)
+            card.guild:Show()
+            card.sub:SetPoint("RIGHT", card.guild, "LEFT", -Theme.SPACING.xs, 0)
+        else
+            card.guild:Hide()
+            card.sub:SetPoint("RIGHT", card, "RIGHT", -pad, 0)
+        end
         -- A long name is cut short before it crowds out the marks and tag.
         local cardWidth, nameWidth = card:GetWidth(), card.name:GetStringWidth()
         if type(cardWidth) == "number" and type(nameWidth) == "number" and cardWidth > 0 and nameWidth > 0 then
@@ -243,6 +269,7 @@ function PlayerCards.Small(ui, parent, callbacks)
         card.dot:Hide()
         card.tag:SetText("")
         card.count:SetText("")
+        card.guild:Hide()
         if card.remove ~= nil then
             card.remove:Hide()
         end
@@ -365,20 +392,27 @@ function PlayerCards.Character(ui, parent, onRightClick, onRoleToggle)
         local glowing = fields.online == true and fields.greyed ~= true
         card.glow:SetGlow(glowing and "gold" or nil)
         card:SetBorder(glowing and "gold" or "border")
+        -- Greyed (no longer in a linked guild): faded, its name grey.
+        local greyed = fields.greyed == true
+        card:SetAlpha(greyed and PlayerCards.GREYED_ALPHA or 1)
+        card:SetFill(greyed and "background" or "surface")
+        local color = not greyed and fields.color or nil
         local initial = PlayerCards.Initial(fields.name)
-        card.initial:SetText(colored(initial, fields.color))
+        card.initial:SetText(colored(initial, color))
         local coords = PlayerCards.ClassIconCoords(ui.environment, fields.classToken)
         card.iconShown = coords ~= nil
         if coords ~= nil then
             card.icon:SetTexture(PlayerCards.CLASS_ICONS)
             card.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+            card.icon:SetDesaturated(greyed)
             card.icon:Show()
             card.initial:Hide()
         else
             card.icon:Hide()
             card.initial:Show()
         end
-        card.name:SetText(colored(fields.name or "", fields.color))
+        card.name:SetText(colored(fields.name or "", color))
+        card.name:SetTextColor(Theme.Color(greyed and "disabled" or "text"))
         if fields.isMain then
             card.main:Show()
         else

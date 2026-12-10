@@ -868,6 +868,15 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and
         local page = rosterPage(a)
         page:Update()
         test.assertContains(page.view.header, "7 players in 2 guilds")
+        -- Each card carries its guild's tag; the Guild filter lists both.
+        local tags = {}
+        local cardIndex
+        for cardIndex = 1, #page.view.cards do
+            tags[page.view.cards[cardIndex].mainName] = page.view.cards[cardIndex].guildTag
+        end
+        test.assertEqual("IV", tags.Forge)
+        test.assertEqual("KOC", tags.Toolbox)
+        test.assertEqual(2, #page.view.guilds)
 
         -- A player is one player across guilds: B's officer names Forge's
         -- player, and A's add-on takes it from an officer of a linked guild.

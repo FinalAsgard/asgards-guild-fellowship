@@ -395,6 +395,8 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     -- Dismiss.
     panel.ownLabel = ui:SectionLabel(list, PlayerDetailPanel.OWN_HEADING)
     panel.ownLabel:Hide()
+    -- Linked guilds: a heading over each guild's characters.
+    panel.groupLabels = {}
     panel.ownRows = {}
     -- "Waiting for an officer": the user's requests no officer's add-on has
     -- applied yet, each with Undo.
@@ -514,6 +516,15 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             panel.logEntries[index] = row
         end
         return row
+    end
+    -- Characters group heading `index`, made on first use.
+    local function groupLabel(index)
+        local label = panel.groupLabels[index]
+        if label == nil then
+            label = ui:SectionLabel(list, "")
+            panel.groupLabels[index] = label
+        end
+        return label
     end
     local function characterCard(index)
         local card = panel.characterCards[index]
@@ -801,6 +812,7 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     -- Draws the selected tab's body.
     function panel.refreshBody()
         hideAll(panel.characterCards)
+        hideAll(panel.groupLabels)
         hideAll(panel.lines)
         hideAll(panel.parties)
         hideAll(panel.edits)
@@ -826,12 +838,28 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             -- scrolling list would otherwise clip.
             local glow = addon.PlayerCards.CHARACTER_GLOW
             top = glow
-            local cardIndex
-            for cardIndex = 1, #characters do
-                local card = characterCard(cardIndex)
-                place(card, top, addon.PlayerCards.CHARACTER_HEIGHT, glow)
-                card:ShowCharacter(characters[cardIndex])
-                top = top + addon.PlayerCards.CHARACTER_HEIGHT + glow
+            -- Linked guilds: under a heading per guild ("Asgard's Guild ·
+            -- Disciple"), then Not in a linked guild.
+            local groups = view.characterGroups or { { characters = characters } }
+            local cardIndex, groupIndex = 0, nil
+            for groupIndex = 1, #groups do
+                local group = groups[groupIndex]
+                if group.label ~= nil then
+                    local label = groupLabel(groupIndex)
+                    label:SetText(Theme.Label(group.label))
+                    label:ClearAllPoints()
+                    label:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -top)
+                    label:Show()
+                    top = top + PlayerDetailPanel.OWN_LABEL_HEIGHT
+                end
+                local index
+                for index = 1, #group.characters do
+                    cardIndex = cardIndex + 1
+                    local card = characterCard(cardIndex)
+                    place(card, top, addon.PlayerCards.CHARACTER_HEIGHT, glow)
+                    card:ShowCharacter(group.characters[index])
+                    top = top + addon.PlayerCards.CHARACTER_HEIGHT + glow
+                end
             end
             -- Add alt..., right under the cards, for a player the user may
             -- change.

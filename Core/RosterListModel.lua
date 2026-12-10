@@ -24,6 +24,7 @@ local _, addon = ...
 local RosterListModel = {
     ONLINE = "Online",
     PLAYERS = "Players",
+    FORMER = "Former",
     -- The sorts, in the order Sort offers them; the first is the default.
     SORTS = {
         { id = "name", label = "Name" },
@@ -82,8 +83,10 @@ local function card(inputs, playerId, player, friends)
     local partition = inputs.partition
     local members = inputs.members or {}
     local normalizer = inputs.normalizer
+    local fellowship = inputs.fellowship
     local keys = partition:CharactersOf(playerId)
     local inGuild = {}
+    local guilds = {}
     local onlineKey, latestKey, latest
     -- The highest rank (the lowest rank index) and its name.
     local rankIndex, rankName
@@ -93,6 +96,7 @@ local function card(inputs, playerId, player, friends)
         local character = partition:GetCharacter(key)
         if character ~= nil and partition:IsInGuild(key) then
             table.insert(inGuild, key)
+            guilds[partition:GuildOf(key) or ""] = true
             local live = members[key] or {}
             if live.online == true and onlineKey == nil then
                 onlineKey = key
@@ -108,7 +112,17 @@ local function card(inputs, playerId, player, friends)
             end
         end
     end
-    if inGuild[1] == nil then
+    -- Former: only players with no character in any linked guild, from
+    -- all of their characters.
+    if inputs.former then
+        if inGuild[1] ~= nil or keys[1] == nil then
+            return nil
+        end
+        inGuild = keys
+    elseif inGuild[1] == nil then
+        return nil
+    end
+    if not inputs.former and inputs.guild ~= nil and not guilds[inputs.guild] then
         return nil
     end
     -- CharactersOf puts the main first, so the lead is the main while it's
@@ -141,7 +155,10 @@ local function card(inputs, playerId, player, friends)
         table.insert(parts, plural(#inGuild, "character"))
     end
     local where
-    if onlineKey ~= nil then
+    if inputs.former then
+        local departed = (partition:GetCharacter(leadKey) or {}).departed
+        where = departed and inputs.formatDate and ("Left " .. inputs.formatDate(departed)) or nil
+    elseif onlineKey ~= nil then
         where = (members[onlineKey] or {}).zone
     else
         where = addon.RosterViewModel.FormatLastOnline((members[latestKey or leadKey] or {}).lastOnline)
@@ -173,6 +190,9 @@ local function card(inputs, playerId, player, friends)
         star = friends[playerId] == true,
         sub = table.concat(parts, DOT),
         nameOf = nameOf,
+        -- Linked guilds: the guild of the character on display, and its tag.
+        guild = fellowship and not inputs.former and partition:GuildOf(shownKey) or nil,
+        guildTag = fellowship and not inputs.former and fellowship.tags[partition:GuildOf(shownKey) or ""] or nil,
     }
 end
 
@@ -295,6 +315,14 @@ end
 --   selfKey     the user's own character key; their own player has no
 --               party count
 --   guildCount  how many guilds are linked into the Fellowship, or nil
+--   fellowship  with 2+ guilds linked: { guilds (their names, ours
+--               first), tags (name -> tag) }; nil for a single guild,
+--               which shows no guild tags or Guild filter
+--   guild       a linked guild's name: only players with a character in
+--               it show
+--   former      true for the Former filter: only players with no
+--               character in any linked guild, each card saying when its
+--               lead character left (`formatDate(at)`)
 -- Returns {
 --   rows      the column's rows, in order: { kind = "section", text, count }
 --             then that section's cards, { kind = "player", playerId, key,
@@ -307,7 +335,12 @@ end
 --   players, online   how many players have a card, and how many of them
 --             are online, whatever the search and filters
 --   header    "550 players · 42 online" ("575 players in 2 guilds · 42
---             online" with `guildCount`, how many guilds are linked)
+--             online" with `guildCount`, how many guilds are linked;
+--             "12 former players" under Former)
+--   guilds    the Guild filter's choices, { name, tag } each, or nil for a
+--             single guild
+--   cards' guild and guildTag: the guild of the character on display
+--             (the online one, else the lead) and its tag, with 2+ guilds
 --   sync      "Synced 5 minutes ago", or "Not synced yet"
 --   selected  `selected` when it has a card, else nil
 --   selectedIndex  its row's index in `rows`, or nil
@@ -361,7 +394,7 @@ function RosterListModel.Build(inputs)
         return a.index < b.index
     end)
     table.sort(shown, ORDERS[sort])
-    local sections = { { text = RosterListModel.PLAYERS, cards = shown } }
+    local sections = { { text = inputs.former and RosterListModel.FORMER or RosterListModel.PLAYERS, cards = shown } }
     local view = { rows = {}, cards = {}, ranks = rankList, players = players, online = playersOnline }
     local _, section
     for _, section in ipairs(sections) do
@@ -382,6 +415,17 @@ function RosterListModel.Build(inputs)
     local guilds = type(inputs.guildCount) == "number" and inputs.guildCount >= 2
         and (" in " .. inputs.guildCount .. " guilds") or ""
     view.header = plural(view.players, "player") .. guilds .. DOT .. view.online .. " online"
+    if inputs.former then
+        view.header = plural(view.players, "former player")
+    end
+    if inputs.fellowship ~= nil then
+        view.guilds = {}
+        local index
+        for index = 1, #inputs.fellowship.guilds do
+            local name = inputs.fellowship.guilds[index]
+            table.insert(view.guilds, { name = name, tag = inputs.fellowship.tags[name] })
+        end
+    end
     view.sync = addon.RosterViewModel.SyncText(inputs.lastSync, inputs.now)
     local cards = addon.RosterViewModel.CardSyncText(inputs.cardSync)
     if cards ~= "" then

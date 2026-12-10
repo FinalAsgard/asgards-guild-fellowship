@@ -5372,6 +5372,25 @@ if clientProfile.supported then
         end)
         return addon.FellowshipLinks.Resolve(guild.name, cards)
     end
+    -- What the Roster and player panel show of linked guilds: { guilds (the
+    -- linked guilds' names, ours first), tags (name -> tag) }, or nil
+    -- while only one guild is linked.
+    addon.fellowship.roster = function()
+        local view = addon.fellowship.links()
+        if view == nil or view.linkedCount < 2 then
+            return nil
+        end
+        local guilds, tags = { view.ours }, {}
+        local index
+        for index = 1, #view.guilds do
+            local guild = view.guilds[index]
+            tags[guild.name] = guild.tag
+            if guild.status == addon.FellowshipLinks.STATUS_LINKED then
+                table.insert(guilds, guild.name)
+            end
+        end
+        return { guilds = guilds, tags = tags }
+    end
     -- ... and for the Settings tab, who may edit it and how many players
     -- this guild has.
     addon.fellowship.view = function()
@@ -6317,8 +6336,9 @@ if clientProfile.supported then
         local fields = {
             partition = partition,
             friendKeys = partition:GetFriends(),
-            -- Linked guilds: the other guilds' members too.
+            -- Linked guilds: the other guilds' members too, and their tags.
             members = rosterController:FellowshipMembers(normalizer),
+            fellowship = addon.fellowship.roster(),
             normalizer = normalizer,
             classColor = function(classToken)
                 return client:GetClassColor(classToken)
@@ -6573,6 +6593,10 @@ if clientProfile.supported then
                 local friends = currentFriends()
                 local fields, partition = friendsUi.inputs({ selected = selected, now = client:Timestamp(),
                     search = filters.search, sort = filters.sort, rank = filters.rank,
+                    guild = filters.guild, former = filters.former,
+                    formatDate = function(at)
+                        return client:FormatDate(at)
+                    end,
                     onlineOnly = filters.onlineOnly, selfKey = rosterController:SelfKey(),
                     groupedOf = function(key)
                         return friends and friends:StatsOf(key) or 0

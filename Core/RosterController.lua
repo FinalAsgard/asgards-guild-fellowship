@@ -414,6 +414,11 @@ function Controller:MenuFor(row)
     if editable and partition:CharactersOf(character.player)[2] ~= nil then
         table.insert(entries, { text = "Split off as own player", action = "detach", key = row.key })
     end
+    -- A character that left (greyed under Not in a linked guild): an officer
+    -- can take it off its player for good.
+    if not partition:IsInGuild(row.key) and self:IsOfficerUser() then
+        table.insert(entries, { text = "Remove from player", action = "purge", key = row.key })
+    end
     return entries
 end
 
