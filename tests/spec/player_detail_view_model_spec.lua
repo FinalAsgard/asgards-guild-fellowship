@@ -597,6 +597,33 @@ test.test("player detail view model: with linked guilds, characters group by gui
     test.assertEqual(2, #groups[2].characters)
 end)
 
+test.test("player detail view model: after an unlink, the other guild's characters stay under Not in a linked guild",
+    function()
+        local world = setup({
+            Toolbox = { rankIndex = 2, rankName = "Disciple" },
+            Hammer = { rankIndex = 4, rankName = "Recruit" },
+        })
+        world.partition:RecordCharacter(world.keys.Nail, { guild = "Hall" })
+        world.partition:SetLinkedGuilds({ Knights = true })
+
+        local view = world.build("Toolbox")
+        local groups = view.characterGroups
+        test.assertEqual(2, #groups)
+        test.assertEqual("Knights · Disciple", groups[1].label)
+        test.assertEqual(2, #groups[1].characters)
+        test.assertEqual("Not in a linked guild", groups[2].label)
+        local nail = groups[2].characters[1]
+        test.assertEqual(world.keys.Nail, nail.key)
+        test.assertTrue(nail.greyed)
+        test.assertEqual("In Hall", nail.status)
+        test.assertEqual(nil, view.header.guildRanks, "one guild: no ranks by guild")
+
+        -- Linked again: Nail counts, and a lone guild has no groups.
+        world.partition:SetLinkedGuilds({ Knights = true, Hall = true })
+        test.assertEqual(nil, world.build("Toolbox").characterGroups)
+        test.assertEqual(3, #world.build("Toolbox").characters)
+    end)
+
 test.test("player detail view model: a single guild has no guild groups and leaves departed characters out", function()
     local world = setup({ Toolbox = { rankName = "Officer" } })
     world.partition:MarkDeparted(world.keys.Hammer, 700)

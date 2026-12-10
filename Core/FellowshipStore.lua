@@ -2922,7 +2922,36 @@ end
 
 function Partition:IsInGuild(key)
     local character = self.data.characters[key]
-    return character ~= nil and character.departed == nil
+    if character == nil or character.departed ~= nil then
+        return false
+    end
+    return self.linked == nil or self.linked[character.guild or self.owner] == true
+end
+
+-- The guilds whose characters count as in the guild: a set of names
+-- (FellowshipLinks' linked set, ours included), or nil for every guild.
+-- In memory only: a character in a guild that's no longer linked keeps
+-- everything it had, and is "Not in a linked guild" until a linked guild
+-- sees it again, or the link comes back.
+function Partition:SetLinkedGuilds(guilds)
+    if self.linked ~= nil and guilds ~= nil then
+        local same = true
+        local name
+        for name in pairs(guilds) do
+            same = same and self.linked[name] == true
+        end
+        for name in pairs(self.linked) do
+            same = same and guilds[name] == true
+        end
+        if same then
+            return false
+        end
+    elseif self.linked == guilds then
+        return false
+    end
+    self.linked = guilds
+    self:ScanInputsChanged()
+    return true
 end
 
 -- Adds an entry to a player's history of former and out-of-guild

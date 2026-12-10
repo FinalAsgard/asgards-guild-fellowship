@@ -478,6 +478,22 @@ function PlayerDetailViewModel.Build(inputs)
     -- panel lists them). With linked guilds, those that left one too,
     -- greyed, and the lot grouped by guild.
     local fellowship = inputs.fellowship
+    -- After an unlink leaves our guild alone, a player's characters in the
+    -- guild it left still show, under Not in a linked guild.
+    if fellowship == nil then
+        local ours, apart
+        for index = 1, #panel.rows do
+            local row = panel.rows[index]
+            if row.kind == "character" and row.inGuild then
+                ours = ours or partition:GuildOf(row.key)
+            elseif row.kind == "character" and (partition:GetCharacter(row.key) or {}).departed == nil then
+                apart = true
+            end
+        end
+        if ours ~= nil and apart then
+            fellowship = { guilds = { ours }, tags = {}, alone = true }
+        end
+    end
     local linked = {}
     for index = 1, fellowship and #fellowship.guilds or 0 do
         linked[fellowship.guilds[index]] = true
@@ -505,11 +521,10 @@ function PlayerDetailViewModel.Build(inputs)
                     and roleToggles(inputs.roleCatalog, partition, row.key, token) or nil,
             }
             local guild = partition:GuildOf(row.key)
-            if not row.inGuild then
+            if not row.inGuild and character.departed ~= nil then
                 entry.greyed, entry.online, entry.note = true, false, nil
-                entry.status = "Left " .. tostring(guild)
-                    .. (character.departed and (" on " .. formatDate(character.departed)) or "")
-            elseif fellowship ~= nil and not linked[guild] then
+                entry.status = "Left " .. tostring(guild) .. " on " .. formatDate(character.departed)
+            elseif not row.inGuild or (fellowship ~= nil and not linked[guild]) then
                 -- In a guild that's no longer linked.
                 entry.greyed, entry.online, entry.note = true, false, nil
                 entry.status = "In " .. tostring(guild)
@@ -554,7 +569,7 @@ function PlayerDetailViewModel.Build(inputs)
         if gone.characters[1] ~= nil then
             table.insert(groups, gone)
         end
-        guildRanks = guildRanks[1] ~= nil and table.concat(guildRanks, DOT) or nil
+        guildRanks = guildRanks[1] ~= nil and not fellowship.alone and table.concat(guildRanks, DOT) or nil
     end
 
     -- The Grouped tab: the parties holding any of this player's

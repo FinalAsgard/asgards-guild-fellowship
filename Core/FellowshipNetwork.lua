@@ -127,8 +127,8 @@ function Network:join(channel)
     options.sync:Start()
 end
 
--- Records the other guilds' members, as the cards held now say, and tells
--- whoever shows them when anything changed.
+-- Records the other guilds' members, as the cards held now say, and which
+-- guilds are linked, and tells whoever shows them when anything changed.
 function Network:Apply()
     local options = self.options
     local view, store, partition = self:view(), options.store(), options.partition()
@@ -144,7 +144,10 @@ function Network:Apply()
     for key in pairs(options.liveMembers() or {}) do
         here[key] = true
     end
-    local changed = addon.MembershipCards.Apply(partition, others, here)
+    -- Only the linked guilds' characters count as in the guild: after an
+    -- unlink, the other guild's keep everything, as Not in a linked guild.
+    local changed = partition:SetLinkedGuilds(view.linked) and 1 or 0
+    changed = changed + addon.MembershipCards.Apply(partition, others, here)
     local live = addon.MembershipCards.LiveOf(others)
     local before = self.liveStamp
     local stamp = {}

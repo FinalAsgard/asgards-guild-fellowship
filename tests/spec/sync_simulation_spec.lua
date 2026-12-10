@@ -823,7 +823,8 @@ local function moveCharacter(name, from, to)
     end
 end
 
-test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and end with the same roster",
+test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel, end with the same roster, unlink "
+    .. "and link again",
     function()
         local channel = fixtures.newChannel()
         -- Guild A's officer, and guild B's, on their own accounts; and B's
@@ -1022,6 +1023,72 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and
         local probe = table.concat(a.messages, "\n", printed + 1)
         test.assertContains(probe, "sent " .. a.addon.FellowshipNetwork.PROBE_COUNT .. " probe messages")
         test.assertContains(probe, "Heard back " .. a.addon.FellowshipNetwork.PROBE_COUNT .. " of them")
+
+        -- B's officer unlinks A. Both sides keep everything; the other
+        -- guild's characters are Not in a linked guild, and the channel is
+        -- left.
+        local function inGuild(world)
+            local partition, keys, count = partitionOf(world), {}, 0
+            partition:EachCharacter(function(key)
+                count = count + 1
+                if partition:IsInGuild(key) then
+                    table.insert(keys, key)
+                end
+            end)
+            table.sort(keys)
+            return table.concat(keys, ","), count
+        end
+        local _, heldByA = inGuild(a)
+        local _, heldByB = inGuild(b)
+        test.assertTrue(b.addon.fellowship.list("Knights of Camelot", false))
+        settle(channel, worlds, 2)
+        for worldIndex = 1, #worlds do
+            worlds[worldIndex].addon.fellowship.refresh()
+        end
+        settle(channel, worlds, 4)
+        test.assertEqual(nil, a.addon.fellowship.roster(), "A is a single guild again")
+        test.assertEqual(nil, b.addon.fellowship.roster())
+        test.assertEqual(nil, a.addon.fellowship.network:Channel(), "A left the channel")
+        test.assertEqual(nil, b.addon.fellowship.network:Channel(), "B left it")
+        local ofA, countA = inGuild(a)
+        local ofB, countB = inGuild(b)
+        test.assertEqual("ember-area52,grandmaster-area52,hammer-area52,toolbox-area52,wrench-area52", ofA)
+        test.assertEqual("anvil-area52,forge-area52", ofB)
+        test.assertEqual(heldByA, countA, "A deleted nothing")
+        test.assertEqual(heldByB, countB, "B deleted nothing")
+        test.assertEqual("Smith", aliasOf(a, "forge-area52"), "B's player keeps its alias in A")
+        test.assertEqual("Iron Vanguard", partitionOf(a):GuildOf("forge-area52"))
+        page = rosterPage(a)
+        page:Update()
+        test.assertFalse(string.find(page.view.header, "guilds", 1, true) ~= nil, "no Fellowship count")
+
+        -- Listed again: the same characters come back, none twice. (The
+        -- worlds' clocks ran apart above; servers agree on the time.)
+        local latest = 0
+        for worldIndex = 1, #worlds do
+            latest = math.max(latest, worlds[worldIndex].time)
+        end
+        for worldIndex = 1, #worlds do
+            fixtures.runTimers(worlds[worldIndex], latest - worlds[worldIndex].time)
+        end
+        test.assertTrue(b.addon.fellowship.list("Knights of Camelot", true))
+        settle(channel, worlds, 2)
+        for worldIndex = 1, #worlds do
+            worlds[worldIndex].addon.fellowship.refresh()
+        end
+        settle(channel, worlds, 10)
+        for worldIndex = 1, #worlds do
+            worlds[worldIndex].addon.fellowship.network:Publish(true)
+        end
+        settle(channel, worlds, 4)
+        test.assertTrue(a.addon.fellowship.network:Channel() ~= nil, "back on the channel")
+        test.assertEqual(expected, fellowshipRoster(a))
+        test.assertEqual(expected, fellowshipRoster(b))
+        ofA, countA = inGuild(a)
+        test.assertEqual(heldByA, countA, "no duplicates")
+        test.assertEqual(7, select(2, string.gsub(ofA, "[^,]+", "")), "every character counts again")
+        test.assertEqual("Smith", aliasOf(a, "forge-area52"))
+        test.assertEqual(mainOf(a, "toolbox-area52"), mainOf(a, "ember-area52"), "links kept through it all")
 
         for worldIndex = 1, #worlds do
             local index

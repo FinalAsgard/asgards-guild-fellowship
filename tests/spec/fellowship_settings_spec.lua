@@ -109,6 +109,8 @@ test.test("fellowship settings: remove asks first, and only guilds we list have 
     remove.scripts.OnClick(remove)
     test.assertEqual(0, #world.calls, "nothing until confirmed")
     test.assertEqual("Remove Asgard's Hall?", world.tab.confirm.title.text)
+    test.assertTrue(string.find(world.tab.confirm.text.text, "everyone in both guilds", 1, true) ~= nil)
+    test.assertTrue(string.find(world.tab.confirm.text.text, "Nothing is deleted.", 1, true) ~= nil)
     world.tab.confirm:Confirm()
     test.assertEqual("remove " .. HALL, world.calls[1])
     test.assertEqual("They listed you", rowOf(world, HALL).status.text)
