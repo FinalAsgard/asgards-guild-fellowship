@@ -5,7 +5,9 @@ local _, addon = ...
 -- picks from each player's candidates:
 --   mains   the player's main, when the main is a candidate. Every player
 --           with a character in the guild has an in-guild main (a lone
---           character is its own main), so nobody unorganized drops out.
+--           character is its own main), so nobody unorganized drops out;
+--           with linked guilds, one whose main is in another guild gets
+--           the recent pick.
 --   recent  the candidate online most recently (online now counts as most
 --           recent), one per player
 --   all     every candidate
@@ -96,6 +98,13 @@ function GuildMailAudience.Recipients(partition, options)
         end
         local main = player.main and partition:GetCharacter(player.main)
         local playerName = player.alias or (main and main.name) or player.main
+        -- A player whose main is in another linked guild (the partition
+        -- seen as one guild, FellowshipStore's ForGuild) gets the
+        -- candidate online most recently instead.
+        local pick = mode
+        if mode == GuildMailAudience.MAINS and not (player.main and partition:IsInGuild(player.main)) then
+            pick = GuildMailAudience.RECENT
+        end
         local candidates = {}
         local keys = partition:CharactersOf(id)
         local index
@@ -105,7 +114,7 @@ function GuildMailAudience.Recipients(partition, options)
             local member = live[key]
             local away = hoursAway(member)
             if partition:IsInGuild(key) and type(character.rank) == "number" and ranks[character.rank]
-                and (mode ~= GuildMailAudience.MAINS or key == player.main)
+                and (pick ~= GuildMailAudience.MAINS or key == player.main)
                 and (activeHours == nil or (away ~= nil and away <= activeHours))
             then
                 table.insert(candidates, {
@@ -120,7 +129,7 @@ function GuildMailAudience.Recipients(partition, options)
                 })
             end
         end
-        if mode == GuildMailAudience.RECENT and #candidates > 1 then
+        if pick == GuildMailAudience.RECENT and #candidates > 1 then
             table.sort(candidates, function(first, second)
                 local firstHours = first.hoursAway or UNKNOWN_HOURS
                 local secondHours = second.hoursAway or UNKNOWN_HOURS

@@ -760,7 +760,8 @@ local HALL = { name = "Iron Vanguard", realm = "Area 52" }
 -- cards), as an officer's add-on saved them.
 local function linkedStore(cards)
     local database = foundationRoot()
-    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua")
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua",
+        "Core/GreetingLibrary.lua")
     local store = addon.FellowshipStore.Create(database)
     local partition = store:Partition(GUILD)
     partition:RecordCharacter("toolbox-area52", MEMBER)
@@ -833,6 +834,60 @@ test.test("each guild keeps its own recruiting, Guild Log, requirements, checks 
     test.assertEqual("table", type(hall:GetRecruitStats()))
     test.assertEqual("table", type(hall:GetRecruitPosters()))
     test.assertEqual(nil, saved.recruitLedger)
+end)
+
+test.test("each guild keeps its own Welcome mail settings and ledger; Friends and greetings are shared", function()
+    local store, database, addon = linkedStore(mutual)
+    local camelot, hall = store:Partition(GUILD), store:Partition(HALL)
+
+    camelot:GetWelcomeConfig().subject = "Welcome to Camelot"
+    hall:GetWelcomeConfig().subject = "Welcome to the Hall"
+    hall:GetWelcomeLedger().welcomed["forge-area52"] = { main = "forge-area52", at = 5, by = "smith-area52" }
+
+    local saved = database.guilds["Knights of Camelot-Area52"]
+    test.assertEqual("Welcome to Camelot", saved.welcomeConfig.subject)
+    test.assertEqual("Welcome to the Hall", saved.perGuild["Iron Vanguard"].welcomeConfig.subject)
+    test.assertEqual(nil, camelot:GetWelcomeLedger().welcomed["forge-area52"])
+    test.assertEqual(5, hall:GetWelcomeLedger().welcomed["forge-area52"].at)
+
+    test.assertTrue(hall:AddFriend("toolbox-area52"))
+    test.assertEqual("toolbox-area52", camelot:GetFriends()[1], "a Friend pinned in one guild")
+    test.assertEqual(1, #hall:GetFriends())
+
+    -- A greeting added on a Camelot character is there on a Hall one.
+    test.assertEqual(4, addon.GreetingLibrary.Create(store:GetGreetState()):Add("login", "Hail, {name}!"))
+    local later = addon.FellowshipStore.Create(database)
+    later:Partition(HALL)
+    local greetings = addon.GreetingLibrary.Create(later:GetGreetState()):Greetings("login")
+    test.assertEqual("Hail, {name}!", greetings[#greetings])
+end)
+
+test.test("each guild keeps its own settings, welcomed, Guild Log and tick cards; the rest are shared", function()
+    local store, database, addon = linkedStore(mutual)
+    local camelot, hall = store:Partition(GUILD), store:Partition(HALL)
+    local ours = addon.CardStore.Create(camelot:GetCards())
+    local theirs = addon.CardStore.Create(hall:GetCards())
+
+    ours:Write("setting", "recruit|ad", "Join Camelot", "toolbox-area52", 100)
+    theirs:Write("setting", "recruit|ad", "Join the Hall", "forge-area52", 50)
+    theirs:Write("logentry", "1", "x", "forge-area52", 60)
+    theirs:Write("tick", "p|3|a", "1", "forge-area52", 60)
+    theirs:Write("welcomed", "anvil-area52", "x", "forge-area52", 60)
+    theirs:Write("alias", "toolbox-area52", "Tools", "forge-area52", 70)
+
+    test.assertEqual("Join Camelot", ours:Value("setting", "recruit|ad"), "an older card of theirs never wins")
+    test.assertEqual("Join the Hall", theirs:Value("setting", "recruit|ad"))
+    test.assertEqual(nil, ours:Get("logentry", "1"))
+    test.assertEqual(nil, ours:Get("tick", "p|3|a"))
+    test.assertFalse(ours:Holds({ "welcomed" }))
+    test.assertEqual("Tools", ours:Value("alias", "toolbox-area52"), "the Fellowship's cards are shared")
+    test.assertEqual("Join the Hall", database.guilds["Knights of Camelot-Area52"].perGuild["Iron Vanguard"]
+        .cards.setting["recruit|ad"].v)
+
+    -- The next session reads them back the same way.
+    local again = addon.FellowshipStore.Create(database):Partition(HALL)
+    test.assertEqual("Join the Hall", addon.CardStore.Create(again:GetCards()):Value("setting", "recruit|ad"))
+    test.assertEqual("Tools", addon.CardStore.Create(again:GetCards()):Value("alias", "toolbox-area52"))
 end)
 
 test.test("rank management reads any linked guild's requirements, and sees one guild's characters at a time",

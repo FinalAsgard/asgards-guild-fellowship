@@ -4106,10 +4106,12 @@ if clientProfile.supported then
         if guild == nil or not selfIsOfficer() then
             return nil
         end
-        local log = guildLogs[partition.key]
+        -- Linked guilds share a partition: each keeps its own log.
+        local logKey = partition.key .. "|" .. guild.name
+        local log = guildLogs[logKey]
         if log == nil then
             log = addon.GuildLog.Create(partition:GetGuildLog())
-            guildLogs[partition.key] = log
+            guildLogs[logKey] = log
         end
         return log, normalizer
     end
@@ -6481,12 +6483,14 @@ if clientProfile.supported then
         end,
     })
     guildMail = addon.GuildMail.Create({
+        -- Linked guilds: only our guild's characters, by our ranks.
         context = function()
             local guild, partition, normalizer = rosterController:QuietContext()
             if guild == nil then
                 return nil
             end
-            return partition, normalizer
+            local _, _, linked = promotions.guildOf(false)
+            return linked and partition:ForGuild(guild.name) or partition, normalizer
         end,
         selfKey = function()
             return rosterController:SelfKey()

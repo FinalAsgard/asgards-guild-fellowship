@@ -27,6 +27,10 @@ local FellowshipStore = {
     FRIEND_SLOTS = 5,
     -- Who Guild Greet prompts for (Store:GreetFor).
     GREET_FOR = { everyone = "everyone", grouped = "grouped", friends = "friends" },
+    -- The card kinds (CardRules) each linked guild keeps for itself: its
+    -- guild ad, Welcome mail and Slow mode settings, who it welcomed, its
+    -- Guild Log and its promotion ticks (see Partition:GetCards).
+    GUILD_CARD_KINDS = { setting = true, welcomed = true, logentry = true, tick = true },
 }
 -- Player profile text fields (schema 4), each with its longest value: the
 -- Discord ID, Discord alias, location and bio. A character's own: stored
@@ -410,9 +414,11 @@ end
 --
 -- A guild linked into a Fellowship whose partition is saved here, and with
 -- none of its own, shares that partition: its players and cards are the
--- Fellowship's, while its per-guild containers (Guild Recruit's, the Guild
--- Log, rank requirements, promotion checks, placement rules) are its own,
--- kept by guild inside it. A guild's own partition keeps those containers
+-- Fellowship's, while its per-guild containers (Guild Recruit's, Guild
+-- Mail's welcome settings and ledger, the Guild Log, rank requirements,
+-- promotion checks, placement rules) and those containers' cards are its
+-- own, kept by guild inside it. Friends and the rest of the player data
+-- are the Fellowship's (greetings are the account's). A guild's own partition keeps those containers
 -- where they always were, so a single guild sees no change.
 function Store:Partition(guild)
     local key = FellowshipStore.PartitionKey(guild)
@@ -2274,12 +2280,12 @@ function Partition:GetRecruitConfig()
 end
 
 -- Guild Mail's welcome mail settings (see GuildWelcome), kept as officer
--- settings like Guild Recruit's, created on first use.
+-- settings like Guild Recruit's, this guild's own, created on first use.
 function Partition:GetWelcomeConfig()
-    if self.data.welcomeConfig == nil then
-        self.data.welcomeConfig = {}
+    if self:guildData().welcomeConfig == nil then
+        self:guildData().welcomeConfig = {}
     end
-    return self.data.welcomeConfig
+    return self:guildData().welcomeConfig
 end
 
 -- Guild Greet's Slow mode officer setting (see SlowModeConfig), kept as an
@@ -2299,13 +2305,14 @@ end
 
 -- Guild Mail's welcome ledger (see GuildWelcome): { seen = { [key] = when
 -- first seen }, welcomed = { [key] = { main, at, by } }, gone = { [key] =
--- true for a noted newcomer who left } }, created on first use, with any
--- list made when missing or unusable.
+-- true for a noted newcomer who left } }, this guild's own, created on
+-- first use, with any list made when missing or unusable.
 function Partition:GetWelcomeLedger()
-    if type(self.data.welcomeLedger) ~= "table" then
-        self.data.welcomeLedger = {}
+    local own = self:guildData()
+    if type(own.welcomeLedger) ~= "table" then
+        own.welcomeLedger = {}
     end
-    local ledger = self.data.welcomeLedger
+    local ledger = own.welcomeLedger
     if type(ledger.seen) ~= "table" then
         ledger.seen = {}
     end
@@ -2347,12 +2354,37 @@ function Partition:GetPromotionChecks(guild)
     return own.promotionChecks
 end
 
--- Guild sync v2's cards (see CardStore), created on first use.
+-- Guild sync v2's cards (see CardStore), created on first use. A linked
+-- guild sharing the partition keeps its own cards of the GUILD_CARD_KINDS
+-- by guild inside it, as it does its containers; every other kind is the
+-- Fellowship's.
 function Partition:GetCards()
     if self.data.cards == nil then
         self.data.cards = {}
     end
-    return self.data.cards
+    if self.guild == self.owner then
+        return self.data.cards
+    end
+    local own = self:guildData()
+    if type(own.cards) ~= "table" then
+        own.cards = {}
+    end
+    local shared, guildCards = self.data.cards, own.cards
+    return setmetatable({}, {
+        __index = function(_, kind)
+            if FellowshipStore.GUILD_CARD_KINDS[kind] then
+                return guildCards[kind]
+            end
+            return shared[kind]
+        end,
+        __newindex = function(_, kind, value)
+            if FellowshipStore.GUILD_CARD_KINDS[kind] then
+                guildCards[kind] = value
+            else
+                shared[kind] = value
+            end
+        end,
+    })
 end
 
 -- Whether the guild is on guild sync v2's cards: it holds the origin of
