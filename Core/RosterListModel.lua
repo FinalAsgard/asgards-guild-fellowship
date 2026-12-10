@@ -294,6 +294,7 @@ end
 --               that character's player (GroupFriends:StatsOf)
 --   selfKey     the user's own character key; their own player has no
 --               party count
+--   guildCount  how many guilds are linked into the Fellowship, or nil
 -- Returns {
 --   rows      the column's rows, in order: { kind = "section", text, count }
 --             then that section's cards, { kind = "player", playerId, key,
@@ -305,7 +306,8 @@ end
 --             player has, highest first
 --   players, online   how many players have a card, and how many of them
 --             are online, whatever the search and filters
---   header    "550 players · 42 online"
+--   header    "550 players · 42 online" ("575 players in 2 guilds · 42
+--             online" with `guildCount`, how many guilds are linked)
 --   sync      "Synced 5 minutes ago", or "Not synced yet"
 --   selected  `selected` when it has a card, else nil
 --   selectedIndex  its row's index in `rows`, or nil
@@ -376,7 +378,10 @@ function RosterListModel.Build(inputs)
             end
         end
     end
-    view.header = plural(view.players, "player") .. DOT .. view.online .. " online"
+    -- Linked guilds: "575 players in 2 guilds".
+    local guilds = type(inputs.guildCount) == "number" and inputs.guildCount >= 2
+        and (" in " .. inputs.guildCount .. " guilds") or ""
+    view.header = plural(view.players, "player") .. guilds .. DOT .. view.online .. " online"
     view.sync = addon.RosterViewModel.SyncText(inputs.lastSync, inputs.now)
     local cards = addon.RosterViewModel.CardSyncText(inputs.cardSync)
     if cards ~= "" then

@@ -364,6 +364,10 @@ if clientProfile.supported then
             end
             recordOwnCharacter()
             observeMembership()
+            -- Linked guilds: the Fellowship's channel, and this guild's
+            -- membership for the others.
+            addon.fellowship.refresh()
+            addon.fellowship.network:Publish(true)
             -- Once ranks are known, catch up on promotion requirements and
             -- ticks; a rank change makes a character's ticks stale.
             promotions.prune()
@@ -4805,7 +4809,8 @@ if clientProfile.supported then
         "check what the game reports to the add-on (probe: when the roster was last scanned and how many" ..
         " notes changed; probe sync:" ..
         " guild sync v2's cards per tier, their digest, the official roster's origin, and waiting" ..
-        " requests; probe log: the" ..
+        " requests; probe channel: how many messages the linked guilds' Fellowship channel takes;" ..
+        " probe log: the" ..
         " guild event log; probe officer: the officer channel; probe ready: the Ready flags on the game's" ..
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
@@ -4825,7 +4830,8 @@ if clientProfile.supported then
                     client:Print("  " .. lines[index])
                 end
                 if what == "" then
-                    client:Print("  Also: " .. addon.Identity.slashCommand .. " probe sync, probe log," ..
+                    client:Print("  Also: " .. addon.Identity.slashCommand ..
+                        " probe sync, probe channel, probe log," ..
                         " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
                         " probe lfg, probe menu or probe discord.")
                 end
@@ -4864,6 +4870,17 @@ if clientProfile.supported then
                         client:Print("  " .. lines[lineIndex])
                     end
                 end
+                return
+            end
+            if what == "channel" then
+                rosterController:Print("Fellowship channel probe: listening for " ..
+                    addon.FellowshipNetwork.PROBE_SECONDS .. " seconds.")
+                addon.fellowship.network:Probe(function(lines)
+                    local index
+                    for index = 1, #lines do
+                        client:Print("  " .. lines[index])
+                    end
+                end)
                 return
             end
             if what == "sync" then
@@ -4944,6 +4961,7 @@ if clientProfile.supported then
             end
             if what ~= "log" then
                 rosterController:Print("Use " .. addon.Identity.slashCommand .. " probe sync, " ..
+                    addon.Identity.slashCommand .. " probe channel, " ..
                     addon.Identity.slashCommand .. " probe log, " ..
                     addon.Identity.slashCommand .. " probe officer, " .. addon.Identity.slashCommand ..
                     " probe ready, " ..
@@ -4981,8 +4999,9 @@ if clientProfile.supported then
     -- Guild sync v2: a card's author is judged once, as the roster stands
     -- when it arrives.
     local cardRules = addon.CardRules.Create({
+        -- An officer of any linked guild, by its guild's membership card.
         isOfficer = function(key)
-            return officerAuthority:IsOfficer(key)
+            return officerAuthority:IsOfficer(key) or addon.fellowship.network:IsOfficerElsewhere(key)
         end,
         now = function()
             return client:Timestamp()
@@ -4990,6 +5009,17 @@ if clientProfile.supported then
         origin = function()
             local roster = rosterCardsOf()
             return roster and roster.store:Get(addon.CardRules.KIND_ORIGIN, addon.CardRules.ORIGIN_SUBJECT)
+        end,
+        -- A character of ours that hasn't left (another linked guild's
+        -- aren't).
+        isMember = function(key)
+            local guild, partition = rosterController:QuietContext()
+            local character = guild ~= nil and partition:GetCharacter(key) or nil
+            return character ~= nil and character.departed == nil and partition:GuildOf(key) == guild.name
+        end,
+        ourGuild = function()
+            local guild = rosterController:QuietContext()
+            return guild and guild.name or nil
         end,
     })
     -- Every member's guild note, from the live roster: key -> text.
@@ -5330,8 +5360,8 @@ if clientProfile.supported then
     end
     -- The Fellowship (FellowshipLinks): our guild's officers' cards, plus
     -- those of any other guild on this realm the account has saved.
-    addon.fellowship.view = function()
-        local guild, partition = rosterController:QuietContext()
+    addon.fellowship.links = function()
+        local guild = rosterController:QuietContext()
         local store = rosterController:Store()
         if guild == nil or store == nil then
             return nil
@@ -5340,12 +5370,23 @@ if clientProfile.supported then
         store:EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card)
             table.insert(cards, card)
         end)
-        local view = addon.FellowshipLinks.Resolve(guild.name, cards)
+        return addon.FellowshipLinks.Resolve(guild.name, cards)
+    end
+    -- ... and for the Settings tab, who may edit it and how many players
+    -- this guild has.
+    addon.fellowship.view = function()
+        local view = addon.fellowship.links()
+        if view == nil then
+            return nil
+        end
+        local _, partition = rosterController:QuietContext()
         view.canEdit = selfIsOfficer()
         local players = {}
         local count = 0
-        partition:EachCharacter(function(_, character)
-            if not players[character.player] and character.departed == nil then
+        -- Only this guild's: a Fellowship's partition holds the others'.
+        partition:EachCharacter(function(key, character)
+            if not players[character.player] and character.departed == nil and partition:GuildOf(key) == view.ours
+            then
                 players[character.player] = true
                 count = count + 1
             end
@@ -5425,7 +5466,8 @@ if clientProfile.supported then
             return addon.FellowshipLinks.MainInHomeCard(on, author, now)
         end)
     end
-    -- Fellowship cards heard from guildmates: the tab shows them.
+    -- Fellowship cards heard from guildmates: the tab shows them, and the
+    -- channel follows. Membership cards: the other guilds' members change.
     addon.fellowship.cards = function(cards)
         local index
         for index = 1, #cards do
@@ -5433,9 +5475,57 @@ if clientProfile.supported then
                 if addon.fellowship.tab ~= nil then
                     addon.fellowship.tab:Refresh()
                 end
+                addon.fellowship.refresh()
                 return
             end
         end
+        for index = 1, #cards do
+            if cards[index].k == addon.MembershipCards.KIND then
+                addon.fellowship.network:Apply()
+                return
+            end
+        end
+    end
+    -- Merges `cards` this add-on wrote and sends them: a handful live, many
+    -- (a guild's membership) in chunks.
+    addon.fellowship.writeCards = function(cards)
+        local roster = rosterCardsOf()
+        if roster == nil then
+            return
+        end
+        local written = {}
+        local index
+        for index = 1, #cards do
+            if roster.store:Merge(cards[index]) then
+                table.insert(written, cards[index])
+            end
+        end
+        if #written > addon.CardSync.CHUNK then
+            cardSync:Publish(written)
+        else
+            cardSync:Send(written)
+        end
+        addon.fellowship.cards(written)
+    end
+    -- The Fellowship's cards that linked guilds' partitions on this account
+    -- hold (an officer with a character in each) become ours too, so they
+    -- reach this guild over guild chat. Then the channel follows.
+    addon.fellowship.refresh = function()
+        local view = addon.fellowship.links()
+        local roster = rosterCardsOf()
+        local guild = rosterController:QuietContext()
+        if view ~= nil and roster ~= nil and view.linkedCount >= 2 then
+            local absorbed = {}
+            rosterController:Store():EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card, from)
+                if from ~= view.ours and view.linked[from] and roster.store:Merge(card) then
+                    table.insert(absorbed, card)
+                end
+            end)
+            if absorbed[1] ~= nil then
+                cardSync:Send(absorbed)
+            end
+        end
+        addon.fellowship.network:Refresh()
     end
     -- The guild ad and Welcome mail settings, and who was welcomed, that
     -- this add-on held before guild sync v2, as its own copy of their
@@ -5534,6 +5624,16 @@ if clientProfile.supported then
     end
     cardSync = addon.CardSync.Create({
         comm = comm,
+        -- In a Fellowship, the Fellowship-wide cards go over its channel too.
+        onSend = function(cards, published)
+            if addon.fellowship.network:Channel() ~= nil then
+                if published then
+                    addon.fellowship.sync:Publish(cards)
+                else
+                    addon.fellowship.sync:Send(cards)
+                end
+            end
+        end,
         -- The officers' eyes-only cards and catch-up.
         sendOfficers = function(message, live)
             sendToOfficers(message, live)
@@ -5673,6 +5773,88 @@ if clientProfile.supported then
             rosterController:Print("Guild sync failed: " .. tostring(problem))
         end,
     })
+    -- Linked guilds: the Fellowship-wide cards' own conversation, over the
+    -- Fellowship's channel, merging into the same cards as guild sync.
+    addon.fellowship.sync = addon.CardSync.Create({
+        comm = {
+            Broadcast = function(_, message, priority)
+                return comm:BroadcastChannel(message, priority)
+            end,
+        },
+        kinds = addon.CardRules.FellowshipKinds(),
+        context = cardSync.context,
+        ready = cardSync.ready,
+        selfKey = cardSync.selfKey,
+        keyOf = cardSync.keyOf,
+        isOfficer = cardSync.isOfficer,
+        now = cardSync.now,
+        onMerged = cardSync.onMerged,
+        onSynced = cardSync.onSynced,
+        busy = cardSync.busy,
+        after = cardSync.after,
+        random = cardSync.random,
+        preciseMs = cardSync.preciseMs,
+        onError = cardSync.onError,
+        selfIsOfficer = cardSync.selfIsOfficer,
+    })
+    addon.fellowship.network = addon.FellowshipNetwork.Create({
+        comm = comm,
+        sync = addon.fellowship.sync,
+        join = function(name, password)
+            return client:JoinHiddenChannel(name, password)
+        end,
+        leave = function(name)
+            client:LeaveChannel(name)
+        end,
+        view = function()
+            return addon.fellowship.links()
+        end,
+        store = function()
+            local roster = rosterCardsOf()
+            return roster and roster.store or nil
+        end,
+        partition = function()
+            local guild, partition = rosterController:QuietContext()
+            return guild ~= nil and partition or nil
+        end,
+        liveMembers = function()
+            local guild, _, normalizer = rosterController:QuietContext()
+            return guild ~= nil and rosterController:LiveMembers(normalizer) or nil
+        end,
+        rankNames = function()
+            return client:GetGuildRankNames()
+        end,
+        isOfficer = function(key)
+            return officerAuthority:IsOfficer(key)
+        end,
+        selfIsOfficer = function()
+            return selfIsOfficer()
+        end,
+        selfKey = function()
+            return rosterController:SelfKey()
+        end,
+        now = function()
+            return client:Timestamp()
+        end,
+        random = function(low, high)
+            return client:Random(low, high)
+        end,
+        preciseMs = function()
+            return client:PreciseMilliseconds()
+        end,
+        after = function(seconds, callback)
+            return client:After(seconds, callback)
+        end,
+        write = function(cards)
+            addon.fellowship.writeCards(cards)
+        end,
+        onChanged = function()
+            rosterController:Invalidate()
+        end,
+    })
+    rosterController.fellowshipMembers = function()
+        return addon.fellowship.network:Members()
+    end
     -- `/agf probe officer`'s ping and pong (the log's entries travel as
     -- officer-only cards).
     onOfficerLogMessage = function(message, sender)
@@ -6135,7 +6317,8 @@ if clientProfile.supported then
         local fields = {
             partition = partition,
             friendKeys = partition:GetFriends(),
-            members = rosterController:LiveMembers(normalizer),
+            -- Linked guilds: the other guilds' members too.
+            members = rosterController:FellowshipMembers(normalizer),
             normalizer = normalizer,
             classColor = function(classToken)
                 return client:GetClassColor(classToken)
@@ -6399,6 +6582,7 @@ if clientProfile.supported then
                 end
                 fields.lastSync = partition:GetLastSync()
                 fields.cardSync = cardSync:Status()
+                fields.guildCount = addon.fellowship.network:GuildCount()
                 return addon.RosterListModel.Build(fields)
             end,
             detail = friendsUi.detail,
@@ -6422,7 +6606,8 @@ if clientProfile.supported then
                 if guild == nil then
                     return nil
                 end
-                local counts = addon.RosterViewModel.Counts(partition, rosterController:LiveMembers(normalizer))
+                local counts = addon.RosterViewModel.Counts(partition,
+                    rosterController:FellowshipMembers(normalizer))
                 return addon.RosterViewModel.CountsTooltip(counts)
             end,
             onError = function(text)
@@ -7025,6 +7210,8 @@ if clientProfile.supported then
         addon.PerfCounters.Bump("rosterUpdates")
         rosterController:OnRosterUpdate()
         seedGreet()
+        -- Online changes reach the other linked guilds.
+        addon.fellowship.network:Publish(false)
         if rosterBurst.open then
             rosterBurst.more = true
             return
@@ -7616,6 +7803,13 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             cardSync:Receive(message, sender, true)
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
             onOfficerLogMessage(message, sender)
+        end
+    end, function(message, sender)
+        -- The Fellowship's channel: its cards, and the channel probe.
+        if addon.CardSync.IsMessage(message) then
+            addon.fellowship.sync:Receive(message, sender)
+        elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
+            addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
         end
     end) then
         cardSync:Start()

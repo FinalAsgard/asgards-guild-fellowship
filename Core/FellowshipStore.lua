@@ -101,6 +101,10 @@ local function characterProblem(character)
     if character.departed ~= nil and type(character.departed) ~= "number" then
         return "character departure date is invalid"
     end
+    -- Linked guilds: the guild the character was last seen in.
+    if character.guild ~= nil and not isText(character.guild) then
+        return "character guild is invalid"
+    end
     -- Guild sync (schema 2): when this character's main link was last set,
     -- and by whom (a character key).
     if character.mainAt ~= nil and not isWholeNumber(character.mainAt) then
@@ -248,7 +252,7 @@ local function validatePartition(data)
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
         "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
-        "requestOutcomes", "adoptionAsked",
+        "requestOutcomes", "adoptionAsked", "perGuild",
     }
     local index
     for index = 1, #containers do
@@ -284,7 +288,7 @@ local function validatePartition(data)
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
         rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
-        archive = true, requestOutcomes = true, adoptionAsked = true,
+        archive = true, requestOutcomes = true, adoptionAsked = true, perGuild = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -358,9 +362,58 @@ function FellowshipStore.PartitionKey(guild)
     return guild.name .. "-" .. string.gsub(guild.realm, "%s+", "")
 end
 
+-- Linked guilds share one Fellowship partition. `database.sharedWith`
+-- maps the partition key of a guild that has no partition of its own to
+-- the key of the partition it shares: the Fellowship's.
+--
+-- The key of the partition `key` shares, or nil.
+function Store:sharedKey(key)
+    local shared = type(self.database.sharedWith) == "table" and self.database.sharedWith[key] or nil
+    if type(shared) == "string" and shared ~= key and type(self.database.guilds[shared]) == "table" then
+        return shared
+    end
+    return nil
+end
+
+-- For a guild with no saved partition yet: the key of a saved partition
+-- of a guild it's linked with (FellowshipLinks, by the fellowship cards
+-- saved on this realm), or nil. A guild with data of its own keeps it
+-- (FellowshipMerge folds it in).
+function Store:fellowshipKeyFor(guild, key)
+    local links = addon.FellowshipLinks
+    if links == nil then
+        return nil
+    end
+    local cards = {}
+    self:EachRealmCard(guild, links.KIND, function(card)
+        table.insert(cards, card)
+    end)
+    if cards[1] == nil then
+        return nil
+    end
+    local view = links.Resolve(guild.name, cards)
+    local suffix = string.sub(key, #guild.name + 1)
+    local index
+    for index = 1, #view.guilds do
+        local other = view.guilds[index]
+        local otherKey = other.name .. suffix
+        if other.status == links.STATUS_LINKED and type(self.database.guilds[otherKey]) == "table" then
+            return self:sharedKey(otherKey) or otherKey
+        end
+    end
+    return nil
+end
+
 -- The guild's partition, created on first use. Returns nil and a reason
 -- when the database or that partition can't be used; corrupt data is then
 -- left exactly as it was.
+--
+-- A guild linked into a Fellowship whose partition is saved here, and with
+-- none of its own, shares that partition: its players and cards are the
+-- Fellowship's, while its per-guild containers (Guild Recruit's, the Guild
+-- Log, rank requirements, promotion checks, placement rules) are its own,
+-- kept by guild inside it. A guild's own partition keeps those containers
+-- where they always were, so a single guild sees no change.
 function Store:Partition(guild)
     local key = FellowshipStore.PartitionKey(guild)
     if key == nil then
@@ -373,23 +426,39 @@ function Store:Partition(guild)
         return nil, "saved data is unavailable"
     end
 
-    local data = self.database.guilds[key]
+    local dataKey = self:sharedKey(key)
+    if dataKey == nil and self.database.guilds[key] == nil then
+        dataKey = self:fellowshipKeyFor(guild, key)
+        if dataKey ~= nil then
+            if type(self.database.sharedWith) ~= "table" then
+                self.database.sharedWith = {}
+            end
+            self.database.sharedWith[key] = dataKey
+        end
+    end
+    dataKey = dataKey or key
+    local data = self.database.guilds[dataKey]
     if data == nil then
         data = {}
-        self.database.guilds[key] = data
+        self.database.guilds[dataKey] = data
     end
     if not validatePartition(data) then
         return nil, "saved data for " .. guild.name .. " is unreadable; it was left unchanged"
     end
 
-    local partition = setmetatable({ data = data, key = key }, Partition)
+    -- `guild`: the guild it's used for; `owner`: the guild whose own
+    -- partition it is.
+    local owner = string.sub(dataKey, 1, #dataKey - (#key - #guild.name))
+    local partition = setmetatable({ data = data, key = dataKey, guild = guild.name, owner = owner,
+        guest = dataKey ~= key }, Partition)
     partition:RepairAliasStamps()
     self.partitions[key] = partition
     return partition
 end
 
 -- Every card of kind `kind` held in any saved guild on `guild`'s realm
--- (this one included), as cards: fn(card) for each. Reads only; creates
+-- (this one included), as cards: fn(card, guildName) for each, with the
+-- name of the guild whose partition holds it. Reads only; creates
 -- nothing, and skips what isn't a card.
 function Store:EachRealmCard(guild, kind, fn)
     local key = FellowshipStore.PartitionKey(guild)
@@ -407,7 +476,7 @@ function Store:EachRealmCard(guild, kind, fn)
                 if type(held) == "table" then
                     local card = { k = kind, s = subject, v = held.v, t = held.t, a = held.a, g = held.g, d = held.d }
                     if addon.CardStore.IsCard(card) then
-                        fn(card)
+                        fn(card, string.sub(partitionKey, 1, #partitionKey - #suffix))
                     end
                 end
             end
@@ -1595,8 +1664,8 @@ end
 
 -- Records a character seen in the roster. A character with no known
 -- relationships becomes the main of its own single-character player. Only
--- lasting facts (name, class, level, rank) are stored; everything else in
--- `facts` is ignored.
+-- lasting facts (name, class, level, rank, and the guild it's in) are
+-- stored; everything else in `facts` is ignored.
 function Partition:RecordCharacter(key, facts)
     if not isText(key) or type(facts) ~= "table" then
         return nil
@@ -1628,7 +1697,24 @@ function Partition:RecordCharacter(key, facts)
     if isWholeNumber(facts.rankIndex) then
         character.rank = facts.rankIndex
     end
+    -- Where it was seen: the guild the facts name, else the one this
+    -- partition is used for. Kept only when that isn't the partition's own
+    -- guild, so a single guild's characters carry nothing new.
+    local guild = isText(facts.guild) and facts.guild or self.guild
+    if isText(guild) then
+        character.guild = guild ~= self.owner and guild or nil
+    end
     return character
+end
+
+-- The guild character `key` was last seen in, or nil for an unknown
+-- character.
+function Partition:GuildOf(key)
+    local character = self.data.characters[key]
+    if character == nil then
+        return nil
+    end
+    return character.guild or self.owner
 end
 
 -- Stores the fingerprint of a character's current public note (never the
@@ -2118,22 +2204,50 @@ function Partition:ReplaceFriend(playerId, key)
     return true
 end
 
+-- Where this guild's own containers are kept: the partition itself for a
+-- guild's own partition, else its table in `perGuild` (created on first
+-- use).
+function Partition:guildData()
+    if not self.guest then
+        return self.data
+    end
+    if type(self.data.perGuild) ~= "table" then
+        self.data.perGuild = {}
+    end
+    local own = self.data.perGuild[self.guild]
+    if type(own) ~= "table" then
+        own = {}
+        self.data.perGuild[self.guild] = own
+    end
+    return own
+end
+
+-- Placement rules (see PlacementPolicy), this guild's own, created on
+-- first use.
+function Partition:GetPlacementRules()
+    local own = self:guildData()
+    if type(own.placementRules) ~= "table" then
+        own.placementRules = {}
+    end
+    return own.placementRules
+end
+
 -- Guild Recruit's ad counts heard from other add-on users, by character
 -- (see RecruitStats), created on first use.
 function Partition:GetRecruitStats()
-    if self.data.recruitStats == nil then
-        self.data.recruitStats = {}
+    if self:guildData().recruitStats == nil then
+        self:guildData().recruitStats = {}
     end
-    return self.data.recruitStats
+    return self:guildData().recruitStats
 end
 
 -- Guild Recruit's officer settings (see RecruitConfig), created on first
 -- use.
 function Partition:GetRecruitConfig()
-    if self.data.recruitConfig == nil then
-        self.data.recruitConfig = {}
+    if self:guildData().recruitConfig == nil then
+        self:guildData().recruitConfig = {}
     end
-    return self.data.recruitConfig
+    return self:guildData().recruitConfig
 end
 
 -- Guild Mail's welcome mail settings (see GuildWelcome), kept as officer
@@ -2184,28 +2298,28 @@ end
 -- The officers' long-term guild log (see GuildLog), created on first use,
 -- so only an officer's add-on ever stores one.
 function Partition:GetGuildLog()
-    if self.data.guildLog == nil then
-        self.data.guildLog = {}
+    if self:guildData().guildLog == nil then
+        self:guildData().guildLog = {}
     end
-    return self.data.guildLog
+    return self:guildData().guildLog
 end
 
 -- The guild's promotion requirements (see RankRequirements), created on
 -- first use.
 function Partition:GetRankRequirements()
-    if self.data.rankRequirements == nil then
-        self.data.rankRequirements = {}
+    if self:guildData().rankRequirements == nil then
+        self:guildData().rankRequirements = {}
     end
-    return self.data.rankRequirements
+    return self:guildData().rankRequirements
 end
 
 -- Officers' ticks on promotion checklists (see PromotionChecks), created
 -- on first use.
 function Partition:GetPromotionChecks()
-    if self.data.promotionChecks == nil then
-        self.data.promotionChecks = {}
+    if self:guildData().promotionChecks == nil then
+        self:guildData().promotionChecks = {}
     end
-    return self.data.promotionChecks
+    return self:guildData().promotionChecks
 end
 
 -- Guild sync v2's cards (see CardStore), created on first use.
@@ -2362,10 +2476,10 @@ end
 -- Guild Recruit's last ad time in each channel (see RecruitLedger), created
 -- on first use.
 function Partition:GetRecruitLedger()
-    if self.data.recruitLedger == nil then
-        self.data.recruitLedger = {}
+    if self:guildData().recruitLedger == nil then
+        self:guildData().recruitLedger = {}
     end
-    return self.data.recruitLedger
+    return self:guildData().recruitLedger
 end
 
 -- Who posted the ad behind each ledger time, by channel key, as { a = the
@@ -2373,13 +2487,13 @@ end
 -- gave it }, created on first use. Nil when an unusable value is stored
 -- there; it is then left alone.
 function Partition:GetRecruitPosters()
-    if self.data.recruitPosters == nil then
-        self.data.recruitPosters = {}
+    if self:guildData().recruitPosters == nil then
+        self:guildData().recruitPosters = {}
     end
-    if type(self.data.recruitPosters) ~= "table" then
+    if type(self:guildData().recruitPosters) ~= "table" then
         return nil
     end
-    return self.data.recruitPosters
+    return self:guildData().recruitPosters
 end
 
 -- Guild sync ---------------------------------------------------------------

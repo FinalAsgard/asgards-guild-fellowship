@@ -172,3 +172,55 @@ test.test("fellowship links: only an officer's sensible fellowship card is accep
     test.assertFalse(accepted)
     test.assertEqual(addon.CardRules.REFUSED_VALUE, reason)
 end)
+
+test.test("fellowship links: the channel counts only while 2+ guilds are linked, the newest card winning", function()
+    local Links = load()
+    local picks = { 1, 2, 3 }
+    local turn = 0
+    local name, password = Links.NewChannel(function(low, high)
+        turn = turn + 1
+        return math.min(high, math.max(low, picks[(turn - 1) % #picks + 1]))
+    end)
+    test.assertEqual("AGFabcabcabcabc", name)
+    test.assertEqual(12, #password)
+
+    local cards = { Links.ChannelCard(name, password, "a", 5) }
+    test.assertEqual(nil, Links.Resolve(AG, cards).channel, "a single guild has none")
+    table.insert(cards, Links.ListCard(AG, HALL, true, "a", 1))
+    table.insert(cards, Links.ListCard(HALL, AG, true, "b", 2))
+    test.assertEqual(name, Links.Resolve(AG, cards).channel.name)
+    test.assertEqual(password, Links.Resolve(AG, cards).channel.password)
+
+    table.insert(cards, Links.ChannelCard("AGFnewer", "pw", "b", 9))
+    test.assertEqual("AGFnewer", Links.Resolve(HALL, cards).channel.name)
+    test.assertFalse(Links.IsValid({ k = "fellowship", s = "channel", v = "no colon", t = 1, a = "a", g = 1 }))
+    test.assertFalse(Links.IsValid({ k = "fellowship", s = "channel", v = "9bad:pw", t = 1, a = "a", g = 1 }))
+end)
+
+test.test("fellowship links: another guild's officer's card is taken on its word, but never a listing in our name",
+    function()
+        local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/CardRules.lua")
+        local Links = addon.FellowshipLinks
+        local rules = addon.CardRules.Create({
+            isOfficer = function(key)
+                return key == "officer"
+            end,
+            isMember = function(key)
+                return key == "officer" or key == "member"
+            end,
+            ourGuild = function()
+                return AG
+            end,
+            now = function()
+                return 1000
+            end,
+        })
+
+        test.assertTrue(rules:Judge(Links.ListCard(HALL, AG, true, "warden-area52", 900)))
+        test.assertTrue(rules:Judge(Links.ChannelCard("AGFabc", "pw", "warden-area52", 900)))
+        local accepted, reason = rules:Judge(Links.ListCard(AG, HALL, true, "warden-area52", 900))
+        test.assertFalse(accepted, "only our officers list guilds for us")
+        test.assertEqual(addon.CardRules.REFUSED_NOT_OFFICER, reason)
+        accepted = rules:Judge(Links.HomeCard(HALL, "member", 900))
+        test.assertFalse(accepted, "our members still can't")
+    end)

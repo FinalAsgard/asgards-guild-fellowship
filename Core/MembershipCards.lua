@@ -1,0 +1,358 @@
+local _, addon = ...
+
+-- Membership across linked guilds. Each guild's add-on users tell the rest
+-- of the Fellowship who's in their guild, as cards (CardRules' "member"
+-- and "ranks", tier 3, anyone's):
+--   member  subject: a character key   value: its membership facts
+--   ranks   subject: a guild's name    value: its rank names, highest first
+-- The newest scan wins per character, whoever reported it, so membership
+-- converges however many add-ons report the same guild. A character that
+-- moves guild is reported by its new guild with a newer card.
+--
+-- A member card's facts, as a table:
+--   name      the name as that guild's roster spells it
+--   guild     the guild it's in (or was in, when `left`)
+--   rank      rank index (0 = Guild Master), rankName its name
+--   level, class (token)
+--   seen      the day (server days since 1970) it was last online
+--   online    whether it's online now
+--   note      its public note
+--   left      when it left that guild, or nil
+--   officer   whether its rank counts as officer in that guild
+--
+-- Pure: the card store, the live roster and the clock are passed in.
+local MembershipCards = {
+    KIND = "member",
+    KIND_RANKS = "ranks",
+    -- Fields in a member card's value, in order.
+    FIELDS = { "guild", "rank", "rankName", "level", "class", "seen", "online", "note", "left", "officer", "name" },
+    SEPARATOR = "\t",
+    -- The game's limit on guild ranks.
+    MAX_RANKS = 10,
+    DAY = 86400,
+}
+addon.MembershipCards = MembershipCards
+
+local function isText(value)
+    return type(value) == "string" and value ~= ""
+end
+
+local function isWhole(value)
+    return type(value) == "number" and value >= 0 and math.floor(value) == value
+end
+
+-- Text as it goes in a value: never the separator.
+local function clean(text)
+    return (string.gsub(tostring(text or ""), MembershipCards.SEPARATOR, " "))
+end
+
+local function split(value)
+    local parts = {}
+    local part
+    for part in string.gmatch(value .. MembershipCards.SEPARATOR, "([^" .. MembershipCards.SEPARATOR .. "]*)"
+        .. MembershipCards.SEPARATOR) do
+        table.insert(parts, part)
+    end
+    return parts
+end
+
+-- `facts` as a member card's value.
+function MembershipCards.Encode(facts)
+    local parts = {
+        clean(facts.guild),
+        tostring(facts.rank or ""),
+        clean(facts.rankName),
+        tostring(facts.level or ""),
+        clean(facts.class),
+        tostring(facts.seen or ""),
+        facts.online and "1" or "",
+        clean(facts.note),
+        tostring(facts.left or ""),
+        facts.officer and "1" or "",
+        clean(facts.name),
+    }
+    return table.concat(parts, MembershipCards.SEPARATOR)
+end
+
+local function number(text)
+    if text == "" then
+        return nil
+    end
+    local value = tonumber(text)
+    return isWhole(value) and value or false
+end
+
+-- A member card's value as facts, or nil when it isn't one.
+function MembershipCards.Decode(value)
+    if type(value) ~= "string" then
+        return nil
+    end
+    local parts = split(value)
+    if #parts ~= #MembershipCards.FIELDS then
+        return nil
+    end
+    local facts = {
+        guild = parts[1],
+        rank = number(parts[2]),
+        rankName = parts[3] ~= "" and parts[3] or nil,
+        level = number(parts[4]),
+        class = parts[5] ~= "" and parts[5] or nil,
+        seen = number(parts[6]),
+        online = parts[7] == "1",
+        note = parts[8],
+        left = number(parts[9]),
+        officer = parts[10] == "1",
+        name = parts[11] ~= "" and parts[11] or nil,
+    }
+    if not addon.FellowshipLinks.IsGuildName(facts.guild) or facts.rank == false or facts.level == false
+        or facts.seen == false or facts.left == false
+    then
+        return nil
+    end
+    return facts
+end
+
+-- Whether `card` is a sensible member or ranks card.
+function MembershipCards.IsValid(card)
+    if card.k == MembershipCards.KIND then
+        return isText(card.s) and MembershipCards.Decode(card.v) ~= nil
+    end
+    if card.k == MembershipCards.KIND_RANKS then
+        if not addon.FellowshipLinks.IsGuildName(card.s) or not isText(card.v) then
+            return false
+        end
+        local names = split(card.v)
+        if #names > MembershipCards.MAX_RANKS then
+            return false
+        end
+        local index
+        for index = 1, #names do
+            if names[index] == "" then
+                return false
+            end
+        end
+        return true
+    end
+    return false
+end
+
+-- Whether two sets of facts say the same.
+function MembershipCards.Same(a, b)
+    return a ~= nil and b ~= nil and MembershipCards.Encode(a) == MembershipCards.Encode(b)
+end
+
+-- The server day of `time`.
+function MembershipCards.Day(time)
+    return math.floor(time / MembershipCards.DAY)
+end
+
+-- The facts of live roster `member` (as the WoW adapter reads one) in
+-- guild `guild` at `now`; `officer` whether its rank counts as officer.
+function MembershipCards.FactsOf(member, guild, now, officer)
+    local seen = MembershipCards.Day(now)
+    local last = member.lastOnline
+    if not member.online and type(last) == "table" then
+        local days = (last.years or 0) * 365 + (last.months or 0) * 30 + (last.days or 0)
+        seen = MembershipCards.Day(now - days * MembershipCards.DAY - (last.hours or 0) * 3600)
+    end
+    return {
+        name = member.name,
+        guild = guild,
+        rank = isWhole(member.rankIndex) and member.rankIndex or nil,
+        rankName = isText(member.rankName) and member.rankName or nil,
+        level = isWhole(member.level) and member.level or nil,
+        class = isText(member.classToken) and member.classToken or nil,
+        seen = seen,
+        online = member.online == true,
+        note = type(member.note) == "string" and member.note or "",
+        officer = officer == true,
+    }
+end
+
+function MembershipCards.MemberCard(key, facts, author, now)
+    return { k = MembershipCards.KIND, s = key, v = MembershipCards.Encode(facts), t = now, a = author, g = now }
+end
+
+-- `names`: guild `guild`'s rank names, by rank index + 1.
+function MembershipCards.RanksCard(guild, names, author, now)
+    return { k = MembershipCards.KIND_RANKS, s = guild, v = table.concat(names, MembershipCards.SEPARATOR), t = now,
+        a = author, g = now }
+end
+
+-- The facts `store` holds for character `key`, or nil.
+function MembershipCards.Held(store, key)
+    local card = store:Get(MembershipCards.KIND, key)
+    return card and MembershipCards.Decode(card.v) or nil
+end
+
+-- Guild `guild`'s rank names, by rank index + 1, as `store` holds them, or
+-- nil.
+function MembershipCards.RanksOf(store, guild)
+    local value = store:Value(MembershipCards.KIND_RANKS, guild)
+    if not isText(value) then
+        return nil
+    end
+    return split(value)
+end
+
+-- The cards to publish for our guild, as `inputs` stand:
+--   store     the card store (CardStore)
+--   guild     our guild's name
+--   members   the live roster: key -> member (WoW adapter facts)
+--   full      whether `members` is the whole roster, so anyone missing
+--             from it has left
+--   now, author
+--   isOfficer(key) -> whether that member's rank counts as officer
+--   rankNames optional: the guild's rank names from the game, by rank
+--             index + 1
+-- A member card goes out for every member whose facts differ from the
+-- card held for them (none held, another guild's, or older facts), and,
+-- with `full`, a left card for every character our guild's card still
+-- holds in it that the roster lacks. The rank list goes out when it
+-- changed. Returns the cards, newest scan first in line.
+function MembershipCards.Publish(inputs)
+    local store, guild, now, author = inputs.store, inputs.guild, inputs.now, inputs.author
+    local cards = {}
+    local keys = {}
+    local key
+    for key in pairs(inputs.members) do
+        table.insert(keys, key)
+    end
+    table.sort(keys)
+    local names = {}
+    local index
+    for index = 1, #keys do
+        key = keys[index]
+        local member = inputs.members[key]
+        local facts = MembershipCards.FactsOf(member, guild, now, inputs.isOfficer(key))
+        local held = MembershipCards.Held(store, key)
+        -- The roster gives last online in whole hours and days, so two
+        -- add-ons may put it a day apart: that isn't news.
+        if held ~= nil and not facts.online and not held.online and held.seen ~= nil and facts.seen ~= nil
+            and math.abs(held.seen - facts.seen) <= 1
+        then
+            facts.seen = held.seen
+        end
+        if not MembershipCards.Same(held, facts) then
+            table.insert(cards, MembershipCards.MemberCard(key, facts, author, now))
+        end
+        if facts.rank ~= nil and facts.rankName ~= nil and facts.rank < MembershipCards.MAX_RANKS then
+            names[facts.rank + 1] = facts.rankName
+        end
+    end
+    if inputs.full and keys[1] ~= nil then
+        local gone = {}
+        store:Each(MembershipCards.KIND, function(card)
+            local held = MembershipCards.Decode(card.v)
+            if held ~= nil and held.guild == guild and held.left == nil and inputs.members[card.s] == nil then
+                held.left, held.online = now, false
+                table.insert(gone, MembershipCards.MemberCard(card.s, held, author, now))
+            end
+        end)
+        table.sort(gone, function(a, b)
+            return a.s < b.s
+        end)
+        for index = 1, #gone do
+            table.insert(cards, gone[index])
+        end
+    end
+    -- The game's rank list, else the ranks members hold, keeping what was
+    -- known of the others (a rank nobody ever held goes by its number).
+    local list = {}
+    local held = MembershipCards.RanksOf(store, guild)
+    if type(inputs.rankNames) == "table" and inputs.rankNames[1] ~= nil then
+        for index = 1, math.min(#inputs.rankNames, MembershipCards.MAX_RANKS) do
+            list[index] = clean(inputs.rankNames[index])
+        end
+    else
+        local highest = held and #held or 0
+        for index in pairs(names) do
+            highest = math.max(highest, index)
+        end
+        for index = 1, highest do
+            list[index] = names[index] or (held and held[index]) or ("Rank " .. index)
+        end
+    end
+    if list[1] ~= nil then
+        if held == nil or table.concat(held, MembershipCards.SEPARATOR) ~= table.concat(list, MembershipCards.SEPARATOR)
+        then
+            table.insert(cards, MembershipCards.RanksCard(guild, list, author, now))
+        end
+    end
+    return cards
+end
+
+-- The members of the other linked guilds, as `store` holds them:
+-- key -> facts, for each member card whose guild is in `linked` (a set of
+-- guild names) and isn't `ours`.
+function MembershipCards.Others(store, linked, ours)
+    local others = {}
+    store:Each(MembershipCards.KIND, function(card)
+        local facts = MembershipCards.Decode(card.v)
+        if facts ~= nil and facts.guild ~= ours and linked[facts.guild] then
+            others[card.s] = facts
+        end
+    end)
+    return others
+end
+
+-- The other guilds' members (`others`, as Others gives them) as live
+-- roster members: key -> { name, guild, rankIndex, rankName, level,
+-- classToken, online, note }, without those that left.
+function MembershipCards.LiveOf(others)
+    local live = {}
+    local key, facts
+    for key, facts in pairs(others) do
+        if facts.left == nil then
+            live[key] = {
+                name = facts.name or key,
+                guild = facts.guild,
+                rankIndex = facts.rank,
+                rankName = facts.rankName,
+                level = facts.level,
+                classToken = facts.class,
+                online = facts.online,
+                note = facts.note,
+            }
+        end
+    end
+    return live
+end
+
+-- Records the other guilds' members (`others`) in `partition`: each
+-- character's name, class, level, rank and guild, and whether it left.
+-- Characters in our own roster (`here`, a set of keys) are the game's to
+-- report, so they're skipped. Returns how many characters changed.
+function MembershipCards.Apply(partition, others, here)
+    local changed = 0
+    local key, facts
+    for key, facts in pairs(others) do
+        if not (here and here[key]) then
+            local before = partition:GetCharacter(key)
+            local snapshot = before and (tostring(before.guild) .. "|" .. tostring(before.rank) .. "|"
+                .. tostring(before.level) .. "|" .. tostring(before.departed)) or nil
+            partition:RecordCharacter(key, {
+                name = facts.name,
+                classToken = facts.class,
+                level = facts.level,
+                rankIndex = facts.rank,
+                guild = facts.guild,
+            })
+            if facts.left ~= nil then
+                local character = partition:GetCharacter(key)
+                if character ~= nil and character.departed == nil then
+                    partition:MarkDeparted(key, facts.left)
+                end
+            else
+                partition:MarkRejoined(key)
+            end
+            local after = partition:GetCharacter(key)
+            if snapshot ~= (tostring(after.guild) .. "|" .. tostring(after.rank) .. "|" .. tostring(after.level)
+                .. "|" .. tostring(after.departed))
+            then
+                changed = changed + 1
+            end
+        end
+    end
+    return changed
+end

@@ -65,6 +65,9 @@ Controller.__index = Controller
 --   onGuildLogChanged optional function(): the Guild Log or its filters
 --                 changed (the Guild Log page draws itself again); it may
 --                 also be set on the controller later
+--   fellowshipMembers optional function() -> the other linked guilds'
+--                 members, as live roster members by key (see
+--                 MembershipCards.LiveOf); it may also be set later
 function RosterController.Create(options)
     local controller = setmetatable({
         client = options.client,
@@ -89,6 +92,7 @@ function RosterController.Create(options)
         onChanged = options.onChanged,
         getDatabase = options.getDatabase,
         nameRules = options.nameRules or {},
+        fellowshipMembers = options.fellowshipMembers,
     }, Controller)
     controller.scheduler = addon.ScanScheduler.Create({
         client = controller.client,
@@ -831,6 +835,33 @@ function Controller:LiveMembers(normalizer)
         self.lastMembers = members
     end
     return members
+end
+
+-- The members the Roster shows: the live roster (LiveMembers), plus, in a
+-- Fellowship of linked guilds, the other guilds' members as their add-on
+-- users report them. Read-only, like LiveMembers. Everything else that
+-- reads the roster (notes, greetings, promotions) stays with this guild's
+-- own LiveMembers.
+function Controller:FellowshipMembers(normalizer)
+    local members = self:LiveMembers(normalizer)
+    local others = type(self.fellowshipMembers) == "function" and self.fellowshipMembers() or nil
+    if others == nil or next(others) == nil then
+        return members
+    end
+    local cached = self.fellowshipSnapshot
+    if cached ~= nil and cached.members == members and cached.others == others then
+        return cached.combined
+    end
+    local combined = {}
+    local key, member
+    for key, member in pairs(others) do
+        combined[key] = member
+    end
+    for key, member in pairs(members) do
+        combined[key] = member
+    end
+    self.fellowshipSnapshot = { members = members, others = others, combined = combined }
+    return combined
 end
 
 -- Something the roster shows changed (saved data, live facts, or a view

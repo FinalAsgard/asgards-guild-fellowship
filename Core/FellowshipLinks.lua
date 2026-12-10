@@ -13,6 +13,9 @@ local _, addon = ...
 --   tag:<guild>       the guild's short tag on the Roster ("AG")
 --   home              the home guild's name ("" for none)
 --   mainInHome        "1" while a player's main must be in the home guild
+--   channel           "<name>:<password>": the hidden custom channel the
+--                     linked guilds' add-ons share (see FellowshipNetwork),
+--                     made by an officer's add-on once 2+ guilds link
 -- The newest card per subject wins (value time, then author), wherever it
 -- was held, so every add-on settles on the same Fellowship.
 --
@@ -21,6 +24,14 @@ local FellowshipLinks = {
     KIND = "fellowship",
     HOME_SUBJECT = "home",
     MAIN_IN_HOME_SUBJECT = "mainInHome",
+    CHANNEL_SUBJECT = "channel",
+    -- A made channel's name: CHANNEL_PREFIX and CHANNEL_LETTERS random
+    -- letters and digits; its password PASSWORD_LETTERS of them.
+    CHANNEL_PREFIX = "AGF",
+    CHANNEL_LETTERS = 12,
+    PASSWORD_LETTERS = 12,
+    -- The game's longest channel name.
+    MAX_CHANNEL = 31,
     -- The game's own limit on a guild's name, in letters; bytes allow
     -- accented ones.
     MAX_GUILD_BYTES = 48,
@@ -93,9 +104,11 @@ function FellowshipLinks.TagSubject(guild)
 end
 
 -- What a fellowship card's subject is about: "list", from, to; "tag",
--- guild; "home"; "mainInHome"; or nil.
+-- guild; "home"; "mainInHome"; "channel"; or nil.
 function FellowshipLinks.ParseSubject(subject)
-    if subject == FellowshipLinks.HOME_SUBJECT or subject == FellowshipLinks.MAIN_IN_HOME_SUBJECT then
+    if subject == FellowshipLinks.HOME_SUBJECT or subject == FellowshipLinks.MAIN_IN_HOME_SUBJECT
+        or subject == FellowshipLinks.CHANNEL_SUBJECT
+    then
         return subject
     end
     if type(subject) ~= "string" then
@@ -124,7 +137,40 @@ function FellowshipLinks.IsValid(card)
     if what == FellowshipLinks.HOME_SUBJECT then
         return card.v == "" or FellowshipLinks.IsGuildName(card.v)
     end
+    if what == FellowshipLinks.CHANNEL_SUBJECT then
+        return FellowshipLinks.ParseChannel(card.v) ~= nil
+    end
     return false
+end
+
+-- A channel card's value as its name and password, or nil.
+function FellowshipLinks.ParseChannel(value)
+    if type(value) ~= "string" then
+        return nil
+    end
+    local name, password = string.match(value, "^(%a%w+):(%w+)$")
+    if name == nil or #name > FellowshipLinks.MAX_CHANNEL or #password > FellowshipLinks.MAX_CHANNEL then
+        return nil
+    end
+    return name, password
+end
+
+local ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+-- A new channel name and password, from `random(low, high)` (a whole
+-- number from low to high).
+function FellowshipLinks.NewChannel(random)
+    local function letters(count)
+        local picked = {}
+        local index
+        for index = 1, count do
+            local at = random(1, #ALPHABET)
+            picked[index] = string.sub(ALPHABET, at, at)
+        end
+        return table.concat(picked)
+    end
+    return FellowshipLinks.CHANNEL_PREFIX .. letters(FellowshipLinks.CHANNEL_LETTERS),
+        letters(FellowshipLinks.PASSWORD_LETTERS)
 end
 
 local function card(subject, value, author, now)
@@ -147,6 +193,10 @@ end
 
 function FellowshipLinks.MainInHomeCard(on, author, now)
     return card(FellowshipLinks.MAIN_IN_HOME_SUBJECT, on and "1" or "", author, now)
+end
+
+function FellowshipLinks.ChannelCard(name, password, author, now)
+    return card(FellowshipLinks.CHANNEL_SUBJECT, name .. ":" .. password, author, now)
 end
 
 -- The newest valid fellowship card per subject among `cards`.
@@ -178,6 +228,8 @@ end
 --   linkedCount how many guilds are linked, ours included
 --   home        the home guild's name, only while it's linked; else nil
 --   mainInHome  whether the switch is on (it only bites with a home)
+--   channel     { name, password } of the Fellowship's channel (the
+--               newest card's), only while 2+ guilds are linked; else nil
 function FellowshipLinks.Resolve(ours, cards)
     local held = newest(cards)
     -- Who lists whom, from the live listings.
@@ -255,7 +307,14 @@ function FellowshipLinks.Resolve(ours, cards)
         entries[index].home = entries[index].name == home
     end
     local switch = held[FellowshipLinks.MAIN_IN_HOME_SUBJECT]
+    local channelCard = held[FellowshipLinks.CHANNEL_SUBJECT]
+    local channel
+    if channelCard ~= nil and count >= 2 then
+        local channelName, password = FellowshipLinks.ParseChannel(channelCard.v)
+        channel = { name = channelName, password = password }
+    end
     return {
+        channel = channel,
         ours = ours,
         guilds = entries,
         linked = linked,

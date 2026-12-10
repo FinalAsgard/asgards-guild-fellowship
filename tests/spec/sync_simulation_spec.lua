@@ -772,3 +772,140 @@ test.test("discord: an officer demoted after the split question splits nothing, 
     test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player, "nothing splits")
     test.assertTrue(page.options.discordSplit("wrench-area52").officersOnly, "asked again, they're told to ask one")
 end)
+
+-- Linked guilds ---------------------------------------------------------------------
+
+local function ironVanguard()
+    return {
+        name = "Iron Vanguard",
+        realm = "Area 52",
+        members = {
+            { name = "Anvil-Area52", class = "WARRIOR", level = 80, rank = 0, rankName = "Warlord",
+                online = true, zone = "Dornogal" },
+            { name = "Forge-Area52", class = "MAGE", level = 80, rank = 1, rankName = "Captain",
+                online = true, zone = "Dornogal" },
+            { name = "Ember-Area52", class = "PALADIN", level = 70, rank = 3, rankName = "Recruit",
+                online = true, zone = "Dornogal" },
+        },
+    }
+end
+
+local function settle(channel, worlds, rounds)
+    local round, index
+    for round = 1, rounds or 8 do
+        for index = 1, #worlds do
+            fixtures.runTimers(worlds[index], 15)
+        end
+        fixtures.deliver(channel)
+    end
+end
+
+-- Every character's guild, and whether it's in one, as `world` holds them:
+-- "key=guild" for the in-guild ones, sorted.
+local function fellowshipRoster(world)
+    local partition = partitionOf(world)
+    local lines = {}
+    partition:EachCharacter(function(key, character)
+        if character.departed == nil then
+            table.insert(lines, key .. "=" .. tostring(partition:GuildOf(key)))
+        end
+    end)
+    table.sort(lines)
+    return table.concat(lines, ", ")
+end
+
+local function moveCharacter(name, from, to)
+    local index
+    for index = #from.guild.members, 1, -1 do
+        if from.guild.members[index].name == name then
+            table.insert(to.guild.members, table.remove(from.guild.members, index))
+        end
+    end
+end
+
+test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and end with the same roster",
+    function()
+        local channel = fixtures.newChannel()
+        -- Guild A's officer, and guild B's, on their own accounts; and B's
+        -- Guild Master on A's officer's account (an officer with a character
+        -- in each guild), through whom the two first meet.
+        local a = login(channel, "Toolbox-Area52")
+        local b = login(channel, "Forge-Area52", { guild = ironVanguard() })
+        local bridge = login(channel, "Anvil-Area52", { guild = ironVanguard(), database = a.database })
+        local worlds = { a, b, bridge }
+        settle(channel, worlds)
+        test.assertEqual(nil, a.addon.fellowship.network:Channel(), "a single guild never joins a channel")
+
+        test.assertTrue(a.addon.fellowship.add("Iron Vanguard"))
+        test.assertTrue(b.addon.fellowship.add("Knights of Camelot"))
+        settle(channel, worlds, 2)
+        -- Next time A's officer's add-on looks (a scan), it finds B's listing
+        -- on its account.
+        a.addon.fellowship.refresh()
+        bridge.addon.fellowship.refresh()
+        settle(channel, worlds, 2)
+        a.addon.fellowship.refresh()
+        b.addon.fellowship.refresh()
+        settle(channel, worlds, 10)
+
+        local joined = a.addon.fellowship.network:Channel()
+        test.assertTrue(joined ~= nil, "A joined the Fellowship's channel")
+        test.assertEqual(joined, b.addon.fellowship.network:Channel(), "B joined the same one")
+        test.assertEqual(joined, bridge.addon.fellowship.network:Channel())
+        test.assertTrue(a.passwords[joined] ~= nil, "with its password")
+
+        -- Each guild's membership goes to the other.
+        local worldIndex
+        for worldIndex = 1, #worlds do
+            worlds[worldIndex].addon.fellowship.network:Publish(true)
+        end
+        settle(channel, worlds, 4)
+        local expected = "anvil-area52=Iron Vanguard, ember-area52=Iron Vanguard, forge-area52=Iron Vanguard, "
+            .. "grandmaster-area52=Knights of Camelot, hammer-area52=Knights of Camelot, "
+            .. "toolbox-area52=Knights of Camelot, wrench-area52=Knights of Camelot"
+        test.assertEqual(expected, fellowshipRoster(a))
+        test.assertEqual(expected, fellowshipRoster(b))
+        local page = rosterPage(a)
+        page:Update()
+        test.assertContains(page.view.header, "7 players in 2 guilds")
+
+        -- A player is one player across guilds: B's officer names Forge's
+        -- player, and A's add-on takes it from an officer of a linked guild.
+        test.assertTrue(b.addon.rosterController:UseCurrentGuild())
+        test.assertTrue(b.addon.rosterController:SetAlias("forge-area52", "Smith"))
+        settle(channel, worlds, 2)
+        test.assertEqual("Smith", aliasOf(a, "forge-area52"))
+
+        -- Ember moves from B to A: B's add-ons see it leave, then A's see it
+        -- arrive.
+        moveCharacter("Ember-Area52", b, a)
+        bridge.guild.members = b.guild.members
+        leaveGuild(b, "Nobody-Area52")
+        leaveGuild(bridge, "Nobody-Area52")
+        settle(channel, worlds, 2)
+        test.assertFalse(string.find(fellowshipRoster(b), "ember", 1, true) ~= nil, "gone from B for now")
+        fixtures.runTimers(a, 60)
+        leaveGuild(a, "Nobody-Area52")
+        settle(channel, worlds, 4)
+        expected = "anvil-area52=Iron Vanguard, ember-area52=Knights of Camelot, forge-area52=Iron Vanguard, "
+            .. "grandmaster-area52=Knights of Camelot, hammer-area52=Knights of Camelot, "
+            .. "toolbox-area52=Knights of Camelot, wrench-area52=Knights of Camelot"
+        test.assertEqual(expected, fellowshipRoster(a))
+        test.assertEqual(expected, fellowshipRoster(b))
+        -- `/agf probe channel` measures the channel: its messages come back.
+        local printed = #a.messages
+        fixtures.slash(a, "probe channel")
+        fixtures.deliver(channel)
+        fixtures.runTimers(a, a.addon.FellowshipNetwork.PROBE_SECONDS)
+        local probe = table.concat(a.messages, "\n", printed + 1)
+        test.assertContains(probe, "sent " .. a.addon.FellowshipNetwork.PROBE_COUNT .. " probe messages")
+        test.assertContains(probe, "Heard back " .. a.addon.FellowshipNetwork.PROBE_COUNT .. " of them")
+
+        for worldIndex = 1, #worlds do
+            local index
+            for index = 1, #worlds[worldIndex].messages do
+                test.assertFalse(string.find(worlds[worldIndex].messages[index], "failed", 1, true) ~= nil,
+                    worlds[worldIndex].messages[index])
+            end
+        end
+    end)

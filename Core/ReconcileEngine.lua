@@ -393,9 +393,13 @@ function ReconcileEngine.Plan(inputs)
 
     -- Departures need the whole roster, so incremental checks never declare
     -- them. Callers only pass complete roster reads.
+    -- Only this guild's characters can leave it: another linked guild's
+    -- (FellowshipStore's shared partition) are that guild's to report.
     if mode ~= "incremental" and next(members) ~= nil then
         partition:EachCharacter(function(storedKey, character)
-            if members[storedKey] == nil and character.departed == nil then
+            if members[storedKey] == nil and character.departed == nil
+                and (character.guild or partition.owner) == partition.guild
+            then
                 table.insert(plan.departures, storedKey)
             end
         end)

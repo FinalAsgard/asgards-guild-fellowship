@@ -1,0 +1,223 @@
+local test = require("tests.test_helper")
+
+-- Linked guilds' add-ons join one hidden channel; a single guild never
+-- does.
+local AG, IV = "Knights of Camelot", "Iron Vanguard"
+
+local function setup(options)
+    options = options or {}
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/CardRules.lua",
+        "Core/CardDigest.lua", "Core/CardSync.lua", "Core/FellowshipStore.lua", "Core/MembershipCards.lua",
+        "Adapters/Comm.lua", "Core/FellowshipNetwork.lua")
+    local Links = addon.FellowshipLinks
+    local world = {
+        addon = addon,
+        cards = {},
+        officer = options.officer ~= false,
+        joined = {},
+        left = {},
+        timers = {},
+        sent = {},
+        written = {},
+        starts = 0,
+        now = 5000,
+        ms = 0,
+        joinAnswers = options.joinAnswers,
+    }
+    world.store = addon.CardStore.Create({})
+    world.partition = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
+        :Partition({ name = AG, realm = "Area 52" })
+    world.comm = {
+        UseChannel = function(_, number)
+            world.channel = number
+        end,
+        BroadcastChannel = function(_, message, priority, unpaced)
+            table.insert(world.sent, { message = message, priority = priority, unpaced = unpaced })
+            return true
+        end,
+    }
+    world.network = addon.FellowshipNetwork.Create({
+        comm = world.comm,
+        sync = {
+            Start = function()
+                world.starts = world.starts + 1
+            end,
+        },
+        join = function(name, password)
+            table.insert(world.joined, name .. ":" .. password)
+            if world.joinAnswers ~= nil then
+                return table.remove(world.joinAnswers, 1)
+            end
+            return 7
+        end,
+        leave = function(name)
+            table.insert(world.left, name)
+        end,
+        view = function()
+            return Links.Resolve(AG, world.cards)
+        end,
+        store = function()
+            return world.store
+        end,
+        partition = function()
+            return world.partition
+        end,
+        liveMembers = function()
+            return world.members or {}
+        end,
+        isOfficer = function()
+            return false
+        end,
+        selfIsOfficer = function()
+            return world.officer
+        end,
+        selfKey = function()
+            return "toolbox-area52"
+        end,
+        now = function()
+            return world.now
+        end,
+        random = function(low)
+            return low
+        end,
+        preciseMs = function()
+            return world.ms
+        end,
+        after = function(seconds, callback)
+            table.insert(world.timers, { seconds = seconds, callback = callback })
+            return true
+        end,
+        write = function(cards)
+            local index
+            for index = 1, #cards do
+                table.insert(world.cards, cards[index])
+                table.insert(world.written, cards[index])
+                world.store:Merge(cards[index])
+            end
+        end,
+        onChanged = function()
+            world.changed = (world.changed or 0) + 1
+        end,
+    })
+    function world.link()
+        table.insert(world.cards, Links.ListCard(AG, IV, true, "toolbox-area52", 10))
+        table.insert(world.cards, Links.ListCard(IV, AG, true, "forge-area52", 20))
+    end
+    function world.fire()
+        local timers = world.timers
+        world.timers = {}
+        local index
+        for index = 1, #timers do
+            timers[index].callback()
+        end
+    end
+    return world
+end
+
+test.test("fellowship network: a single guild never makes or joins a channel", function()
+    local world = setup()
+    world.network:Refresh()
+
+    test.assertEqual(0, #world.written)
+    test.assertEqual(0, #world.joined)
+    test.assertEqual(nil, world.network:Channel())
+    test.assertEqual(nil, world.network:GuildCount())
+    world.members = { ["toolbox-area52"] = { name = "Toolbox-Area52", online = true } }
+    world.network:Publish(true)
+    test.assertEqual(0, #world.written, "no membership cards either")
+end)
+
+test.test("fellowship network: once linked, an officer's add-on makes the channel and joins it hidden", function()
+    local world = setup()
+    world.link()
+    world.network:Refresh()
+
+    test.assertEqual(1, #world.written)
+    test.assertEqual("channel", world.written[1].s)
+    test.assertEqual(world.written[1].v, world.joined[1], "joined with the card's name and password")
+    test.assertEqual(7, world.channel)
+    test.assertEqual(1, world.starts, "the channel's card sync starts")
+    test.assertEqual(2, world.network:GuildCount())
+
+    world.network:Refresh()
+    test.assertEqual(1, #world.joined, "joined once")
+    test.assertEqual(1, #world.written, "made once")
+end)
+
+test.test("fellowship network: a member's add-on waits for the channel, retries while joining, and leaves on unlink",
+    function()
+        local world = setup({ officer = false, joinAnswers = { nil, 3 } })
+        world.link()
+        world.network:Refresh()
+        test.assertEqual(0, #world.written, "only an officer's add-on makes one")
+        test.assertEqual(0, #world.joined)
+
+        table.insert(world.cards, world.addon.FellowshipLinks.ChannelCard("AGFhall", "pw", "forge-area52", 30))
+        world.network:Refresh()
+        test.assertEqual(1, #world.joined)
+        test.assertEqual(nil, world.network:Channel(), "the client is still joining")
+        test.assertEqual(1, #world.timers)
+        world.fire()
+        test.assertEqual("AGFhall", world.network:Channel())
+        test.assertEqual(3, world.channel)
+
+        -- Unlinked: the channel is left.
+        table.insert(world.cards, world.addon.FellowshipLinks.ListCard(IV, AG, false, "forge-area52", 40))
+        world.network:Refresh()
+        test.assertEqual("AGFhall", world.left[1])
+        test.assertEqual(nil, world.channel)
+        test.assertEqual(nil, world.network:Channel())
+    end)
+
+test.test("fellowship network: our guild's membership goes out when linked, and online changes at most so often",
+    function()
+        local world = setup()
+        world.link()
+        world.network:Refresh()
+        world.members = {
+            ["toolbox-area52"] = { name = "Toolbox-Area52", rankIndex = 1, rankName = "Officer", level = 80,
+                online = true, note = "" },
+        }
+        world.network:Publish(true)
+        test.assertEqual("member", world.written[2].k)
+        test.assertEqual("ranks", world.written[3].k)
+
+        world.members["toolbox-area52"].online = false
+        world.now = world.now + 1
+        world.network:Publish(false)
+        test.assertEqual(3, #world.written, "too soon after the last")
+        world.now = world.now + 20
+        world.fire()
+        test.assertEqual(4, #world.written)
+        test.assertFalse(world.addon.MembershipCards.Held(world.store, "toolbox-area52").online)
+    end)
+
+test.test("fellowship network: the probe sends at once, counts its own messages coming back, and reports", function()
+    local world = setup()
+    local report
+    world.network:Probe(function(lines)
+        report = lines
+    end)
+    test.assertContains(report[1], "Not in a Fellowship channel")
+
+    world.link()
+    world.network:Refresh()
+    report = nil
+    world.network:Probe(function(lines)
+        report = lines
+    end)
+    local count = world.addon.FellowshipNetwork.PROBE_COUNT
+    test.assertEqual(count, #world.sent)
+    test.assertTrue(world.sent[1].unpaced)
+    local index
+    for index = 1, 30 do
+        world.ms = index * 100
+        world.network:Heard(world.sent[index].message, "toolbox-area52")
+    end
+    world.network:Heard(world.sent[31].message, "someone-else")
+    world.fire()
+
+    test.assertContains(report[1], "sent " .. count .. " probe messages")
+    test.assertContains(report[2], "Heard back 30 of them")
+    test.assertContains(report[3], "after 3.0 seconds: about 10.0 messages a second")
+end)

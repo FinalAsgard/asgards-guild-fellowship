@@ -1923,3 +1923,51 @@ test.test("officer-only cards go only to the officer channel, and only officers'
     test.assertTrue(leader.store:Get("tick", tick.s) ~= nil)
     test.assertEqual(nil, member.store:Get("tick", tick.s))
 end)
+
+test.test("a conversation that carries some kinds sends, catches up on and merges only those", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local sent, onSend = {}, {}
+    local rules = addon.CardRules.Create({
+        isOfficer = function()
+            return true
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    local sync = addon.CardSync.Create({
+        comm = {
+            Broadcast = function(_, message)
+                table.insert(sent, message)
+            end,
+        },
+        kinds = addon.CardRules.FellowshipKinds(),
+        context = function()
+            return store, rules
+        end,
+        onSend = function(cards, published)
+            table.insert(onSend, { cards = cards, published = published })
+        end,
+    })
+    local roles = { k = "roles", s = HAMMER, v = "tank", t = NOW, a = HAMMER, g = NOW }
+    local setting = { k = "setting", s = "ad", v = "x", t = NOW, a = OFFICER, g = NOW }
+
+    sync:Send({ roles, setting })
+    test.assertEqual(1, #sent)
+    test.assertEqual(1, #sent[1].c)
+    test.assertEqual("roles", sent[1].c[1].k)
+    test.assertEqual(1, #onSend[1].cards)
+    test.assertFalse(onSend[1].published)
+
+    local tiers = sync:Tiers()
+    local index
+    for index = 1, #tiers do
+        test.assertFalse(addon.CardRules.IsOfficerTier(tiers[index]), "the officers' tier isn't carried")
+    end
+    test.assertFalse(sync:Carries("origin"))
+
+    local accepted = sync:Merge({ roles, setting }, "Hammer-Area52")
+    test.assertEqual(1, #accepted)
+    test.assertEqual(nil, store:Get("setting", "ad"), "each guild's own settings never cross")
+end)

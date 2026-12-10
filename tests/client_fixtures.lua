@@ -458,6 +458,33 @@ local function installGuild(world, environment, profile)
     environment.GetRealZoneText = function()
         return world.zone and world.zone.name or ""
     end
+    -- Custom channels (the Fellowship's): joining takes the next free
+    -- number; the password it was joined with is kept in `world.passwords`.
+    world.passwords = {}
+    environment.JoinTemporaryChannel = function(name, password)
+        local number
+        for number = 1, 20 do
+            if world.channels[number] == name then
+                return
+            end
+        end
+        for number = 1, 20 do
+            if world.channels[number] == nil then
+                world.channels[number] = name
+                world.passwords[name] = password
+                return
+            end
+        end
+    end
+    environment.LeaveChannelByName = function(name)
+        local number
+        for number = 1, 20 do
+            if world.channels[number] == name then
+                world.channels[number] = nil
+            end
+        end
+        world.passwords[name] = nil
+    end
     environment.EnumerateServerChannels = function()
         return "General", "Trade", "LocalDefense"
     end
@@ -727,6 +754,30 @@ function Fixtures.deliver(channel)
                 and not (Fixtures.inOfficerChat(message.from) and Fixtures.inOfficerChat(receiver))
             then
                 handler = nil
+            end
+            -- Guild and officer messages stay in the sender's guild.
+            if (message.distribution == "GUILD" or message.distribution == "OFFICER")
+                and message.from.guild ~= nil and receiver.guild ~= nil
+                and message.from.guild.name ~= receiver.guild.name
+            then
+                handler = nil
+            end
+            -- Messages to a custom channel reach everyone in one by that
+            -- name, with its password.
+            if message.distribution == "CHANNEL" then
+                local name = message.from.channels and message.from.channels[message.recipient]
+                local joined = false
+                local number
+                for number = 1, 20 do
+                    if name ~= nil and receiver.channels and receiver.channels[number] == name
+                        and receiver.passwords[name] == message.from.passwords[name]
+                    then
+                        joined = true
+                    end
+                end
+                if not joined then
+                    handler = nil
+                end
             end
             if handler ~= nil then
                 handler(message.prefix, message.text, message.distribution, sender)

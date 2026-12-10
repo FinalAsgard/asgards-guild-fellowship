@@ -70,6 +70,8 @@ Core/CardRules.lua
 Core/CardDigest.lua
 Core/SettingCards.lua
 Core/FellowshipLinks.lua
+Core/MembershipCards.lua
+Core/FellowshipNetwork.lua
 Core/RosterProjection.lua
 Core/RequestEngine.lua
 Core/Requests.lua

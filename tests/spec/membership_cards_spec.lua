@@ -1,0 +1,186 @@
+local test = require("tests.test_helper")
+
+-- Each linked guild's add-on users report its membership as cards; the
+-- newest scan wins.
+local AG, IV = "Knights of Camelot", "Iron Vanguard"
+local DAY = 86400
+local NOW = 1000 * DAY + 3600
+
+local function load()
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua",
+        "Core/MembershipCards.lua", "Core/CardRules.lua")
+    return addon.MembershipCards, addon
+end
+
+local function member(name, rank, rankName, online, extra)
+    local facts = { name = name, rankIndex = rank, rankName = rankName, level = 80, classToken = "MAGE",
+        online = online, note = "", lastOnline = not online and { years = 0, months = 0, days = 3, hours = 2 } or nil }
+    local key, value
+    for key, value in pairs(extra or {}) do
+        facts[key] = value
+    end
+    return facts
+end
+
+local function publish(Cards, store, members, now, full)
+    local cards = Cards.Publish({
+        store = store,
+        guild = IV,
+        members = members,
+        full = full,
+        now = now,
+        author = "forge-area52",
+        isOfficer = function(key)
+            return key == "forge-area52"
+        end,
+    })
+    local index
+    for index = 1, #cards do
+        store:Merge(cards[index])
+    end
+    return cards
+end
+
+test.test("membership cards: a guild's members and rank list go out once, and again only when they change", function()
+    local Cards, addon = load()
+    local store = addon.CardStore.Create({})
+    local members = {
+        ["forge-area52"] = member("Forge-Area52", 1, "Captain", true),
+        ["ember-area52"] = member("Ember-Area52", 3, "Recruit", false),
+        ["anvil-area52"] = member("Anvil-Area52", 0, "Warlord", false),
+    }
+    members["anvil-area52"].note = "Bank\tnote"
+
+    local cards = publish(Cards, store, members, NOW, true)
+    test.assertEqual(4, #cards, "three members and the rank list")
+    local forge = Cards.Held(store, "forge-area52")
+    test.assertEqual(IV, forge.guild)
+    test.assertEqual(1, forge.rank)
+    test.assertEqual("Captain", forge.rankName)
+    test.assertTrue(forge.online)
+    test.assertTrue(forge.officer)
+    test.assertEqual(1000, forge.seen)
+    local ember = Cards.Held(store, "ember-area52")
+    test.assertFalse(ember.online)
+    test.assertFalse(ember.officer)
+    test.assertEqual(996, ember.seen, "last online 3 days and 2 hours ago")
+    test.assertEqual("Bank note", Cards.Held(store, "anvil-area52").note)
+    test.assertEqual("Warlord,Captain,Rank 3,Recruit", table.concat(Cards.RanksOf(store, IV), ","),
+        "a rank nobody holds goes by its number")
+    test.assertTrue(addon.MembershipCards.IsValid(cards[1]))
+
+    -- Nothing changed: nothing goes out, even a day's drift in last online.
+    members["ember-area52"].lastOnline.days = 2
+    test.assertEqual(0, #publish(Cards, store, members, NOW + 60, true))
+
+    -- The game's own rank list wins.
+    cards = Cards.Publish({ store = store, guild = IV, members = members, now = NOW + 90, author = "forge-area52",
+        isOfficer = function(key)
+            return key == "forge-area52"
+        end, rankNames = { "Warlord", "Captain", "Veteran", "Recruit" } })
+    test.assertEqual(1, #cards)
+    store:Merge(cards[1])
+    test.assertEqual("Warlord,Captain,Veteran,Recruit", table.concat(Cards.RanksOf(store, IV), ","))
+
+    -- Going online is news.
+    members["ember-area52"].online = true
+    cards = publish(Cards, store, members, NOW + 120, false)
+    test.assertEqual(1, #cards)
+    test.assertEqual("ember-area52", cards[1].s)
+    test.assertTrue(Cards.Held(store, "ember-area52").online)
+end)
+
+test.test("membership cards: a full scan reports who left our guild; a partial one never does", function()
+    local Cards, addon = load()
+    local store = addon.CardStore.Create({})
+    local members = {
+        ["forge-area52"] = member("Forge-Area52", 1, "Captain", true),
+        ["ember-area52"] = member("Ember-Area52", 3, "Recruit", true),
+    }
+    publish(Cards, store, members, NOW, true)
+    members["ember-area52"] = nil
+
+    test.assertEqual(0, #publish(Cards, store, members, NOW + 10, false))
+    local cards = publish(Cards, store, members, NOW + 20, true)
+    test.assertEqual(1, #cards)
+    local ember = Cards.Held(store, "ember-area52")
+    test.assertEqual(NOW + 20, ember.left)
+    test.assertFalse(ember.online)
+    test.assertEqual(IV, ember.guild, "the guild it left")
+    test.assertEqual(0, #publish(Cards, store, members, NOW + 30, true), "said once")
+end)
+
+test.test("membership cards: the newest scan wins, so a character that moves guild ends up in its new one",
+    function()
+        local Cards, addon = load()
+        local store = addon.CardStore.Create({})
+        local left = { guild = IV, rank = 3, level = 70, seen = 1000, online = false, note = "", left = NOW + 10 }
+        local joined = { guild = AG, rank = 4, level = 70, seen = 1000, online = true, note = "" }
+
+        store:Merge(Cards.MemberCard("ember-area52", joined, "toolbox-area52", NOW + 20))
+        test.assertFalse(store:Merge(Cards.MemberCard("ember-area52", left, "forge-area52", NOW + 10)),
+            "the older scan loses, whenever it's heard")
+        test.assertEqual(AG, Cards.Held(store, "ember-area52").guild)
+        test.assertEqual(nil, Cards.Held(store, "ember-area52").left)
+    end)
+
+test.test("membership cards: other linked guilds' members are recorded and shown live; ours are the game's",
+    function()
+        local Cards, addon = load()
+        local store = addon.CardStore.Create({})
+        local fellowship = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
+        local partition = fellowship:Partition({ name = AG, realm = "Area 52" })
+        partition:RecordCharacter("toolbox-area52", { name = "Toolbox-Area52", level = 80 })
+        local function card(key, facts, at)
+            store:Merge(Cards.MemberCard(key, facts, "someone", at))
+        end
+        card("forge-area52", { name = "Forge-Area52", guild = IV, rank = 1, rankName = "Captain", level = 80,
+            class = "MAGE", seen = 1000, online = true, note = "", officer = true }, NOW)
+        card("ember-area52", { name = "Ember-Area52", guild = IV, rank = 3, level = 70, seen = 990, online = false,
+            note = "", left = NOW - 5 }, NOW)
+        card("toolbox-area52", { name = "Toolbox-Area52", guild = AG, rank = 1, level = 80, seen = 1000,
+            online = true, note = "" }, NOW)
+        card("stranger-area52", { name = "Stranger-Area52", guild = "Not Linked", rank = 1, level = 80, seen = 1000,
+            online = true, note = "" }, NOW)
+
+        local others = Cards.Others(store, { [AG] = true, [IV] = true }, AG)
+        test.assertTrue(others["forge-area52"] ~= nil)
+        test.assertEqual(nil, others["toolbox-area52"], "our own guild's are the game's to report")
+        test.assertEqual(nil, others["stranger-area52"], "only linked guilds")
+
+        test.assertEqual(2, Cards.Apply(partition, others, { ["toolbox-area52"] = true }))
+        test.assertEqual(IV, partition:GuildOf("forge-area52"))
+        test.assertEqual(1, partition:GetCharacter("forge-area52").rank)
+        test.assertEqual(NOW - 5, partition:GetCharacter("ember-area52").departed, "left that guild")
+        test.assertEqual(0, Cards.Apply(partition, others, {}), "nothing new")
+
+        local live = Cards.LiveOf(others)
+        test.assertTrue(live["forge-area52"].online)
+        test.assertEqual("Captain", live["forge-area52"].rankName)
+        test.assertEqual(IV, live["forge-area52"].guild)
+        test.assertEqual(nil, live["ember-area52"], "a character that left isn't live")
+    end)
+
+test.test("membership cards: anyone's sensible card is accepted, and nonsense is refused", function()
+    local Cards, addon = load()
+    local rules = addon.CardRules.Create({
+        isOfficer = function()
+            return false
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    local facts = { guild = IV, rank = 3, level = 70, seen = 1000, online = true, note = "" }
+
+    test.assertTrue(rules:Judge(Cards.MemberCard("ember-area52", facts, "ember-area52", NOW)))
+    test.assertTrue(rules:Judge(Cards.RanksCard(IV, { "Warlord", "Captain" }, "ember-area52", NOW)))
+    local accepted, reason = rules:Judge({ k = "member", s = "ember-area52", v = "nonsense", t = NOW,
+        a = "ember-area52", g = NOW })
+    test.assertFalse(accepted)
+    test.assertEqual(addon.CardRules.REFUSED_VALUE, reason)
+    test.assertFalse((rules:Judge(Cards.RanksCard(IV, { "Warlord", "" }, "ember-area52", NOW))))
+    test.assertTrue(addon.CardRules.IsFellowshipWide("member"))
+    test.assertFalse(addon.CardRules.IsFellowshipWide("setting"), "officers' settings stay each guild's own")
+    test.assertFalse(addon.CardRules.IsFellowshipWide("origin"))
+end)
