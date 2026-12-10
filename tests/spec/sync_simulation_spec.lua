@@ -941,10 +941,28 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and
         test.assertEqual("Anvil,Smith,Toolbox", names(promotions.players("", "all")))
         test.assertEqual("Promotes to Veteran in Iron Vanguard", promotions.editor(3).nextText)
         test.assertTrue(promotions.add(3, "Raided once", false))
+        -- At least rank X in guild G: Ember's player (Toolbox, an officer in
+        -- A) meets "Officer in Knights of Camelot", not the Guild Master's.
+        local ranksOfA = a.addon.promotions.rankNamesOf("Knights of Camelot", true)
+        test.assertTrue(promotions.automated(3, "guild-rank", true, 1, "Knights of Camelot"))
+        local function guildRankItem()
+            local status = a.addon.PromotionPolicy.Evaluate(promotions.inputs(true), "ember-area52")
+            local itemIndex
+            for itemIndex = 1, #status.items do
+                if status.items[itemIndex].kind == "guild-rank" then
+                    return status.items[itemIndex]
+                end
+            end
+        end
+        test.assertEqual(ranksOfA[2] .. " in Knights of Camelot", guildRankItem().label)
+        test.assertTrue(guildRankItem().met)
+        test.assertTrue(promotions.automated(3, "guild-rank", true, 0, "Knights of Camelot"))
+        test.assertFalse(guildRankItem().met)
+        test.assertEqual(ranksOfA[1] .. " in Knights of Camelot", guildRankItem().label, "Due's waiting text")
         promotions.picked = nil
         test.assertEqual(0, countAt(a.addon, 3), "not in our guild's requirements")
         settle(channel, worlds, 4)
-        test.assertEqual(1, countAt(b.addon, 3), "B's add-on has it")
+        test.assertEqual(2, countAt(b.addon, 3), "B's add-on has both")
         test.assertFalse(promotions.onRankPage(promotions.snooze, "hammer-area52") == nil)
         promotions.picked = "Iron Vanguard"
         local ok, why = promotions.onRankPage(promotions.snooze, "ember-area52")

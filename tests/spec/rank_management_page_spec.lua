@@ -102,6 +102,9 @@ local function setup()
                         n = rank == 3 and 14 or nil, numberText = "Days" },
                     { kind = "addon", text = "Has the Guild Fellowship Addon", enabled = false },
                 }
+                if world.guildRank ~= nil then
+                    table.insert(automated, world.guildRank)
+                end
                 local items = {}
                 if rank == 3 then
                     items = {
@@ -122,9 +125,9 @@ local function setup()
                 table.insert(world.edits, "rename " .. rank .. " " .. id .. " " .. label)
                 return true
             end,
-            automated = function(rank, kind, enabled, n)
+            automated = function(rank, kind, enabled, n, inGuild)
                 table.insert(world.edits, "automated " .. rank .. " " .. kind .. " " .. tostring(enabled) .. " "
-                    .. tostring(n))
+                    .. tostring(n) .. (inGuild and (" " .. inGuild) or ""))
                 return world.refuse == nil, world.refuse
             end,
             matchAlts = function(rank, on)
@@ -1211,3 +1214,33 @@ test.test("rank management page: a Guild picker shows only with 2+ guilds, and p
         world.page:Update()
         test.assertFalse(world.page.guildPicker.shown, "unlinked: hidden again")
     end)
+
+test.test("rank management page: at least rank X in guild G picks a rank and a guild, turning it on", function()
+    local world = setup()
+    world.guildRank = { kind = "guild-rank", text = "At least rank", enabled = false, n = 3, inGuild = "Asgard's Guild",
+        guilds = { "Iron Vanguard", "Asgard's Guild" }, rankText = "Member",
+        ranks = { { rank = 0, text = "Thane" }, { rank = 1, text = "Officer" }, { rank = 2, text = "Disciple" },
+            { rank = 3, text = "Member" } } }
+    local editor = requirementsTab(world)
+    local row = editor.automatedRows[3]
+
+    test.assertEqual("At least rank", row.text.text)
+    test.assertTrue(row.rankPick.shown)
+    test.assertEqual("Member", row.rankPick.label.text)
+    test.assertEqual("Asgard's Guild", row.guildPick.label.text)
+    test.assertFalse(row.stepper.shown)
+    test.assertFalse(editor.automatedRows[1].rankPick.shown, "only on its own line")
+
+    click(row.rankPick)
+    test.assertEqual("Disciple", editor.menu.rows[3].label.text)
+    click(editor.menu.rows[3])
+    test.assertEqual("automated 3 guild-rank true 2 Asgard's Guild", lastEdit(world))
+
+    click(row.guildPick)
+    test.assertEqual("Iron Vanguard", editor.menu.rows[1].label.text)
+    click(editor.menu.rows[1])
+    test.assertEqual("automated 3 guild-rank true nil Iron Vanguard", lastEdit(world), "a new guild's lowest rank")
+
+    click(row.toggle)
+    test.assertEqual("automated 3 guild-rank true 3 Asgard's Guild", lastEdit(world))
+end)

@@ -1675,8 +1675,8 @@ if clientProfile.supported then
                             rename = function(_, id, label)
                                 return promotions.rename(id, label)
                             end,
-                            automated = function(rank, kind, enabled, n)
-                                return promotions.automated(rank, kind, enabled, n)
+                            automated = function(rank, kind, enabled, n, inGuild)
+                                return promotions.automated(rank, kind, enabled, n, inGuild)
                             end,
                             matchAlts = function(rank, on)
                                 return promotions.matchAlts(rank, on)
@@ -4292,6 +4292,9 @@ if clientProfile.supported then
             discord = discordVerification(),
             guild = name,
             ours = ours,
+            rankNamesIn = function(other)
+                return promotions.rankNamesOf(other, other == guild.name)
+            end,
         }
     end
     promotions.inputs = promotionInputs
@@ -4543,8 +4546,15 @@ if clientProfile.supported then
         if requirements == nil then
             return nil
         end
+        local guild = rosterController:QuietContext()
+        local fellowship = linked and addon.fellowship.links() or nil
         return addon.PromotionsViewModel.Editor({ requirements = requirements, rank = rank, rankNames = rankNames(),
-            guild = linked and name or nil })
+            guild = linked and name or nil,
+            guilds = linked and addon.fellowship.roster().guilds or nil,
+            home = fellowship and fellowship.home or nil,
+            rankNamesIn = function(other)
+                return promotions.rankNamesOf(other, other == guild.name)
+            end })
     end
     -- Rank `rank` when it can have requirements, or nil.
     local function editableRank(rank)
@@ -4622,15 +4632,37 @@ if clientProfile.supported then
         end)
     end
     -- Turns automated check `kind` on (with its number `n`, as typed) or
-    -- off for `rank`.
-    promotions.automated = function(rank, kind, enabled, n)
+    -- off for `rank`. The guild rank check names guild `inGuild` too, a
+    -- linked one, and `n` nil is its lowest rank.
+    promotions.automated = function(rank, kind, enabled, n, inGuild)
         return editRequirements(function(requirements, author, now)
             local names = rankNames()
             rank = editableRank(rank)
             if rank == nil then
                 return nil, "the guild's ranks aren't known yet"
             end
-            return requirements:SetAutomated(rank, kind, enabled == true, tonumber(n), names[rank + 1], author, now)
+            local label
+            n = tonumber(n)
+            if kind == addon.RankRequirements.KIND_GUILD_RANK and enabled then
+                local guild = rosterController:QuietContext()
+                local fellowship = addon.fellowship.roster()
+                local linked = false
+                local index
+                for index = 1, #(fellowship and fellowship.guilds or {}) do
+                    linked = linked or fellowship.guilds[index] == inGuild
+                end
+                if not linked then
+                    return nil, "that guild isn't linked"
+                end
+                local there = promotions.rankNamesOf(inGuild, inGuild == guild.name)
+                if there[1] == nil then
+                    return nil, inGuild .. "'s ranks aren't known yet"
+                end
+                n = n or math.min(#there, addon.RankRequirements.MAX_RANK + 1) - 1
+                label = addon.PromotionsViewModel.GuildRankLabel(there, n, inGuild)
+            end
+            return requirements:SetAutomated(rank, kind, enabled == true, n, names[rank + 1], author, now, inGuild,
+                label)
         end)
     end
     -- Sets whether alts are matched to `rank`.

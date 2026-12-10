@@ -395,3 +395,39 @@ test.test("linked guilds: a player is judged on their highest character in the g
     test.assertEqual("main", key)
     test.assertEqual(1, rank)
 end)
+
+test.test("linked guilds: at least rank X in guild G is judged on the player's highest character in G", function()
+    -- Here (Knights of Camelot) the player has main and alt; in Iron
+    -- Vanguard, their bank alt.
+    local inputs, addon = newPlayers({ main = 3, alt = 4, bank = 2, solo = 3 }, { { "main", "alt", "bank" } })
+    local Policy = addon.PromotionPolicy
+    local partition = inputs.partition
+    partition:RecordCharacter("bank", { name = "bank", rankIndex = 2, guild = "Iron Vanguard" })
+    local names = { ["Iron Vanguard"] = { "Warlord", "Captain", "Disciple", "Recruit" } }
+    inputs.rankNamesIn = function(guild)
+        return names[guild] or {}
+    end
+    inputs.partition = partition:ForGuild("Knights of Camelot")
+    local item = { id = "g", kind = "guild-rank", n = 2, inGuild = "Iron Vanguard", label = "Disciple in Iron Vanguard" }
+    local judge = Policy.STATUS["guild-rank"]
+
+    local met, detail = judge(inputs, "main", item, partition:GetCharacter("main"))
+    test.assertTrue(met)
+    test.assertEqual("Disciple in Iron Vanguard", detail)
+
+    item.n = 1
+    met, detail = judge(inputs, "main", item, partition:GetCharacter("main"))
+    test.assertFalse(met, "Disciple is below Captain")
+    test.assertEqual("Disciple in Iron Vanguard (needs Captain)", detail)
+
+    met, detail = judge(inputs, "solo", item, partition:GetCharacter("solo"))
+    test.assertFalse(met)
+    test.assertEqual("no character in Iron Vanguard", detail)
+
+    -- A guild whose rank list isn't known yet: still judged, by number.
+    names["Iron Vanguard"] = nil
+    item.n = 2
+    met, detail = judge(inputs, "main", item, partition:GetCharacter("main"))
+    test.assertTrue(met)
+    test.assertEqual("Rank 2 in Iron Vanguard", detail)
+end)

@@ -681,3 +681,76 @@ test.test("rank requirements: linked guilds each keep their own, named on their 
     test.assertEqual(nil, addon.PromotionsViewModel.Editor({ requirements = hall, rank = 3, rankNames = RANKS })
         .guildText)
 end)
+
+test.test("rank requirements: at least rank X in guild G names its guild and rank, and the editor offers it when linked",
+    function()
+        local addon = test.newAddon("Core/SettingCards.lua", "Core/CardStore.lua", "Core/RankRequirements.lua",
+            "Core/PromotionsViewModel.lua")
+        local Requirements = addon.RankRequirements
+        local Model = addon.PromotionsViewModel
+        local hall = Requirements.Create({}, { isOfficer = isOfficer, guild = "Iron Vanguard" })
+        local kind = Requirements.KIND_GUILD_RANK
+
+        test.assertEqual("pick a guild", select(2, hall:SetAutomated(3, kind, true, 2, "Member", OFFICER, NOW)))
+        local records = hall:SetAutomated(3, kind, true, 2, "Member", OFFICER, NOW, "Asgard's Guild",
+            "Disciple in Asgard's Guild")
+        local item = hall:ItemOfKind(3, kind)
+        test.assertEqual("Asgard's Guild", item.inGuild)
+        test.assertEqual(2, item.n)
+        test.assertEqual("Disciple in Asgard's Guild", item.label, "what Due's waiting text names")
+        test.assertEqual("Asgard's Guild", Requirements.RecordOf(Requirements.CardFor(records[1])).inGuild,
+            "it syncs like the rest")
+
+        hall:SetAutomated(3, kind, true, 1, "Member", OFFICER, NOW + 1, "Asgard's Guild", "Officer in Asgard's Guild")
+        test.assertEqual(1, hall:ItemOfKind(3, kind).n)
+        test.assertEqual("Officer in Asgard's Guild", hall:ItemOfKind(3, kind).label)
+        test.assertEqual("a rank needs to be 0 to 9",
+            select(2, hall:SetAutomated(3, kind, true, 12, "Member", OFFICER, NOW + 2, "Asgard's Guild")))
+        test.assertFalse(Requirements.IsRecord({ t = "item", id = "x", rank = 3, label = "x", kind = kind, n = 1,
+            position = 1, at = NOW, by = OFFICER }), "it needs its guild")
+        test.assertFalse(Requirements.IsRecord({ t = "item", id = "x", rank = 3, label = "x", kind = "level", n = 1,
+            position = 1, at = NOW, by = OFFICER, inGuild = "Asgard's Guild" }), "only it names one")
+
+        -- The editor: only with linked guilds; defaults to the home guild,
+        -- else the first other guild; G's own ranks.
+        local names = { ["Asgard's Guild"] = { "Thane", "Officer", "Disciple", "Member" }, ["Iron Vanguard"] = RANKS }
+        local function editor(requirements, home)
+            return Model.Editor({ requirements = requirements, rank = 3, rankNames = RANKS, guild = "Iron Vanguard",
+                guilds = { "Iron Vanguard", "Asgard's Guild", "Hall" }, home = home,
+                rankNamesIn = function(guild)
+                    return names[guild] or {}
+                end })
+        end
+        local function lineOf(model)
+            local _, line
+            for _, line in ipairs(model.automated) do
+                if line.kind == kind then
+                    return line
+                end
+            end
+        end
+        local fresh = Requirements.Create({}, { isOfficer = isOfficer })
+        test.assertEqual(nil, lineOf(Model.Editor({ requirements = fresh, rank = 3, rankNames = RANKS })),
+            "one guild: as today")
+        local line = lineOf(editor(fresh))
+        test.assertFalse(line.enabled)
+        test.assertEqual("Asgard's Guild", line.inGuild, "the first other guild")
+        test.assertEqual("Member", line.rankText, "its lowest rank to start")
+        test.assertEqual("Thane,Officer,Disciple,Member", (function()
+            local texts = {}
+            local _, choice
+            for _, choice in ipairs(line.ranks) do
+                table.insert(texts, choice.text)
+            end
+            return table.concat(texts, ",")
+        end)())
+        line = lineOf(editor(fresh, "Hall"))
+        test.assertEqual("Hall", line.inGuild, "the home guild")
+        test.assertEqual(Model.RANKS_UNKNOWN, line.rankText, "Hall's ranks aren't known yet")
+        test.assertEqual(0, #line.ranks)
+
+        line = lineOf(editor(hall, "Hall"))
+        test.assertTrue(line.enabled)
+        test.assertEqual("Asgard's Guild", line.inGuild, "a saved check keeps its guild")
+        test.assertEqual("Officer", line.rankText)
+    end)

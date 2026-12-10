@@ -6,7 +6,8 @@ local _, addon = ...
 -- it has (PromotionsViewModel.RankList); on the right, the picked rank's
 -- editor (PromotionsViewModel.Editor):
 --   Automated checks  a switch each, with its number (days or level) where
---                     it takes one
+--                     it takes one; with linked guilds, At least rank
+--                     [rank ▾] in [guild ▾], picking either turning it on
 --   Officer checks    each with ▲ ▼ to reorder, Rename and Delete (which
 --                     asks first: the check's ticks go with it), then Add
 --                     check and Add check needing a note
@@ -40,6 +41,10 @@ local RequirementsEditor = {
     NO_RANKS = "The guild's ranks aren't known yet.",
     -- A number an automated check starts with when it's switched on.
     DEFAULT_NUMBER = 7,
+    -- The guild rank check's pickers.
+    RANK_PICK_WIDTH = 110,
+    GUILD_PICK_WIDTH = 150,
+    IN = "in",
 }
 addon.RequirementsEditor = RequirementsEditor
 
@@ -61,7 +66,8 @@ end
 --              `rank`, or nil
 --   add        function(rank, label, needsNote)
 --   rename     function(rank, id, label)
---   automated  function(rank, kind, enabled, n)
+--   automated  function(rank, kind, enabled, n, inGuild): the guild rank
+--              check also names its guild (`n` nil: its lowest rank)
 --   matchAlts  function(rank, on)
 --   snoozeDays function(rank, days)
 --   move       function(rank, id, step)
@@ -128,6 +134,7 @@ function Editor:build()
     })
     self.snoozeText = ui:Text(list, RequirementsEditor.SNOOZE, "regular", "body", "text")
     self.prompt = ui:TextPrompt(self.frame)
+    self.menu = ui:ContextMenu(self.frame)
     self.noRanks = ui:Text(self.frame, RequirementsEditor.NO_RANKS, "regular", "body", "muted")
     self.noRanks:SetPoint("TOPLEFT", self.frame, "TOPLEFT", 0, 0)
 end
@@ -151,6 +158,35 @@ function Editor:run(name, ...)
         self.actions.onError("The requirements weren't changed: " .. tostring(why) .. ".")
     end
     self:Refresh()
+end
+
+-- The guild rank check's menu for `what` ("rank": the guild's ranks;
+-- "guild": the linked guilds). Picking one turns the check on with it; a
+-- new guild starts at its lowest rank.
+function Editor:guildRankMenu(anchor, line, what)
+    if line == nil then
+        return
+    end
+    local owner, rank, items = self, self.rank, {}
+    local _, choice
+    if what == "rank" then
+        for _, choice in ipairs(line.ranks or {}) do
+            local picked = choice.rank
+            table.insert(items, { label = choice.text, onClick = function()
+                owner:run("automated", rank, line.kind, true, picked, line.inGuild)
+            end })
+        end
+    else
+        for _, choice in ipairs(line.guilds or {}) do
+            local picked = choice
+            table.insert(items, { label = choice, onClick = function()
+                owner:run("automated", rank, line.kind, true, picked == line.inGuild and line.n or nil, picked)
+            end })
+        end
+    end
+    if items[1] ~= nil then
+        self.menu:Open(anchor, items)
+    end
 end
 
 -- Asks for a check's label, titled `title` and starting at `text`.
@@ -204,6 +240,10 @@ function Editor:automatedRow(index)
             if wanted then
                 owner.staged[owner.rank .. "/" .. line.kind] = nil
             end
+            if line.inGuild ~= nil then
+                owner:run("automated", owner.rank, line.kind, wanted, line.n, line.inGuild)
+                return
+            end
             owner:run("automated", owner.rank, line.kind, wanted, line.numberText and row.stepper:GetValue() or nil)
         end
     end)
@@ -227,6 +267,19 @@ function Editor:automatedRow(index)
     row.stepper:SetPoint("RIGHT", row, "RIGHT", 0, 0)
     row.number = ui:Text(row, "", "regular", "small", "muted")
     row.number:SetPoint("RIGHT", row.stepper, "LEFT", -Theme.SPACING.s, 0)
+    -- The guild rank check: [rank] in [guild].
+    row.guildPick = ui:Button(row, "", "secondary", function(button)
+        owner:guildRankMenu(button, row.line, "guild")
+    end)
+    row.guildPick:SetWidth(RequirementsEditor.GUILD_PICK_WIDTH)
+    row.guildPick:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    row.inText = ui:Text(row, RequirementsEditor.IN, "regular", "body", "muted")
+    row.inText:SetPoint("RIGHT", row.guildPick, "LEFT", -Theme.SPACING.s, 0)
+    row.rankPick = ui:Button(row, "", "secondary", function(button)
+        owner:guildRankMenu(button, row.line, "rank")
+    end)
+    row.rankPick:SetWidth(RequirementsEditor.RANK_PICK_WIDTH)
+    row.rankPick:SetPoint("RIGHT", row.inText, "LEFT", -Theme.SPACING.s, 0)
     self.automatedRows[index] = row
     return row
 end
@@ -400,6 +453,14 @@ function Editor:drawEditor(model, ranks)
             row.text:SetText(line.text)
             setShown(row.stepper, line.numberText ~= nil)
             setShown(row.number, line.numberText ~= nil)
+            local guildRank = line.inGuild ~= nil
+            setShown(row.rankPick, guildRank)
+            setShown(row.inText, guildRank)
+            setShown(row.guildPick, guildRank)
+            if guildRank then
+                row.rankPick:SetLabel(line.rankText or "")
+                row.guildPick:SetLabel(line.inGuild)
+            end
             if line.numberText ~= nil then
                 local range = addon.RankRequirements.AUTOMATED[line.kind] or {}
                 local stagedKey = self.rank .. "/" .. line.kind

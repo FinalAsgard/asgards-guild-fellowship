@@ -58,6 +58,9 @@ local RankRequirements = {
     KIND_DISCORD = "discord",
     -- The Discord bridge verified the player (DiscordSightings).
     KIND_DISCORD_VERIFIED = "discord-verified",
+    -- Linked guilds: the player's highest character in guild `inGuild` is
+    -- at rank `n` (an index in that guild's own rank list) or above.
+    KIND_GUILD_RANK = "guild-rank",
     -- The Discord check's old default label, shown as the new one.
     OLD_DISCORD_LABEL = "Has a Discord name set",
     MAX_LABEL = 60,
@@ -82,6 +85,7 @@ RankRequirements.KINDS = {
     [RankRequirements.KIND_ADDON] = "Has the Guild Fellowship Addon",
     [RankRequirements.KIND_DISCORD] = "Has Discord ID",
     [RankRequirements.KIND_DISCORD_VERIFIED] = "Discord linked to Battle.net",
+    [RankRequirements.KIND_GUILD_RANK] = "At least rank",
 }
 
 -- The automated kinds, in the order the editor lists them. A rank has at
@@ -94,6 +98,7 @@ RankRequirements.AUTOMATED_ORDER = {
     RankRequirements.KIND_ADDON,
     RankRequirements.KIND_DISCORD,
     RankRequirements.KIND_DISCORD_VERIFIED,
+    RankRequirements.KIND_GUILD_RANK,
 }
 
 -- The automated kinds, each with the range of its `n`, the label an item
@@ -110,6 +115,9 @@ RankRequirements.AUTOMATED = {
     [RankRequirements.KIND_ADDON] = { label = "Has the Guild Fellowship Addon", legacyNumber = true },
     -- The player has a Discord ID on file.
     [RankRequirements.KIND_DISCORD] = { label = "Has Discord ID" },
+    -- Linked guilds only: its label names the rank and guild ("Disciple
+    -- in Asgard's Guild"), as the officer's add-on knew them.
+    [RankRequirements.KIND_GUILD_RANK] = { low = 0, high = 9, label = "Rank %d", number = "Rank", inGuild = true },
     -- The Discord bridge saw the player talk in the guild's Discord with
     -- Battle.net linked.
     [RankRequirements.KIND_DISCORD_VERIFIED] = { label = "Discord linked to Battle.net" },
@@ -161,6 +169,13 @@ function RankRequirements.IsRecord(record)
         return false
     end
     local automated = RankRequirements.AUTOMATED[record.kind]
+    if automated ~= nil and automated.inGuild then
+        if not (isText(record.inGuild) and #record.inGuild <= RankRequirements.MAX_LABEL) then
+            return false
+        end
+    elseif record.inGuild ~= nil then
+        return false
+    end
     if automated == nil then
         return record.n == nil
     end
@@ -193,7 +208,9 @@ end
 function RankRequirements.NumberProblem(kind, n)
     local automated = RankRequirements.AUTOMATED[kind]
     if automated ~= nil and automated.low ~= nil and not isWhole(n, automated.low, automated.high) then
-        return (kind == RankRequirements.KIND_LEVEL and "a level" or "a number of days") .. " needs to be "
+        local what = kind == RankRequirements.KIND_LEVEL and "a level"
+            or kind == RankRequirements.KIND_GUILD_RANK and "a rank" or "a number of days"
+        return what .. " needs to be "
             .. automated.low .. " to " .. automated.high
     end
     return nil
@@ -459,7 +476,7 @@ end
 -- list, stamping the rank's current name `rankName` too. An automated kind
 -- needs its number `n`, and a blank label becomes DefaultLabel. Returns
 -- the records to share, or nil and why not.
-function Requirements:Add(rank, label, kind, rankName, author, at, n)
+function Requirements:Add(rank, label, kind, rankName, author, at, n, inGuild)
     if RankRequirements.KINDS[kind] == nil then
         return nil, "unknown kind of item"
     end
@@ -487,8 +504,8 @@ function Requirements:Add(rank, label, kind, rankName, author, at, n)
         id = tostring(author) .. ":" .. tostring(at) .. ":" .. suffix
     end
     local records = {
-        self:stamped({ t = "item", id = id, rank = rank, label = label, kind = kind, n = n, position = position },
-            author, at),
+        self:stamped({ t = "item", id = id, rank = rank, label = label, kind = kind, n = n, position = position,
+            inGuild = inGuild }, author, at),
     }
     table.insert(records, self:nameRecord(rank, rankName, author, at))
     return self:commit(records, author)
@@ -582,8 +599,9 @@ end
 -- An officer turns automated check `kind` on (with its number `n`, when it
 -- takes one) or off for `rank`. Turning on a check already on sets its
 -- number; turning one off deletes every item of that kind at the rank.
+-- The guild rank check also takes its guild `inGuild` and its `label`.
 -- Returns the records to share, or nil and why not.
-function Requirements:SetAutomated(rank, kind, enabled, n, rankName, author, at)
+function Requirements:SetAutomated(rank, kind, enabled, n, rankName, author, at, inGuild, label)
     if not RankRequirements.IsAutomated(kind) then
         return nil, "unknown kind of check"
     end
@@ -606,6 +624,23 @@ function Requirements:SetAutomated(rank, kind, enabled, n, rankName, author, at)
             end
         end
         return records
+    end
+    if kind == RankRequirements.KIND_GUILD_RANK then
+        if not isText(inGuild) then
+            return nil, "pick a guild"
+        end
+        if RankRequirements.NumberProblem(kind, n) then
+            return nil, RankRequirements.NumberProblem(kind, n)
+        end
+        if held == nil then
+            return self:Add(rank, label or "", kind, rankName, author, at, n, inGuild)
+        end
+        if held.n == n and held.inGuild == inGuild and (label == nil or held.label == label) then
+            return {}
+        end
+        return self:change(held.id, author, at, function(record)
+            record.n, record.inGuild, record.label = n, inGuild, label or record.label
+        end)
     end
     if held == nil then
         return self:Add(rank, "", kind, rankName, author, at, n)
