@@ -3792,15 +3792,20 @@ if clientProfile.supported then
     -- Guild sync: officers are ranks that can view officer notes, judged
     -- from the stored roster (current members only).
     officerAuthority = addon.OfficerAuthority.Create({
+        -- Only our own guild's ranks are judged by our guild's rank flags;
+        -- another linked guild's characters by their guild's word.
         rankOf = function(key)
             local guild, partition = rosterController:QuietContext()
-            if guild == nil or not partition:IsInGuild(key) then
+            if guild == nil or not partition:IsInGuild(key) or partition:GuildOf(key) ~= guild.name then
                 return nil
             end
             return partition:GetCharacter(key).rank
         end,
         rankCanViewOfficerNotes = function(rank)
             return comm:RankCanViewOfficerNotes(rank)
+        end,
+        elsewhere = function(key)
+            return addon.fellowship.network ~= nil and addon.fellowship.network:IsOfficerElsewhere(key)
         end,
     })
     -- The officers' guild log (see GuildLog): only an officer's add-on
@@ -4999,9 +5004,9 @@ if clientProfile.supported then
     -- Guild sync v2: a card's author is judged once, as the roster stands
     -- when it arrives.
     local cardRules = addon.CardRules.Create({
-        -- An officer of any linked guild, by its guild's membership card.
+        -- An officer of any linked guild (OfficerAuthority).
         isOfficer = function(key)
-            return officerAuthority:IsOfficer(key) or addon.fellowship.network:IsOfficerElsewhere(key)
+            return officerAuthority:IsOfficer(key)
         end,
         now = function()
             return client:Timestamp()
@@ -5110,7 +5115,7 @@ if clientProfile.supported then
         then
             return
         end
-        local cards = noteInboxOf(roster):Handle(liveNotes(), selfKey, now)
+        local cards = noteInboxOf(roster):Handle(liveNotes(), selfKey, now, addon.fellowship.notes())
         if cards[1] ~= nil then
             noteVersion = noteVersion + 1
             cardSync:Publish(cards)
@@ -5371,6 +5376,18 @@ if clientProfile.supported then
             table.insert(cards, card)
         end)
         return addon.FellowshipLinks.Resolve(guild.name, cards)
+    end
+    -- The other linked guilds' public notes (from their membership cards),
+    -- key -> text: their `Confirm:`s count here.
+    addon.fellowship.notes = function()
+        local notes = {}
+        local key, member
+        for key, member in pairs(addon.fellowship.network:Members()) do
+            if type(member.note) == "string" and member.note ~= "" then
+                notes[key] = member.note
+            end
+        end
+        return notes
     end
     -- What the Roster and player panel show of linked guilds: { guilds (the
     -- linked guilds' names, ours first), tags (name -> tag) }, or nil
@@ -7290,7 +7307,7 @@ if clientProfile.supported then
         end
         local stamp = rosterController:AuditStamp(partition)
         if noteCache == nil or noteCache.stamp ~= stamp or noteCache.version ~= noteVersion then
-            local read = noteInboxOf(roster):Read(liveNotes())
+            local read = noteInboxOf(roster):Read(liveNotes(), addon.fellowship.notes())
             local function name(key)
                 local character = partition:GetCharacter(key)
                 return normalizer:Display((character and character.name) or key) or key

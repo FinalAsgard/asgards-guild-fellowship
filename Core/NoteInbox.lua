@@ -118,8 +118,11 @@ end
 
 -- Every note in `notes` (key -> note text), read: { [key] = { note, items }
 -- } for each note holding requests, each item's status settled by the
--- receipts held and the `Confirm:`s in the other notes.
-function Inbox:Read(notes)
+-- receipts held and the `Confirm:`s in the other notes. `others`
+-- (optional, key -> note text): other linked guilds' notes, read only for
+-- their `Confirm:`s, so a main in another guild can confirm an alt here;
+-- their own requests are that guild's officers' to handle.
+function Inbox:Read(notes, others)
     local engine, rules = addon.RequestEngine, addon.CardRules
     local read = {}
     local key, note
@@ -131,6 +134,18 @@ function Inbox:Read(notes)
     end
     -- Who confirms whom: confirms[main][alt].
     local confirms = {}
+    for key, note in pairs(others or {}) do
+        if notes[key] == nil then
+            local items = self:requestsIn(key, note)
+            local index
+            for index = 1, #items do
+                if items[index].kind == addon.NoteRequests.KIND_CONFIRM and items[index].target ~= nil then
+                    confirms[key] = confirms[key] or {}
+                    confirms[key][items[index].target] = true
+                end
+            end
+        end
+    end
     for key, note in pairs(read) do
         local index
         for index = 1, #note.items do
@@ -184,11 +199,12 @@ end
 
 -- An officer's (`officer`'s) add-on handles every new request in `notes`
 -- at `now`: the official card when it changes, and a receipt, for each;
--- an unreadable one gets its receipt alone. Returns the written cards.
-function Inbox:Handle(notes, officer, now)
+-- an unreadable one gets its receipt alone. `others` as for Read. Returns
+-- the written cards.
+function Inbox:Handle(notes, officer, now, others)
     local engine, rules = addon.RequestEngine, addon.CardRules
     local written = {}
-    local read = self:Read(notes)
+    local read = self:Read(notes, others)
     local keys = {}
     local key
     for key in pairs(read) do

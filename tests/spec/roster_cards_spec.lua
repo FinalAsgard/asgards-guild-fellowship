@@ -650,6 +650,22 @@ test.test("Alt: applies only with Confirm: on the exact named main in the same r
     test.assertEqual("crafter", described.shouldRead, "the rest of the note stays")
 end)
 
+test.test("linked guilds: a main in another guild confirms an alt here; its own requests are left to its guild",
+    function()
+        local addon = load()
+        local node = newAddOn(addon, "Toolbox")
+        local inbox = inboxOf(addon, node)
+        local notes = { [MICHAEL] = "Alt: Kitt" }
+        -- Kitt's note, as the other guild's membership card carries it.
+        local others = { [KITT] = "Confirm: Michael Alias: Hoff" }
+
+        inbox:Handle(notes, OFFICER, NOW, others)
+        node.roster:Rebuild(OFFICER, NOW, "local")
+        test.assertEqual(KITT, node.store:Value("belongs", MICHAEL))
+        test.assertEqual(nil, node.store:Get("alias", KITT), "the other guild's officers apply its notes")
+        test.assertEqual(nil, inbox:Read(notes, others)[KITT])
+    end)
+
 test.test("Alt: and Confirm: may name a player by alias, meaning that player's main", function()
     local addon = load()
     local node = newAddOn(addon, "Toolbox")

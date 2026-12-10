@@ -35,16 +35,32 @@ addon.ReconcileEngine = ReconcileEngine
 -- Matches marker text against characters: a full name (with or without
 -- realm) of a roster member or a stored character no longer in the guild,
 -- or on Forever a single word as a unique first name of a roster member.
+-- With linked guilds, the other guilds' characters (stored in the shared
+-- partition, see MembershipCards) count as members too, so an alt guild's
+-- note can name a main in the home guild; a first name two of them share,
+-- in any guilds, is ambiguous and names nobody.
 function ReconcileEngine.NewResolver(members, normalizer, twoPartNames, partition)
     local byFirstName = {}
     if twoPartNames then
-        local key, member
-        for key, member in pairs(members) do
-            local first = normalizer:FirstName(member.name)
+        local function add(key, name)
+            local first = normalizer:FirstName(name)
             if first ~= nil then
                 byFirstName[first] = byFirstName[first] or {}
                 table.insert(byFirstName[first], key)
             end
+        end
+        local key, member
+        for key, member in pairs(members) do
+            add(key, member.name)
+        end
+        if partition.guild ~= nil then
+            partition:EachCharacter(function(storedKey, character)
+                if members[storedKey] == nil and character.departed == nil and type(character.name) == "string"
+                    and partition:GuildOf(storedKey) ~= partition.guild
+                then
+                    add(storedKey, character.name)
+                end
+            end)
         end
         local _, keys
         for _, keys in pairs(byFirstName) do

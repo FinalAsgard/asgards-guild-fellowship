@@ -885,6 +885,31 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and
         settle(channel, worlds, 2)
         test.assertEqual("Smith", aliasOf(a, "forge-area52"))
 
+        -- A note in B naming a main in A: B's officer's add-on links it, and
+        -- A takes the link from an officer of a linked guild. A member of
+        -- B is no officer here.
+        -- Toolbox's note in A confirms it, as alt links from notes need.
+        local index
+        for index = 1, #b.guild.members do
+            if b.guild.members[index].name == "Ember-Area52" then
+                b.guild.members[index].note = ">Toolbox"
+            end
+        end
+        for index = 1, #a.guild.members do
+            if a.guild.members[index].name == "Toolbox-Area52" then
+                a.guild.members[index].note = "Confirm: Ember"
+            end
+        end
+        leaveGuild(a, "Nobody-Area52")
+        settle(channel, worlds, 4)
+        leaveGuild(b, "Nobody-Area52")
+        settle(channel, worlds, 4)
+        test.assertEqual(mainOf(a, "toolbox-area52"), mainOf(a, "ember-area52"), "Ember is Toolbox's alt in A")
+        test.assertTrue(a.addon.officerAuthority:IsOfficer("forge-area52"), "B's officer counts in A")
+        test.assertFalse(a.addon.officerAuthority:IsOfficer("ember-area52"), "B's member doesn't")
+        test.assertFalse(b.addon.officerAuthority:IsOfficer("hammer-area52"),
+            "A's member isn't judged by B's ranks")
+
         -- Ember moves from B to A: B's add-ons see it leave, then A's see it
         -- arrive.
         moveCharacter("Ember-Area52", b, a)
