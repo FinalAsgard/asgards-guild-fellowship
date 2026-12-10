@@ -22,6 +22,8 @@ local DOT = " · "
 
 local PlayerDetailPanel = {
     STAR_SIZE = 28,
+    -- Linked guilds: the placement flag line's height.
+    FLAG_HEIGHT = 30,
     BADGE_STAR_SIZE = 12,
     -- "Your other characters on this computer".
     OWN_HEADING = "Your other characters on this computer",
@@ -358,6 +360,24 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
     end)
     panel.tabs:SetPoint("TOPLEFT", panel.tiles[1], "BOTTOMLEFT", 0, -Theme.SPACING.m)
     panel.tabs:SetPoint("RIGHT", panel, "RIGHT", -pad, 0)
+    -- Linked guilds, officers: the placement rule the player breaks, a
+    -- red-tinted line under the tabs.
+    panel.flag = ui:Panel(panel, { radius = Theme.RADIUS.button, fill = "redSoft", border = true })
+    panel.flag:SetBorder("redEdge")
+    panel.flag:SetHeight(PlayerDetailPanel.FLAG_HEIGHT)
+    panel.flag:SetPoint("TOPLEFT", panel.tabs, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    panel.flag:SetPoint("RIGHT", panel, "RIGHT", -pad, 0)
+    panel.flag.icon = panel.flag:CreateTexture(nil, "ARTWORK")
+    panel.flag.icon:SetTexture(Theme.TEXTURES.flag)
+    panel.flag.icon:SetVertexColor(Theme.Color("red"))
+    panel.flag.icon:SetSize(13, 13)
+    panel.flag.icon:SetPoint("LEFT", panel.flag, "LEFT", Theme.SPACING.s, 0)
+    panel.flag.text = ui:Text(panel.flag, "", "regular", "small", "text")
+    panel.flag.text:SetPoint("LEFT", panel.flag.icon, "RIGHT", Theme.SPACING.s, 0)
+    panel.flag.text:SetPoint("RIGHT", panel.flag, "RIGHT", -Theme.SPACING.s, 0)
+    panel.flag.text:SetJustifyH("LEFT")
+    panel.flag.text:SetWordWrap(true)
+    panel.flag:Hide()
     local area = ui:frame("ScrollFrame", panel)
     area:SetPoint("TOPLEFT", panel.tabs, "BOTTOMLEFT", 0, -Theme.SPACING.m)
     area:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -pad, pad)
@@ -997,6 +1017,9 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
         for partIndex = 1, #parts do
             setShown(parts[partIndex], shown)
         end
+        if not shown then
+            panel.flag:Hide()
+        end
         for partIndex = 1, #panel.tiles do
             setShown(panel.tiles[partIndex], shown)
         end
@@ -1055,6 +1078,11 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             panel.tab = PlayerDetailPanel.TABS[1].id
         end
         panel.tabs:Select(panel.tab)
+        -- The body starts under the flag line while there is one.
+        local flag = type(header.flag) == "string" and header.flag ~= "" and header.flag or nil
+        panel.flag.text:SetText(flag or "")
+        setShown(panel.flag, flag ~= nil)
+        area:SetPoint("TOPLEFT", flag and panel.flag or panel.tabs, "BOTTOMLEFT", 0, -Theme.SPACING.m)
         panel.refreshBody()
         panel:Show()
     end

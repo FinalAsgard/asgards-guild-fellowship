@@ -605,3 +605,13 @@ test.test("player detail view model: a single guild has no guild groups and leav
     test.assertEqual(nil, view.header.guildRanks)
     test.assertEqual(2, #view.characters)
 end)
+
+test.test("player detail view model: an officer sees the placement rule the player breaks as a line", function()
+    local world = setup({ Toolbox = { rankName = "Officer" } })
+    local line = "3 alts in Knights; Disciple allows 1. An officer picks which one moves."
+    local view = world.build("Toolbox", { placementLine = function()
+        return line
+    end })
+    test.assertEqual(line, view.header.flag)
+    test.assertEqual(nil, world.build("Toolbox").header.flag)
+end)

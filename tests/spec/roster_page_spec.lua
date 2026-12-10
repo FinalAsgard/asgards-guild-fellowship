@@ -42,6 +42,8 @@ local function setup(count, online)
                             tag = world.tag, classToken = player.classToken,
                             -- `world.guildTags`: linked guilds' pills, by player.
                             guildTag = world.guildTags and world.guildTags[player.playerId] or nil,
+                            -- `world.flags`: placement flags, by player.
+                            flag = world.flags and world.flags[player.playerId] or nil,
                             -- `world.discord`: the Discord mark's hover, by player.
                             discord = world.discord and world.discord[player.playerId] or nil })
                     end
@@ -84,7 +86,8 @@ local function setup(count, online)
                 playerId = playerId,
                 header = { name = player.name, mainName = player.name, key = "key" .. playerId,
                     target = player.online and player.name or nil, isFriend = isFriend, canToggle = true,
-                    badge = isFriend and { kind = "friend" } or nil },
+                    badge = isFriend and { kind = "friend" } or nil,
+                    flag = world.flags and world.flags[playerId] or nil },
                 characters = { { key = "key" .. playerId, name = player.name, isMain = true,
                     classToken = player.classToken, roles = "Tank, DPS",
                     -- `world.toggles` are player 1's logged-in character's.
@@ -1672,3 +1675,23 @@ test.test("roster page: Remove from player takes a greyed character off its play
     world.page:run({ action = "purge", key = "key8" }, "Ragtail")
     test.assertEqual("purge key8", world.calls[#world.calls])
 end)
+
+test.test("roster page: a flagged player's card has a red mark whose tooltip says the rule, and the panel a line",
+    function()
+        local world = setup(3, 1)
+        world.flags = { [2] = "3 alts in Asgard's Guild; Disciple allows 1." }
+        world.page:Refresh()
+
+        local card = cardNamed(world, "Player002")
+        test.assertTrue(card.flag.shown)
+        test.assertEqual("Breaks a placement rule", card.flag.hint.title)
+        test.assertEqual("red", card.flag.hint.titleColor)
+        test.assertEqual("3 alts in Asgard's Guild; Disciple allows 1.", card.flag.hint.notes[1])
+        test.assertFalse(cardNamed(world, "Player003").flag.shown, "no flag, no mark")
+
+        click(card)
+        test.assertTrue(world.page.detail.flag.shown)
+        test.assertEqual("3 alts in Asgard's Guild; Disciple allows 1.", world.page.detail.flag.text.text)
+        click(cardNamed(world, "Player003"))
+        test.assertFalse(world.page.detail.flag.shown)
+    end)

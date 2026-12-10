@@ -20,6 +20,9 @@ local PlayerCards = {
     REMOVE_SIZE = 20,
     GUILD_PILL_HEIGHT = 14,
     GUILD_PILL_PAD = 10,
+    -- Linked guilds: the red mark after a flagged player's name.
+    FLAG_SIZE = 13,
+    FLAG_TITLE = "Breaks a placement rule",
     -- A character no longer in any linked guild.
     GREYED_ALPHA = 0.7,
     -- What a long name leaves for the tag after it: the name yields, so a
@@ -73,7 +76,9 @@ end
 -- (may carry color codes), color (the initial's class color, "ffrrggbb"), star,
 -- online, count (text shown in the online dot's place), greyed, tag (quiet
 -- text after the name and star), guildTag (linked guilds: a pill bottom
--- right naming the guild of the character on display), discord (the hover of the Discord mark
+-- right naming the guild of the character on display), flag (officers,
+-- linked guilds: the placement rule the player breaks, shown as a red mark
+-- after the name whose tooltip says it), discord (the hover of the Discord mark
 -- after the name, for a verified player; nil for none). ShowEmpty
 -- (text) makes it an empty slot that only shows `text`. SetSelected(on)
 -- borders it green.
@@ -110,6 +115,16 @@ function PlayerCards.Small(ui, parent, callbacks)
     card.star:SetVertexColor(Theme.Color("gold"))
     card.star:SetSize(PlayerCards.STAR_SIZE, PlayerCards.STAR_SIZE)
     card.star:SetPoint("LEFT", card.name, "RIGHT", 4, 0)
+    -- A placement flag: hovered for its reason.
+    card.flag = ui:frame("Frame", card)
+    card.flag:SetSize(PlayerCards.FLAG_SIZE, PlayerCards.FLAG_SIZE)
+    card.flag:EnableMouse(true)
+    card.flag.icon = card.flag:CreateTexture(nil, "ARTWORK")
+    card.flag.icon:SetTexture(Theme.TEXTURES.flag)
+    card.flag.icon:SetVertexColor(Theme.Color("red"))
+    card.flag.icon:SetAllPoints(card.flag)
+    ui:Hint(card.flag, nil)
+    card.flag:Hide()
     card.tag = ui:Text(card, "", "regular", "small", "label")
     card.tag:SetJustifyH("LEFT")
     card.tag:SetWordWrap(false)
@@ -236,13 +251,26 @@ function PlayerCards.Small(ui, parent, callbacks)
         if type(cardWidth) == "number" and type(nameWidth) == "number" and cardWidth > 0 and nameWidth > 0 then
             local room = cardWidth - (2 * pad + 2 + PlayerCards.INITIAL_SIZE) - (pad + PlayerCards.DOT_SIZE + 6)
                 - (starred and PlayerCards.STAR_SIZE + 4 or 0) - ((fields.tag or "") ~= "" and PlayerCards.TAG_ROOM or 0)
+                - (type(fields.flag) == "string" and PlayerCards.FLAG_SIZE + 4 or 0)
             card.name:SetWidth(math.max(1, math.min(nameWidth, room)))
         end
-        -- The star, then the tag, after the name.
+        -- The star, the placement flag, then the tag, after the name.
         card.star:ClearAllPoints()
         card.star:SetPoint("LEFT", card.name, "RIGHT", 4, 0)
+        local flagged = type(fields.flag) == "string" and fields.flag ~= "" and not fields.greyed
+        local last = starred and card.star or card.name
+        card.flag:ClearAllPoints()
+        card.flag:SetPoint("LEFT", last, "RIGHT", 4, 0)
+        if flagged then
+            card.flag.hint = { title = PlayerCards.FLAG_TITLE, titleColor = "red", notes = { fields.flag } }
+            card.flag:Show()
+            last = card.flag
+        else
+            card.flag.hint = nil
+            card.flag:Hide()
+        end
         card.tag:ClearAllPoints()
-        card.tag:SetPoint("LEFT", starred and card.star or card.name, "RIGHT", Theme.SPACING.xs + 2, 0)
+        card.tag:SetPoint("LEFT", last, "RIGHT", Theme.SPACING.xs + 2, 0)
         -- Clear of the online dot; a long tag is cut short.
         card.tag:SetPoint("RIGHT", card, "RIGHT", -pad - PlayerCards.DOT_SIZE - 6, 0)
         card.dot:SetVertexColor(Theme.Color(fields.online and "green" or "disabled"))
@@ -266,6 +294,7 @@ function PlayerCards.Small(ui, parent, callbacks)
         card.icon:Hide()
         card.iconShown = false
         card.star:Hide()
+        card.flag:Hide()
         card.dot:Hide()
         card.tag:SetText("")
         card.count:SetText("")

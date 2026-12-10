@@ -193,6 +193,9 @@ local function card(inputs, playerId, player, friends)
         -- Linked guilds: the guild of the character on display, and its tag.
         guild = fellowship and not inputs.former and partition:GuildOf(shownKey) or nil,
         guildTag = fellowship and not inputs.former and fellowship.tags[partition:GuildOf(shownKey) or ""] or nil,
+        -- Officers: the placement rule the player breaks (see
+        -- PlacementPolicy), or nil.
+        flag = inputs.placementFlag and inputs.placementFlag(playerId) or nil,
     }
 end
 
@@ -320,6 +323,8 @@ end
 --               which shows no guild tags or Guild filter
 --   guild       a linked guild's name: only players with a character in
 --               it show
+--   placementFlag function(playerId) -> officers only: the placement rule
+--               the player breaks, in words, or nil
 --   former      true for the Former filter: only players with no
 --               character in any linked guild, each card saying when its
 --               lead character left (`formatDate(at)`)
@@ -339,6 +344,7 @@ end
 --             "12 former players" under Former)
 --   guilds    the Guild filter's choices, { name, tag } each, or nil for a
 --             single guild
+--   cards' flag: placementFlag's word on the player
 --   cards' guild and guildTag: the guild of the character on display
 --             (the online one, else the lead) and its tag, with 2+ guilds
 --   sync      "Synced 5 minutes ago", or "Not synced yet"

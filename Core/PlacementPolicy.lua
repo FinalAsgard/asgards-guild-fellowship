@@ -182,3 +182,42 @@ function PlacementPolicy.Players(flags)
     end
     return players, count
 end
+
+-- What an officer reads while browsing, from `byPlayer` (playerId -> the
+-- player's flags, see Flags), or nil for a player with none:
+-- FlagText, the Roster mark's tooltip: each reason on its own line.
+function PlacementPolicy.FlagText(byPlayer, playerId)
+    local flags = byPlayer and byPlayer[playerId] or nil
+    if flags == nil or flags[1] == nil then
+        return nil
+    end
+    local lines = {}
+    local index
+    for index = 1, #flags do
+        table.insert(lines, flags[index].reason .. ".")
+    end
+    return table.concat(lines, "\n")
+end
+
+-- What follows a reason in the player panel: an officer decides.
+PlacementPolicy.DECIDES = {
+    [PlacementPolicy.RULE_ALTS] = "An officer picks which one moves.",
+    [PlacementPolicy.RULE_ALT_OFFLINE] = "An officer decides what to do.",
+    [PlacementPolicy.RULE_MAIN_OFFLINE] = "An officer decides what to do.",
+    [PlacementPolicy.RULE_MAIN_IN_HOME] = "An officer decides where it goes.",
+}
+
+-- PanelLine, the player panel's line: "3 alts in Asgard's Guild; Disciple
+-- allows 1. An officer picks which one moves.", each flag in turn.
+function PlacementPolicy.PanelLine(byPlayer, playerId)
+    local flags = byPlayer and byPlayer[playerId] or nil
+    if flags == nil or flags[1] == nil then
+        return nil
+    end
+    local parts = {}
+    local index
+    for index = 1, #flags do
+        table.insert(parts, flags[index].reason .. ". " .. PlacementPolicy.DECIDES[flags[index].rule])
+    end
+    return table.concat(parts, " ")
+end

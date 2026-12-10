@@ -512,3 +512,19 @@ test.test("roster list: a single guild shows no guild pills or Guild filter", fu
     test.assertEqual(nil, view.guilds)
     test.assertEqual(nil, cardOf(view, "Cog").guildTag)
 end)
+
+test.test("roster list: an officer's card carries the placement rule its player breaks", function()
+    local world = linked()
+    local flagged
+    local view = world.build({ fellowship = FELLOWSHIP, placementFlag = function(playerId)
+        if cardOf(world.build({ fellowship = FELLOWSHIP }), "Anvil").playerId == playerId then
+            flagged = playerId
+            return "3 alts in Hall; Member allows 1."
+        end
+        return nil
+    end })
+    test.assertEqual("3 alts in Hall; Member allows 1.", cardOf(view, "Anvil").flag)
+    test.assertEqual(nil, cardOf(view, "Cog").flag)
+    test.assertTrue(flagged ~= nil)
+    test.assertEqual(nil, cardOf(world.build({ fellowship = FELLOWSHIP }), "Anvil").flag, "a member is asked nothing")
+end)

@@ -35,6 +35,9 @@ local Theme = {
         -- Errors, e.g. a greeting that can't be saved, and Delete?.
         red = { 0.92, 0.36, 0.33, 1 },
         redHover = { 0.98, 0.45, 0.42, 1 },
+        -- A placement flag's line: the red, faint, with a fainter edge.
+        redSoft = { 0.92, 0.36, 0.33, 0.08 },
+        redEdge = { 0.92, 0.36, 0.33, 0.35 },
         -- Roles: an open role in full color, a filled one in grey.
         tank = { 0.27, 0.52, 0.92, 1 },
         healer = { 0.30, 0.74, 0.40, 1 },
@@ -108,6 +111,8 @@ local Theme = {
         -- Whisper, and Open (a player), on a list's row.
         chat = MEDIA .. "Textures\\Chat",
         chevron = MEDIA .. "Textures\\Chevron",
+        -- A player breaking a placement rule (tinted red).
+        flag = MEDIA .. "Textures\\Flag",
         -- A plain white square for flat, tinted fills; on every client.
         white = "Interface\\Buttons\\WHITE8X8",
     },

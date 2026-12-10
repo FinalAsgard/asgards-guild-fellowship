@@ -971,6 +971,22 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and
         test.assertEqual(0, promotions.placement("", "Knights of Camelot").count)
         test.assertEqual(0, promotions.placement("nobody", nil).count)
         test.assertEqual(0, promotions.placementRules().ranks[4].alts)
+        -- While browsing, A's officer sees the flag on the Roster; a member
+        -- of A on the same account sees none.
+        local function flagOf(world)
+            local cards = rosterPage(world).view.cards or {}
+            local cardIndex
+            for cardIndex = 1, #cards do
+                if cards[cardIndex].mainName == "Toolbox" then
+                    return cards[cardIndex].flag
+                end
+            end
+        end
+        rosterPage(a):Update()
+        test.assertEqual("1 alt in Iron Vanguard; " .. ranksOfB[4] .. " allows 0.", flagOf(a))
+        local member = login(channel, "Hammer-Area52", { database = a.database })
+        test.assertTrue(member.addon.fellowship.roster() ~= nil, "linked there too")
+        test.assertEqual(nil, flagOf(member), "only officers see flags")
         promotions.picked = nil
         test.assertEqual(0, countAt(a.addon, 3), "not in our guild's requirements")
         settle(channel, worlds, 4)

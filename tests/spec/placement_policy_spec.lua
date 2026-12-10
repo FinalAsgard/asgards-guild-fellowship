@@ -137,3 +137,26 @@ test.test("placement: a player is judged against each guild they have characters
     inputs.guilds = { AG }
     test.assertEqual(AG .. ": 2 alts in " .. AG .. "; Disciple allows 1", (reasons(Policy, inputs)))
 end)
+
+test.test("placement: the Roster mark's words and the player panel's line", function()
+    local inputs, Policy = fellowship({
+        { "ragna", AG, 2 }, { "a1", AG, 3, player = "ragna" }, { "a2", AG, 3, player = "ragna" },
+        { "pebbles", AG, 3 },
+    }, { ragna = 200, pebbles = 1 })
+    inputs.rules[AG] = { [2] = { alts = 1, mainDays = 120 } }
+    local byPlayer = {}
+    local flags = Policy.Flags(inputs)
+    local index
+    for index = 1, #flags do
+        byPlayer[flags[index].playerId] = byPlayer[flags[index].playerId] or {}
+        table.insert(byPlayer[flags[index].playerId], flags[index])
+    end
+    local ragna = flags[1].playerId
+    test.assertEqual("2 alts in " .. AG .. "; Disciple allows 1.\nMain offline 200 days; Disciple allows 120.",
+        Policy.FlagText(byPlayer, ragna))
+    test.assertEqual("2 alts in " .. AG .. "; Disciple allows 1. An officer picks which one moves. "
+        .. "Main offline 200 days; Disciple allows 120. An officer decides what to do.",
+        Policy.PanelLine(byPlayer, ragna))
+    test.assertEqual(nil, Policy.FlagText(byPlayer, ragna + 100))
+    test.assertEqual(nil, Policy.PanelLine(nil, ragna), "a member: no flags at all")
+end)

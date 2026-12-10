@@ -319,3 +319,13 @@ end)
 write("Chevron.tga", 32, 32, function(x, y)
     return 1, 1, 1, inside(nearSegment(x, y, 12, 7, 21, 16, 2.4) or nearSegment(x, y, 21, 16, 12, 25, 2.4))
 end)
+
+-- A white ring with an exclamation mark, for a placement flag (tinted red).
+write("Flag.tga", 32, 32, function(x, y)
+    local dx, dy = x - 16, y - 16
+    local distance = math.sqrt(dx * dx + dy * dy)
+    local ring = distance <= 13.5 and distance >= 10.5
+    local stroke = nearSegment(x, y, 16, 9, 16, 17, 1.6)
+    local point = (x - 16) * (x - 16) + (y - 22) * (y - 22) <= 1.8 * 1.8
+    return 1, 1, 1, inside(ring or stroke or point)
+end)

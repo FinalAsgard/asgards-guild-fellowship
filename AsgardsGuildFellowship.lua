@@ -4750,6 +4750,25 @@ if clientProfile.supported then
             end,
         }
     end
+    -- What an officer sees of who breaks a placement rule while browsing
+    -- (the Roster's mark and the player panel's line): playerId -> the
+    -- player's flags, or nil for a member or a single guild. Worked out
+    -- whenever asked, so it follows rules and membership as they change.
+    promotions.placementByPlayer = function()
+        local inputs = selfIsOfficer() and promotions.placementInputs() or nil
+        if inputs == nil then
+            return nil
+        end
+        local byPlayer = {}
+        local flags = addon.PlacementPolicy.Flags(inputs)
+        local index
+        for index = 1, #flags do
+            local playerId = flags[index].playerId
+            byPlayer[playerId] = byPlayer[playerId] or {}
+            table.insert(byPlayer[playerId], flags[index])
+        end
+        return byPlayer
+    end
     -- The Placement tab's Breaking a rule list for what's typed in its
     -- search and guild `name` (nil for All guilds): { rows, count (the
     -- players) }, or nil.
@@ -6649,12 +6668,29 @@ if clientProfile.supported then
         if guild == nil then
             return nil
         end
+        -- The placement flags by player (promotions.placementByPlayer),
+        -- worked out at most once per redraw, when first asked.
+        local placement
+        local function placementOf()
+            if placement == nil then
+                placement = promotions.placementByPlayer() or false
+            end
+            return placement or nil
+        end
         local fields = {
             partition = partition,
             friendKeys = partition:GetFriends(),
             -- Linked guilds: the other guilds' members too, and their tags.
             members = rosterController:FellowshipMembers(normalizer),
             fellowship = addon.fellowship.roster(),
+            -- Officers: the placement rules a player breaks, for the
+            -- Roster's mark and the player panel's line.
+            placementFlag = function(playerId)
+                return addon.PlacementPolicy.FlagText(placementOf(), playerId)
+            end,
+            placementLine = function(playerId)
+                return addon.PlacementPolicy.PanelLine(placementOf(), playerId)
+            end,
             normalizer = normalizer,
             classColor = function(classToken)
                 return client:GetClassColor(classToken)

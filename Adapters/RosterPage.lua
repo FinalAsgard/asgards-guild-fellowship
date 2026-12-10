@@ -860,6 +860,7 @@ function Page:fillRow(frame, row)
         online = row.online,
         tag = row.tag,
         guildTag = row.guildTag,
+        flag = row.flag,
         discord = row.discord,
     })
     frame:SetSelected(row.playerId == self.selected)

@@ -618,6 +618,10 @@ function PlayerDetailViewModel.Build(inputs)
             -- Linked guilds: "Disciple in AG · Member in Hall".
             guildRanks = guildRanks,
             facts = factsText(level, race, className, guildRanks or rank),
+            -- Officers, linked guilds: the placement rule the player breaks
+            -- ("3 alts in Asgard's Guild; Disciple allows 1. An officer
+            -- picks which one moves."), or nil.
+            flag = ask(inputs.placementLine, playerId),
             badge = badge,
             online = onlineKey ~= nil,
             left = left,
