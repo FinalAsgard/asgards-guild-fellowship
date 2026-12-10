@@ -36,6 +36,13 @@ local _, addon = ...
 -- add-on user and it outlives the officer who set it. The saved table is
 -- this add-on's copy of the cards.
 --
+-- Linked guilds: each guild has its own requirements, and ranks are never
+-- matched across guilds. A record made while guilds are linked names its
+-- guild (`guild`, and its card's subject starts "<guild>|"), so it reaches
+-- the other guilds' add-ons over the Fellowship's channel and lands in
+-- that guild's requirements alone. A record with none belongs to the guild
+-- whose guild chat carried it.
+--
 -- Pure: the caller passes the saved table and the clock.
 local RankRequirements = {
     KIND_CHECK = "check",
@@ -133,6 +140,11 @@ function RankRequirements.IsRecord(record)
     if type(record) ~= "table" or not isStamp(record) or not isWhole(record.rank, 0, RankRequirements.MAX_RANK) then
         return false
     end
+    if record.guild ~= nil and not (isText(record.guild) and #record.guild <= RankRequirements.MAX_LABEL
+        and string.find(record.guild, "|", 1, true) == nil)
+    then
+        return false
+    end
     if record.t == "rank" then
         return isText(record.name) and #record.name <= RankRequirements.MAX_LABEL
     end
@@ -197,7 +209,9 @@ local function copy(record)
 end
 
 -- `saved` is the table to keep the requirements in, filled in when empty.
--- options.isOfficer(key) -> boolean.
+-- options.isOfficer(key) -> boolean; options.guild: the guild they're
+-- for, named on every record made here (nil while only one guild is
+-- linked).
 function RankRequirements.Create(saved, options)
     if type(saved.items) ~= "table" then
         saved.items = {}
@@ -217,6 +231,7 @@ function RankRequirements.Create(saved, options)
         isOfficer = options.isOfficer or function()
             return false
         end,
+        guild = options.guild,
     }, Requirements)
 end
 
@@ -240,17 +255,34 @@ local function storeKey(record)
     return rankKey(record.rank)
 end
 
--- The card for `record`: about its type and key ("item:<id>",
--- "rank:r3"), stamped with its own time and author.
+-- A record's card subject: its type and key ("item:<id>", "rank:r3"),
+-- after its guild when it names one ("Iron Vanguard|rank:r3").
+local function subjectOf(record)
+    local subject = record.t .. ":" .. storeKey(record)
+    if record.guild ~= nil then
+        return record.guild .. "|" .. subject
+    end
+    return subject
+end
+
+-- The card for `record`, stamped with its own time and author.
 function RankRequirements.CardFor(record)
-    return addon.SettingCards.ToCard(RankRequirements.CARD_KIND, record.t .. ":" .. storeKey(record), record)
+    return addon.SettingCards.ToCard(RankRequirements.CARD_KIND, subjectOf(record), record)
+end
+
+-- The guild a requirement card names, or nil for one that names none.
+function RankRequirements.GuildOfCard(card)
+    if type(card) ~= "table" or type(card.s) ~= "string" then
+        return nil
+    end
+    return string.match(card.s, "^([^|]+)|")
 end
 
 -- The record `card` carries, or nil when it isn't one.
 function RankRequirements.RecordOf(card)
     local record = addon.SettingCards.FromCard(card)
     if record == nil or not RankRequirements.IsRecord(record)
-        or card.s ~= record.t .. ":" .. storeKey(record)
+        or card.s ~= subjectOf(record)
     then
         return nil
     end
@@ -400,6 +432,7 @@ function Requirements:commit(records, author)
     end
     local index
     for index = 1, #records do
+        records[index].guild = self.guild
         if not RankRequirements.IsRecord(records[index]) then
             return nil, "that can't be saved"
         end

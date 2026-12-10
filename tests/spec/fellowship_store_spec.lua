@@ -834,3 +834,23 @@ test.test("each guild keeps its own recruiting, Guild Log, requirements, checks 
     test.assertEqual("table", type(hall:GetRecruitPosters()))
     test.assertEqual(nil, saved.recruitLedger)
 end)
+
+test.test("rank management reads any linked guild's requirements, and sees one guild's characters at a time",
+    function()
+        local store = linkedStore(mutual)
+        local camelot, hall = store:Partition(GUILD), store:Partition(HALL)
+        hall:GetRankRequirements().ranks = 2
+
+        test.assertEqual(2, camelot:GetRankRequirements("Iron Vanguard").ranks, "from either guild")
+        test.assertEqual(camelot:GetRankRequirements(), hall:GetRankRequirements("Knights of Camelot"))
+        test.assertEqual(camelot:GetPromotionChecks(), hall:GetPromotionChecks("Knights of Camelot"))
+
+        camelot:RecordCharacter("toolbox-area52", { name = "Toolbox-Area52", rankIndex = 1 })
+        camelot:RecordCharacter("forge-area52", { name = "Forge-Area52", rankIndex = 0, guild = "Iron Vanguard" })
+        local view = camelot:ForGuild("Iron Vanguard")
+        test.assertTrue(view:IsInGuild("forge-area52"))
+        test.assertFalse(view:IsInGuild("toolbox-area52"), "another guild's character")
+        test.assertEqual(0, view:GetCharacter("forge-area52").rank, "everything else is the partition's")
+        test.assertTrue(camelot:ForGuild("Knights of Camelot"):IsInGuild("toolbox-area52"))
+        test.assertTrue(camelot:IsInGuild("forge-area52"), "the partition itself still sees every guild")
+    end)

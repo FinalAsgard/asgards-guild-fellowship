@@ -187,6 +187,13 @@ local function setup()
                         detail = "" } } },
             }
         end,
+        -- Linked guilds: none until a spec sets world.guilds.
+        guilds = function()
+            return world.guilds, world.picked
+        end,
+        onPickGuild = function(name)
+            world.picked = name
+        end,
         onTick = function(key, item, ticked, note)
             table.insert(world.ticks, { key = key, item = item, ticked = ticked, note = note })
             if world.refuse ~= nil then
@@ -1176,3 +1183,31 @@ test.test("rank management page: a row is the name and the rank it's up for, wit
     test.assertEqual("TheTool  |cff9d9d9d→ Member|r", rows[1].name.text)
     test.assertEqual(nil, rawget(rows[1], "discord"), "only the player panel's Discord tile shows it")
 end)
+
+test.test("rank management page: a Guild picker shows only with 2+ guilds, and picking one starts over on it",
+    function()
+        local world = setup()
+        test.assertFalse(world.page.guildPicker.shown, "one guild: as today")
+
+        world.guilds, world.picked = { "Knights of Camelot", "Iron Vanguard" }, "Knights of Camelot"
+        world.page:Refresh()
+        test.assertTrue(world.page.guildPicker.shown)
+        test.assertEqual("Guild: Knights of Camelot", world.page.guildPicker.label.text)
+        pick(world, 2)
+        test.assertEqual(3, world.ranks[#world.ranks])
+
+        click(world.page.guildPicker)
+        test.assertEqual("Knights of Camelot", world.page.menu.rows[1].label.text)
+        test.assertEqual("Iron Vanguard", world.page.menu.rows[2].label.text)
+        local asked = #world.ranks
+        click(world.page.menu.rows[2])
+        test.assertEqual("Iron Vanguard", world.picked)
+        test.assertEqual("Guild: Iron Vanguard", world.page.guildPicker.label.text)
+        test.assertTrue(#world.ranks > asked, "the list asked again")
+        test.assertEqual("any", world.ranks[#world.ranks], "another guild's ranks: the rank picked is dropped")
+        test.assertEqual("Promotions for: All ranks", world.page.picker.label.text)
+
+        world.guilds = nil
+        world.page:Update()
+        test.assertFalse(world.page.guildPicker.shown, "unlinked: hidden again")
+    end)

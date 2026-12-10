@@ -372,3 +372,26 @@ test.test("time met leaves out snoozed characters until the snooze ends, and Rea
     test.assertTrue(due.other)
     test.assertEqual(nil, due.done, "Ready still replaces the timer")
 end)
+
+test.test("linked guilds: a player is judged on their highest character in the guild being worked on", function()
+    -- The main is an officer (rank 1) in another linked guild; here the
+    -- player's characters are rank 3 and 4.
+    local inputs, addon = newPlayers({ main = 1, alt = 3, low = 4 }, { { "main", "alt", "low" } })
+    local Policy = addon.PromotionPolicy
+    local partition = inputs.partition
+    partition:RecordCharacter("main", { name = "main", rankIndex = 1, guild = "Iron Vanguard" })
+    local player = partition:GetCharacter("main").player
+
+    test.assertEqual(1, Policy.HighestRank(partition, player), "across every guild, ranks would be mixed")
+    inputs.partition = partition:ForGuild("Knights of Camelot")
+    local key, rank = Policy.HighestCharacter(inputs.partition, player)
+    test.assertEqual("alt", key)
+    test.assertEqual(3, rank)
+    test.assertEqual(3, Policy.MatchTarget(inputs, "low"), "matched to this guild's highest, not the other's")
+    test.assertEqual(nil, Policy.MatchTarget(inputs, "main"), "not this guild's to promote")
+
+    inputs.partition = partition:ForGuild("Iron Vanguard")
+    key, rank = Policy.HighestCharacter(inputs.partition, player)
+    test.assertEqual("main", key)
+    test.assertEqual(1, rank)
+end)

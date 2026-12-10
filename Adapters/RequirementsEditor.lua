@@ -89,6 +89,8 @@ function Editor:build()
     local list = self.list
     self.title = ui:Text(list, "", "semibold", "heading", "text")
     self.sub = ui:Text(list, "", "regular", "body", "muted")
+    -- Linked guilds: which character requirements are checked on.
+    self.guildLine = ui:Text(list, "", "regular", "small", "muted")
     self.mismatch = ui:Text(list, "", "regular", "small", "red")
     self.mismatch:SetJustifyH("LEFT")
     self.mismatch:SetWordWrap(true)
@@ -367,6 +369,12 @@ function Editor:drawEditor(model, ranks)
     self.sub:SetText(model.rankText .. " · " .. model.nextText)
     place(list, self.sub, top)
     top = top + 22
+    setShown(self.guildLine, model.guildText ~= nil)
+    if model.guildText ~= nil then
+        self.guildLine:SetText(model.guildText)
+        place(list, self.guildLine, top)
+        top = top + 18
+    end
     setShown(self.mismatch, model.mismatch ~= nil)
     if model.mismatch ~= nil then
         self.mismatch:SetText(model.mismatch)

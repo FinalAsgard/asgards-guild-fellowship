@@ -39,6 +39,10 @@ local _, addon = ...
 --
 -- The Requirements tab is the requirements editor (RequirementsEditor).
 --
+-- With 2+ guilds linked, a Guild picker sits at the top right: Due, All
+-- players, the grid and Requirements are all the picked guild's, its own
+-- ranks and characters. With one guild it's hidden.
+--
 -- Outside the grid the list is a column on the left, and the selected
 -- player (the first row until another is clicked) shows on the right in
 -- the shared player panel (PlayerDetailPanel), on its Rank tab: every
@@ -113,6 +117,10 @@ local RankManagementPage = {
     SNOOZE = "Snooze",
     ONLINE_AS = "Online as %s",
     OFFLINE = "Offline",
+    -- Linked guilds' Guild picker.
+    GUILD_LABEL = "Guild: %s",
+    GUILD_WIDTH = 200,
+    GUILD_HINT = "Each guild has its own ranks and requirements.",
 }
 addon.RankManagementPage = RankManagementPage
 
@@ -151,6 +159,9 @@ end
 --           whisper or invite, nil while offline), main (the main's name),
 --           snoozeDays (how long a snooze lasts at their rank) }, for the
 --           row menu
+--   guilds  function() -> the linked guilds' names (ours first) and the
+--           picked one, or nil while only one guild is linked
+--   onPickGuild function(name): the Guild picker picked guild `name`
 --   onTick  function(key, item, ticked, note) -> true, or false and why
 --           not: ticks or unticks officer check `item` for the player whose
 --           profile character is `key`, with `note` (a check's note, or an
@@ -175,6 +186,13 @@ function Page:build()
     end)
     self.tabs:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
     self.tabs:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    self.guildPicker = ui:Button(content, "", "secondary", function(button)
+        owner:guildMenu(button)
+    end)
+    self.guildPicker:SetWidth(RankManagementPage.GUILD_WIDTH)
+    self.guildPicker:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
+    ui:Hint(self.guildPicker, RankManagementPage.GUILD_HINT)
+    self.guildPicker:Hide()
     self.search = ui:SearchBox(content, RankManagementPage.SEARCH_WIDTH, RankManagementPage.SEARCH_PLACEHOLDER,
         function(text)
             owner.query = text
@@ -436,6 +454,49 @@ function Page:labelPicker()
         text = string.sub(text, #arrow + 1)
     end
     self.picker:SetLabel(RankManagementPage.PROMOTE_TO .. (text or addon.RankUpViewModel.ANY_RANK))
+end
+
+-- The Guild picker: shown, naming the picked guild, while 2+ guilds are
+-- linked, the tabs ending beside it.
+function Page:labelGuild()
+    local guilds, picked
+    if self.options.guilds ~= nil then
+        guilds, picked = self.options.guilds()
+    end
+    local linked = guilds ~= nil and guilds[2] ~= nil
+    setShown(self.guildPicker, linked)
+    if linked then
+        self.guildPicker:SetLabel(string.format(RankManagementPage.GUILD_LABEL, tostring(picked)))
+        self.tabs:SetPoint("RIGHT", self.guildPicker, "LEFT", -Theme.SPACING.m, 0)
+    else
+        self.tabs:SetPoint("RIGHT", self.content, "RIGHT", 0, 0)
+    end
+end
+
+-- The Guild picker's menu: each linked guild. Picking one starts the page
+-- over on it: another guild has other ranks.
+function Page:guildMenu(anchor)
+    local owner, items = self, {}
+    local guilds = self.options.guilds ~= nil and self.options.guilds() or {}
+    local _, name
+    for _, name in ipairs(guilds) do
+        local picked = name
+        table.insert(items, { label = name, onClick = function()
+            if owner.options.onPickGuild ~= nil then
+                owner.options.onPickGuild(picked)
+            end
+            owner.rank, owner.rankText, owner.focused, owner.selected = nil, nil, nil, nil
+            owner.sortBy, owner.sortAscending = nil, false
+            owner.editor.rank = nil
+            owner:labelPicker()
+            owner:filterMissing(nil)
+            owner:labelGuild()
+            local players = owner.options.players ~= nil and owner.options.players("", "all") or nil
+            owner:labelAll(players and players.count or 0)
+            owner:rebuild(false)
+        end })
+    end
+    self.menu:Open(anchor, items)
 end
 
 -- Promotions for's menu: All ranks, then each rank with requirements.
@@ -911,6 +972,7 @@ end
 function Page:Refresh()
     self.tabs:Select("due")
     self.focused = nil
+    self:labelGuild()
     local players = self.options.players ~= nil and self.options.players("", "all") or nil
     self:labelAll(players and players.count or 0)
     self:showTab("due")
@@ -919,6 +981,7 @@ end
 -- Something changed (a tick, a scan): the list again, in its place, and
 -- All players' count (its own list keeps it on that tab).
 function Page:Update()
+    self:labelGuild()
     if self.tab ~= "all" and self.options.players ~= nil then
         local players = self.options.players("", "all")
         self:labelAll(players and players.count or 0)

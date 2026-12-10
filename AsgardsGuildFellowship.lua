@@ -1631,11 +1631,11 @@ if clientProfile.supported then
                             return promotions.due(search, rank, missing, sortBy, sortAscending)
                         end,
                         targets = function()
-                            local inputs = promotions.inputs()
+                            local inputs = promotions.inputs(true)
                             return inputs and addon.RankUpViewModel.Targets(inputs) or {}
                         end,
                         missing = function(rank)
-                            local inputs = promotions.inputs()
+                            local inputs = promotions.inputs(true)
                             if inputs == nil then
                                 return {}
                             end
@@ -1646,13 +1646,21 @@ if clientProfile.supported then
                             return promotions.players(search, filter)
                         end,
                         onSnooze = function(key)
-                            return promotions.snooze(key)
+                            return promotions.onRankPage(promotions.snooze, key)
                         end,
                         reach = function(playerId, key)
                             return promotions.reach(playerId, key)
                         end,
                         onTick = function(key, item, ticked, note)
-                            return promotions.tick(key, item, ticked, note)
+                            return promotions.onRankPage(promotions.tick, key, item, ticked, note)
+                        end,
+                        -- Linked guilds: the Guild picker.
+                        guilds = function()
+                            local fellowship = addon.fellowship.roster()
+                            return fellowship and fellowship.guilds or nil, (promotions.guildOf(true))
+                        end,
+                        onPickGuild = function(name)
+                            promotions.picked = name
                         end,
                         requirements = {
                             ranks = function()
@@ -1686,9 +1694,10 @@ if clientProfile.supported then
                                 rosterController:Print(text)
                             end,
                         },
-                        -- The player panel beside the list.
+                        -- The player panel beside the list, its Rank tab for
+                        -- the picked guild.
                         detail = function(playerId, groupedShown)
-                            return friendsUi.detail(playerId, groupedShown)
+                            return promotions.onRankPage(friendsUi.detail, playerId, groupedShown)
                         end,
                         formatDate = function(at)
                             return client:FormatDate(at)
@@ -4079,34 +4088,61 @@ if clientProfile.supported then
         end
         return log, normalizer
     end
+    -- Linked guilds: Rank management works on one guild at a time, picked
+    -- with its Guild picker (`promotions.picked`, nil for ours). The
+    -- guild it works on: its name, whether it's ours, and whether 2+
+    -- guilds are linked; nil without a guild. `page` false: always ours
+    -- (the game's guild roster's markers and the Roster's player panel).
+    promotions.guildOf = function(page)
+        local guild = rosterController:QuietContext()
+        if guild == nil then
+            return nil
+        end
+        local fellowship = addon.fellowship.roster()
+        if fellowship == nil then
+            return guild.name, true, false
+        end
+        local index
+        for index = 1, #fellowship.guilds do
+            if page and fellowship.guilds[index] == promotions.picked then
+                return promotions.picked, promotions.picked == guild.name, true
+            end
+        end
+        return guild.name, true, true
+    end
     -- Promotion requirements: officers edit them in Rank management; every
     -- add-on keeps them, and they travel as guild sync v2 cards (see
-    -- promotions.shareRequirements).
-    local function requirementsOf()
+    -- promotions.shareRequirements). Each linked guild has its own:
+    -- `name`'s (default: ours), named on the records made while linked.
+    local function requirementsOf(name)
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
             return nil
         end
-        return addon.RankRequirements.Create(partition:GetRankRequirements(), {
+        local _, _, linked = promotions.guildOf(false)
+        return addon.RankRequirements.Create(partition:GetRankRequirements(name or guild.name), {
             isOfficer = function(key)
                 return officerAuthority:IsOfficer(key)
             end,
+            guild = linked and (name or guild.name) or nil,
         })
     end
-    -- Officers' ticks: shared the same way.
-    local function checksOf()
+    -- Officers' ticks: shared the same way, over our guild's officer
+    -- channel, so another linked guild's are only those this add-on saw.
+    local function checksOf(name)
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
             return nil
         end
+        name = name or guild.name
         local dates = datesOf(partition)
-        return addon.PromotionChecks.Create(partition:GetPromotionChecks(), {
+        return addon.PromotionChecks.Create(partition:GetPromotionChecks(name), {
             isOfficer = function(key)
                 return officerAuthority:IsOfficer(key)
             end,
             rankOf = function(key)
                 local character = partition:GetCharacter(key)
-                if character == nil or not partition:IsInGuild(key) then
+                if character == nil or not partition:IsInGuild(key) or partition:GuildOf(key) ~= name then
                     return nil
                 end
                 return character.rank
@@ -4164,20 +4200,31 @@ if clientProfile.supported then
         end
         cardSync:Send(cards)
     end
-    -- Requirement cards heard from guildmates: their author was judged an
-    -- officer when they arrived.
+    -- Requirement cards heard from guildmates (or the Fellowship): their
+    -- author was judged an officer when they arrived. Each goes to the
+    -- guild it names, ours when none, and only a linked guild's are kept.
     promotions.requirementCards = function(cards)
-        local requirements = requirementsOf()
-        if requirements == nil then
+        local guild = rosterController:QuietContext()
+        if guild == nil then
             return
         end
-        local changed = false
+        local fellowship = addon.fellowship.roster()
+        local linked = { [guild.name] = true }
         local index
+        for index = 1, #(fellowship and fellowship.guilds or {}) do
+            linked[fellowship.guilds[index]] = true
+        end
+        local changed = false
+        local held = {}
         for index = 1, #cards do
             local record = cards[index].k == addon.RankRequirements.CARD_KIND
                 and addon.RankRequirements.RecordOf(cards[index]) or nil
-            if record ~= nil and requirements:Apply(record, true) then
-                changed = true
+            local name = record and (record.guild or guild.name)
+            if record ~= nil and linked[name] then
+                held[name] = held[name] or requirementsOf(name)
+                if held[name]:Apply(record, true) then
+                    changed = true
+                end
             end
         end
         if changed then
@@ -4215,33 +4262,66 @@ if clientProfile.supported then
         end
         friendsUi.followRank()
     end
-    -- What the rules engine reads, or nil before the guild is known.
-    local function promotionInputs()
+    -- Guild `name`'s rank names, the guild master's first: the game's for
+    -- ours, another linked guild's from its membership cards.
+    promotions.rankNamesOf = function(name, ours)
+        if ours then
+            return client:GetGuildRankNames() or {}
+        end
+        local roster = rosterCardsOf()
+        return roster and addon.MembershipCards.RanksOf(roster.store, name) or {}
+    end
+    -- What the rules engine reads, or nil before the guild is known: for
+    -- Rank management's picked guild when `page`, else ours. With 2+
+    -- guilds linked it sees only that guild's characters, so requirements
+    -- are checked on the player's highest character there.
+    local function promotionInputs(page)
         local guild, partition = rosterController:QuietContext()
-        local requirements, checks = requirementsOf(), checksOf()
+        local name, ours, linked = promotions.guildOf(page)
+        local requirements, checks = requirementsOf(name), checksOf(name)
         if guild == nil or requirements == nil or checks == nil then
             return nil
         end
         return {
-            partition = partition,
+            partition = linked and partition:ForGuild(name) or partition,
             requirements = requirements,
             checks = checks,
             dates = datesOf(partition),
             now = client:Timestamp(),
-            rankNames = client:GetGuildRankNames() or {},
+            rankNames = promotions.rankNamesOf(name, ours),
             discord = discordVerification(),
+            guild = name,
+            ours = ours,
         }
     end
     promotions.inputs = promotionInputs
+    -- The live roster of `inputs`' guild: the game's for ours, the
+    -- membership cards' for another linked guild.
+    promotions.membersOf = function(inputs, normalizer)
+        if inputs.ours then
+            return rosterController:LiveMembers(normalizer)
+        end
+        return addon.fellowship.network:Members()
+    end
+    -- Ticks and snoozes are made in the guild they're for: another linked
+    -- guild's officers can't hear them over ours. Why not, or nil.
+    promotions.elsewhere = function(inputs)
+        if inputs.ours then
+            return nil
+        end
+        return "log in to a character in " .. inputs.guild .. " to tick or snooze its promotions"
+    end
     -- Rank management's row menu: player `playerId`'s online character
     -- (the main first) to whisper or invite, their main's name, and how
     -- long a snooze lasts at the rank of `key`, their profile character.
     promotions.reach = function(playerId, key)
-        local guild, partition, normalizer = rosterController:QuietContext()
-        if guild == nil or playerId == nil then
+        local guild, _, normalizer = rosterController:QuietContext()
+        local inputs = promotionInputs(true)
+        if guild == nil or inputs == nil or playerId == nil then
             return {}
         end
-        local members = rosterController:LiveMembers(normalizer)
+        local partition = inputs.partition
+        local members = promotions.membersOf(inputs, normalizer)
         local player = partition:GetPlayer(playerId) or {}
         local mainCharacter = player.main and partition:GetCharacter(player.main) or nil
         local online
@@ -4256,8 +4336,8 @@ if clientProfile.supported then
             end
         end
         local character = key and partition:GetCharacter(key) or nil
-        local requirements = requirementsOf()
-        local days = requirements ~= nil and character ~= nil and type(character.rank) == "number"
+        local requirements = inputs.requirements
+        local days = character ~= nil and type(character.rank) == "number"
             and requirements:SnoozeDays(character.rank) or nil
         return { online = online, main = mainCharacter and mainCharacter.name or nil, snoozeDays = days }
     end
@@ -4266,13 +4346,13 @@ if clientProfile.supported then
     -- the Missing choice picked (nil for none), or nil for a member or
     -- without a guild.
     promotions.due = function(search, rank, missing, sortBy, sortAscending)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(true)
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
         local _, _, normalizer = rosterController:QuietContext()
         inputs.normalizer = normalizer
-        inputs.members = rosterController:LiveMembers(normalizer)
+        inputs.members = promotions.membersOf(inputs, normalizer)
         inputs.search = search
         inputs.rank = rank
         inputs.missing = missing
@@ -4284,13 +4364,13 @@ if clientProfile.supported then
     -- what's typed in its search and the status filter, or nil for a member
     -- or without a guild.
     promotions.players = function(search, filter)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(true)
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
         local _, _, normalizer = rosterController:QuietContext()
         inputs.normalizer = normalizer
-        inputs.members = rosterController:LiveMembers(normalizer)
+        inputs.members = promotions.membersOf(inputs, normalizer)
         inputs.search = search
         inputs.filter = filter
         inputs.dateText = function(time)
@@ -4347,20 +4427,35 @@ if clientProfile.supported then
             highestRankName = rankName(highest),
         }
     end
+    -- Calls `fn(...)` for Rank management, so the checklist, ticks and
+    -- snoozes are for its picked guild.
+    promotions.onRankPage = function(fn, ...)
+        promotions.onPage = true
+        local results = { pcall(fn, ...) }
+        promotions.onPage = false
+        if not results[1] then
+            error(results[2], 0)
+        end
+        return unpack(results, 2, table.maxn(results))
+    end
     -- The game's name for rank index `rank`.
     promotions.rankName = function(rank)
         return (client:GetGuildRankNames() or {})[rank + 1] or ("Rank " .. rank)
     end
     promotions.tick = function(key, itemId, ticked, note)
-        local requirements, checks = requirementsOf(), checksOf()
+        local inputs = promotionInputs(promotions.onPage)
         local author = rosterController:SelfKey()
         local now = client:Timestamp()
-        if requirements == nil or checks == nil or author == nil or now == nil then
+        if inputs == nil or author == nil or now == nil then
             return false, "saved data is unavailable"
         end
         if not selfIsOfficer() then
             return false, "only officers can tick promotion requirements"
         end
+        if promotions.elsewhere(inputs) ~= nil then
+            return false, promotions.elsewhere(inputs)
+        end
+        local requirements, checks = inputs.requirements, inputs.checks
         local item = requirements:Item(itemId)
         if item == nil then
             return false, "that requirement no longer exists"
@@ -4378,7 +4473,7 @@ if clientProfile.supported then
     -- player's, read-only. Nil when the user may not see it, or without a
     -- guild.
     promotions.checklist = function(playerId)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(promotions.onPage)
         if inputs == nil then
             return nil
         end
@@ -4392,7 +4487,7 @@ if clientProfile.supported then
         end
         local _, _, normalizer = rosterController:QuietContext()
         inputs.normalizer = normalizer
-        inputs.members = rosterController:LiveMembers(normalizer)
+        inputs.members = promotions.membersOf(inputs, normalizer)
         inputs.dateText = function(time)
             return client:FormatDate(time)
         end
@@ -4405,13 +4500,16 @@ if clientProfile.supported then
     -- Not ready: snoozes `key`'s timer marker for its rank's snooze length,
     -- from now. Returns true, or false and why.
     promotions.snooze = function(key)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(promotions.onPage)
         local author = rosterController:SelfKey()
         if inputs == nil or author == nil or inputs.now == nil then
             return false, "saved data is unavailable"
         end
         if not selfIsOfficer() then
             return false, "only officers can snooze a promotion check"
+        end
+        if promotions.elsewhere(inputs) ~= nil then
+            return false, promotions.elsewhere(inputs)
         end
         local character = inputs.partition:GetCharacter(key)
         if character == nil or type(character.rank) ~= "number" then
@@ -4427,21 +4525,26 @@ if clientProfile.supported then
         promotions.changed()
         return true
     end
+    -- The picked guild's rank names.
     local function rankNames()
-        return client:GetGuildRankNames() or {}
+        local name, ours = promotions.guildOf(true)
+        return name and promotions.rankNamesOf(name, ours) or {}
     end
-    -- Rank management's Requirements tab: the ranks (PromotionsViewModel
-    -- .RankList), and rank `rank`'s editor (PromotionsViewModel.Editor).
+    -- Rank management's Requirements tab, for the picked guild: the ranks
+    -- (PromotionsViewModel.RankList), and rank `rank`'s editor
+    -- (PromotionsViewModel.Editor).
     promotions.rankList = function()
-        local requirements = requirementsOf()
+        local requirements = requirementsOf(promotions.guildOf(true))
         return requirements and addon.PromotionsViewModel.RankList(requirements, rankNames()) or nil
     end
     promotions.editor = function(rank)
-        local requirements = requirementsOf()
+        local name, _, linked = promotions.guildOf(true)
+        local requirements = requirementsOf(name)
         if requirements == nil then
             return nil
         end
-        return addon.PromotionsViewModel.Editor({ requirements = requirements, rank = rank, rankNames = rankNames() })
+        return addon.PromotionsViewModel.Editor({ requirements = requirements, rank = rank, rankNames = rankNames(),
+            guild = linked and name or nil })
     end
     -- Rank `rank` when it can have requirements, or nil.
     local function editableRank(rank)
@@ -4457,7 +4560,7 @@ if clientProfile.supported then
     -- Makes an edit with `change(requirements, author, now)` -> records, or
     -- nil and why, shares it, and redraws. Returns true, or false and why.
     local function editRequirements(change)
-        local requirements = requirementsOf()
+        local requirements = requirementsOf(promotions.guildOf(true))
         local author = rosterController:SelfKey()
         local now = client:Timestamp()
         if requirements == nil or author == nil or now == nil then
@@ -5818,6 +5921,7 @@ if clientProfile.supported then
             end,
         },
         kinds = addon.CardRules.FellowshipKinds(),
+        carriesCard = addon.CardRules.CrossesFellowship,
         context = cardSync.context,
         ready = cardSync.ready,
         selfKey = cardSync.selfKey,

@@ -2204,22 +2204,45 @@ function Partition:ReplaceFriend(playerId, key)
     return true
 end
 
--- Where this guild's own containers are kept: the partition itself for a
--- guild's own partition, else its table in `perGuild` (created on first
--- use).
-function Partition:guildData()
-    if not self.guest then
+-- Where guild `guild`'s own containers are kept (default: the guild the
+-- partition is used for): the partition itself for the guild whose own
+-- partition it is, else its table in `perGuild` (created on first use).
+function Partition:guildData(guild)
+    guild = guild or self.guild
+    if guild == self.owner then
         return self.data
     end
     if type(self.data.perGuild) ~= "table" then
         self.data.perGuild = {}
     end
-    local own = self.data.perGuild[self.guild]
+    local own = self.data.perGuild[guild]
     if type(own) ~= "table" then
         own = {}
-        self.data.perGuild[self.guild] = own
+        self.data.perGuild[guild] = own
     end
     return own
+end
+
+-- The partition as one linked guild sees it, for rank management, which
+-- works on one guild's ranks at a time: the same partition, except
+-- IsInGuild counts only characters in guild `name`. Read only.
+function Partition:ForGuild(name)
+    local partition = self
+    local view = {}
+    function view.IsInGuild(_, key)
+        return partition:IsInGuild(key) and partition:GuildOf(key) == name
+    end
+    return setmetatable(view, {
+        __index = function(_, field)
+            local value = partition[field]
+            if type(value) ~= "function" then
+                return value
+            end
+            return function(_, ...)
+                return value(partition, ...)
+            end
+        end,
+    })
 end
 
 -- Placement rules (see PlacementPolicy), this guild's own, created on
@@ -2305,21 +2328,23 @@ function Partition:GetGuildLog()
 end
 
 -- The guild's promotion requirements (see RankRequirements), created on
--- first use.
-function Partition:GetRankRequirements()
-    if self:guildData().rankRequirements == nil then
-        self:guildData().rankRequirements = {}
+-- first use: linked guild `guild`'s when given.
+function Partition:GetRankRequirements(guild)
+    local own = self:guildData(guild)
+    if own.rankRequirements == nil then
+        own.rankRequirements = {}
     end
-    return self:guildData().rankRequirements
+    return own.rankRequirements
 end
 
 -- Officers' ticks on promotion checklists (see PromotionChecks), created
--- on first use.
-function Partition:GetPromotionChecks()
-    if self:guildData().promotionChecks == nil then
-        self:guildData().promotionChecks = {}
+-- on first use: linked guild `guild`'s when given.
+function Partition:GetPromotionChecks(guild)
+    local own = self:guildData(guild)
+    if own.promotionChecks == nil then
+        own.promotionChecks = {}
     end
-    return self:guildData().promotionChecks
+    return own.promotionChecks
 end
 
 -- Guild sync v2's cards (see CardStore), created on first use.

@@ -189,8 +189,9 @@ CardRules.KINDS = {
     [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2, fellowship = true },
     [CardRules.KIND_REQUEST] = { writer = CardRules.WRITER_REQUESTER, tier = 2 },
     -- Officers' bookkeeping (tier 4): promotion requirements and rank
-    -- settings (RankRequirements).
-    [CardRules.KIND_RANK_REQUIREMENT] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    -- settings (RankRequirements). Each guild has its own: only those
+    -- that name their guild cross the Fellowship (CrossesFellowship).
+    [CardRules.KIND_RANK_REQUIREMENT] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
     -- ... the guild ad and Welcome mail settings (RecruitConfig), and who
     -- was welcomed (GuildWelcome).
     [CardRules.KIND_SETTING] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
@@ -255,6 +256,16 @@ end
 function CardRules.IsFellowshipWide(kind)
     local rule = CardRules.KINDS[kind]
     return rule ~= nil and rule.fellowship == true
+end
+
+-- Whether `card` crosses the Fellowship's channel: a Fellowship-wide
+-- kind's, except a requirement that names no guild (from before guilds
+-- linked), which only its own guild's chat carries.
+function CardRules.CrossesFellowship(card)
+    if type(card) ~= "table" or not CardRules.IsFellowshipWide(card.k) then
+        return false
+    end
+    return card.k ~= CardRules.KIND_RANK_REQUIREMENT or addon.RankRequirements.GuildOfCard(card) ~= nil
 end
 
 -- The Fellowship-wide kinds, as a set.

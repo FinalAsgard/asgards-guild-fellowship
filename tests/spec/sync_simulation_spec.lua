@@ -910,6 +910,48 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and
         test.assertFalse(b.addon.officerAuthority:IsOfficer("hammer-area52"),
             "A's member isn't judged by B's ranks")
 
+        -- Rank management works on one guild at a time: A's officer picks
+        -- B and adds a requirement to B's Recruits. It reaches B's add-ons
+        -- over the channel, in B's requirements alone.
+        local promotions = a.addon.promotions
+        local function names(view)
+            local list = {}
+            local rowIndex
+            for rowIndex = 1, #view.rows do
+                table.insert(list, view.rows[rowIndex].name)
+            end
+            table.sort(list)
+            return table.concat(list, ",")
+        end
+        local function countAt(addon, rank)
+            local ranks = addon.promotions.rankList() or {}
+            local rankIndex
+            for rankIndex = 1, #ranks do
+                if ranks[rankIndex].rank == rank then
+                    return ranks[rankIndex].count
+                end
+            end
+            return nil
+        end
+        test.assertFalse(string.find(names(promotions.players("", "all")), "Smith", 1, true) ~= nil,
+            "our guild's players only")
+        promotions.picked = "Iron Vanguard"
+        -- Forge goes by Smith; Ember is Toolbox's alt, so Toolbox's player
+        -- is up in B too, judged on Ember.
+        test.assertEqual("Anvil,Smith,Toolbox", names(promotions.players("", "all")))
+        test.assertEqual("Promotes to Veteran in Iron Vanguard", promotions.editor(3).nextText)
+        test.assertTrue(promotions.add(3, "Raided once", false))
+        promotions.picked = nil
+        test.assertEqual(0, countAt(a.addon, 3), "not in our guild's requirements")
+        settle(channel, worlds, 4)
+        test.assertEqual(1, countAt(b.addon, 3), "B's add-on has it")
+        test.assertFalse(promotions.onRankPage(promotions.snooze, "hammer-area52") == nil)
+        promotions.picked = "Iron Vanguard"
+        local ok, why = promotions.onRankPage(promotions.snooze, "ember-area52")
+        promotions.picked = nil
+        test.assertFalse(ok)
+        test.assertContains(why, "log in to a character in Iron Vanguard")
+
         -- Ember moves from B to A: B's add-ons see it leave, then A's see it
         -- arrive.
         moveCharacter("Ember-Area52", b, a)

@@ -8,6 +8,8 @@ local PromotionsViewModel = {
     NONE_HERE = "This rank has no requirements.",
     NO_CUSTOM = "No custom requirements at this rank.",
     NO_RANKS = "The guild's ranks aren't known yet.",
+    -- Linked guilds: each has its own ranks and requirements.
+    IN_GUILD = "Checked on the player's highest character in this guild",
 }
 addon.PromotionsViewModel = PromotionsViewModel
 
@@ -74,11 +76,13 @@ function PromotionsViewModel.KindText(item)
 end
 
 -- inputs: requirements, rank (the one the officer picked, or nil),
--- rankNames (the game's rank names, the guild master's first).
+-- rankNames (the game's rank names, the guild master's first), guild
+-- (the linked guild they're for, nil while only one is linked).
 -- Returns { rank, rankText, nextText, mismatch, items, automated, empty }:
 --   rank      the rank shown (nil when no rank can be edited)
 --   rankText  "Veteran (rank 3)"
---   nextText  "Promotes to Officer"
+--   nextText  "Promotes to Officer", "... in Iron Vanguard" with a guild
+--   guildText IN_GUILD with a guild, else nil
 --   mismatch  a warning when the rank was set up under another name, or nil
 --   items     the custom (checkbox) items in order:
 --             { id, label, needsNote, kindText, canUp, canDown }
@@ -100,7 +104,8 @@ function PromotionsViewModel.Editor(inputs)
     local model = {
         rank = rank,
         rankText = tostring(name) .. " (rank " .. rank .. ")",
-        nextText = "Promotes to " .. tostring(names[rank]),
+        nextText = "Promotes to " .. tostring(names[rank]) .. (inputs.guild and (" in " .. inputs.guild) or ""),
+        guildText = inputs.guild and PromotionsViewModel.IN_GUILD or nil,
         items = {},
         automated = {},
     }

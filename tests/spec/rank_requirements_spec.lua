@@ -643,3 +643,41 @@ test.test("a Discord check made as \"Has a Discord name set\" shows as \"Has Dis
         at = 100, by = "toolbox-area52" })
     test.assertEqual("On our Discord", requirements:Item("d2").label)
 end)
+
+test.test("rank requirements: linked guilds each keep their own, named on their records and cards", function()
+    local addon = test.newAddon("Core/SettingCards.lua", "Core/CardStore.lua", "Core/RankRequirements.lua",
+        "Core/PromotionsViewModel.lua")
+    local Requirements = addon.RankRequirements
+    local hall = Requirements.Create({}, { isOfficer = isOfficer, guild = "Iron Vanguard" })
+    local records = hall:Add(3, "Raided once", Requirements.KIND_CHECK, "Member", OFFICER, NOW)
+    test.assertEqual("Iron Vanguard", records[1].guild)
+    local card = Requirements.CardFor(records[1])
+    test.assertEqual("Iron Vanguard|item:" .. records[1].id, card.s)
+    test.assertEqual("Iron Vanguard", Requirements.GuildOfCard(card))
+    test.assertEqual("Iron Vanguard", Requirements.RecordOf(card).guild)
+
+    -- Our guild's, made while only one guild is linked, name none, as
+    -- before.
+    local ours = Requirements.Create({}, { isOfficer = isOfficer })
+    records = ours:Add(3, "Raided once", Requirements.KIND_CHECK, "Member", OFFICER, NOW)
+    test.assertEqual(nil, records[1].guild)
+    card = Requirements.CardFor(records[1])
+    test.assertEqual("item:" .. records[1].id, card.s)
+    test.assertEqual(nil, Requirements.GuildOfCard(card))
+
+    -- A card whose subject disagrees with its guild is refused.
+    local named = { t = "rank", rank = 3, name = "Member", at = NOW, by = OFFICER, guild = "Iron Vanguard" }
+    local forged = Requirements.CardFor(named)
+    forged.s = "Knights of Camelot|rank:r3"
+    test.assertEqual(nil, Requirements.RecordOf(forged))
+    named.guild = "Bad|Guild"
+    test.assertFalse(Requirements.IsRecord(named))
+
+    -- The editor names the guild.
+    local model = addon.PromotionsViewModel.Editor({ requirements = hall, rank = 3, rankNames = RANKS,
+        guild = "Iron Vanguard" })
+    test.assertEqual("Promotes to Veteran in Iron Vanguard", model.nextText)
+    test.assertEqual(addon.PromotionsViewModel.IN_GUILD, model.guildText)
+    test.assertEqual(nil, addon.PromotionsViewModel.Editor({ requirements = hall, rank = 3, rankNames = RANKS })
+        .guildText)
+end)

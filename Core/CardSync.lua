@@ -82,6 +82,8 @@ local _, addon = ...
 --   kinds         a set of the card kinds this conversation carries (nil:
 --                 all). The Fellowship's channel carries only the
 --                 Fellowship-wide ones (see FellowshipNetwork).
+--   carriesCard(card) -> whether this conversation carries `card`, of a
+--                 kind it carries (nil: every one)
 --   onSend(cards, published) called with the cards this add-on sent live
 --                 (Send) or published (Publish, `published` true), after
 --                 they went out
@@ -182,6 +184,7 @@ function CardSync.Create(options)
             return false
         end,
         kinds = options.kinds,
+        carriesCard = options.carriesCard,
         onSend = options.onSend or function() end,
         -- Announcer key .. "#" .. tier -> a reply this add-on is waiting to send.
         replies = {},
@@ -203,15 +206,21 @@ function Sync:Carries(kind)
     return self.kinds == nil or self.kinds[kind] == true
 end
 
--- `cards` without those of kinds this conversation doesn't carry.
+-- Whether this conversation carries `card`.
+function Sync:CarriesCard(card)
+    return type(card) == "table" and self:Carries(card.k)
+        and (self.carriesCard == nil or self.carriesCard(card) == true)
+end
+
+-- `cards` without those this conversation doesn't carry.
 function Sync:carried(cards)
-    if self.kinds == nil then
+    if self.kinds == nil and self.carriesCard == nil then
         return cards
     end
     local kept = {}
     local index
     for index = 1, #cards do
-        if type(cards[index]) == "table" and self:Carries(cards[index].k) then
+        if self:CarriesCard(cards[index]) then
             table.insert(kept, cards[index])
         end
     end
@@ -449,9 +458,14 @@ function Sync:Publish(cards)
     end
 end
 
--- The cards of tier `tier` this add-on holds.
+-- The cards of tier `tier` this add-on holds and this conversation
+-- carries.
 function Sync:TierCards(store, tier)
-    return store:List(self:TierKinds(tier))
+    local cards = store:List(self:TierKinds(tier))
+    if self.carriesCard == nil then
+        return cards
+    end
+    return self:carried(cards)
 end
 
 function Sync:isTier(tier)
@@ -728,7 +742,7 @@ function Sync:Merge(cards, sender, officerChannel)
     local officers = officerChannel == true and self.selfIsOfficer()
     for index = 1, #ordered do
         local card = ordered[index]
-        if type(card) == "table" and self:Carries(card.k) and (officers or not addon.CardRules.IsOfficerOnly(card.k))
+        if self:CarriesCard(card) and (officers or not addon.CardRules.IsOfficerOnly(card.k))
             and rules:Judge(card) and store:Merge(card)
         then
             table.insert(accepted, card)

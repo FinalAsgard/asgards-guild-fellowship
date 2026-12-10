@@ -1971,3 +1971,44 @@ test.test("a conversation that carries some kinds sends, catches up on and merge
     test.assertEqual(1, #accepted)
     test.assertEqual(nil, store:Get("setting", "ad"), "each guild's own settings never cross")
 end)
+
+test.test("the Fellowship's channel carries only requirements that name their guild", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local sent = {}
+    local rules = addon.CardRules.Create({
+        isOfficer = function()
+            return true
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    local sync = addon.CardSync.Create({
+        comm = {
+            Broadcast = function(_, message)
+                table.insert(sent, message)
+            end,
+        },
+        kinds = addon.CardRules.FellowshipKinds(),
+        carriesCard = addon.CardRules.CrossesFellowship,
+        context = function()
+            return store, rules
+        end,
+    })
+    local Requirements = addon.RankRequirements
+    local named = Requirements.CardFor({ t = "rank", rank = 3, name = "Member", at = NOW, by = OFFICER,
+        guild = "Iron Vanguard" })
+    local unnamed = Requirements.CardFor({ t = "rank", rank = 3, name = "Member", at = NOW, by = OFFICER })
+
+    test.assertTrue(addon.CardRules.CrossesFellowship(named))
+    test.assertFalse(addon.CardRules.CrossesFellowship(unnamed), "from before guilds linked: its guild's alone")
+    sync:Send({ named, unnamed })
+    test.assertEqual(1, #sent[1].c)
+    test.assertEqual(named.s, sent[1].c[1].s)
+
+    test.assertEqual(1, #sync:Merge({ named, unnamed }, "Hammer-Area52"))
+    test.assertEqual(nil, store:Get("rankreq", unnamed.s))
+    store:Merge(unnamed)
+    test.assertEqual(1, #sync:TierCards(store, 4), "nor is it caught up on")
+end)
