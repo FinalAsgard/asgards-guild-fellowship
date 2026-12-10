@@ -24,6 +24,10 @@ local _, addon = ...
 --   snooze { t = "snooze", rank, days, at, by }: how many days Not ready
 --         snoozes a character at `rank` (1 or more), SNOOZE_MIN to
 --         SNOOZE_MAX. A rank with no record snoozes for SNOOZE_DEFAULT.
+--   place { t = "place", rank, alts?, altDays?, mainDays?, at, by }:
+--         linked guilds' placement rules at `rank` (see PlacementPolicy):
+--         how many alts a player may have in the guild, and how many days
+--         an alt or the main may be offline; each missing is no limit.
 -- An add-on that doesn't know a record's type refuses that record alone,
 -- so a newer type doesn't stop an older add-on taking the rest.
 -- The newest record wins per item (and per rank name and setting), with sync's
@@ -71,6 +75,9 @@ local RankRequirements = {
     SNOOZE_DEFAULT = 7,
     SNOOZE_MIN = 1,
     SNOOZE_MAX = 90,
+    -- Placement rules' limits.
+    MAX_ALTS = 50,
+    MAX_DAYS = 3650,
 }
 addon.RankRequirements = RankRequirements
 
@@ -159,6 +166,11 @@ function RankRequirements.IsRecord(record)
     if record.t == "match" then
         return record.rank >= 1 and type(record.on) == "boolean"
     end
+    if record.t == "place" then
+        return (record.alts == nil or isWhole(record.alts, 0, RankRequirements.MAX_ALTS))
+            and (record.altDays == nil or isWhole(record.altDays, 1, RankRequirements.MAX_DAYS))
+            and (record.mainDays == nil or isWhole(record.mainDays, 1, RankRequirements.MAX_DAYS))
+    end
     if record.t == "snooze" then
         return record.rank >= 1 and isWhole(record.days, RankRequirements.SNOOZE_MIN, RankRequirements.SNOOZE_MAX)
     end
@@ -242,6 +254,9 @@ function RankRequirements.Create(saved, options)
     if type(saved.snoozes) ~= "table" then
         saved.snoozes = {}
     end
+    if type(saved.places) ~= "table" then
+        saved.places = {}
+    end
     options = options or {}
     return setmetatable({
         saved = saved,
@@ -260,9 +275,9 @@ end
 RankRequirements.CARD_KIND = "rankreq"
 
 -- Where each type of record is kept in the saved table.
-local STORES = { rank = "ranks", match = "matches", snooze = "snoozes", item = "items" }
+local STORES = { rank = "ranks", match = "matches", snooze = "snoozes", item = "items", place = "places" }
 -- The order a snapshot lists the types in.
-local TYPE_ORDER = { rank = 1, match = 2, snooze = 3, item = 4 }
+local TYPE_ORDER = { rank = 1, match = 2, snooze = 3, item = 4, place = 5 }
 
 -- A record's key within its type's store.
 local function storeKey(record)
@@ -419,6 +434,50 @@ function Requirements:SnoozeDays(rank)
         return record.days
     end
     return RankRequirements.SNOOZE_DEFAULT
+end
+
+-- Linked guilds: the placement rules (see PlacementPolicy), rank ->
+-- { alts, altDays, mainDays }, each nil for no limit; a rank with none
+-- isn't listed.
+function Requirements:Placement()
+    local rules = {}
+    local _, record
+    for _, record in pairs(self.saved.places) do
+        if RankRequirements.IsRecord(record) and record.t == "place"
+            and (record.alts ~= nil or record.altDays ~= nil or record.mainDays ~= nil)
+        then
+            rules[record.rank] = { alts = record.alts, altDays = record.altDays, mainDays = record.mainDays }
+        end
+    end
+    return rules
+end
+
+-- An officer sets `rank`'s placement rule `field` ("alts", "altDays" or
+-- "mainDays") to `value`, nil for no limit. Returns the records to share,
+-- or nil and why not.
+function Requirements:SetPlacement(rank, field, value, author, at)
+    if not isWhole(rank, 0, RankRequirements.MAX_RANK) then
+        return nil, "that rank can't have placement rules"
+    end
+    local high = field == "alts" and RankRequirements.MAX_ALTS or RankRequirements.MAX_DAYS
+    local low = field == "alts" and 0 or 1
+    if field ~= "alts" and field ~= "altDays" and field ~= "mainDays" then
+        return nil, "unknown placement rule"
+    end
+    if value ~= nil and not isWhole(value, low, high) then
+        return nil, (field == "alts" and "alts" or "days") .. " need to be " .. low .. " to " .. high
+            .. ", or empty for no limit"
+    end
+    local held = self.saved.places[rankKey(rank)]
+    local record = { t = "place", rank = rank }
+    if RankRequirements.IsRecord(held) then
+        record.alts, record.altDays, record.mainDays = held.alts, held.altDays, held.mainDays
+    end
+    if record[field] == value then
+        return {}
+    end
+    record[field] = value
+    return self:commit({ self:stamped(record, author, at) }, author)
 end
 
 -- True when `rank` has requirements and was set up under another name than

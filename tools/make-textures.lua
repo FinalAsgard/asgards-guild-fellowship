@@ -305,3 +305,17 @@ write("Hatch.tga", 16, 16, function(x, y)
     local along = (x + y) % 8
     return 1, 1, 1, inside(along < 3)
 end)
+
+-- A white speech bubble, for Whisper: a round bubble with a tail at the
+-- bottom left.
+write("Chat.tga", 32, 32, function(x, y)
+    local dx, dy = (x - 16.5) / 12, (y - 14) / 10
+    local bubble = dx * dx + dy * dy <= 1
+    local tail = nearSegment(x, y, 9, 21, 5, 28, 2.4)
+    return 1, 1, 1, inside(bubble or tail)
+end)
+
+-- A white chevron pointing right, for Open.
+write("Chevron.tga", 32, 32, function(x, y)
+    return 1, 1, 1, inside(nearSegment(x, y, 12, 7, 21, 16, 2.4) or nearSegment(x, y, 21, 16, 12, 25, 2.4))
+end)

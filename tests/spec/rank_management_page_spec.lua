@@ -5,7 +5,8 @@ local fakeFrames = require("tests.fake_frames")
 local function setup()
     local addon = test.newAddon("Core/ListWindow.lua", "Core/RankUpViewModel.lua", "Core/LfgHistoryView.lua",
         "Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/PlayerDetailPanel.lua", "Core/RankRequirements.lua",
-        "Adapters/RequirementsEditor.lua", "Adapters/RankManagementPage.lua")
+        "Adapters/RequirementsEditor.lua", "Adapters/PlacementView.lua",
+        "Adapters/RankManagementPage.lua")
     local environment = fakeFrames.install({})
     local ui = addon.Widgets.Create(environment)
     local content = environment.CreateFrame("Frame")
@@ -1244,3 +1245,97 @@ test.test("rank management page: at least rank X in guild G picks a rank and a g
     click(row.toggle)
     test.assertEqual("automated 3 guild-rank true 3 Asgard's Guild", lastEdit(world))
 end)
+
+test.test("rank management page: Placement lists rule breakers across all guilds, and edits a guild's rules",
+    function()
+        local world = setup()
+        test.assertFalse(world.page.tabs.tabs[4].shown, "one guild: no Placement tab")
+
+        local opened, whispered, settings, set = {}, {}, 0, {}
+        world.guilds, world.picked = { "Knights of Camelot", "Iron Vanguard" }, "Knights of Camelot"
+        world.page.options.placement = nil
+        local flaggedFor = {}
+        local actions = world.page.placement.actions
+        actions.flagged = function(search)
+            table.insert(flaggedFor, tostring(world.page.placementGuild) .. "/" .. search)
+            local rows = {
+                { playerId = 7, name = "Ragna", sub = "Ragnhild · 6 characters", tag = "KOC", rankText = "Disciple",
+                    reason = "3 alts in Knights of Camelot; Disciple allows 1", charactersText = "Ragnara, Ragnfire",
+                    whisper = "Ragnhild" },
+            }
+            if world.page.placementGuild == "Iron Vanguard" or search == "zzz" then
+                rows = {}
+            end
+            return { rows = rows, count = #rows }
+        end
+        actions.rules = function()
+            return { guild = "Knights of Camelot", home = "Knights of Camelot", mainInHome = true,
+                ranks = { { rank = 0, text = "Guild Master" }, { rank = 1, text = "Disciple", alts = 1 } } }
+        end
+        actions.setRule = function(rank, field, value)
+            table.insert(set, rank .. " " .. field .. " " .. tostring(value))
+            return true
+        end
+        actions.onOpen = function(playerId)
+            table.insert(opened, playerId)
+        end
+        actions.onWhisper = function(target)
+            table.insert(whispered, target)
+        end
+        actions.onSettings = function()
+            settings = settings + 1
+        end
+        world.page:Refresh()
+        test.assertTrue(world.page.tabs.tabs[4].shown)
+
+        click(world.page.tabs.tabs[4])
+        local view = world.page.placement
+        test.assertEqual("Placement · 1", world.page.tabs.tabs[4].label.text)
+        test.assertEqual("Guild: All guilds", world.page.guildPicker.label.text, "across all guilds by default")
+        test.assertEqual("Breaking a rule · 1", view.segments.buttons[1].label.text)
+        local row
+        local _, frame
+        for _, frame in ipairs(view.list:Shown()) do
+            if frame.shown then
+                row = frame
+            end
+        end
+        test.assertTrue(row ~= nil, "a row for the flagged player")
+        test.assertEqual("Ragna", row.name.text)
+        test.assertEqual("KOC", row.tag.text)
+        test.assertEqual("Disciple", row.rank.text)
+        test.assertEqual("3 alts in Knights of Camelot; Disciple allows 1", row.reason.text)
+        click(row.whisper)
+        click(row.open)
+        test.assertEqual("Ragnhild", whispered[1])
+        test.assertEqual(7, opened[1])
+        test.assertContains(view.footer.text, "1 player · checked against each guild they're in")
+
+        -- One guild, then All guilds again.
+        click(world.page.guildPicker)
+        test.assertEqual("All guilds", world.page.menu.rows[1].label.text)
+        click(world.page.menu.rows[3])
+        test.assertEqual("Guild: Iron Vanguard", world.page.guildPicker.label.text)
+        test.assertTrue(view.empty.shown)
+        click(world.page.guildPicker)
+        click(world.page.menu.rows[1])
+        test.assertEqual("Guild: All guilds", world.page.guildPicker.label.text)
+
+        -- Rules: an empty box is no limit.
+        click(view.segments.buttons[2])
+        test.assertFalse(view.flaggedHost.shown)
+        test.assertTrue(view.rulesHost.shown)
+        local disciple = view.ruleRows[2]
+        test.assertEqual("Disciple", disciple.label.text)
+        test.assertEqual("1", disciple.boxes.alts:GetValue())
+        test.assertEqual("", disciple.boxes.altDays:GetValue())
+        test.assertEqual("Main must be in the home guild (Knights of Camelot): On", view.homeText.text)
+        disciple.boxes.altDays:SetValue("30")
+        disciple.boxes.altDays.commit()
+        disciple.boxes.alts:SetValue(" ")
+        disciple.boxes.alts.commit()
+        test.assertEqual("1 altDays 30", set[1])
+        test.assertEqual("1 alts nil", set[2])
+        click(view.settings)
+        test.assertEqual(1, settings)
+    end)

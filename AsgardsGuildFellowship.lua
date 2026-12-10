@@ -1654,6 +1654,31 @@ if clientProfile.supported then
                         onTick = function(key, item, ticked, note)
                             return promotions.onRankPage(promotions.tick, key, item, ticked, note)
                         end,
+                        -- Linked guilds: the Placement tab.
+                        placement = {
+                            flagged = function(search, name)
+                                return promotions.placement(search, name)
+                            end,
+                            rules = function()
+                                return promotions.placementRules()
+                            end,
+                            setRule = function(_, rank, field, value)
+                                return promotions.setPlacement(rank, field, value)
+                            end,
+                            onWhisper = function(target)
+                                client:OpenWhisper(target)
+                            end,
+                            onOpen = function(playerId)
+                                agfWindow:Open("roster", playerId)
+                            end,
+                            onSettings = function()
+                                agfWindow.settingsTab = "fellowship"
+                                agfWindow:Open("settings")
+                            end,
+                            onError = function(text)
+                                rosterController:Print(text)
+                            end,
+                        },
                         -- Linked guilds: the Guild picker.
                         guilds = function()
                             local fellowship = addon.fellowship.roster()
@@ -4663,6 +4688,144 @@ if clientProfile.supported then
             end
             return requirements:SetAutomated(rank, kind, enabled == true, n, names[rank + 1], author, now, inGuild,
                 label)
+        end)
+    end
+    -- Linked guilds' placement (PlacementPolicy): what it reads, or nil
+    -- while only one guild is linked. Flags are worked out when asked,
+    -- never stored.
+    promotions.placementInputs = function()
+        local guild, partition, normalizer = rosterController:QuietContext()
+        local fellowship = guild and addon.fellowship.roster() or nil
+        local view = fellowship and addon.fellowship.links() or nil
+        local now = client:Timestamp()
+        if fellowship == nil or view == nil or now == nil then
+            return nil
+        end
+        local members = rosterController:LiveMembers(normalizer)
+        local network = addon.fellowship.network
+        local rules = {}
+        return {
+            partition = partition,
+            guilds = fellowship.guilds,
+            tags = fellowship.tags,
+            home = view.home,
+            mainInHome = view.mainInHome,
+            rulesOf = function(name)
+                rules[name] = rules[name] or requirementsOf(name):Placement()
+                return rules[name]
+            end,
+            rankNamesIn = function(name)
+                return promotions.rankNamesOf(name, name == guild.name)
+            end,
+            -- Ours from the game's roster, the others' from their
+            -- membership cards.
+            offlineDays = function(key)
+                local member = members[key]
+                if member ~= nil then
+                    if member.online then
+                        return 0
+                    end
+                    local last = member.lastOnline
+                    return type(last) == "table"
+                        and (last.years or 0) * 365 + (last.months or 0) * 30 + (last.days or 0) or nil
+                end
+                local facts = network:FactsOf(key)
+                if facts == nil or facts.left ~= nil then
+                    return nil
+                end
+                if facts.online then
+                    return 0
+                end
+                return type(facts.seen) == "number"
+                    and math.max(0, addon.MembershipCards.Day(now) - facts.seen) or nil
+            end,
+            nameOf = function(key)
+                local live = members[key] or network:Members()[key]
+                local raw = (live and live.name) or (partition:GetCharacter(key) or {}).name or key
+                return normalizer:Display(raw) or raw
+            end,
+            online = function(key)
+                local live = members[key] or network:Members()[key]
+                return live ~= nil and live.online == true
+            end,
+        }
+    end
+    -- The Placement tab's Breaking a rule list for what's typed in its
+    -- search and guild `name` (nil for All guilds): { rows, count (the
+    -- players) }, or nil.
+    promotions.placement = function(search, name)
+        local inputs = promotions.placementInputs()
+        if inputs == nil or not selfIsOfficer() then
+            return nil
+        end
+        local partition = inputs.partition
+        local flags = addon.PlacementPolicy.Flags(inputs)
+        local needle = string.lower(search or "")
+        local rows, players = {}, {}
+        local count = 0
+        local index
+        for index = 1, #flags do
+            local flagged = flags[index]
+            local player = partition:GetPlayer(flagged.playerId) or {}
+            local keys = partition:CharactersOf(flagged.playerId)
+            local names = {}
+            local whisper
+            local keyIndex
+            for keyIndex = 1, #keys do
+                names[keyIndex] = inputs.nameOf(keys[keyIndex])
+                if whisper == nil and inputs.online(keys[keyIndex]) then
+                    whisper = names[keyIndex]
+                end
+            end
+            local mainName = player.main and inputs.nameOf(player.main) or names[1]
+            local alias = type(player.alias) == "string" and player.alias ~= "" and player.alias or nil
+            local haystack = string.lower((alias or "") .. " " .. table.concat(names, " "))
+            if (name == nil or flagged.guild == name)
+                and (needle == "" or string.find(haystack, needle, 1, true) ~= nil)
+            then
+                if not players[flagged.playerId] then
+                    players[flagged.playerId] = true
+                    count = count + 1
+                end
+                table.insert(rows, {
+                    playerId = flagged.playerId,
+                    name = alias or mainName,
+                    sub = tostring(mainName) .. " · " .. #keys .. (#keys == 1 and " character" or " characters"),
+                    tag = inputs.tags[flagged.guild] or flagged.guild,
+                    rankText = flagged.rankName,
+                    reason = flagged.reason,
+                    charactersText = flagged.charactersText,
+                    whisper = whisper or mainName,
+                })
+            end
+        end
+        return { rows = rows, count = count }
+    end
+    -- The Placement tab's Rules, for the picked guild: { guild, ranks
+    -- ({ { rank, text, alts, altDays, mainDays } }), home, mainInHome }.
+    promotions.placementRules = function()
+        local name, ours = promotions.guildOf(true)
+        local requirements = requirementsOf(name)
+        if name == nil or requirements == nil then
+            return nil
+        end
+        local view = addon.fellowship.links() or {}
+        local rules = requirements:Placement()
+        local ranks = {}
+        local names = promotions.rankNamesOf(name, ours)
+        local index
+        for index = 1, math.min(#names, addon.RankRequirements.MAX_RANK + 1) do
+            local rule = rules[index - 1] or {}
+            table.insert(ranks, { rank = index - 1, text = names[index], alts = rule.alts, altDays = rule.altDays,
+                mainDays = rule.mainDays })
+        end
+        return { guild = name, ranks = ranks, home = view.home, mainInHome = view.mainInHome }
+    end
+    -- Sets the picked guild's placement rule `field` at `rank` to `value`
+    -- (nil for no limit), shared like requirements.
+    promotions.setPlacement = function(rank, field, value)
+        return editRequirements(function(requirements, author, now)
+            return requirements:SetPlacement(rank, field, value, author, now)
         end)
     end
     -- Sets whether alts are matched to `rank`.

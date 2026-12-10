@@ -959,6 +959,18 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel and
         test.assertTrue(promotions.automated(3, "guild-rank", true, 0, "Knights of Camelot"))
         test.assertFalse(guildRankItem().met)
         test.assertEqual(ranksOfA[1] .. " in Knights of Camelot", guildRankItem().label, "Due's waiting text")
+        -- Placement: B's Recruits may have no alts there; Toolbox's player
+        -- has Ember. The flag is worked out, never stored.
+        test.assertEqual(0, promotions.placement("", nil).count)
+        test.assertTrue(promotions.setPlacement(3, "alts", 0))
+        local ranksOfB = promotions.rankNamesOf("Iron Vanguard", false)
+        local placed = promotions.placement("", nil)
+        test.assertEqual(1, placed.count)
+        test.assertEqual("1 alt in Iron Vanguard; " .. ranksOfB[4] .. " allows 0", placed.rows[1].reason)
+        test.assertEqual("IV", placed.rows[1].tag)
+        test.assertEqual(0, promotions.placement("", "Knights of Camelot").count)
+        test.assertEqual(0, promotions.placement("nobody", nil).count)
+        test.assertEqual(0, promotions.placementRules().ranks[4].alts)
         promotions.picked = nil
         test.assertEqual(0, countAt(a.addon, 3), "not in our guild's requirements")
         settle(channel, worlds, 4)

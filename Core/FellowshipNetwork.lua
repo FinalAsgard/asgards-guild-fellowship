@@ -167,6 +167,12 @@ function Network:Members()
     return self.live
 end
 
+-- Another linked guild's member `key`'s membership facts (see
+-- MembershipCards: seen, online, ...), or nil.
+function Network:FactsOf(key)
+    return self.others[key]
+end
+
 -- Whether `key` is an officer in another linked guild, by its guild's
 -- membership card.
 function Network:IsOfficerElsewhere(key)

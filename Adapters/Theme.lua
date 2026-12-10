@@ -105,6 +105,9 @@ local Theme = {
         discord = MEDIA .. "Textures\\Discord",
         -- Diagonal stripes that tile, for a hatched region of a track.
         hatch = MEDIA .. "Textures\\Hatch",
+        -- Whisper, and Open (a player), on a list's row.
+        chat = MEDIA .. "Textures\\Chat",
+        chevron = MEDIA .. "Textures\\Chevron",
         -- A plain white square for flat, tinted fills; on every client.
         white = "Interface\\Buttons\\WHITE8X8",
     },

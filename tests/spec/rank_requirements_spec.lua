@@ -754,3 +754,29 @@ test.test("rank requirements: at least rank X in guild G names its guild and ran
         test.assertEqual("Asgard's Guild", line.inGuild, "a saved check keeps its guild")
         test.assertEqual("Officer", line.rankText)
     end)
+
+test.test("rank requirements: placement rules per rank, an empty one no limit, travel on the same cards", function()
+    local addon = test.newAddon("Core/SettingCards.lua", "Core/CardStore.lua", "Core/RankRequirements.lua")
+    local Requirements = addon.RankRequirements
+    local hall = Requirements.Create({}, { isOfficer = isOfficer, guild = "Iron Vanguard" })
+
+    test.assertEqual(nil, next(hall:Placement()), "no limits to start")
+    local records = hall:SetPlacement(3, "alts", 1, OFFICER, NOW)
+    hall:SetPlacement(3, "mainDays", 120, OFFICER, NOW + 1)
+    test.assertEqual(1, hall:Placement()[3].alts)
+    test.assertEqual(120, hall:Placement()[3].mainDays)
+    test.assertEqual(nil, hall:Placement()[3].altDays)
+    local card = Requirements.CardFor(records[1])
+    test.assertEqual("Iron Vanguard|place:r3", card.s)
+    local other = Requirements.Create({}, { isOfficer = isOfficer })
+    test.assertTrue(other:Apply(Requirements.RecordOf(card), true))
+    test.assertEqual(1, other:Placement()[3].alts, "it syncs like requirements")
+
+    hall:SetPlacement(3, "alts", nil, OFFICER, NOW + 2)
+    hall:SetPlacement(3, "mainDays", nil, OFFICER, NOW + 3)
+    test.assertEqual(nil, hall:Placement()[3], "every box empty: no rule")
+    test.assertEqual("days need to be 1 to 3650, or empty for no limit",
+        select(2, hall:SetPlacement(3, "altDays", 0, OFFICER, NOW + 4)))
+    test.assertEqual(nil, hall:SetPlacement(3, "alts", 2, MEMBER, NOW + 5), "officers only")
+    test.assertEqual(0, #hall:SetPlacement(3, "alts", nil, OFFICER, NOW + 6), "unchanged: nothing to share")
+end)
