@@ -107,6 +107,8 @@ local CardRules = {
     KIND_DATE = "date",
     KIND_LOG_ENTRY = "logentry",
     KIND_TICK = "tick",
+    -- Which guilds are linked into the Fellowship (FellowshipLinks).
+    KIND_FELLOWSHIP = "fellowship",
     -- Officers' eyes only: the Guild Log and promotion ticks and snoozes.
     -- Its cards travel only on the officer channel, and only officers'
     -- add-ons keep them.
@@ -175,6 +177,8 @@ CardRules.KINDS = {
     [CardRules.KIND_WELCOMED] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     -- ... and membership dates (MembershipDates).
     [CardRules.KIND_DATE] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    -- ... and the guilds the Fellowship links (FellowshipLinks).
+    [CardRules.KIND_FELLOWSHIP] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_LOG_ENTRY] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
     [CardRules.KIND_TICK] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
     [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
@@ -292,6 +296,9 @@ local function valueProblem(card)
     end
     if card.k == CardRules.KIND_DATE then
         return addon.MembershipDates.FactOfCard(card) == nil and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_FELLOWSHIP then
+        return not addon.FellowshipLinks.IsValid(card) and CardRules.REFUSED_VALUE or nil
     end
     if card.k == CardRules.KIND_SETTING then
         return addon.RecruitConfig.EntryOf(card) == nil and CardRules.REFUSED_VALUE or nil

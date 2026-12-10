@@ -1,0 +1,266 @@
+local _, addon = ...
+
+-- Which guilds make up the Fellowship. Guilds are equal peers: two link
+-- once an officer of each lists the other (mutual listing), and a guild
+-- joins through any linked guild that lists it back, so three guilds can
+-- chain. One linked guild may be marked home.
+--
+-- Everything lives in officer cards (CardRules' "fellowship", tier 4), one
+-- per fact, so two officers listing different guilds at once never undo
+-- each other:
+--   list:<from>|<to>  "1" while guild <from> lists guild <to>, "" once it
+--                     doesn't (a tombstone, so it beats the older listing)
+--   tag:<guild>       the guild's short tag on the Roster ("AG")
+--   home              the home guild's name ("" for none)
+--   mainInHome        "1" while a player's main must be in the home guild
+-- The newest card per subject wins (value time, then author), wherever it
+-- was held, so every add-on settles on the same Fellowship.
+--
+-- Pure: Resolve takes the cards and our guild's name.
+local FellowshipLinks = {
+    KIND = "fellowship",
+    HOME_SUBJECT = "home",
+    MAIN_IN_HOME_SUBJECT = "mainInHome",
+    -- The game's own limit on a guild's name, in letters; bytes allow
+    -- accented ones.
+    MAX_GUILD_BYTES = 48,
+    MAX_TAG = 6,
+    STATUS_SELF = "self",
+    STATUS_LINKED = "linked",
+    STATUS_WAITING = "waiting",
+    STATUS_INCOMING = "incoming",
+}
+addon.FellowshipLinks = FellowshipLinks
+
+-- Status order in the list: ours, then linked, waiting and incoming.
+local STATUS_ORDER = { self = 1, linked = 2, waiting = 3, incoming = 4 }
+
+local function isText(value)
+    return type(value) == "string" and value ~= ""
+end
+
+-- Whether `name` can be a guild's name: text, not too long, and free of
+-- the characters subjects use to split.
+function FellowshipLinks.IsGuildName(name)
+    return isText(name) and #name <= FellowshipLinks.MAX_GUILD_BYTES and string.find(name, "[|\30\31]") == nil
+        and string.find(name, "%S") ~= nil
+end
+
+-- Whether `tag` can be a guild's tag.
+function FellowshipLinks.IsTag(tag)
+    return isText(tag) and #tag <= FellowshipLinks.MAX_TAG and string.find(tag, "|", 1, true) == nil
+        and string.find(tag, "%S") ~= nil
+end
+
+-- A guild's name as typed: spaces round it and runs of spaces inside it
+-- dropped. Nil when it can't be a guild's name.
+function FellowshipLinks.Tidy(name)
+    if type(name) ~= "string" then
+        return nil
+    end
+    local tidied = string.gsub(string.gsub(name, "^%s+", ""), "%s+$", "")
+    tidied = string.gsub(tidied, "%s+", " ")
+    return FellowshipLinks.IsGuildName(tidied) and tidied or nil
+end
+
+-- The tag a guild has until an officer sets one: its words' initials
+-- ("Asgard's Guild" -> "AG"), or a one-word name's first three letters.
+function FellowshipLinks.DefaultTag(name)
+    if not isText(name) then
+        return ""
+    end
+    local initials, words = {}, 0
+    local word
+    for word in string.gmatch(name, "%S+") do
+        words = words + 1
+        local letter = string.match(word, "%w")
+        if letter ~= nil then
+            table.insert(initials, string.upper(letter))
+        end
+    end
+    if words <= 1 then
+        return string.sub(string.gsub(name, "%W", ""), 1, 3)
+    end
+    return string.sub(table.concat(initials), 1, FellowshipLinks.MAX_TAG)
+end
+
+function FellowshipLinks.ListSubject(from, to)
+    return "list:" .. from .. "|" .. to
+end
+
+function FellowshipLinks.TagSubject(guild)
+    return "tag:" .. guild
+end
+
+-- What a fellowship card's subject is about: "list", from, to; "tag",
+-- guild; "home"; "mainInHome"; or nil.
+function FellowshipLinks.ParseSubject(subject)
+    if subject == FellowshipLinks.HOME_SUBJECT or subject == FellowshipLinks.MAIN_IN_HOME_SUBJECT then
+        return subject
+    end
+    if type(subject) ~= "string" then
+        return nil
+    end
+    local from, to = string.match(subject, "^list:([^|]+)|([^|]+)$")
+    if from ~= nil and FellowshipLinks.IsGuildName(from) and FellowshipLinks.IsGuildName(to) and from ~= to then
+        return "list", from, to
+    end
+    local guild = string.match(subject, "^tag:(.+)$")
+    if guild ~= nil and FellowshipLinks.IsGuildName(guild) then
+        return "tag", guild
+    end
+    return nil
+end
+
+-- Whether `card`'s subject and value make sense for a fellowship card.
+function FellowshipLinks.IsValid(card)
+    local what = FellowshipLinks.ParseSubject(card.s)
+    if what == "list" or what == FellowshipLinks.MAIN_IN_HOME_SUBJECT then
+        return card.v == "1" or card.v == ""
+    end
+    if what == "tag" then
+        return FellowshipLinks.IsTag(card.v)
+    end
+    if what == FellowshipLinks.HOME_SUBJECT then
+        return card.v == "" or FellowshipLinks.IsGuildName(card.v)
+    end
+    return false
+end
+
+local function card(subject, value, author, now)
+    return { k = FellowshipLinks.KIND, s = subject, v = value, t = now, a = author, g = now }
+end
+
+-- Guild `from` lists (or, `listed` false, stops listing) guild `to`.
+function FellowshipLinks.ListCard(from, to, listed, author, now)
+    return card(FellowshipLinks.ListSubject(from, to), listed and "1" or "", author, now)
+end
+
+function FellowshipLinks.TagCard(guild, tag, author, now)
+    return card(FellowshipLinks.TagSubject(guild), tag, author, now)
+end
+
+-- `guild` becomes home, or none with nil.
+function FellowshipLinks.HomeCard(guild, author, now)
+    return card(FellowshipLinks.HOME_SUBJECT, guild or "", author, now)
+end
+
+function FellowshipLinks.MainInHomeCard(on, author, now)
+    return card(FellowshipLinks.MAIN_IN_HOME_SUBJECT, on and "1" or "", author, now)
+end
+
+-- The newest valid fellowship card per subject among `cards`.
+local function newest(cards)
+    local held = {}
+    local index
+    for index = 1, #(cards or {}) do
+        local candidate = cards[index]
+        if type(candidate) == "table" and candidate.k == FellowshipLinks.KIND and addon.CardStore.IsCard(candidate)
+            and FellowshipLinks.IsValid(candidate)
+        then
+            local current = held[candidate.s]
+            if current == nil or addon.CardStore.IsNewerStamp(candidate.t, candidate.a, current.t, current.a) then
+                held[candidate.s] = candidate
+            end
+        end
+    end
+    return held
+end
+
+-- The Fellowship as `ours` (our guild's name) sees it from `cards` (any
+-- fellowship cards, from any guild's store):
+--   ours        our guild's name
+--   guilds      a list, ours first, then linked, waiting and incoming
+--               guilds (each by name): { name, status, tag, home,
+--               listedAt, listedBy (our newest listing of it),
+--               listsUsAt (its newest listing of us) }
+--   linked      set of the linked guilds' names, ours included
+--   linkedCount how many guilds are linked, ours included
+--   home        the home guild's name, only while it's linked; else nil
+--   mainInHome  whether the switch is on (it only bites with a home)
+function FellowshipLinks.Resolve(ours, cards)
+    local held = newest(cards)
+    -- Who lists whom, from the live listings.
+    local lists = {}
+    local subject, chosen
+    for subject, chosen in pairs(held) do
+        local what, from, to = FellowshipLinks.ParseSubject(subject)
+        if what == "list" and chosen.v == "1" then
+            lists[from] = lists[from] or {}
+            lists[from][to] = chosen
+        end
+    end
+    local function mutual(a, b)
+        return lists[a] ~= nil and lists[a][b] ~= nil and lists[b] ~= nil and lists[b][a] ~= nil
+    end
+
+    -- Linked: every guild reached from ours through mutual pairs.
+    local linked, count = { [ours] = true }, 1
+    local queue = { ours }
+    while #queue > 0 do
+        local guild = table.remove(queue, 1)
+        local other
+        for other in pairs(lists[guild] or {}) do
+            if not linked[other] and mutual(guild, other) then
+                linked[other] = true
+                count = count + 1
+                table.insert(queue, other)
+            end
+        end
+    end
+
+    local entries, byName = {}, {}
+    local function entry(name, status)
+        if byName[name] ~= nil then
+            return
+        end
+        local tagCard = held[FellowshipLinks.TagSubject(name)]
+        local ourListing = lists[ours] and lists[ours][name] or nil
+        local theirListing = lists[name] and lists[name][ours] or nil
+        byName[name] = {
+            name = name,
+            status = status,
+            tag = tagCard and tagCard.v or FellowshipLinks.DefaultTag(name),
+            listedAt = ourListing and ourListing.t or nil,
+            listedBy = ourListing and addon.CardStore.FirstAuthor(ourListing) or nil,
+            listsUsAt = theirListing and theirListing.t or nil,
+        }
+        table.insert(entries, byName[name])
+    end
+    entry(ours, FellowshipLinks.STATUS_SELF)
+    local name
+    for name in pairs(linked) do
+        entry(name, FellowshipLinks.STATUS_LINKED)
+    end
+    for name in pairs(lists[ours] or {}) do
+        entry(name, FellowshipLinks.STATUS_WAITING)
+    end
+    local from, listed
+    for from, listed in pairs(lists) do
+        if listed[ours] ~= nil then
+            entry(from, FellowshipLinks.STATUS_INCOMING)
+        end
+    end
+    table.sort(entries, function(a, b)
+        if STATUS_ORDER[a.status] ~= STATUS_ORDER[b.status] then
+            return STATUS_ORDER[a.status] < STATUS_ORDER[b.status]
+        end
+        return a.name < b.name
+    end)
+
+    local homeCard = held[FellowshipLinks.HOME_SUBJECT]
+    local home = homeCard and homeCard.v ~= "" and linked[homeCard.v] and homeCard.v or nil
+    local index
+    for index = 1, #entries do
+        entries[index].home = entries[index].name == home
+    end
+    local switch = held[FellowshipLinks.MAIN_IN_HOME_SUBJECT]
+    return {
+        ours = ours,
+        guilds = entries,
+        linked = linked,
+        linkedCount = count,
+        home = home,
+        mainInHome = switch ~= nil and switch.v == "1",
+    }
+end

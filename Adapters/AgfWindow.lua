@@ -94,7 +94,9 @@ Window.__index = Window
 --   settings      the SettingsModel the Settings page's switches use
 --   settingsTabs  a list of { id, label, heading, rows = { { id, label, info } } },
 --                 each row a toggle in `settings`; `heading` (optional) is a
---                 small label above the tab's rows
+--                 small label above the tab's rows. A tab with draw(content,
+--                 ui) (optional) draws its own content instead, and
+--                 onShow() (optional) runs each time it's shown
 --   character     function() -> { name, level, className, classColor }
 --   profile       optional function() -> the user's own player id, or nil
 --                 and why it isn't known: the sidebar's name opens it on
@@ -420,6 +422,9 @@ function Window:buildSettingsPage(frame)
         local content = ui:frame("Frame", page.body)
         content:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, -Theme.SPACING.l)
         content:SetPoint("BOTTOMRIGHT", page.body, "BOTTOMRIGHT", 0, 0)
+        if tabs[index].draw ~= nil then
+            tabs[index].draw(content, ui)
+        end
         local rows = tabs[index].rows or {}
         local top = 0
         if tabs[index].heading ~= nil then
@@ -439,6 +444,7 @@ function Window:buildSettingsPage(frame)
         contents[tabs[index].id] = content
     end
     self.settingsContents = contents
+    self.settingsTabs = tabs
     self.pages[AgfWindow.SETTINGS] = page
     if items[1] ~= nil then
         self:showSettingsTab(items[1].id)
@@ -606,6 +612,13 @@ function Window:showSettingsTab(id)
             content:Show()
         else
             content:Hide()
+        end
+    end
+    local index
+    for index = 1, #(self.settingsTabs or {}) do
+        local tab = self.settingsTabs[index]
+        if tab.id == id and tab.onShow ~= nil then
+            tab.onShow()
         end
     end
 end
@@ -962,6 +975,9 @@ function Window:ShowPage(id, argument)
     if id == AgfWindow.SETTINGS then
         self:CloseSettingsPopup()
         self.gear:Hide()
+        if self.settingsTab ~= nil then
+            self:showSettingsTab(self.settingsTab)
+        end
     else
         self.gearModule = id
         self.gear:Show()

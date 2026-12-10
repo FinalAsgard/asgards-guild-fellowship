@@ -37,6 +37,10 @@ local shareOfficerCard = function() end
 -- (set up with guild sync below).
 local settingCards = function() end
 local settingsToCards = function() end
+-- Settings › Fellowship: the linked guilds, read and edited (set up with
+-- guild sync below), its tab once drawn, and fellowship cards taken in.
+-- On the add-on's table: the main chunk has no locals to spare.
+addon.fellowship = { cards = function() end }
 -- Membership dates on cards (set up with the dates below).
 local dateCards = function() end
 local datesToCards = function() end
@@ -1783,6 +1787,49 @@ if clientProfile.supported then
                     { id = "showGuildMap", label = "Show guildmates on the map and minimap",
                         info = "Shows a dot for each guildmate who shares their location." },
                 },
+            },
+            -- The guilds linked into the Fellowship (FellowshipLinks).
+            {
+                id = "fellowship",
+                label = "Fellowship",
+                draw = function(content, ui)
+                    addon.fellowship.tab = addon.FellowshipSettings.Create(content, ui, {
+                        view = function()
+                            return addon.fellowship.view and addon.fellowship.view() or nil
+                        end,
+                        onAdd = function(name)
+                            return addon.fellowship.add(name)
+                        end,
+                        onRemove = function(name)
+                            addon.fellowship.list(name, false)
+                        end,
+                        onListBack = function(name)
+                            addon.fellowship.list(name, true)
+                        end,
+                        onHome = function(name)
+                            addon.fellowship.home(name)
+                        end,
+                        onTag = function(name, tag)
+                            addon.fellowship.tag(name, tag)
+                        end,
+                        onMainInHome = function(on)
+                            addon.fellowship.mainInHome(on)
+                        end,
+                        formatDate = function(at)
+                            return client:FormatDate(at)
+                        end,
+                        nameOf = function(key)
+                            local _, partition = rosterController:QuietContext()
+                            local character = partition and partition:GetCharacter(key) or nil
+                            return character and character.name or string.match(key, "^[^%-]+") or key
+                        end,
+                    })
+                end,
+                onShow = function()
+                    if addon.fellowship.tab ~= nil then
+                        addon.fellowship.tab:Refresh()
+                    end
+                end,
             },
         },
         -- The sidebar's own name opens the user's own player.
@@ -5281,6 +5328,115 @@ if clientProfile.supported then
             guildMail:OnWelcomeChanged()
         end
     end
+    -- The Fellowship (FellowshipLinks): our guild's officers' cards, plus
+    -- those of any other guild on this realm the account has saved.
+    addon.fellowship.view = function()
+        local guild, partition = rosterController:QuietContext()
+        local store = rosterController:Store()
+        if guild == nil or store == nil then
+            return nil
+        end
+        local cards = {}
+        store:EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card)
+            table.insert(cards, card)
+        end)
+        local view = addon.FellowshipLinks.Resolve(guild.name, cards)
+        view.canEdit = selfIsOfficer()
+        local players = {}
+        local count = 0
+        partition:EachCharacter(function(_, character)
+            if not players[character.player] and character.departed == nil then
+                players[character.player] = true
+                count = count + 1
+            end
+        end)
+        view.players = count > 0 and count or nil
+        return view
+    end
+    -- Writes and sends a fellowship card made by `make(guildName, author,
+    -- now)`. False and why not when it can't be.
+    addon.fellowship.write = function(make)
+        local guild = rosterController:QuietContext()
+        local roster, author, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+        if guild == nil or roster == nil or author == nil or now == nil then
+            return false, "the roster isn't ready yet"
+        end
+        if not selfIsOfficer() then
+            return false, "only officers can change the Fellowship"
+        end
+        local card = make(guild.name, author, now)
+        if card == nil or not roster.store:Merge(card) then
+            return false, "nothing changed"
+        end
+        cardSync:Send({ card })
+        return true
+    end
+    addon.fellowship.tell = function(text)
+        client:Print(addon.Identity.chatPrefix .. " " .. text)
+    end
+    addon.fellowship.add = function(typed)
+        local name = addon.FellowshipLinks.Tidy(typed)
+        if name == nil then
+            addon.fellowship.tell("Type the guild's name exactly as it shows in game.")
+            return false
+        end
+        local view = addon.fellowship.view()
+        if view ~= nil and name == view.ours then
+            addon.fellowship.tell("That's this guild.")
+            return false
+        end
+        local done, reason = addon.fellowship.write(function(ours, author, now)
+            return addon.FellowshipLinks.ListCard(ours, name, true, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't add " .. name .. ": " .. tostring(reason) .. ".")
+        end
+        return done
+    end
+    addon.fellowship.list = function(name, listed)
+        local done, reason = addon.fellowship.write(function(ours, author, now)
+            return addon.FellowshipLinks.ListCard(ours, name, listed, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't change " .. tostring(name) .. ": " .. tostring(reason) .. ".")
+        end
+        return done
+    end
+    addon.fellowship.home = function(name)
+        return addon.fellowship.write(function(_, author, now)
+            return addon.FellowshipLinks.HomeCard(name, author, now)
+        end)
+    end
+    addon.fellowship.tag = function(name, typed)
+        local tag = string.gsub(string.gsub(typed or "", "^%s+", ""), "%s+$", "")
+        if tag == "" then
+            tag = addon.FellowshipLinks.DefaultTag(name)
+        end
+        if not addon.FellowshipLinks.IsTag(tag) then
+            addon.fellowship.tell("A tag is 1 to " .. addon.FellowshipLinks.MAX_TAG .. " letters.")
+            return false
+        end
+        return addon.fellowship.write(function(_, author, now)
+            return addon.FellowshipLinks.TagCard(name, tag, author, now)
+        end)
+    end
+    addon.fellowship.mainInHome = function(on)
+        return addon.fellowship.write(function(_, author, now)
+            return addon.FellowshipLinks.MainInHomeCard(on, author, now)
+        end)
+    end
+    -- Fellowship cards heard from guildmates: the tab shows them.
+    addon.fellowship.cards = function(cards)
+        local index
+        for index = 1, #cards do
+            if cards[index].k == addon.FellowshipLinks.KIND then
+                if addon.fellowship.tab ~= nil then
+                    addon.fellowship.tab:Refresh()
+                end
+                return
+            end
+        end
+    end
     -- The guild ad and Welcome mail settings, and who was welcomed, that
     -- this add-on held before guild sync v2, as its own copy of their
     -- cards, so catching up compares and carries them.
@@ -5406,6 +5562,7 @@ if clientProfile.supported then
             end
             promotions.requirementCards(cards)
             settingCards(cards)
+            addon.fellowship.cards(cards)
             dateCards(cards)
             officerCards(cards)
             local index
