@@ -24,6 +24,10 @@ local _, addon = ...
 --   snooze { t = "snooze", rank, days, at, by }: how many days Not ready
 --         snoozes a character at `rank` (1 or more), SNOOZE_MIN to
 --         SNOOZE_MAX. A rank with no record snoozes for SNOOZE_DEFAULT.
+--   place { t = "place", rank, alts?, altDays?, mainDays?, at, by }:
+--         linked guilds' placement rules at `rank` (see PlacementPolicy):
+--         how many alts a player may have in the guild, and how many days
+--         an alt or the main may be offline; each missing is no limit.
 -- An add-on that doesn't know a record's type refuses that record alone,
 -- so a newer type doesn't stop an older add-on taking the rest.
 -- The newest record wins per item (and per rank name and setting), with sync's
@@ -35,6 +39,13 @@ local _, addon = ...
 -- see CardFor and RecordOf), so guild sync v2 carries it through any
 -- add-on user and it outlives the officer who set it. The saved table is
 -- this add-on's copy of the cards.
+--
+-- Linked guilds: each guild has its own requirements, and ranks are never
+-- matched across guilds. A record made while guilds are linked names its
+-- guild (`guild`, and its card's subject starts "<guild>|"), so it reaches
+-- the other guilds' add-ons over the Fellowship's channel and lands in
+-- that guild's requirements alone. A record with none belongs to the guild
+-- whose guild chat carried it.
 --
 -- Pure: the caller passes the saved table and the clock.
 local RankRequirements = {
@@ -51,6 +62,9 @@ local RankRequirements = {
     KIND_DISCORD = "discord",
     -- The Discord bridge verified the player (DiscordSightings).
     KIND_DISCORD_VERIFIED = "discord-verified",
+    -- Linked guilds: the player's highest character in guild `inGuild` is
+    -- at rank `n` (an index in that guild's own rank list) or above.
+    KIND_GUILD_RANK = "guild-rank",
     -- The Discord check's old default label, shown as the new one.
     OLD_DISCORD_LABEL = "Has a Discord name set",
     MAX_LABEL = 60,
@@ -61,6 +75,9 @@ local RankRequirements = {
     SNOOZE_DEFAULT = 7,
     SNOOZE_MIN = 1,
     SNOOZE_MAX = 90,
+    -- Placement rules' limits.
+    MAX_ALTS = 50,
+    MAX_DAYS = 3650,
 }
 addon.RankRequirements = RankRequirements
 
@@ -75,6 +92,7 @@ RankRequirements.KINDS = {
     [RankRequirements.KIND_ADDON] = "Has the Guild Fellowship Addon",
     [RankRequirements.KIND_DISCORD] = "Has Discord ID",
     [RankRequirements.KIND_DISCORD_VERIFIED] = "Discord linked to Battle.net",
+    [RankRequirements.KIND_GUILD_RANK] = "At least rank",
 }
 
 -- The automated kinds, in the order the editor lists them. A rank has at
@@ -87,6 +105,7 @@ RankRequirements.AUTOMATED_ORDER = {
     RankRequirements.KIND_ADDON,
     RankRequirements.KIND_DISCORD,
     RankRequirements.KIND_DISCORD_VERIFIED,
+    RankRequirements.KIND_GUILD_RANK,
 }
 
 -- The automated kinds, each with the range of its `n`, the label an item
@@ -103,6 +122,9 @@ RankRequirements.AUTOMATED = {
     [RankRequirements.KIND_ADDON] = { label = "Has the Guild Fellowship Addon", legacyNumber = true },
     -- The player has a Discord ID on file.
     [RankRequirements.KIND_DISCORD] = { label = "Has Discord ID" },
+    -- Linked guilds only: its label names the rank and guild ("Disciple
+    -- in Asgard's Guild"), as the officer's add-on knew them.
+    [RankRequirements.KIND_GUILD_RANK] = { low = 0, high = 9, label = "Rank %d", number = "Rank", inGuild = true },
     -- The Discord bridge saw the player talk in the guild's Discord with
     -- Battle.net linked.
     [RankRequirements.KIND_DISCORD_VERIFIED] = { label = "Discord linked to Battle.net" },
@@ -133,11 +155,21 @@ function RankRequirements.IsRecord(record)
     if type(record) ~= "table" or not isStamp(record) or not isWhole(record.rank, 0, RankRequirements.MAX_RANK) then
         return false
     end
+    if record.guild ~= nil and not (isText(record.guild) and #record.guild <= RankRequirements.MAX_LABEL
+        and string.find(record.guild, "|", 1, true) == nil)
+    then
+        return false
+    end
     if record.t == "rank" then
         return isText(record.name) and #record.name <= RankRequirements.MAX_LABEL
     end
     if record.t == "match" then
         return record.rank >= 1 and type(record.on) == "boolean"
+    end
+    if record.t == "place" then
+        return (record.alts == nil or isWhole(record.alts, 0, RankRequirements.MAX_ALTS))
+            and (record.altDays == nil or isWhole(record.altDays, 1, RankRequirements.MAX_DAYS))
+            and (record.mainDays == nil or isWhole(record.mainDays, 1, RankRequirements.MAX_DAYS))
     end
     if record.t == "snooze" then
         return record.rank >= 1 and isWhole(record.days, RankRequirements.SNOOZE_MIN, RankRequirements.SNOOZE_MAX)
@@ -149,6 +181,13 @@ function RankRequirements.IsRecord(record)
         return false
     end
     local automated = RankRequirements.AUTOMATED[record.kind]
+    if automated ~= nil and automated.inGuild then
+        if not (isText(record.inGuild) and #record.inGuild <= RankRequirements.MAX_LABEL) then
+            return false
+        end
+    elseif record.inGuild ~= nil then
+        return false
+    end
     if automated == nil then
         return record.n == nil
     end
@@ -181,7 +220,9 @@ end
 function RankRequirements.NumberProblem(kind, n)
     local automated = RankRequirements.AUTOMATED[kind]
     if automated ~= nil and automated.low ~= nil and not isWhole(n, automated.low, automated.high) then
-        return (kind == RankRequirements.KIND_LEVEL and "a level" or "a number of days") .. " needs to be "
+        local what = kind == RankRequirements.KIND_LEVEL and "a level"
+            or kind == RankRequirements.KIND_GUILD_RANK and "a rank" or "a number of days"
+        return what .. " needs to be "
             .. automated.low .. " to " .. automated.high
     end
     return nil
@@ -197,7 +238,9 @@ local function copy(record)
 end
 
 -- `saved` is the table to keep the requirements in, filled in when empty.
--- options.isOfficer(key) -> boolean.
+-- options.isOfficer(key) -> boolean; options.guild: the guild they're
+-- for, named on every record made here (nil while only one guild is
+-- linked).
 function RankRequirements.Create(saved, options)
     if type(saved.items) ~= "table" then
         saved.items = {}
@@ -211,12 +254,16 @@ function RankRequirements.Create(saved, options)
     if type(saved.snoozes) ~= "table" then
         saved.snoozes = {}
     end
+    if type(saved.places) ~= "table" then
+        saved.places = {}
+    end
     options = options or {}
     return setmetatable({
         saved = saved,
         isOfficer = options.isOfficer or function()
             return false
         end,
+        guild = options.guild,
     }, Requirements)
 end
 
@@ -228,9 +275,9 @@ end
 RankRequirements.CARD_KIND = "rankreq"
 
 -- Where each type of record is kept in the saved table.
-local STORES = { rank = "ranks", match = "matches", snooze = "snoozes", item = "items" }
+local STORES = { rank = "ranks", match = "matches", snooze = "snoozes", item = "items", place = "places" }
 -- The order a snapshot lists the types in.
-local TYPE_ORDER = { rank = 1, match = 2, snooze = 3, item = 4 }
+local TYPE_ORDER = { rank = 1, match = 2, snooze = 3, item = 4, place = 5 }
 
 -- A record's key within its type's store.
 local function storeKey(record)
@@ -240,17 +287,34 @@ local function storeKey(record)
     return rankKey(record.rank)
 end
 
--- The card for `record`: about its type and key ("item:<id>",
--- "rank:r3"), stamped with its own time and author.
+-- A record's card subject: its type and key ("item:<id>", "rank:r3"),
+-- after its guild when it names one ("Iron Vanguard|rank:r3").
+local function subjectOf(record)
+    local subject = record.t .. ":" .. storeKey(record)
+    if record.guild ~= nil then
+        return record.guild .. "|" .. subject
+    end
+    return subject
+end
+
+-- The card for `record`, stamped with its own time and author.
 function RankRequirements.CardFor(record)
-    return addon.SettingCards.ToCard(RankRequirements.CARD_KIND, record.t .. ":" .. storeKey(record), record)
+    return addon.SettingCards.ToCard(RankRequirements.CARD_KIND, subjectOf(record), record)
+end
+
+-- The guild a requirement card names, or nil for one that names none.
+function RankRequirements.GuildOfCard(card)
+    if type(card) ~= "table" or type(card.s) ~= "string" then
+        return nil
+    end
+    return string.match(card.s, "^([^|]+)|")
 end
 
 -- The record `card` carries, or nil when it isn't one.
 function RankRequirements.RecordOf(card)
     local record = addon.SettingCards.FromCard(card)
     if record == nil or not RankRequirements.IsRecord(record)
-        or card.s ~= record.t .. ":" .. storeKey(record)
+        or card.s ~= subjectOf(record)
     then
         return nil
     end
@@ -372,6 +436,50 @@ function Requirements:SnoozeDays(rank)
     return RankRequirements.SNOOZE_DEFAULT
 end
 
+-- Linked guilds: the placement rules (see PlacementPolicy), rank ->
+-- { alts, altDays, mainDays }, each nil for no limit; a rank with none
+-- isn't listed.
+function Requirements:Placement()
+    local rules = {}
+    local _, record
+    for _, record in pairs(self.saved.places) do
+        if RankRequirements.IsRecord(record) and record.t == "place"
+            and (record.alts ~= nil or record.altDays ~= nil or record.mainDays ~= nil)
+        then
+            rules[record.rank] = { alts = record.alts, altDays = record.altDays, mainDays = record.mainDays }
+        end
+    end
+    return rules
+end
+
+-- An officer sets `rank`'s placement rule `field` ("alts", "altDays" or
+-- "mainDays") to `value`, nil for no limit. Returns the records to share,
+-- or nil and why not.
+function Requirements:SetPlacement(rank, field, value, author, at)
+    if not isWhole(rank, 0, RankRequirements.MAX_RANK) then
+        return nil, "that rank can't have placement rules"
+    end
+    local high = field == "alts" and RankRequirements.MAX_ALTS or RankRequirements.MAX_DAYS
+    local low = field == "alts" and 0 or 1
+    if field ~= "alts" and field ~= "altDays" and field ~= "mainDays" then
+        return nil, "unknown placement rule"
+    end
+    if value ~= nil and not isWhole(value, low, high) then
+        return nil, (field == "alts" and "alts" or "days") .. " need to be " .. low .. " to " .. high
+            .. ", or empty for no limit"
+    end
+    local held = self.saved.places[rankKey(rank)]
+    local record = { t = "place", rank = rank }
+    if RankRequirements.IsRecord(held) then
+        record.alts, record.altDays, record.mainDays = held.alts, held.altDays, held.mainDays
+    end
+    if record[field] == value then
+        return {}
+    end
+    record[field] = value
+    return self:commit({ self:stamped(record, author, at) }, author)
+end
+
 -- True when `rank` has requirements and was set up under another name than
 -- `gameName`, the game's name for that rank index now.
 function Requirements:Mismatch(rank, gameName)
@@ -400,6 +508,7 @@ function Requirements:commit(records, author)
     end
     local index
     for index = 1, #records do
+        records[index].guild = self.guild
         if not RankRequirements.IsRecord(records[index]) then
             return nil, "that can't be saved"
         end
@@ -426,7 +535,7 @@ end
 -- list, stamping the rank's current name `rankName` too. An automated kind
 -- needs its number `n`, and a blank label becomes DefaultLabel. Returns
 -- the records to share, or nil and why not.
-function Requirements:Add(rank, label, kind, rankName, author, at, n)
+function Requirements:Add(rank, label, kind, rankName, author, at, n, inGuild)
     if RankRequirements.KINDS[kind] == nil then
         return nil, "unknown kind of item"
     end
@@ -454,8 +563,8 @@ function Requirements:Add(rank, label, kind, rankName, author, at, n)
         id = tostring(author) .. ":" .. tostring(at) .. ":" .. suffix
     end
     local records = {
-        self:stamped({ t = "item", id = id, rank = rank, label = label, kind = kind, n = n, position = position },
-            author, at),
+        self:stamped({ t = "item", id = id, rank = rank, label = label, kind = kind, n = n, position = position,
+            inGuild = inGuild }, author, at),
     }
     table.insert(records, self:nameRecord(rank, rankName, author, at))
     return self:commit(records, author)
@@ -549,8 +658,9 @@ end
 -- An officer turns automated check `kind` on (with its number `n`, when it
 -- takes one) or off for `rank`. Turning on a check already on sets its
 -- number; turning one off deletes every item of that kind at the rank.
+-- The guild rank check also takes its guild `inGuild` and its `label`.
 -- Returns the records to share, or nil and why not.
-function Requirements:SetAutomated(rank, kind, enabled, n, rankName, author, at)
+function Requirements:SetAutomated(rank, kind, enabled, n, rankName, author, at, inGuild, label)
     if not RankRequirements.IsAutomated(kind) then
         return nil, "unknown kind of check"
     end
@@ -573,6 +683,23 @@ function Requirements:SetAutomated(rank, kind, enabled, n, rankName, author, at)
             end
         end
         return records
+    end
+    if kind == RankRequirements.KIND_GUILD_RANK then
+        if not isText(inGuild) then
+            return nil, "pick a guild"
+        end
+        if RankRequirements.NumberProblem(kind, n) then
+            return nil, RankRequirements.NumberProblem(kind, n)
+        end
+        if held == nil then
+            return self:Add(rank, label or "", kind, rankName, author, at, n, inGuild)
+        end
+        if held.n == n and held.inGuild == inGuild and (label == nil or held.label == label) then
+            return {}
+        end
+        return self:change(held.id, author, at, function(record)
+            record.n, record.inGuild, record.label = n, inGuild, label or record.label
+        end)
     end
     if held == nil then
         return self:Add(rank, "", kind, rankName, author, at, n)

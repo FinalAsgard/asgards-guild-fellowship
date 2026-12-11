@@ -22,6 +22,11 @@ local _, addon = ...
 -- listings and asks never wait on sync's limit or the live messages';
 -- they too are copied under the sync prefix for older versions.
 --
+-- Linked guilds (see FellowshipNetwork) share a hidden custom channel:
+-- once joined (UseChannel), BroadcastChannel sends there, paced a
+-- message every CHANNEL_GAP_SECONDS, a best guess until `/agf probe
+-- channel` measures what the channel takes.
+--
 -- Every message sent carries the add-on's release version (SetVersion) as
 -- its VERSION_FIELD, which older versions ignore, and every message heard
 -- passes its sender's on to OnHeard.
@@ -29,6 +34,9 @@ local Comm = {
     DISTRIBUTION = "GUILD",
     WHISPER = "WHISPER",
     OFFICER = "OFFICER",
+    CHANNEL = "CHANNEL",
+    -- Best-guess pacing on the Fellowship's channel.
+    CHANNEL_GAP_SECONDS = 0.25,
     PRIORITY = "BULK",
     PRIORITY_NORMAL = "NORMAL",
     PRIORITY_ALERT = "ALERT",
@@ -59,12 +67,13 @@ end
 
 -- Starts listening: onMessage(message, sender, prefix) runs for every guild
 -- message with this prefix that deserializes to a table, onWhisper(message,
--- sender, prefix), when given, for every whispered one, and
+-- sender, prefix), when given, for every whispered one,
 -- onOfficer(message, sender, prefix), when given, for every one sent to the
--- officer channel. `prefix` is the one it came under, so a copy sent under
+-- officer channel, and onChannel(message, sender, prefix), when given, for
+-- every one sent to a custom channel (the Fellowship's). `prefix` is the one it came under, so a copy sent under
 -- two can be told from a message sent twice. Returns
 -- false when the libraries are missing, so sync simply stays off.
-function Endpoint:Start(onMessage, onWhisper, onOfficer)
+function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel)
     if self.endpoint ~= nil then
         return true
     end
@@ -80,7 +89,8 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer)
     local function heard(prefix, text, distribution, sender)
         local receive = distribution == Comm.DISTRIBUTION and onMessage
             or distribution == Comm.WHISPER and onWhisper
-            or distribution == Comm.OFFICER and onOfficer or nil
+            or distribution == Comm.OFFICER and onOfficer
+            or distribution == Comm.CHANNEL and onChannel or nil
         if type(text) ~= "string" or type(sender) ~= "string" then
             return
         end
@@ -193,6 +203,64 @@ end
 -- couldn't be sent.
 function Endpoint:BroadcastLfg(message)
     return self:send(message, Comm.DISTRIBUTION, nil, Comm.PRIORITY_NORMAL, "lfg")
+end
+
+-- Sends to channel number `number` from now on (nil: none).
+function Endpoint:UseChannel(number)
+    self.channelNumber = type(number) == "number" and number or nil
+    if self.channelNumber == nil then
+        self.channelQueue = nil
+    end
+end
+
+-- Whether a channel is in use.
+function Endpoint:HasChannel()
+    return self.channelNumber ~= nil
+end
+
+-- Sends `message` to the channel in use at `priority` (BULK when nil),
+-- paced: one message every CHANNEL_GAP_SECONDS, the rest waiting in turn.
+-- `unpaced` sends at once (the probe). Returns false without a channel or
+-- when it couldn't be sent; true when it was sent, or is waiting its turn.
+function Endpoint:BroadcastChannel(message, priority, unpaced)
+    if self.channelNumber == nil or self.endpoint == nil or type(message) ~= "table" then
+        return false
+    end
+    if unpaced then
+        return self:send(message, Comm.CHANNEL, self.channelNumber, priority or Comm.PRIORITY, false)
+    end
+    self.channelQueue = self.channelQueue or {}
+    table.insert(self.channelQueue, { message = message, priority = priority or Comm.PRIORITY })
+    if not self.pacing then
+        return self:drainChannel() ~= false
+    end
+    return true
+end
+
+-- Whether channel messages are still waiting their turn (or the last one
+-- went out less than CHANNEL_GAP_SECONDS ago).
+function Endpoint:ChannelPending()
+    return self.pacing == true or (self.channelQueue ~= nil and self.channelQueue[1] ~= nil)
+end
+
+-- Sends the next queued channel message, and waits the gap before the
+-- one after it. Returns whether that one was sent (nil with none).
+function Endpoint:drainChannel()
+    local queue = self.channelQueue
+    local next = queue and table.remove(queue, 1)
+    if next == nil or self.channelNumber == nil then
+        self.pacing = false
+        return nil
+    end
+    self.pacing = true
+    local sent = self:send(next.message, Comm.CHANNEL, self.channelNumber, next.priority, false)
+    if type(self.client.After) ~= "function" or not self.client:After(Comm.CHANNEL_GAP_SECONDS, function()
+        self:drainChannel()
+    end) then
+        -- With no timers there's no pacing.
+        self:drainChannel()
+    end
+    return sent
 end
 
 -- Whispers Guild LFG Board `message` to the character named `target`, as

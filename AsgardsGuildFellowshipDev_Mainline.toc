@@ -23,11 +23,13 @@ Adapters/WoW.lua
 Adapters/Theme.lua
 Adapters/Widgets.lua
 Adapters/AgfWindow.lua
+Adapters/FellowshipSettings.lua
 Adapters/PlayerCards.lua
 Adapters/PlayerDetailPanel.lua
 Adapters/FriendsPage.lua
 Adapters/RosterPage.lua
 Adapters/RequirementsEditor.lua
+Adapters/PlacementView.lua
 Adapters/RankManagementPage.lua
 Adapters/GuildLogPage.lua
 Adapters/NoteRequestsPage.lua
@@ -68,6 +70,10 @@ Core/CardStore.lua
 Core/CardRules.lua
 Core/CardDigest.lua
 Core/SettingCards.lua
+Core/FellowshipLinks.lua
+Core/FellowshipMerge.lua
+Core/MembershipCards.lua
+Core/FellowshipNetwork.lua
 Core/RosterProjection.lua
 Core/RequestEngine.lua
 Core/Requests.lua
@@ -128,6 +134,7 @@ Core/MembershipDates.lua
 Core/RankRequirements.lua
 Core/PromotionChecks.lua
 Core/PromotionPolicy.lua
+Core/PlacementPolicy.lua
 Core/RankUpViewModel.lua
 Core/PromotionsViewModel.lua
 Core/LocationProtocol.lua

@@ -37,6 +37,10 @@ local shareOfficerCard = function() end
 -- (set up with guild sync below).
 local settingCards = function() end
 local settingsToCards = function() end
+-- Settings › Fellowship: the linked guilds, read and edited (set up with
+-- guild sync below), its tab once drawn, and fellowship cards taken in.
+-- On the add-on's table: the main chunk has no locals to spare.
+addon.fellowship = { cards = function() end }
 -- Membership dates on cards (set up with the dates below).
 local dateCards = function() end
 local datesToCards = function() end
@@ -360,6 +364,10 @@ if clientProfile.supported then
             end
             recordOwnCharacter()
             observeMembership()
+            -- Linked guilds: the Fellowship's channel, and this guild's
+            -- membership for the others.
+            addon.fellowship.refresh()
+            addon.fellowship.network:Publish(true)
             -- Once ranks are known, catch up on promotion requirements and
             -- ticks; a rank change makes a character's ticks stale.
             promotions.prune()
@@ -1623,11 +1631,11 @@ if clientProfile.supported then
                             return promotions.due(search, rank, missing, sortBy, sortAscending)
                         end,
                         targets = function()
-                            local inputs = promotions.inputs()
+                            local inputs = promotions.inputs(true)
                             return inputs and addon.RankUpViewModel.Targets(inputs) or {}
                         end,
                         missing = function(rank)
-                            local inputs = promotions.inputs()
+                            local inputs = promotions.inputs(true)
                             if inputs == nil then
                                 return {}
                             end
@@ -1638,13 +1646,46 @@ if clientProfile.supported then
                             return promotions.players(search, filter)
                         end,
                         onSnooze = function(key)
-                            return promotions.snooze(key)
+                            return promotions.onRankPage(promotions.snooze, key)
                         end,
                         reach = function(playerId, key)
                             return promotions.reach(playerId, key)
                         end,
                         onTick = function(key, item, ticked, note)
-                            return promotions.tick(key, item, ticked, note)
+                            return promotions.onRankPage(promotions.tick, key, item, ticked, note)
+                        end,
+                        -- Linked guilds: the Placement tab.
+                        placement = {
+                            flagged = function(search, name)
+                                return promotions.placement(search, name)
+                            end,
+                            rules = function()
+                                return promotions.placementRules()
+                            end,
+                            setRule = function(_, rank, field, value)
+                                return promotions.setPlacement(rank, field, value)
+                            end,
+                            onWhisper = function(target)
+                                client:OpenWhisper(target)
+                            end,
+                            onOpen = function(playerId)
+                                agfWindow:Open("roster", playerId)
+                            end,
+                            onSettings = function()
+                                agfWindow.settingsTab = "fellowship"
+                                agfWindow:Open("settings")
+                            end,
+                            onError = function(text)
+                                rosterController:Print(text)
+                            end,
+                        },
+                        -- Linked guilds: the Guild picker.
+                        guilds = function()
+                            local fellowship = addon.fellowship.roster()
+                            return fellowship and fellowship.guilds or nil, (promotions.guildOf(true))
+                        end,
+                        onPickGuild = function(name)
+                            promotions.picked = name
                         end,
                         requirements = {
                             ranks = function()
@@ -1659,8 +1700,8 @@ if clientProfile.supported then
                             rename = function(_, id, label)
                                 return promotions.rename(id, label)
                             end,
-                            automated = function(rank, kind, enabled, n)
-                                return promotions.automated(rank, kind, enabled, n)
+                            automated = function(rank, kind, enabled, n, inGuild)
+                                return promotions.automated(rank, kind, enabled, n, inGuild)
                             end,
                             matchAlts = function(rank, on)
                                 return promotions.matchAlts(rank, on)
@@ -1678,9 +1719,10 @@ if clientProfile.supported then
                                 rosterController:Print(text)
                             end,
                         },
-                        -- The player panel beside the list.
+                        -- The player panel beside the list, its Rank tab for
+                        -- the picked guild.
                         detail = function(playerId, groupedShown)
-                            return friendsUi.detail(playerId, groupedShown)
+                            return promotions.onRankPage(friendsUi.detail, playerId, groupedShown)
                         end,
                         formatDate = function(at)
                             return client:FormatDate(at)
@@ -1783,6 +1825,49 @@ if clientProfile.supported then
                     { id = "showGuildMap", label = "Show guildmates on the map and minimap",
                         info = "Shows a dot for each guildmate who shares their location." },
                 },
+            },
+            -- The guilds linked into the Fellowship (FellowshipLinks).
+            {
+                id = "fellowship",
+                label = "Fellowship",
+                draw = function(content, ui)
+                    addon.fellowship.tab = addon.FellowshipSettings.Create(content, ui, {
+                        view = function()
+                            return addon.fellowship.view and addon.fellowship.view() or nil
+                        end,
+                        onAdd = function(name)
+                            return addon.fellowship.add(name)
+                        end,
+                        onRemove = function(name)
+                            addon.fellowship.list(name, false)
+                        end,
+                        onListBack = function(name)
+                            addon.fellowship.list(name, true)
+                        end,
+                        onHome = function(name)
+                            addon.fellowship.home(name)
+                        end,
+                        onTag = function(name, tag)
+                            addon.fellowship.tag(name, tag)
+                        end,
+                        onMainInHome = function(on)
+                            addon.fellowship.mainInHome(on)
+                        end,
+                        formatDate = function(at)
+                            return client:FormatDate(at)
+                        end,
+                        nameOf = function(key)
+                            local _, partition = rosterController:QuietContext()
+                            local character = partition and partition:GetCharacter(key) or nil
+                            return character and character.name or string.match(key, "^[^%-]+") or key
+                        end,
+                    })
+                end,
+                onShow = function()
+                    if addon.fellowship.tab ~= nil then
+                        addon.fellowship.tab:Refresh()
+                    end
+                end,
             },
         },
         -- The sidebar's own name opens the user's own player.
@@ -3741,15 +3826,20 @@ if clientProfile.supported then
     -- Guild sync: officers are ranks that can view officer notes, judged
     -- from the stored roster (current members only).
     officerAuthority = addon.OfficerAuthority.Create({
+        -- Only our own guild's ranks are judged by our guild's rank flags;
+        -- another linked guild's characters by their guild's word.
         rankOf = function(key)
             local guild, partition = rosterController:QuietContext()
-            if guild == nil or not partition:IsInGuild(key) then
+            if guild == nil or not partition:IsInGuild(key) or partition:GuildOf(key) ~= guild.name then
                 return nil
             end
             return partition:GetCharacter(key).rank
         end,
         rankCanViewOfficerNotes = function(rank)
             return comm:RankCanViewOfficerNotes(rank)
+        end,
+        elsewhere = function(key)
+            return addon.fellowship.network ~= nil and addon.fellowship.network:IsOfficerElsewhere(key)
         end,
     })
     -- The officers' guild log (see GuildLog): only an officer's add-on
@@ -4016,41 +4106,70 @@ if clientProfile.supported then
         if guild == nil or not selfIsOfficer() then
             return nil
         end
-        local log = guildLogs[partition.key]
+        -- Linked guilds share a partition: each keeps its own log.
+        local logKey = partition.key .. "|" .. guild.name
+        local log = guildLogs[logKey]
         if log == nil then
             log = addon.GuildLog.Create(partition:GetGuildLog())
-            guildLogs[partition.key] = log
+            guildLogs[logKey] = log
         end
         return log, normalizer
     end
+    -- Linked guilds: Rank management works on one guild at a time, picked
+    -- with its Guild picker (`promotions.picked`, nil for ours). The
+    -- guild it works on: its name, whether it's ours, and whether 2+
+    -- guilds are linked; nil without a guild. `page` false: always ours
+    -- (the game's guild roster's markers and the Roster's player panel).
+    promotions.guildOf = function(page)
+        local guild = rosterController:QuietContext()
+        if guild == nil then
+            return nil
+        end
+        local fellowship = addon.fellowship.roster()
+        if fellowship == nil then
+            return guild.name, true, false
+        end
+        local index
+        for index = 1, #fellowship.guilds do
+            if page and fellowship.guilds[index] == promotions.picked then
+                return promotions.picked, promotions.picked == guild.name, true
+            end
+        end
+        return guild.name, true, true
+    end
     -- Promotion requirements: officers edit them in Rank management; every
     -- add-on keeps them, and they travel as guild sync v2 cards (see
-    -- promotions.shareRequirements).
-    local function requirementsOf()
+    -- promotions.shareRequirements). Each linked guild has its own:
+    -- `name`'s (default: ours), named on the records made while linked.
+    local function requirementsOf(name)
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
             return nil
         end
-        return addon.RankRequirements.Create(partition:GetRankRequirements(), {
+        local _, _, linked = promotions.guildOf(false)
+        return addon.RankRequirements.Create(partition:GetRankRequirements(name or guild.name), {
             isOfficer = function(key)
                 return officerAuthority:IsOfficer(key)
             end,
+            guild = linked and (name or guild.name) or nil,
         })
     end
-    -- Officers' ticks: shared the same way.
-    local function checksOf()
+    -- Officers' ticks: shared the same way, over our guild's officer
+    -- channel, so another linked guild's are only those this add-on saw.
+    local function checksOf(name)
         local guild, partition = rosterController:QuietContext()
         if guild == nil then
             return nil
         end
+        name = name or guild.name
         local dates = datesOf(partition)
-        return addon.PromotionChecks.Create(partition:GetPromotionChecks(), {
+        return addon.PromotionChecks.Create(partition:GetPromotionChecks(name), {
             isOfficer = function(key)
                 return officerAuthority:IsOfficer(key)
             end,
             rankOf = function(key)
                 local character = partition:GetCharacter(key)
-                if character == nil or not partition:IsInGuild(key) then
+                if character == nil or not partition:IsInGuild(key) or partition:GuildOf(key) ~= name then
                     return nil
                 end
                 return character.rank
@@ -4108,20 +4227,31 @@ if clientProfile.supported then
         end
         cardSync:Send(cards)
     end
-    -- Requirement cards heard from guildmates: their author was judged an
-    -- officer when they arrived.
+    -- Requirement cards heard from guildmates (or the Fellowship): their
+    -- author was judged an officer when they arrived. Each goes to the
+    -- guild it names, ours when none, and only a linked guild's are kept.
     promotions.requirementCards = function(cards)
-        local requirements = requirementsOf()
-        if requirements == nil then
+        local guild = rosterController:QuietContext()
+        if guild == nil then
             return
         end
-        local changed = false
+        local fellowship = addon.fellowship.roster()
+        local linked = { [guild.name] = true }
         local index
+        for index = 1, #(fellowship and fellowship.guilds or {}) do
+            linked[fellowship.guilds[index]] = true
+        end
+        local changed = false
+        local held = {}
         for index = 1, #cards do
             local record = cards[index].k == addon.RankRequirements.CARD_KIND
                 and addon.RankRequirements.RecordOf(cards[index]) or nil
-            if record ~= nil and requirements:Apply(record, true) then
-                changed = true
+            local name = record and (record.guild or guild.name)
+            if record ~= nil and linked[name] then
+                held[name] = held[name] or requirementsOf(name)
+                if held[name]:Apply(record, true) then
+                    changed = true
+                end
             end
         end
         if changed then
@@ -4135,10 +4265,23 @@ if clientProfile.supported then
         if roster == nil or requirements == nil then
             return
         end
+        -- Linked, those from before (naming no guild) also go out naming
+        -- ours, with the same IDs and stamps, so the other guilds see them.
+        local guild = rosterController:QuietContext()
+        local _, _, linked = promotions.guildOf(false)
         local records = requirements:Snapshot()
         local index
         for index = 1, #records do
             roster.store:Merge(addon.RankRequirements.CardFor(records[index]))
+            if linked and guild ~= nil and records[index].guild == nil then
+                local qualified = {}
+                local field, value
+                for field, value in pairs(records[index]) do
+                    qualified[field] = value
+                end
+                qualified.guild = guild.name
+                roster.store:Merge(addon.RankRequirements.CardFor(qualified))
+            end
         end
     end
     promotions.prune = function()
@@ -4159,33 +4302,69 @@ if clientProfile.supported then
         end
         friendsUi.followRank()
     end
-    -- What the rules engine reads, or nil before the guild is known.
-    local function promotionInputs()
+    -- Guild `name`'s rank names, the guild master's first: the game's for
+    -- ours, another linked guild's from its membership cards.
+    promotions.rankNamesOf = function(name, ours)
+        if ours then
+            return client:GetGuildRankNames() or {}
+        end
+        local roster = rosterCardsOf()
+        return roster and addon.MembershipCards.RanksOf(roster.store, name) or {}
+    end
+    -- What the rules engine reads, or nil before the guild is known: for
+    -- Rank management's picked guild when `page`, else ours. With 2+
+    -- guilds linked it sees only that guild's characters, so requirements
+    -- are checked on the player's highest character there.
+    local function promotionInputs(page)
         local guild, partition = rosterController:QuietContext()
-        local requirements, checks = requirementsOf(), checksOf()
+        local name, ours, linked = promotions.guildOf(page)
+        local requirements, checks = requirementsOf(name), checksOf(name)
         if guild == nil or requirements == nil or checks == nil then
             return nil
         end
         return {
-            partition = partition,
+            partition = linked and partition:ForGuild(name) or partition,
             requirements = requirements,
             checks = checks,
             dates = datesOf(partition),
             now = client:Timestamp(),
-            rankNames = client:GetGuildRankNames() or {},
+            rankNames = promotions.rankNamesOf(name, ours),
             discord = discordVerification(),
+            guild = name,
+            ours = ours,
+            rankNamesIn = function(other)
+                return promotions.rankNamesOf(other, other == guild.name)
+            end,
         }
     end
     promotions.inputs = promotionInputs
+    -- The live roster of `inputs`' guild: the game's for ours, the
+    -- membership cards' for another linked guild.
+    promotions.membersOf = function(inputs, normalizer)
+        if inputs.ours then
+            return rosterController:LiveMembers(normalizer)
+        end
+        return addon.fellowship.network:Members()
+    end
+    -- Ticks and snoozes are made in the guild they're for: another linked
+    -- guild's officers can't hear them over ours. Why not, or nil.
+    promotions.elsewhere = function(inputs)
+        if inputs.ours then
+            return nil
+        end
+        return "log in to a character in " .. inputs.guild .. " to tick or snooze its promotions"
+    end
     -- Rank management's row menu: player `playerId`'s online character
     -- (the main first) to whisper or invite, their main's name, and how
     -- long a snooze lasts at the rank of `key`, their profile character.
     promotions.reach = function(playerId, key)
-        local guild, partition, normalizer = rosterController:QuietContext()
-        if guild == nil or playerId == nil then
+        local guild, _, normalizer = rosterController:QuietContext()
+        local inputs = promotionInputs(true)
+        if guild == nil or inputs == nil or playerId == nil then
             return {}
         end
-        local members = rosterController:LiveMembers(normalizer)
+        local partition = inputs.partition
+        local members = promotions.membersOf(inputs, normalizer)
         local player = partition:GetPlayer(playerId) or {}
         local mainCharacter = player.main and partition:GetCharacter(player.main) or nil
         local online
@@ -4200,8 +4379,8 @@ if clientProfile.supported then
             end
         end
         local character = key and partition:GetCharacter(key) or nil
-        local requirements = requirementsOf()
-        local days = requirements ~= nil and character ~= nil and type(character.rank) == "number"
+        local requirements = inputs.requirements
+        local days = character ~= nil and type(character.rank) == "number"
             and requirements:SnoozeDays(character.rank) or nil
         return { online = online, main = mainCharacter and mainCharacter.name or nil, snoozeDays = days }
     end
@@ -4210,13 +4389,13 @@ if clientProfile.supported then
     -- the Missing choice picked (nil for none), or nil for a member or
     -- without a guild.
     promotions.due = function(search, rank, missing, sortBy, sortAscending)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(true)
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
         local _, _, normalizer = rosterController:QuietContext()
         inputs.normalizer = normalizer
-        inputs.members = rosterController:LiveMembers(normalizer)
+        inputs.members = promotions.membersOf(inputs, normalizer)
         inputs.search = search
         inputs.rank = rank
         inputs.missing = missing
@@ -4228,13 +4407,13 @@ if clientProfile.supported then
     -- what's typed in its search and the status filter, or nil for a member
     -- or without a guild.
     promotions.players = function(search, filter)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(true)
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
         local _, _, normalizer = rosterController:QuietContext()
         inputs.normalizer = normalizer
-        inputs.members = rosterController:LiveMembers(normalizer)
+        inputs.members = promotions.membersOf(inputs, normalizer)
         inputs.search = search
         inputs.filter = filter
         inputs.dateText = function(time)
@@ -4291,20 +4470,35 @@ if clientProfile.supported then
             highestRankName = rankName(highest),
         }
     end
+    -- Calls `fn(...)` for Rank management, so the checklist, ticks and
+    -- snoozes are for its picked guild.
+    promotions.onRankPage = function(fn, ...)
+        promotions.onPage = true
+        local results = { pcall(fn, ...) }
+        promotions.onPage = false
+        if not results[1] then
+            error(results[2], 0)
+        end
+        return unpack(results, 2, table.maxn(results))
+    end
     -- The game's name for rank index `rank`.
     promotions.rankName = function(rank)
         return (client:GetGuildRankNames() or {})[rank + 1] or ("Rank " .. rank)
     end
     promotions.tick = function(key, itemId, ticked, note)
-        local requirements, checks = requirementsOf(), checksOf()
+        local inputs = promotionInputs(promotions.onPage)
         local author = rosterController:SelfKey()
         local now = client:Timestamp()
-        if requirements == nil or checks == nil or author == nil or now == nil then
+        if inputs == nil or author == nil or now == nil then
             return false, "saved data is unavailable"
         end
         if not selfIsOfficer() then
             return false, "only officers can tick promotion requirements"
         end
+        if promotions.elsewhere(inputs) ~= nil then
+            return false, promotions.elsewhere(inputs)
+        end
+        local requirements, checks = inputs.requirements, inputs.checks
         local item = requirements:Item(itemId)
         if item == nil then
             return false, "that requirement no longer exists"
@@ -4322,7 +4516,7 @@ if clientProfile.supported then
     -- player's, read-only. Nil when the user may not see it, or without a
     -- guild.
     promotions.checklist = function(playerId)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(promotions.onPage)
         if inputs == nil then
             return nil
         end
@@ -4336,26 +4530,30 @@ if clientProfile.supported then
         end
         local _, _, normalizer = rosterController:QuietContext()
         inputs.normalizer = normalizer
-        inputs.members = rosterController:LiveMembers(normalizer)
+        inputs.members = promotions.membersOf(inputs, normalizer)
         inputs.dateText = function(time)
             return client:FormatDate(time)
         end
         local checklist = addon.RankUpViewModel.Checklist(inputs, playerId)
         if checklist ~= nil then
-            checklist.editable = officer
+            -- Another guild's ticks are made from a character in it.
+            checklist.editable = officer and inputs.ours == true
         end
         return checklist
     end
     -- Not ready: snoozes `key`'s timer marker for its rank's snooze length,
     -- from now. Returns true, or false and why.
     promotions.snooze = function(key)
-        local inputs = promotionInputs()
+        local inputs = promotionInputs(promotions.onPage)
         local author = rosterController:SelfKey()
         if inputs == nil or author == nil or inputs.now == nil then
             return false, "saved data is unavailable"
         end
         if not selfIsOfficer() then
             return false, "only officers can snooze a promotion check"
+        end
+        if promotions.elsewhere(inputs) ~= nil then
+            return false, promotions.elsewhere(inputs)
         end
         local character = inputs.partition:GetCharacter(key)
         if character == nil or type(character.rank) ~= "number" then
@@ -4371,21 +4569,33 @@ if clientProfile.supported then
         promotions.changed()
         return true
     end
+    -- The picked guild's rank names.
     local function rankNames()
-        return client:GetGuildRankNames() or {}
+        local name, ours = promotions.guildOf(true)
+        return name and promotions.rankNamesOf(name, ours) or {}
     end
-    -- Rank management's Requirements tab: the ranks (PromotionsViewModel
-    -- .RankList), and rank `rank`'s editor (PromotionsViewModel.Editor).
+    -- Rank management's Requirements tab, for the picked guild: the ranks
+    -- (PromotionsViewModel.RankList), and rank `rank`'s editor
+    -- (PromotionsViewModel.Editor).
     promotions.rankList = function()
-        local requirements = requirementsOf()
+        local requirements = requirementsOf(promotions.guildOf(true))
         return requirements and addon.PromotionsViewModel.RankList(requirements, rankNames()) or nil
     end
     promotions.editor = function(rank)
-        local requirements = requirementsOf()
+        local name, _, linked = promotions.guildOf(true)
+        local requirements = requirementsOf(name)
         if requirements == nil then
             return nil
         end
-        return addon.PromotionsViewModel.Editor({ requirements = requirements, rank = rank, rankNames = rankNames() })
+        local guild = rosterController:QuietContext()
+        local fellowship = linked and addon.fellowship.links() or nil
+        return addon.PromotionsViewModel.Editor({ requirements = requirements, rank = rank, rankNames = rankNames(),
+            guild = linked and name or nil,
+            guilds = linked and addon.fellowship.roster().guilds or nil,
+            home = fellowship and fellowship.home or nil,
+            rankNamesIn = function(other)
+                return promotions.rankNamesOf(other, other == guild.name)
+            end })
     end
     -- Rank `rank` when it can have requirements, or nil.
     local function editableRank(rank)
@@ -4401,7 +4611,7 @@ if clientProfile.supported then
     -- Makes an edit with `change(requirements, author, now)` -> records, or
     -- nil and why, shares it, and redraws. Returns true, or false and why.
     local function editRequirements(change)
-        local requirements = requirementsOf()
+        local requirements = requirementsOf(promotions.guildOf(true))
         local author = rosterController:SelfKey()
         local now = client:Timestamp()
         if requirements == nil or author == nil or now == nil then
@@ -4463,15 +4673,194 @@ if clientProfile.supported then
         end)
     end
     -- Turns automated check `kind` on (with its number `n`, as typed) or
-    -- off for `rank`.
-    promotions.automated = function(rank, kind, enabled, n)
+    -- off for `rank`. The guild rank check names guild `inGuild` too, a
+    -- linked one, and `n` nil is its lowest rank.
+    promotions.automated = function(rank, kind, enabled, n, inGuild)
         return editRequirements(function(requirements, author, now)
             local names = rankNames()
             rank = editableRank(rank)
             if rank == nil then
                 return nil, "the guild's ranks aren't known yet"
             end
-            return requirements:SetAutomated(rank, kind, enabled == true, tonumber(n), names[rank + 1], author, now)
+            local label
+            n = tonumber(n)
+            if kind == addon.RankRequirements.KIND_GUILD_RANK and enabled then
+                local guild = rosterController:QuietContext()
+                local fellowship = addon.fellowship.roster()
+                local linked = false
+                local index
+                for index = 1, #(fellowship and fellowship.guilds or {}) do
+                    linked = linked or fellowship.guilds[index] == inGuild
+                end
+                if not linked then
+                    return nil, "that guild isn't linked"
+                end
+                local there = promotions.rankNamesOf(inGuild, inGuild == guild.name)
+                if there[1] == nil then
+                    return nil, inGuild .. "'s ranks aren't known yet"
+                end
+                n = n or math.min(#there, addon.RankRequirements.MAX_RANK + 1) - 1
+                label = addon.PromotionsViewModel.GuildRankLabel(there, n, inGuild)
+            end
+            return requirements:SetAutomated(rank, kind, enabled == true, n, names[rank + 1], author, now, inGuild,
+                label)
+        end)
+    end
+    -- Linked guilds' placement (PlacementPolicy): what it reads, or nil
+    -- while only one guild is linked. Flags are worked out when asked,
+    -- never stored.
+    promotions.placementInputs = function()
+        local guild, partition, normalizer = rosterController:QuietContext()
+        local fellowship = guild and addon.fellowship.roster() or nil
+        local view = fellowship and addon.fellowship.links() or nil
+        local now = client:Timestamp()
+        if fellowship == nil or view == nil or now == nil then
+            return nil
+        end
+        local members = rosterController:LiveMembers(normalizer)
+        local network = addon.fellowship.network
+        local rules = {}
+        return {
+            partition = partition,
+            guilds = fellowship.guilds,
+            tags = fellowship.tags,
+            home = view.home,
+            mainInHome = view.mainInHome,
+            rulesOf = function(name)
+                rules[name] = rules[name] or requirementsOf(name):Placement()
+                return rules[name]
+            end,
+            rankNamesIn = function(name)
+                return promotions.rankNamesOf(name, name == guild.name)
+            end,
+            -- Ours from the game's roster, the others' from their
+            -- membership cards.
+            offlineDays = function(key)
+                local member = members[key]
+                if member ~= nil then
+                    if member.online then
+                        return 0
+                    end
+                    local last = member.lastOnline
+                    return type(last) == "table"
+                        and (last.years or 0) * 365 + (last.months or 0) * 30 + (last.days or 0) or nil
+                end
+                local facts = network:FactsOf(key)
+                if facts == nil or facts.left ~= nil then
+                    return nil
+                end
+                if facts.online then
+                    return 0
+                end
+                return type(facts.seen) == "number"
+                    and math.max(0, addon.MembershipCards.Day(now) - facts.seen) or nil
+            end,
+            nameOf = function(key)
+                local live = members[key] or network:Members()[key]
+                local raw = (live and live.name) or (partition:GetCharacter(key) or {}).name or key
+                return normalizer:Display(raw) or raw
+            end,
+            online = function(key)
+                local live = members[key] or network:Members()[key]
+                return live ~= nil and live.online == true
+            end,
+        }
+    end
+    -- What an officer sees of who breaks a placement rule while browsing
+    -- (the Roster's mark and the player panel's line): playerId -> the
+    -- player's flags, or nil for a member or a single guild. Worked out
+    -- whenever asked, so it follows rules and membership as they change.
+    promotions.placementByPlayer = function()
+        local inputs = selfIsOfficer() and promotions.placementInputs() or nil
+        if inputs == nil then
+            return nil
+        end
+        local byPlayer = {}
+        local flags = addon.PlacementPolicy.Flags(inputs)
+        local index
+        for index = 1, #flags do
+            local playerId = flags[index].playerId
+            byPlayer[playerId] = byPlayer[playerId] or {}
+            table.insert(byPlayer[playerId], flags[index])
+        end
+        return byPlayer
+    end
+    -- The Placement tab's Breaking a rule list for what's typed in its
+    -- search and guild `name` (nil for All guilds): { rows, count (the
+    -- players) }, or nil.
+    promotions.placement = function(search, name)
+        local inputs = promotions.placementInputs()
+        if inputs == nil or not selfIsOfficer() then
+            return nil
+        end
+        local partition = inputs.partition
+        local flags = addon.PlacementPolicy.Flags(inputs)
+        local needle = string.lower(search or "")
+        local rows, players = {}, {}
+        local count = 0
+        local index
+        for index = 1, #flags do
+            local flagged = flags[index]
+            local player = partition:GetPlayer(flagged.playerId) or {}
+            local keys = partition:CharactersOf(flagged.playerId)
+            local names = {}
+            local whisper
+            local keyIndex
+            for keyIndex = 1, #keys do
+                names[keyIndex] = inputs.nameOf(keys[keyIndex])
+                if whisper == nil and inputs.online(keys[keyIndex]) then
+                    whisper = names[keyIndex]
+                end
+            end
+            local mainName = player.main and inputs.nameOf(player.main) or names[1]
+            local alias = type(player.alias) == "string" and player.alias ~= "" and player.alias or nil
+            local haystack = string.lower((alias or "") .. " " .. table.concat(names, " "))
+            if (name == nil or flagged.guild == name)
+                and (needle == "" or string.find(haystack, needle, 1, true) ~= nil)
+            then
+                if not players[flagged.playerId] then
+                    players[flagged.playerId] = true
+                    count = count + 1
+                end
+                table.insert(rows, {
+                    playerId = flagged.playerId,
+                    name = alias or mainName,
+                    sub = tostring(mainName) .. " · " .. #keys .. (#keys == 1 and " character" or " characters"),
+                    tag = inputs.tags[flagged.guild] or flagged.guild,
+                    rankText = flagged.rankName,
+                    reason = flagged.reason,
+                    charactersText = flagged.charactersText,
+                    whisper = whisper or mainName,
+                })
+            end
+        end
+        return { rows = rows, count = count }
+    end
+    -- The Placement tab's Rules, for the picked guild: { guild, ranks
+    -- ({ { rank, text, alts, altDays, mainDays } }), home, mainInHome }.
+    promotions.placementRules = function()
+        local name, ours = promotions.guildOf(true)
+        local requirements = requirementsOf(name)
+        if name == nil or requirements == nil then
+            return nil
+        end
+        local view = addon.fellowship.links() or {}
+        local rules = requirements:Placement()
+        local ranks = {}
+        local names = promotions.rankNamesOf(name, ours)
+        local index
+        for index = 1, math.min(#names, addon.RankRequirements.MAX_RANK + 1) do
+            local rule = rules[index - 1] or {}
+            table.insert(ranks, { rank = index - 1, text = names[index], alts = rule.alts, altDays = rule.altDays,
+                mainDays = rule.mainDays })
+        end
+        return { guild = name, ranks = ranks, home = view.home, mainInHome = view.mainInHome }
+    end
+    -- Sets the picked guild's placement rule `field` at `rank` to `value`
+    -- (nil for no limit), shared like requirements.
+    promotions.setPlacement = function(rank, field, value)
+        return editRequirements(function(requirements, author, now)
+            return requirements:SetPlacement(rank, field, value, author, now)
         end)
     end
     -- Sets whether alts are matched to `rank`.
@@ -4758,7 +5147,8 @@ if clientProfile.supported then
         "check what the game reports to the add-on (probe: when the roster was last scanned and how many" ..
         " notes changed; probe sync:" ..
         " guild sync v2's cards per tier, their digest, the official roster's origin, and waiting" ..
-        " requests; probe log: the" ..
+        " requests; probe channel: how many messages the linked guilds' Fellowship channel takes;" ..
+        " probe log: the" ..
         " guild event log; probe officer: the officer channel; probe ready: the Ready flags on the game's" ..
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
@@ -4778,7 +5168,8 @@ if clientProfile.supported then
                     client:Print("  " .. lines[index])
                 end
                 if what == "" then
-                    client:Print("  Also: " .. addon.Identity.slashCommand .. " probe sync, probe log," ..
+                    client:Print("  Also: " .. addon.Identity.slashCommand ..
+                        " probe sync, probe channel, probe log," ..
                         " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
                         " probe lfg, probe menu or probe discord.")
                 end
@@ -4817,6 +5208,17 @@ if clientProfile.supported then
                         client:Print("  " .. lines[lineIndex])
                     end
                 end
+                return
+            end
+            if what == "channel" then
+                rosterController:Print("Fellowship channel probe: listening for " ..
+                    addon.FellowshipNetwork.PROBE_SECONDS .. " seconds.")
+                addon.fellowship.network:Probe(function(lines)
+                    local index
+                    for index = 1, #lines do
+                        client:Print("  " .. lines[index])
+                    end
+                end)
                 return
             end
             if what == "sync" then
@@ -4897,6 +5299,7 @@ if clientProfile.supported then
             end
             if what ~= "log" then
                 rosterController:Print("Use " .. addon.Identity.slashCommand .. " probe sync, " ..
+                    addon.Identity.slashCommand .. " probe channel, " ..
                     addon.Identity.slashCommand .. " probe log, " ..
                     addon.Identity.slashCommand .. " probe officer, " .. addon.Identity.slashCommand ..
                     " probe ready, " ..
@@ -4934,6 +5337,7 @@ if clientProfile.supported then
     -- Guild sync v2: a card's author is judged once, as the roster stands
     -- when it arrives.
     local cardRules = addon.CardRules.Create({
+        -- An officer of any linked guild (OfficerAuthority).
         isOfficer = function(key)
             return officerAuthority:IsOfficer(key)
         end,
@@ -4943,6 +5347,17 @@ if clientProfile.supported then
         origin = function()
             local roster = rosterCardsOf()
             return roster and roster.store:Get(addon.CardRules.KIND_ORIGIN, addon.CardRules.ORIGIN_SUBJECT)
+        end,
+        -- A character of ours that hasn't left (another linked guild's
+        -- aren't).
+        isMember = function(key)
+            local guild, partition = rosterController:QuietContext()
+            local character = guild ~= nil and partition:GetCharacter(key) or nil
+            return character ~= nil and character.departed == nil and partition:GuildOf(key) == guild.name
+        end,
+        ourGuild = function()
+            local guild = rosterController:QuietContext()
+            return guild and guild.name or nil
         end,
     })
     -- Every member's guild note, from the live roster: key -> text.
@@ -5033,7 +5448,7 @@ if clientProfile.supported then
         then
             return
         end
-        local cards = noteInboxOf(roster):Handle(liveNotes(), selfKey, now)
+        local cards = noteInboxOf(roster):Handle(liveNotes(), selfKey, now, addon.fellowship.notes())
         if cards[1] ~= nil then
             noteVersion = noteVersion + 1
             cardSync:Publish(cards)
@@ -5281,6 +5696,234 @@ if clientProfile.supported then
             guildMail:OnWelcomeChanged()
         end
     end
+    -- The Fellowship (FellowshipLinks): our guild's officers' cards, plus
+    -- those of any other guild on this realm the account has saved. Its
+    -- settings (channel, home, tags) are only those our Fellowship's
+    -- guilds hold, never another Fellowship's on the same account.
+    addon.fellowship.links = function()
+        local guild = rosterController:QuietContext()
+        local store = rosterController:Store()
+        if guild == nil or store == nil then
+            return nil
+        end
+        local cards = {}
+        store:EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card, from)
+            table.insert(cards, { card = card, from = from })
+        end)
+        local all = {}
+        local index
+        for index = 1, #cards do
+            all[index] = cards[index].card
+        end
+        local linked = addon.FellowshipLinks.Resolve(guild.name, all).linked
+        local ours = {}
+        for index = 1, #cards do
+            local card = cards[index].card
+            if string.sub(card.s, 1, 5) == "list:" or cards[index].from == guild.name or linked[cards[index].from] then
+                table.insert(ours, card)
+            end
+        end
+        return addon.FellowshipLinks.Resolve(guild.name, ours)
+    end
+    -- The other linked guilds' public notes (from their membership cards),
+    -- key -> text: their `Confirm:`s count here.
+    addon.fellowship.notes = function()
+        local notes = {}
+        local key, member
+        for key, member in pairs(addon.fellowship.network:Members()) do
+            if type(member.note) == "string" and member.note ~= "" then
+                notes[key] = member.note
+            end
+        end
+        return notes
+    end
+    -- What the Roster and player panel show of linked guilds: { guilds (the
+    -- linked guilds' names, ours first), tags (name -> tag) }, or nil
+    -- while only one guild is linked.
+    addon.fellowship.roster = function()
+        local view = addon.fellowship.links()
+        if view == nil or view.linkedCount < 2 then
+            return nil
+        end
+        local guilds, tags = { view.ours }, {}
+        local index
+        for index = 1, #view.guilds do
+            local guild = view.guilds[index]
+            tags[guild.name] = guild.tag
+            if guild.status == addon.FellowshipLinks.STATUS_LINKED then
+                table.insert(guilds, guild.name)
+            end
+        end
+        return { guilds = guilds, tags = tags }
+    end
+    -- ... and for the Settings tab, who may edit it and how many players
+    -- this guild has.
+    addon.fellowship.view = function()
+        local view = addon.fellowship.links()
+        if view == nil then
+            return nil
+        end
+        local _, partition = rosterController:QuietContext()
+        view.canEdit = selfIsOfficer()
+        local players = {}
+        local count = 0
+        -- Only this guild's: a Fellowship's partition holds the others'.
+        partition:EachCharacter(function(key, character)
+            if not players[character.player] and character.departed == nil and partition:GuildOf(key) == view.ours
+            then
+                players[character.player] = true
+                count = count + 1
+            end
+        end)
+        view.players = count > 0 and count or nil
+        return view
+    end
+    -- Writes and sends a fellowship card made by `make(guildName, author,
+    -- now)`. False and why not when it can't be.
+    addon.fellowship.write = function(make)
+        local guild = rosterController:QuietContext()
+        local roster, author, now = rosterCardsOf(), rosterController:SelfKey(), client:Timestamp()
+        if guild == nil or roster == nil or author == nil or now == nil then
+            return false, "the roster isn't ready yet"
+        end
+        if not selfIsOfficer() then
+            return false, "only officers can change the Fellowship"
+        end
+        local card = make(guild.name, author, now)
+        -- A second edit in the same second still replaces the first.
+        local held = card and roster.store:Get(card.k, card.s)
+        if held ~= nil and held.v ~= card.v and held.t >= card.t then
+            card.t = held.t + 1
+            card.g = card.t
+        end
+        if card == nil or not roster.store:Merge(card) then
+            return false, "nothing changed"
+        end
+        -- Sent first, over the channel too while it's joined, so an unlink
+        -- reaches the other guilds; then it takes effect here (our own
+        -- echo is never heard).
+        cardSync:Send({ card })
+        addon.fellowship.refresh()
+        return true
+    end
+    addon.fellowship.tell = function(text)
+        client:Print(addon.Identity.chatPrefix .. " " .. text)
+    end
+    addon.fellowship.add = function(typed)
+        local name = addon.FellowshipLinks.Tidy(typed)
+        if name == nil then
+            addon.fellowship.tell("Type the guild's name exactly as it shows in game.")
+            return false
+        end
+        local view = addon.fellowship.view()
+        if view ~= nil and name == view.ours then
+            addon.fellowship.tell("That's this guild.")
+            return false
+        end
+        local done, reason = addon.fellowship.write(function(ours, author, now)
+            return addon.FellowshipLinks.ListCard(ours, name, true, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't add " .. name .. ": " .. tostring(reason) .. ".")
+        end
+        return done
+    end
+    addon.fellowship.list = function(name, listed)
+        local done, reason = addon.fellowship.write(function(ours, author, now)
+            return addon.FellowshipLinks.ListCard(ours, name, listed, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't change " .. tostring(name) .. ": " .. tostring(reason) .. ".")
+        end
+        return done
+    end
+    addon.fellowship.home = function(name)
+        return addon.fellowship.write(function(_, author, now)
+            return addon.FellowshipLinks.HomeCard(name, author, now)
+        end)
+    end
+    addon.fellowship.tag = function(name, typed)
+        local tag = string.gsub(string.gsub(typed or "", "^%s+", ""), "%s+$", "")
+        if tag == "" then
+            tag = addon.FellowshipLinks.DefaultTag(name)
+        end
+        if not addon.FellowshipLinks.IsTag(tag) then
+            addon.fellowship.tell("A tag is 1 to " .. addon.FellowshipLinks.MAX_TAG .. " letters.")
+            return false
+        end
+        return addon.fellowship.write(function(_, author, now)
+            return addon.FellowshipLinks.TagCard(name, tag, author, now)
+        end)
+    end
+    addon.fellowship.mainInHome = function(on)
+        return addon.fellowship.write(function(_, author, now)
+            return addon.FellowshipLinks.MainInHomeCard(on, author, now)
+        end)
+    end
+    -- Fellowship cards heard from guildmates: the tab shows them, and the
+    -- channel follows. Membership cards: the other guilds' members change.
+    addon.fellowship.cards = function(cards)
+        local index
+        for index = 1, #cards do
+            if cards[index].k == addon.FellowshipLinks.KIND then
+                if addon.fellowship.tab ~= nil then
+                    addon.fellowship.tab:Refresh()
+                end
+                addon.fellowship.refresh()
+                return
+            end
+        end
+        for index = 1, #cards do
+            if cards[index].k == addon.MembershipCards.KIND then
+                addon.fellowship.network:Apply()
+                -- A `Confirm:` in another guild's note may complete a
+                -- request here.
+                handleNotes()
+                return
+            end
+        end
+    end
+    -- Merges `cards` this add-on wrote and sends them: a handful live, many
+    -- (a guild's membership) in chunks.
+    addon.fellowship.writeCards = function(cards)
+        local roster = rosterCardsOf()
+        if roster == nil then
+            return
+        end
+        local written = {}
+        local index
+        for index = 1, #cards do
+            if roster.store:Merge(cards[index]) then
+                table.insert(written, cards[index])
+            end
+        end
+        if #written > addon.CardSync.CHUNK then
+            cardSync:Publish(written)
+        else
+            cardSync:Send(written)
+        end
+        addon.fellowship.cards(written)
+    end
+    -- The Fellowship's cards that linked guilds' partitions on this account
+    -- hold (an officer with a character in each) become ours too, so they
+    -- reach this guild over guild chat. Then the channel follows.
+    addon.fellowship.refresh = function()
+        local view = addon.fellowship.links()
+        local roster = rosterCardsOf()
+        local guild = rosterController:QuietContext()
+        if view ~= nil and roster ~= nil and view.linkedCount >= 2 then
+            local absorbed = {}
+            rosterController:Store():EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card, from)
+                if from ~= view.ours and view.linked[from] and roster.store:Merge(card) then
+                    table.insert(absorbed, card)
+                end
+            end)
+            if absorbed[1] ~= nil then
+                cardSync:Send(absorbed)
+            end
+        end
+        addon.fellowship.network:Refresh()
+    end
     -- The guild ad and Welcome mail settings, and who was welcomed, that
     -- this add-on held before guild sync v2, as its own copy of their
     -- cards, so catching up compares and carries them.
@@ -5378,6 +6021,16 @@ if clientProfile.supported then
     end
     cardSync = addon.CardSync.Create({
         comm = comm,
+        -- In a Fellowship, the Fellowship-wide cards go over its channel too.
+        onSend = function(cards, published)
+            if addon.fellowship.network:Channel() ~= nil then
+                if published then
+                    addon.fellowship.sync:Publish(cards)
+                else
+                    addon.fellowship.sync:Send(cards)
+                end
+            end
+        end,
         -- The officers' eyes-only cards and catch-up.
         sendOfficers = function(message, live)
             sendToOfficers(message, live)
@@ -5406,6 +6059,7 @@ if clientProfile.supported then
             end
             promotions.requirementCards(cards)
             settingCards(cards)
+            addon.fellowship.cards(cards)
             dateCards(cards)
             officerCards(cards)
             local index
@@ -5516,6 +6170,96 @@ if clientProfile.supported then
             rosterController:Print("Guild sync failed: " .. tostring(problem))
         end,
     })
+    -- Linked guilds: the Fellowship-wide cards' own conversation, over the
+    -- Fellowship's channel, merging into the same cards as guild sync.
+    addon.fellowship.sync = addon.CardSync.Create({
+        comm = {
+            Broadcast = function(_, message, priority)
+                return comm:BroadcastChannel(message, priority)
+            end,
+        },
+        kinds = addon.CardRules.FellowshipKinds(),
+        carriesCard = addon.CardRules.CrossesFellowship,
+        -- Each time on the channel: our requirements from before linking
+        -- are among what's compared.
+        prepare = function()
+            if rosterCardsOf() ~= nil then
+                promotions.requirementsToCards()
+            end
+        end,
+        context = cardSync.context,
+        ready = cardSync.ready,
+        selfKey = cardSync.selfKey,
+        keyOf = cardSync.keyOf,
+        isOfficer = cardSync.isOfficer,
+        now = cardSync.now,
+        onMerged = cardSync.onMerged,
+        onSynced = cardSync.onSynced,
+        busy = cardSync.busy,
+        after = cardSync.after,
+        random = cardSync.random,
+        preciseMs = cardSync.preciseMs,
+        onError = cardSync.onError,
+        selfIsOfficer = cardSync.selfIsOfficer,
+    })
+    addon.fellowship.network = addon.FellowshipNetwork.Create({
+        comm = comm,
+        sync = addon.fellowship.sync,
+        join = function(name, password)
+            return client:JoinHiddenChannel(name, password)
+        end,
+        leave = function(name)
+            client:LeaveChannel(name)
+        end,
+        view = function()
+            return addon.fellowship.links()
+        end,
+        store = function()
+            local roster = rosterCardsOf()
+            return roster and roster.store or nil
+        end,
+        partition = function()
+            local guild, partition = rosterController:QuietContext()
+            return guild ~= nil and partition or nil
+        end,
+        liveMembers = function()
+            local guild, _, normalizer = rosterController:QuietContext()
+            return guild ~= nil and rosterController:LiveMembers(normalizer) or nil
+        end,
+        rankNames = function()
+            return client:GetGuildRankNames()
+        end,
+        isOfficer = function(key)
+            return officerAuthority:IsOfficer(key)
+        end,
+        selfIsOfficer = function()
+            return selfIsOfficer()
+        end,
+        selfKey = function()
+            return rosterController:SelfKey()
+        end,
+        now = function()
+            return client:Timestamp()
+        end,
+        random = function(low, high)
+            return client:Random(low, high)
+        end,
+        preciseMs = function()
+            return client:PreciseMilliseconds()
+        end,
+        after = function(seconds, callback)
+            return client:After(seconds, callback)
+        end,
+        write = function(cards)
+            addon.fellowship.writeCards(cards)
+        end,
+        onChanged = function()
+            rosterController:Invalidate()
+        end,
+    })
+    rosterController.fellowshipMembers = function()
+        return addon.fellowship.network:Members()
+    end
     -- `/agf probe officer`'s ping and pong (the log's entries travel as
     -- officer-only cards).
     onOfficerLogMessage = function(message, sender)
@@ -5788,12 +6532,14 @@ if clientProfile.supported then
         end,
     })
     guildMail = addon.GuildMail.Create({
+        -- Linked guilds: only our guild's characters, by our ranks.
         context = function()
             local guild, partition, normalizer = rosterController:QuietContext()
             if guild == nil then
                 return nil
             end
-            return partition, normalizer
+            local _, _, linked = promotions.guildOf(false)
+            return linked and partition:ForGuild(guild.name) or partition, normalizer
         end,
         selfKey = function()
             return rosterController:SelfKey()
@@ -5975,10 +6721,29 @@ if clientProfile.supported then
         if guild == nil then
             return nil
         end
+        -- The placement flags by player (promotions.placementByPlayer),
+        -- worked out at most once per redraw, when first asked.
+        local placement
+        local function placementOf()
+            if placement == nil then
+                placement = promotions.placementByPlayer() or false
+            end
+            return placement or nil
+        end
         local fields = {
             partition = partition,
             friendKeys = partition:GetFriends(),
-            members = rosterController:LiveMembers(normalizer),
+            -- Linked guilds: the other guilds' members too, and their tags.
+            members = rosterController:FellowshipMembers(normalizer),
+            fellowship = addon.fellowship.roster(),
+            -- Officers: the placement rules a player breaks, for the
+            -- Roster's mark and the player panel's line.
+            placementFlag = function(playerId)
+                return addon.PlacementPolicy.FlagText(placementOf(), playerId)
+            end,
+            placementLine = function(playerId)
+                return addon.PlacementPolicy.PanelLine(placementOf(), playerId)
+            end,
             normalizer = normalizer,
             classColor = function(classToken)
                 return client:GetClassColor(classToken)
@@ -6233,6 +6998,10 @@ if clientProfile.supported then
                 local friends = currentFriends()
                 local fields, partition = friendsUi.inputs({ selected = selected, now = client:Timestamp(),
                     search = filters.search, sort = filters.sort, rank = filters.rank,
+                    guild = filters.guild, former = filters.former,
+                    formatDate = function(at)
+                        return client:FormatDate(at)
+                    end,
                     onlineOnly = filters.onlineOnly, selfKey = rosterController:SelfKey(),
                     groupedOf = function(key)
                         return friends and friends:StatsOf(key) or 0
@@ -6242,6 +7011,7 @@ if clientProfile.supported then
                 end
                 fields.lastSync = partition:GetLastSync()
                 fields.cardSync = cardSync:Status()
+                fields.guildCount = addon.fellowship.network:GuildCount()
                 return addon.RosterListModel.Build(fields)
             end,
             detail = friendsUi.detail,
@@ -6265,7 +7035,8 @@ if clientProfile.supported then
                 if guild == nil then
                     return nil
                 end
-                local counts = addon.RosterViewModel.Counts(partition, rosterController:LiveMembers(normalizer))
+                local counts = addon.RosterViewModel.Counts(partition,
+                    rosterController:FellowshipMembers(normalizer))
                 return addon.RosterViewModel.CountsTooltip(counts)
             end,
             onError = function(text)
@@ -6868,6 +7639,8 @@ if clientProfile.supported then
         addon.PerfCounters.Bump("rosterUpdates")
         rosterController:OnRosterUpdate()
         seedGreet()
+        -- Online changes reach the other linked guilds.
+        addon.fellowship.network:Publish(false)
         if rosterBurst.open then
             rosterBurst.more = true
             return
@@ -6922,7 +7695,7 @@ if clientProfile.supported then
         end
         local stamp = rosterController:AuditStamp(partition)
         if noteCache == nil or noteCache.stamp ~= stamp or noteCache.version ~= noteVersion then
-            local read = noteInboxOf(roster):Read(liveNotes())
+            local read = noteInboxOf(roster):Read(liveNotes(), addon.fellowship.notes())
             local function name(key)
                 local character = partition:GetCharacter(key)
                 return normalizer:Display((character and character.name) or key) or key
@@ -7459,6 +8232,13 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             cardSync:Receive(message, sender, true)
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
             onOfficerLogMessage(message, sender)
+        end
+    end, function(message, sender)
+        -- The Fellowship's channel: its cards, and the channel probe.
+        if addon.CardSync.IsMessage(message) then
+            addon.fellowship.sync:Receive(message, sender)
+        elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
+            addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
         end
     end) then
         cardSync:Start()

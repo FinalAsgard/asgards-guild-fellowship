@@ -40,6 +40,10 @@ local function setup(count, online)
                         table.insert(cards, { kind = "player", playerId = player.playerId, name = player.name,
                             sub = "2 characters", online = player.online, star = world.friends[player.playerId],
                             tag = world.tag, classToken = player.classToken,
+                            -- `world.guildTags`: linked guilds' pills, by player.
+                            guildTag = world.guildTags and world.guildTags[player.playerId] or nil,
+                            -- `world.flags`: placement flags, by player.
+                            flag = world.flags and world.flags[player.playerId] or nil,
                             -- `world.discord`: the Discord mark's hover, by player.
                             discord = world.discord and world.discord[player.playerId] or nil })
                     end
@@ -66,6 +70,8 @@ local function setup(count, online)
                 end
             end
             view.default = view.cards[1] and view.cards[1].playerId or nil
+            -- `world.guilds`: the Guild filter's choices (linked guilds).
+            view.guilds = world.guilds
             view.header = #world.players .. " players · " .. (online or 1) .. " online"
             view.sync = "Synced 5 minutes ago"
             return view
@@ -80,11 +86,14 @@ local function setup(count, online)
                 playerId = playerId,
                 header = { name = player.name, mainName = player.name, key = "key" .. playerId,
                     target = player.online and player.name or nil, isFriend = isFriend, canToggle = true,
-                    badge = isFriend and { kind = "friend" } or nil },
+                    badge = isFriend and { kind = "friend" } or nil,
+                    flag = world.flags and world.flags[playerId] or nil },
                 characters = { { key = "key" .. playerId, name = player.name, isMain = true,
                     classToken = player.classToken, roles = "Tank, DPS",
                     -- `world.toggles` are player 1's logged-in character's.
                     roleToggles = playerId == 1 and world.toggles or nil } },
+                -- `world.groups`: the characters grouped by guild.
+                characterGroups = world.groups,
                 -- `world.suggested`: player 1's other characters on this
                 -- computer.
                 suggested = playerId == 1 and world.suggested or nil,
@@ -1582,3 +1591,132 @@ test.test("roster page: splitting off a character of a player with no bridge anc
     test.assertFalse(world.page.confirm:IsOpen())
     test.assertEqual("detach key9", world.calls[#world.calls])
 end)
+
+-- Linked guilds ---------------------------------------------------------------------
+
+test.test("roster page: a single guild has no Guild filter or guild pills", function()
+    local world = setup(3, 1)
+
+    test.assertFalse(world.page.guildButton.shown)
+    test.assertFalse(cardNamed(world, "Player001").guild.shown)
+end)
+
+test.test("roster page: with linked guilds, Guild sits beside Sort and Rank and narrows the list, Former included",
+    function()
+        local world = setup(3, 1)
+        world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Asgard's Hall", tag = "Hall" } }
+        world.page:Refresh()
+
+        test.assertTrue(world.page.guildButton.shown)
+        test.assertEqual("Guild: All", world.page.guildButton.label.text)
+        test.assertEqual(world.page.sortButton.width, world.page.guildButton.width, "three alike in a row")
+        click(world.page.guildButton)
+        test.assertEqual("All guilds, Asgard's Guild, Asgard's Hall, Former", menuLabels(world))
+        click(world.page.menu.rows[3])
+        test.assertEqual("Asgard's Hall", world.filters.guild)
+        test.assertEqual("Guild: Hall", world.page.guildButton.label.text)
+
+        click(world.page.guildButton)
+        click(world.page.menu.rows[4])
+        test.assertTrue(world.filters.former)
+        test.assertEqual(nil, world.filters.guild)
+        test.assertEqual("Former", world.page.guildButton.label.text)
+
+        click(world.page.guildButton)
+        click(world.page.menu.rows[1])
+        test.assertEqual(nil, world.filters.former)
+        test.assertEqual("Guild: All", world.page.guildButton.label.text)
+    end)
+
+test.test("roster page: a Guild filter whose guild is unlinked is cleared, and the list rebuilt without it", function()
+    local world = setup(3, 1)
+    world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Asgard's Hall", tag = "Hall" },
+        { name = "Valhalla Reserve", tag = "VR" } }
+    world.page:Refresh()
+    click(world.page.guildButton)
+    click(world.page.menu.rows[3])
+    test.assertEqual("Asgard's Hall", world.filters.guild)
+
+    -- Hall unlinks; two guilds stay linked.
+    world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Valhalla Reserve", tag = "VR" } }
+    world.page:Refresh()
+    test.assertEqual(nil, world.filters.guild, "the list was built again without it")
+    test.assertEqual("Guild: All", world.page.guildButton.label.text)
+
+    -- Former, and then the last link goes.
+    click(world.page.guildButton)
+    click(world.page.menu.rows[4])
+    test.assertTrue(world.filters.former)
+    world.guilds = nil
+    world.page:Refresh()
+    test.assertEqual(nil, world.filters.former)
+    test.assertFalse(world.page.guildButton.shown)
+end)
+
+test.test("roster page: each card's guild pill names the guild of the character on display", function()
+    local world = setup(3, 1)
+    world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Asgard's Hall", tag = "Hall" } }
+    world.guildTags = { [1] = "AG", [2] = "Hall" }
+    world.page:Refresh()
+
+    local card = cardNamed(world, "Player002")
+    test.assertTrue(card.guild.shown)
+    test.assertEqual("Hall", card.guild.label.text)
+    test.assertTrue(card.scripts.OnClick ~= nil, "rows are Buttons")
+    test.assertFalse(cardNamed(world, "Player003").guild.shown)
+end)
+
+test.test("roster page: the Characters tab groups characters under each guild, greyed ones last", function()
+    local world = setup(3, 1)
+    local ragna = { key = "key1", name = "Ragnhild", isMain = true }
+    local bolt = { key = "key9", name = "Ragbolt" }
+    local tail = { key = "key8", name = "Ragtail", greyed = true, status = "Left Asgard's Guild on Dec 2" }
+    world.groups = {
+        { guild = "Asgard's Guild", label = "Asgard's Guild · Disciple", characters = { ragna } },
+        { guild = "Asgard's Hall", label = "Asgard's Hall · Member", characters = { bolt } },
+        { label = "Not in a linked guild", characters = { tail } },
+    }
+    world.page:Refresh()
+
+    local detail = world.page.detail
+    test.assertEqual("ASGARD'S GUILD · DISCIPLE", detail.groupLabels[1].text)
+    test.assertEqual("ASGARD'S HALL · MEMBER", detail.groupLabels[2].text)
+    test.assertEqual("NOT IN A LINKED GUILD", detail.groupLabels[3].text)
+    test.assertTrue(detail.groupLabels[3].shown)
+    test.assertEqual("Ragbolt", detail.characterCards[2].fields.name)
+    local greyed = detail.characterCards[3]
+    test.assertEqual(world.addon.PlayerCards.GREYED_ALPHA, greyed.alpha)
+    test.assertContains(greyed.sub.text, "Left Asgard's Guild on Dec 2")
+
+    -- Another player without groups: no headings.
+    world.groups = nil
+    click(cardNamed(world, "Player002"))
+    test.assertFalse(detail.groupLabels[1].shown)
+    test.assertEqual(1, detail.characterCards[1].alpha)
+end)
+
+test.test("roster page: Remove from player takes a greyed character off its player", function()
+    local world = setup(3, 1)
+    world.page:run({ action = "purge", key = "key8" }, "Ragtail")
+    test.assertEqual("purge key8", world.calls[#world.calls])
+end)
+
+test.test("roster page: a flagged player's card has a red mark whose tooltip says the rule, and the panel a line",
+    function()
+        local world = setup(3, 1)
+        world.flags = { [2] = "3 alts in Asgard's Guild; Disciple allows 1." }
+        world.page:Refresh()
+
+        local card = cardNamed(world, "Player002")
+        test.assertTrue(card.flag.shown)
+        test.assertEqual("Breaks a placement rule", card.flag.hint.title)
+        test.assertEqual("red", card.flag.hint.titleColor)
+        test.assertEqual("3 alts in Asgard's Guild; Disciple allows 1.", card.flag.hint.notes[1])
+        test.assertFalse(cardNamed(world, "Player003").flag.shown, "no flag, no mark")
+
+        click(card)
+        test.assertTrue(world.page.detail.flag.shown)
+        test.assertEqual("3 alts in Asgard's Guild; Disciple allows 1.", world.page.detail.flag.text.text)
+        click(cardNamed(world, "Player003"))
+        test.assertFalse(world.page.detail.flag.shown)
+    end)

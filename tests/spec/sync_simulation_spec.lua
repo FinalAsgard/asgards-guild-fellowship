@@ -772,3 +772,337 @@ test.test("discord: an officer demoted after the split question splits nothing, 
     test.assertEqual(hammer, partition:GetCharacter("wrench-area52").player, "nothing splits")
     test.assertTrue(page.options.discordSplit("wrench-area52").officersOnly, "asked again, they're told to ask one")
 end)
+
+-- Linked guilds ---------------------------------------------------------------------
+
+local function ironVanguard()
+    return {
+        name = "Iron Vanguard",
+        realm = "Area 52",
+        members = {
+            { name = "Anvil-Area52", class = "WARRIOR", level = 80, rank = 0, rankName = "Warlord",
+                online = true, zone = "Dornogal" },
+            { name = "Forge-Area52", class = "MAGE", level = 80, rank = 1, rankName = "Captain",
+                online = true, zone = "Dornogal" },
+            { name = "Ember-Area52", class = "PALADIN", level = 70, rank = 3, rankName = "Recruit",
+                online = true, zone = "Dornogal" },
+        },
+    }
+end
+
+-- `step` seconds a round (15 by default); a short step lets a catch-up's
+-- replies arrive inside its answer window.
+local function settle(channel, worlds, rounds, step)
+    local round, index
+    for round = 1, rounds or 8 do
+        for index = 1, #worlds do
+            fixtures.runTimers(worlds[index], step or 15)
+        end
+        fixtures.deliver(channel)
+    end
+end
+
+-- Every character's guild, and whether it's in one, as `world` holds them:
+-- "key=guild" for the in-guild ones, sorted.
+local function fellowshipRoster(world)
+    local partition = partitionOf(world)
+    local lines = {}
+    partition:EachCharacter(function(key, character)
+        if character.departed == nil then
+            table.insert(lines, key .. "=" .. tostring(partition:GuildOf(key)))
+        end
+    end)
+    table.sort(lines)
+    return table.concat(lines, ", ")
+end
+
+local function moveCharacter(name, from, to)
+    local index
+    for index = #from.guild.members, 1, -1 do
+        if from.guild.members[index].name == name then
+            table.insert(to.guild.members, table.remove(from.guild.members, index))
+        end
+    end
+end
+
+test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel, end with the same roster, unlink "
+    .. "and link again",
+    function()
+        local channel = fixtures.newChannel()
+        -- Guild A's officer, and guild B's, on their own accounts; and B's
+        -- Guild Master on A's officer's account (an officer with a character
+        -- in each guild), through whom the two first meet.
+        local a = login(channel, "Toolbox-Area52")
+        local b = login(channel, "Forge-Area52", { guild = ironVanguard() })
+        local bridge = login(channel, "Anvil-Area52", { guild = ironVanguard(), database = a.database })
+        local worlds = { a, b, bridge }
+        settle(channel, worlds)
+        test.assertEqual(nil, a.addon.fellowship.network:Channel(), "a single guild never joins a channel")
+        -- A requirement A's officer set before linking, naming no guild.
+        test.assertTrue(a.addon.promotions.add(2, "Raid before linking", false))
+
+        test.assertTrue(a.addon.fellowship.add("Iron Vanguard"))
+        test.assertTrue(b.addon.fellowship.add("Knights of Camelot"))
+        settle(channel, worlds, 2)
+        -- Next time A's officer's add-on looks (a scan), it finds B's listing
+        -- on its account.
+        a.addon.fellowship.refresh()
+        bridge.addon.fellowship.refresh()
+        settle(channel, worlds, 2)
+        a.addon.fellowship.refresh()
+        b.addon.fellowship.refresh()
+        settle(channel, worlds, 90, 2)
+
+        local joined = a.addon.fellowship.network:Channel()
+        test.assertTrue(joined ~= nil, "A joined the Fellowship's channel")
+        test.assertEqual(joined, b.addon.fellowship.network:Channel(), "B joined the same one")
+        test.assertEqual(joined, bridge.addon.fellowship.network:Channel())
+        test.assertTrue(a.passwords[joined] ~= nil, "with its password")
+        -- B's officer sees A's requirement from before the link.
+        local labels = {}
+        b.addon.promotions.picked = "Knights of Camelot"
+        local items = b.addon.promotions.editor(2).items
+        b.addon.promotions.picked = nil
+        local itemIndex
+        for itemIndex = 1, #items do
+            table.insert(labels, items[itemIndex].label)
+        end
+        test.assertEqual("Raid before linking", table.concat(labels, ","))
+
+        -- Each guild's membership went out as it linked; one that went out
+        -- before the other guild joined the channel came by catching up.
+        local expected = "anvil-area52=Iron Vanguard, ember-area52=Iron Vanguard, forge-area52=Iron Vanguard, "
+            .. "grandmaster-area52=Knights of Camelot, hammer-area52=Knights of Camelot, "
+            .. "toolbox-area52=Knights of Camelot, wrench-area52=Knights of Camelot"
+        test.assertEqual(expected, fellowshipRoster(a))
+        test.assertEqual(expected, fellowshipRoster(b))
+        local page = rosterPage(a)
+        page:Update()
+        test.assertContains(page.view.header, "7 players in 2 guilds")
+        -- Each card carries its guild's tag; the Guild filter lists both.
+        local tags = {}
+        local cardIndex
+        for cardIndex = 1, #page.view.cards do
+            tags[page.view.cards[cardIndex].mainName] = page.view.cards[cardIndex].guildTag
+        end
+        test.assertEqual("IV", tags.Forge)
+        test.assertEqual("KOC", tags.Toolbox)
+        test.assertEqual(2, #page.view.guilds)
+
+        -- A player is one player across guilds: B's officer names Forge's
+        -- player, and A's add-on takes it from an officer of a linked guild.
+        test.assertTrue(b.addon.rosterController:UseCurrentGuild())
+        test.assertTrue(b.addon.rosterController:SetAlias("forge-area52", "Smith"))
+        settle(channel, worlds, 2)
+        test.assertEqual("Smith", aliasOf(a, "forge-area52"))
+
+        -- A note in B naming a main in A: B's officer's add-on links it, and
+        -- A takes the link from an officer of a linked guild. A member of
+        -- B is no officer here.
+        -- Toolbox's note in A confirms it, as alt links from notes need.
+        local index
+        for index = 1, #b.guild.members do
+            if b.guild.members[index].name == "Ember-Area52" then
+                b.guild.members[index].note = ">Toolbox"
+            end
+        end
+        for index = 1, #a.guild.members do
+            if a.guild.members[index].name == "Toolbox-Area52" then
+                a.guild.members[index].note = "Confirm: Ember"
+            end
+        end
+        leaveGuild(a, "Nobody-Area52")
+        settle(channel, worlds, 4)
+        leaveGuild(b, "Nobody-Area52")
+        settle(channel, worlds, 4)
+        test.assertEqual(mainOf(a, "toolbox-area52"), mainOf(a, "ember-area52"), "Ember is Toolbox's alt in A")
+        test.assertTrue(a.addon.officerAuthority:IsOfficer("forge-area52"), "B's officer counts in A")
+        test.assertFalse(a.addon.officerAuthority:IsOfficer("ember-area52"), "B's member doesn't")
+        test.assertFalse(b.addon.officerAuthority:IsOfficer("hammer-area52"),
+            "A's member isn't judged by B's ranks")
+
+        -- Rank management works on one guild at a time: A's officer picks
+        -- B and adds a requirement to B's Recruits. It reaches B's add-ons
+        -- over the channel, in B's requirements alone.
+        local promotions = a.addon.promotions
+        local function names(view)
+            local list = {}
+            local rowIndex
+            for rowIndex = 1, #view.rows do
+                table.insert(list, view.rows[rowIndex].name)
+            end
+            table.sort(list)
+            return table.concat(list, ",")
+        end
+        local function countAt(addon, rank)
+            local ranks = addon.promotions.rankList() or {}
+            local rankIndex
+            for rankIndex = 1, #ranks do
+                if ranks[rankIndex].rank == rank then
+                    return ranks[rankIndex].count
+                end
+            end
+            return nil
+        end
+        test.assertFalse(string.find(names(promotions.players("", "all")), "Smith", 1, true) ~= nil,
+            "our guild's players only")
+        promotions.picked = "Iron Vanguard"
+        -- Forge goes by Smith; Ember is Toolbox's alt, so Toolbox's player
+        -- is up in B too, judged on Ember.
+        test.assertEqual("Anvil,Smith,Toolbox", names(promotions.players("", "all")))
+        test.assertEqual("Promotes to Veteran in Iron Vanguard", promotions.editor(3).nextText)
+        test.assertTrue(promotions.add(3, "Raided once", false))
+        -- At least rank X in guild G: Ember's player (Toolbox, an officer in
+        -- A) meets "Officer in Knights of Camelot", not the Guild Master's.
+        local ranksOfA = a.addon.promotions.rankNamesOf("Knights of Camelot", true)
+        test.assertTrue(promotions.automated(3, "guild-rank", true, 1, "Knights of Camelot"))
+        local function guildRankItem()
+            local status = a.addon.PromotionPolicy.Evaluate(promotions.inputs(true), "ember-area52")
+            local itemIndex
+            for itemIndex = 1, #status.items do
+                if status.items[itemIndex].kind == "guild-rank" then
+                    return status.items[itemIndex]
+                end
+            end
+        end
+        test.assertEqual(ranksOfA[2] .. " in Knights of Camelot", guildRankItem().label)
+        test.assertTrue(guildRankItem().met)
+        test.assertTrue(promotions.automated(3, "guild-rank", true, 0, "Knights of Camelot"))
+        test.assertFalse(guildRankItem().met)
+        test.assertEqual(ranksOfA[1] .. " in Knights of Camelot", guildRankItem().label, "Due's waiting text")
+        -- Placement: B's Recruits may have no alts there; Toolbox's player
+        -- has Ember. The flag is worked out, never stored.
+        test.assertEqual(0, promotions.placement("", nil).count)
+        test.assertTrue(promotions.setPlacement(3, "alts", 0))
+        local ranksOfB = promotions.rankNamesOf("Iron Vanguard", false)
+        local placed = promotions.placement("", nil)
+        test.assertEqual(1, placed.count)
+        test.assertEqual("1 alt in Iron Vanguard; " .. ranksOfB[4] .. " allows 0", placed.rows[1].reason)
+        test.assertEqual("IV", placed.rows[1].tag)
+        test.assertEqual(0, promotions.placement("", "Knights of Camelot").count)
+        test.assertEqual(0, promotions.placement("nobody", nil).count)
+        test.assertEqual(0, promotions.placementRules().ranks[4].alts)
+        -- While browsing, A's officer sees the flag on the Roster; a member
+        -- of A on the same account sees none.
+        local function flagOf(world)
+            local cards = rosterPage(world).view.cards or {}
+            local cardIndex
+            for cardIndex = 1, #cards do
+                if cards[cardIndex].mainName == "Toolbox" then
+                    return cards[cardIndex].flag
+                end
+            end
+        end
+        rosterPage(a):Update()
+        test.assertEqual("1 alt in Iron Vanguard; " .. ranksOfB[4] .. " allows 0.", flagOf(a))
+        local member = login(channel, "Hammer-Area52", { database = a.database })
+        test.assertTrue(member.addon.fellowship.roster() ~= nil, "linked there too")
+        test.assertEqual(nil, flagOf(member), "only officers see flags")
+        promotions.picked = nil
+        test.assertEqual(0, countAt(a.addon, 3), "not in our guild's requirements")
+        settle(channel, worlds, 4)
+        test.assertEqual(2, countAt(b.addon, 3), "B's add-on has both")
+        test.assertFalse(promotions.onRankPage(promotions.snooze, "hammer-area52") == nil)
+        promotions.picked = "Iron Vanguard"
+        local ok, why = promotions.onRankPage(promotions.snooze, "ember-area52")
+        promotions.picked = nil
+        test.assertFalse(ok)
+        test.assertContains(why, "log in to a character in Iron Vanguard")
+
+        -- Ember moves from B to A: B's add-ons see it leave, then A's see it
+        -- arrive.
+        moveCharacter("Ember-Area52", b, a)
+        bridge.guild.members = b.guild.members
+        leaveGuild(b, "Nobody-Area52")
+        leaveGuild(bridge, "Nobody-Area52")
+        settle(channel, worlds, 2)
+        test.assertFalse(string.find(fellowshipRoster(b), "ember", 1, true) ~= nil, "gone from B for now")
+        fixtures.runTimers(a, 60)
+        leaveGuild(a, "Nobody-Area52")
+        settle(channel, worlds, 4)
+        expected = "anvil-area52=Iron Vanguard, ember-area52=Knights of Camelot, forge-area52=Iron Vanguard, "
+            .. "grandmaster-area52=Knights of Camelot, hammer-area52=Knights of Camelot, "
+            .. "toolbox-area52=Knights of Camelot, wrench-area52=Knights of Camelot"
+        test.assertEqual(expected, fellowshipRoster(a))
+        test.assertEqual(expected, fellowshipRoster(b))
+        -- `/agf probe channel` measures the channel: its messages come back.
+        local printed = #a.messages
+        fixtures.slash(a, "probe channel")
+        fixtures.deliver(channel)
+        fixtures.runTimers(a, a.addon.FellowshipNetwork.PROBE_SECONDS)
+        local probe = table.concat(a.messages, "\n", printed + 1)
+        test.assertContains(probe, "sent " .. a.addon.FellowshipNetwork.PROBE_COUNT .. " probe messages")
+        test.assertContains(probe, "Heard back " .. a.addon.FellowshipNetwork.PROBE_COUNT .. " of them")
+
+        -- B's officer unlinks A. Both sides keep everything; the other
+        -- guild's characters are Not in a linked guild, and the channel is
+        -- left.
+        local function inGuild(world)
+            local partition, keys, count = partitionOf(world), {}, 0
+            partition:EachCharacter(function(key)
+                count = count + 1
+                if partition:IsInGuild(key) then
+                    table.insert(keys, key)
+                end
+            end)
+            table.sort(keys)
+            return table.concat(keys, ","), count
+        end
+        local _, heldByA = inGuild(a)
+        local _, heldByB = inGuild(b)
+        test.assertTrue(b.addon.fellowship.list("Knights of Camelot", false))
+        settle(channel, worlds, 2)
+        for worldIndex = 1, #worlds do
+            worlds[worldIndex].addon.fellowship.refresh()
+        end
+        settle(channel, worlds, 4)
+        test.assertEqual(nil, a.addon.fellowship.roster(), "A is a single guild again")
+        test.assertEqual(nil, b.addon.fellowship.roster())
+        test.assertEqual(nil, a.addon.fellowship.network:Channel(), "A left the channel")
+        test.assertEqual(nil, b.addon.fellowship.network:Channel(), "B left it")
+        local ofA, countA = inGuild(a)
+        local ofB, countB = inGuild(b)
+        test.assertEqual("ember-area52,grandmaster-area52,hammer-area52,toolbox-area52,wrench-area52", ofA)
+        test.assertEqual("anvil-area52,forge-area52", ofB)
+        test.assertEqual(heldByA, countA, "A deleted nothing")
+        test.assertEqual(heldByB, countB, "B deleted nothing")
+        test.assertEqual("Smith", aliasOf(a, "forge-area52"), "B's player keeps its alias in A")
+        test.assertEqual("Iron Vanguard", partitionOf(a):GuildOf("forge-area52"))
+        page = rosterPage(a)
+        page:Update()
+        test.assertFalse(string.find(page.view.header, "guilds", 1, true) ~= nil, "no Fellowship count")
+
+        -- Listed again: the same characters come back, none twice. (The
+        -- worlds' clocks ran apart above; servers agree on the time.)
+        local latest = 0
+        for worldIndex = 1, #worlds do
+            latest = math.max(latest, worlds[worldIndex].time)
+        end
+        for worldIndex = 1, #worlds do
+            fixtures.runTimers(worlds[worldIndex], latest - worlds[worldIndex].time)
+        end
+        test.assertTrue(b.addon.fellowship.list("Knights of Camelot", true))
+        settle(channel, worlds, 2)
+        for worldIndex = 1, #worlds do
+            worlds[worldIndex].addon.fellowship.refresh()
+        end
+        -- Each catches up afresh on the channel; nothing is published by
+        -- hand.
+        settle(channel, worlds, 90, 2)
+        test.assertTrue(a.addon.fellowship.network:Channel() ~= nil, "back on the channel")
+        test.assertEqual(expected, fellowshipRoster(a))
+        test.assertEqual(expected, fellowshipRoster(b))
+        ofA, countA = inGuild(a)
+        test.assertEqual(heldByA, countA, "no duplicates")
+        test.assertEqual(7, select(2, string.gsub(ofA, "[^,]+", "")), "every character counts again")
+        test.assertEqual("Smith", aliasOf(a, "forge-area52"))
+        test.assertEqual(mainOf(a, "toolbox-area52"), mainOf(a, "ember-area52"), "links kept through it all")
+
+        for worldIndex = 1, #worlds do
+            local index
+            for index = 1, #worlds[worldIndex].messages do
+                test.assertFalse(string.find(worlds[worldIndex].messages[index], "failed", 1, true) ~= nil,
+                    worlds[worldIndex].messages[index])
+            end
+        end
+    end)

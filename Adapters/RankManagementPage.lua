@@ -39,6 +39,13 @@ local _, addon = ...
 --
 -- The Requirements tab is the requirements editor (RequirementsEditor).
 --
+-- With 2+ guilds linked, a Guild picker sits at the top right: Due, All
+-- players, the grid and Requirements are all the picked guild's, its own
+-- ranks and characters. With one guild it's hidden. Linked guilds also get
+-- the Placement tab (PlacementView): the players breaking a placement
+-- rule, across All guilds (the picker's first choice there) or one, and
+-- the picked guild's rules.
+--
 -- Outside the grid the list is a column on the left, and the selected
 -- player (the first row until another is clicked) shows on the right in
 -- the shared player panel (PlayerDetailPanel), on its Rank tab: every
@@ -54,7 +61,10 @@ local RankManagementPage = {
         { id = "due", label = "Due" },
         { id = "all", label = "All players" },
         { id = "requirements", label = "Requirements" },
+        { id = "placement", label = "Placement" },
     },
+    PLACEMENT_LABEL = "Placement · %d",
+    ALL_GUILDS = "All guilds",
     ALL_LABEL = "All players (%d)",
     -- All players' status filter.
     FILTERS = {
@@ -113,6 +123,10 @@ local RankManagementPage = {
     SNOOZE = "Snooze",
     ONLINE_AS = "Online as %s",
     OFFLINE = "Offline",
+    -- Linked guilds' Guild picker.
+    GUILD_LABEL = "Guild: %s",
+    GUILD_WIDTH = 200,
+    GUILD_HINT = "Each guild has its own ranks and requirements.",
 }
 addon.RankManagementPage = RankManagementPage
 
@@ -151,6 +165,12 @@ end
 --           whisper or invite, nil while offline), main (the main's name),
 --           snoozeDays (how long a snooze lasts at their rank) }, for the
 --           row menu
+--   guilds  function() -> the linked guilds' names (ours first) and the
+--           picked one, or nil while only one guild is linked
+--   onPickGuild function(name): the Guild picker picked guild `name`
+--   placement the Placement tab's actions (see PlacementView.Create), with
+--           flagged(search, guild) and rules(guild), `guild` the one
+--           picked there (nil for All guilds)
 --   onTick  function(key, item, ticked, note) -> true, or false and why
 --           not: ticks or unticks officer check `item` for the player whose
 --           profile character is `key`, with `note` (a check's note, or an
@@ -175,6 +195,13 @@ function Page:build()
     end)
     self.tabs:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
     self.tabs:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    self.guildPicker = ui:Button(content, "", "secondary", function(button)
+        owner:guildMenu(button)
+    end)
+    self.guildPicker:SetWidth(RankManagementPage.GUILD_WIDTH)
+    self.guildPicker:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
+    ui:Hint(self.guildPicker, RankManagementPage.GUILD_HINT)
+    self.guildPicker:Hide()
     self.search = ui:SearchBox(content, RankManagementPage.SEARCH_WIDTH, RankManagementPage.SEARCH_PLACEHOLDER,
         function(text)
             owner.query = text
@@ -237,6 +264,28 @@ function Page:build()
     self.editorHost:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
     self.editor = addon.RequirementsEditor.Create(self.editorHost, ui, self.options.requirements or {})
     self.editorHost:Hide()
+    -- The Placement tab, under the tabs: its guild is All guilds (nil)
+    -- until one is picked there.
+    self.placementHost = ui:frame("Frame", content)
+    self.placementHost:SetPoint("TOPLEFT", self.tabs, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    self.placementHost:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+    local placement = self.options.placement or {}
+    self.placement = addon.PlacementView.Create(self.placementHost, ui, {
+        flagged = placement.flagged and function(search)
+            return placement.flagged(search, owner.placementGuild)
+        end,
+        rules = placement.rules and function()
+            return placement.rules(owner.placementGuild)
+        end,
+        setRule = placement.setRule and function(rank, field, value)
+            return placement.setRule(owner.placementGuild, rank, field, value)
+        end,
+        onWhisper = placement.onWhisper,
+        onOpen = placement.onOpen,
+        onSettings = placement.onSettings,
+        onError = placement.onError,
+    })
+    self.placementHost:Hide()
     self:placeList(false)
     self:labelPicker()
 end
@@ -388,7 +437,8 @@ end
 function Page:showTab(id)
     self.tab = id
     self.focused = nil
-    local all, editing = id == "all", id == "requirements"
+    local all, placement = id == "all", id == "placement"
+    local editing = id == "requirements" or placement
     local due = not all and not editing
     setShown(self.picker, due)
     setShown(self.missingPicker, due)
@@ -398,13 +448,29 @@ function Page:showTab(id)
     setShown(self.search, not editing)
     setShown(self.list, not editing)
     setShown(self.footer, not editing)
-    setShown(self.editorHost, editing)
+    setShown(self.editorHost, id == "requirements")
+    setShown(self.placementHost, placement)
+    self:labelGuild()
     if editing then
         self.header:Hide()
         self.empty:Hide()
         self.side:Hide()
     end
     self:rebuild(false)
+end
+
+-- The Placement tab's label, with how many players break a rule (in the
+-- guild picked there).
+function Page:labelPlacement()
+    local placement = self.options.placement
+    local count = 0
+    if self.tab == "placement" then
+        count = self.placement:Count()
+    elseif placement ~= nil and placement.flagged ~= nil then
+        local result = placement.flagged("", self.placementGuild)
+        count = result and result.count or 0
+    end
+    self.tabs:SetLabel("placement", string.format(RankManagementPage.PLACEMENT_LABEL, count))
 end
 
 -- The All players tab's label, with the player count.
@@ -436,6 +502,78 @@ function Page:labelPicker()
         text = string.sub(text, #arrow + 1)
     end
     self.picker:SetLabel(RankManagementPage.PROMOTE_TO .. (text or addon.RankUpViewModel.ANY_RANK))
+end
+
+-- The Guild picker: shown, naming the picked guild, while 2+ guilds are
+-- linked, the tabs ending beside it.
+function Page:labelGuild()
+    local guilds, picked
+    if self.options.guilds ~= nil then
+        guilds, picked = self.options.guilds()
+    end
+    local linked = guilds ~= nil and guilds[2] ~= nil
+    setShown(self.guildPicker, linked)
+    -- Placement: linked guilds only.
+    setShown(self.tabs.tabs[#self.tabs.tabs], linked)
+    if not linked and self.tab == "placement" then
+        self.tabs:Select("due")
+        self:showTab("due")
+        return
+    end
+    if linked then
+        if self.tab == "placement" then
+            -- A guild unlinked since it was picked: All guilds again
+            -- (before the list is built).
+            local still = false
+            local index
+            for index = 1, #guilds do
+                still = still or guilds[index] == self.placementGuild
+            end
+            if not still then
+                self.placementGuild = nil
+            end
+            picked = self.placementGuild or RankManagementPage.ALL_GUILDS
+        end
+        self.guildPicker:SetLabel(string.format(RankManagementPage.GUILD_LABEL, tostring(picked)))
+        self.tabs:SetPoint("RIGHT", self.guildPicker, "LEFT", -Theme.SPACING.m, 0)
+    else
+        self.tabs:SetPoint("RIGHT", self.content, "RIGHT", 0, 0)
+    end
+end
+
+-- The Guild picker's menu: each linked guild, after All guilds on the
+-- Placement tab. Picking one starts the page over on it: another guild
+-- has other ranks.
+function Page:guildMenu(anchor)
+    local owner, items = self, {}
+    local guilds = self.options.guilds ~= nil and self.options.guilds() or {}
+    if self.tab == "placement" then
+        table.insert(items, { label = RankManagementPage.ALL_GUILDS, onClick = function()
+            owner.placementGuild = nil
+            owner:labelGuild()
+            owner:rebuild(false)
+        end })
+    end
+    local _, name
+    for _, name in ipairs(guilds) do
+        local picked = name
+        table.insert(items, { label = name, onClick = function()
+            owner.placementGuild = picked
+            if owner.options.onPickGuild ~= nil then
+                owner.options.onPickGuild(picked)
+            end
+            owner.rank, owner.rankText, owner.focused, owner.selected = nil, nil, nil, nil
+            owner.sortBy, owner.sortAscending = nil, false
+            owner.editor.rank = nil
+            owner:labelPicker()
+            owner:filterMissing(nil)
+            owner:labelGuild()
+            local players = owner.options.players ~= nil and owner.options.players("", "all") or nil
+            owner:labelAll(players and players.count or 0)
+            owner:rebuild(false)
+        end })
+    end
+    self.menu:Open(anchor, items)
 end
 
 -- Promotions for's menu: All ranks, then each rank with requirements.
@@ -857,6 +995,11 @@ function Page:rebuild(keepPlace)
         self.editor:Refresh()
         return
     end
+    if self.tab == "placement" then
+        self.placement:Refresh()
+        self:labelPlacement()
+        return
+    end
     if self.tab == "all" then
         self:rebuildAll(keepPlace)
         return
@@ -911,14 +1054,20 @@ end
 function Page:Refresh()
     self.tabs:Select("due")
     self.focused = nil
+    self:labelGuild()
     local players = self.options.players ~= nil and self.options.players("", "all") or nil
     self:labelAll(players and players.count or 0)
+    self:labelPlacement()
     self:showTab("due")
 end
 
 -- Something changed (a tick, a scan): the list again, in its place, and
 -- All players' count (its own list keeps it on that tab).
 function Page:Update()
+    self:labelGuild()
+    if self.tab ~= "placement" then
+        self:labelPlacement()
+    end
     if self.tab ~= "all" and self.options.players ~= nil then
         local players = self.options.players("", "all")
         self:labelAll(players and players.count or 0)

@@ -79,6 +79,15 @@ local _, addon = ...
 --                    then, so the catch-up compares and carries it
 --   sendOfficers(message, live) sends to the guild's officers only
 --   selfIsOfficer() -> whether the logged-in character is an officer
+--   kinds         a set of the card kinds this conversation carries (nil:
+--                 all). The Fellowship's channel carries only the
+--                 Fellowship-wide ones (see FellowshipNetwork).
+--   carriesCard(card) -> whether this conversation carries `card`, of a
+--                 kind it carries (nil: every one)
+--   onSend(cards, published) called with the cards this add-on sent live
+--                 (Send) or published (Publish, `published` true), once
+--                 handed over to be sent (they may still be waiting their
+--                 turn): a notice of what was sent, not of delivery
 local CardSync = {
     PROTOCOL = 2,
     TYPE_CARDS = "cards",
@@ -175,6 +184,9 @@ function CardSync.Create(options)
         selfIsOfficer = options.selfIsOfficer or function()
             return false
         end,
+        kinds = options.kinds,
+        carriesCard = options.carriesCard,
+        onSend = options.onSend or function() end,
         -- Announcer key .. "#" .. tier -> a reply this add-on is waiting to send.
         replies = {},
         -- This add-on's own catch-up: { tier (an index into the tiers),
@@ -190,6 +202,62 @@ function CardSync.IsMessage(message)
     return type(message) == "table" and message.v == CardSync.PROTOCOL and CardSync.TYPES[message.t] == true
 end
 
+-- Whether this conversation carries cards of `kind`.
+function Sync:Carries(kind)
+    return self.kinds == nil or self.kinds[kind] == true
+end
+
+-- Whether this conversation carries `card`.
+function Sync:CarriesCard(card)
+    return type(card) == "table" and self:Carries(card.k)
+        and (self.carriesCard == nil or self.carriesCard(card) == true)
+end
+
+-- `cards` without those this conversation doesn't carry.
+function Sync:carried(cards)
+    if self.kinds == nil and self.carriesCard == nil then
+        return cards
+    end
+    local kept = {}
+    local index
+    for index = 1, #cards do
+        if self:CarriesCard(cards[index]) then
+            table.insert(kept, cards[index])
+        end
+    end
+    return kept
+end
+
+-- The tiers this conversation catches up on, in order: those holding a
+-- kind it carries.
+function Sync:Tiers()
+    local all = addon.CardRules.Tiers()
+    if self.kinds == nil then
+        return all
+    end
+    local tiers = {}
+    local index
+    for index = 1, #all do
+        if self:TierKinds(all[index])[1] ~= nil then
+            table.insert(tiers, all[index])
+        end
+    end
+    return tiers
+end
+
+-- The kinds of tier `tier` this conversation carries.
+function Sync:TierKinds(tier)
+    local kinds = {}
+    local all = addon.CardRules.KindsOf(tier)
+    local index
+    for index = 1, #all do
+        if self:Carries(all[index]) then
+            table.insert(kinds, all[index])
+        end
+    end
+    return kinds
+end
+
 -- Background work ---------------------------------------------------------------
 
 -- Runs `work` in the background, after the work queued before it.
@@ -199,6 +267,12 @@ function Sync:Queue(work)
         self.working = true
         self:Step()
     end
+end
+
+-- Whether work is queued or running (a send waiting while the player is
+-- busy among it).
+function Sync:Pending()
+    return self.working == true or self.queue[1] ~= nil
 end
 
 -- Inside background work: yields once this frame's budget is spent. Does
@@ -330,7 +404,11 @@ end
 -- traffic, now or once the player isn't busy: officer-only ones to the
 -- officers alone.
 function Sync:Send(cards)
-    if type(cards) ~= "table" or cards[1] == nil then
+    if type(cards) ~= "table" then
+        return
+    end
+    cards = self:carried(cards)
+    if cards[1] == nil then
         return
     end
     local everyone, officers = split(cards)
@@ -348,6 +426,7 @@ function Sync:Send(cards)
             end
         end
     end
+    self.onSend(cards, false)
 end
 
 -- Sends `cards` in chunks of CHUNK, each a "cards" message with `fields`;
@@ -373,7 +452,8 @@ end
 -- Sends many cards of this add-on's own (a published roster) to the
 -- guild in chunks, at catch-up's priority.
 function Sync:Publish(cards)
-    if type(cards) == "table" and cards[1] ~= nil then
+    cards = type(cards) == "table" and self:carried(cards) or {}
+    if cards[1] ~= nil then
         local everyone, officers = split(cards)
         if everyone[1] ~= nil then
             self:SendChunks(everyone)
@@ -381,19 +461,25 @@ function Sync:Publish(cards)
         if officers[1] ~= nil then
             self:SendChunks(officers)
         end
+        self.onSend(cards, true)
     end
 end
 
--- The cards of tier `tier` this add-on holds.
+-- The cards of tier `tier` this add-on holds and this conversation
+-- carries.
 function Sync:TierCards(store, tier)
-    return store:List(addon.CardRules.KindsOf(tier))
+    local cards = store:List(self:TierKinds(tier))
+    if self.carriesCard == nil then
+        return cards
+    end
+    return self:carried(cards)
 end
 
-local function isTier(tier)
+function Sync:isTier(tier)
     if type(tier) ~= "number" then
         return false
     end
-    local tiers = addon.CardRules.Tiers()
+    local tiers = self:Tiers()
     local index
     for index = 1, #tiers do
         if tiers[index] == tier then
@@ -412,12 +498,25 @@ function Sync:Start()
         return
     end
     self.started = true
+    local session = self.session
     local delay = CardSync.START_DELAY + self.random(0, CardSync.START_SPREAD)
     if not self:Later(delay, function()
-        self:Announce(1)
+        if self.session == session then
+            self:Announce(1)
+        end
     end) then
         self:Announce(1)
     end
+end
+
+-- A new session (the Fellowship's channel joined again): catches up
+-- afresh, as Start does once; an announcement the last session had
+-- waiting is dropped.
+function Sync:Restart()
+    self.session = (self.session or 0) + 1
+    self.started = false
+    self.catchUp = nil
+    self:Start()
 end
 
 -- Announces tier `index` (of CardRules.Tiers) in the background, once the
@@ -429,7 +528,7 @@ function Sync:Announce(index, round)
 end
 
 function Sync:SendDigest(index, round)
-    local tiers = addon.CardRules.Tiers()
+    local tiers = self:Tiers()
     local tier = tiers[index]
     -- The officers' tier is for officers' add-ons alone.
     while tier ~= nil and addon.CardRules.IsOfficerTier(tier) and not self.selfIsOfficer() do
@@ -504,7 +603,7 @@ end
 -- A reply to this add-on's announcement: names the sub-piles that differ.
 function Sync:OnSubs(message, senderKey, store)
     local state = self.catchUp
-    local tier = state and addon.CardRules.Tiers()[state.tier]
+    local tier = state and self:Tiers()[state.tier]
     if state == nil or state.phase ~= "announced" or message.tier ~= tier or message.x ~= state.x then
         return
     end
@@ -527,7 +626,7 @@ end
 function Sync:OnReplyChunk(message, senderKey, store)
     local state = self.catchUp
     if state == nil or state.phase ~= "wanting" or state.from ~= senderKey or message.x ~= state.x
-        or message.tier ~= addon.CardRules.Tiers()[state.tier]
+        or message.tier ~= self:Tiers()[state.tier]
     then
         -- A late part of another exchange: its cards were merged anyway.
         return
@@ -545,7 +644,7 @@ function Sync:OnReplyChunk(message, senderKey, store)
     end
     self.catchUp = nil
     -- What the reply lacked or held older.
-    local tier = addon.CardRules.Tiers()[state.tier]
+    local tier = self:Tiers()[state.tier]
     local mine = addon.CardDigest.CardsIn(self:TierCards(store, tier), state.wanted, self:checkpointer())
     local missing = {}
     for index = 1, #mine do
@@ -567,7 +666,7 @@ end
 function Sync:OnDigest(message, announcer, store)
     local digests = addon.CardDigest
     local slot = announcer .. "#" .. tostring(message.tier)
-    if not isTier(message.tier) or not digests.IsPiles(message.p) or self.replies[slot] ~= nil then
+    if not self:isTier(message.tier) or not digests.IsPiles(message.p) or self.replies[slot] ~= nil then
         return
     end
     local digest = digests.Of(self:TierCards(store, message.tier), self:checkpointer())
@@ -612,7 +711,7 @@ end
 -- The announcer named the sub-piles it wants from this add-on: sends its
 -- cards in them.
 function Sync:OnWant(message, announcer, store)
-    if not isTier(message.tier) or not addon.CardDigest.IsSubList(message.w) then
+    if not self:isTier(message.tier) or not addon.CardDigest.IsSubList(message.w) then
         return
     end
     local cards = addon.CardDigest.CardsIn(self:TierCards(store, message.tier), message.w, self:checkpointer())
@@ -663,7 +762,9 @@ function Sync:Merge(cards, sender, officerChannel)
     local officers = officerChannel == true and self.selfIsOfficer()
     for index = 1, #ordered do
         local card = ordered[index]
-        if (officers or not addon.CardRules.IsOfficerOnly(card.k)) and rules:Judge(card) and store:Merge(card) then
+        if self:CarriesCard(card) and (officers or not addon.CardRules.IsOfficerOnly(card.k))
+            and rules:Judge(card) and store:Merge(card)
+        then
             table.insert(accepted, card)
         end
         self:Checkpoint()
@@ -729,7 +830,7 @@ function Sync:Status()
     end
     local state = self.catchUp
     return {
-        catchingUp = state and addon.CardRules.Tiers()[state.tier] or nil,
+        catchingUp = state and self:Tiers()[state.tier] or nil,
         official = store:Holds({ addon.CardRules.KIND_ORIGIN }),
         waiting = self.waitingRequests(),
     }
@@ -744,7 +845,7 @@ function Sync:ProbeLines(formatTime)
         return { "Not in a guild." }
     end
     local lines = {}
-    local tiers = addon.CardRules.Tiers()
+    local tiers = self:Tiers()
     local index
     for index = 1, #tiers do
         local cards = self:TierCards(store, tiers[index])

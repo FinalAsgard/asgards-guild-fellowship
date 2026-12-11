@@ -455,3 +455,76 @@ test.test("roster list model: the Roster's cards never show who the Discord brid
 
     test.assertEqual(nil, cardOf(view, "Anvil").discord, "only the player panel's Discord tile shows it")
 end)
+
+-- Linked guilds ---------------------------------------------------------------------
+
+local FELLOWSHIP = { guilds = { "Knights", "Hall" }, tags = { Knights = "KN", Hall = "Hall" } }
+
+-- Anvil and Nail are in the Hall; Bolt left.
+local function linked(online)
+    local world = setup(online)
+    world.partition:RecordCharacter(world.keys.Anvil, { guild = "Hall" })
+    world.partition:RecordCharacter(world.keys.Nail, { guild = "Hall" })
+    world.partition:MarkDeparted(world.keys.Bolt, 500)
+    return world
+end
+
+test.test("roster list: with linked guilds each card has the guild pill of the character on display", function()
+    local world = linked({ Nail = "Dornogal" })
+    local view = world.build({ fellowship = FELLOWSHIP, guildCount = 2 })
+
+    test.assertEqual("Hall", cardOf(view, "TheTool").guildTag, "the online alt's guild")
+    test.assertEqual("Hall", cardOf(view, "TheTool").guild)
+    test.assertEqual("Hall", cardOf(view, "Anvil").guildTag)
+    test.assertEqual("KN", cardOf(view, "Cog").guildTag)
+    test.assertContains(view.header, "in 2 guilds")
+    test.assertEqual("Knights,Hall", view.guilds[1].name .. "," .. view.guilds[2].name)
+
+    -- Offline, the main's guild.
+    view = linked().build({ fellowship = FELLOWSHIP })
+    test.assertEqual("KN", cardOf(view, "TheTool").guildTag)
+end)
+
+test.test("roster list: the Guild filter keeps players with a character in that guild", function()
+    local world = linked()
+    test.assertEqual("[Players 2], Anvil, TheTool", outline(world.build({ fellowship = FELLOWSHIP, guild = "Hall" })))
+    test.assertEqual("[Players 2], Cog, TheTool",
+        outline(world.build({ fellowship = FELLOWSHIP, guild = "Knights" })))
+end)
+
+test.test("roster list: a player with no character in any linked guild shows only under Former", function()
+    local world = linked()
+    local view = world.build({ fellowship = FELLOWSHIP })
+    test.assertEqual(nil, cardOf(view, "Bolt"), "off the main list")
+
+    view = world.build({ fellowship = FELLOWSHIP, former = true, formatDate = function(at)
+        return "day " .. at
+    end })
+    test.assertEqual("[Former 1], Bolt", outline(view))
+    test.assertContains(cardOf(view, "Bolt").sub, "Left day 500")
+    test.assertEqual(nil, cardOf(view, "Bolt").guildTag)
+    test.assertEqual("1 former player", view.header)
+    test.assertTrue(world.partition:GetCharacter(world.keys.Bolt) ~= nil, "nothing is deleted")
+end)
+
+test.test("roster list: a single guild shows no guild pills or Guild filter", function()
+    local view = setup().build()
+    test.assertEqual(nil, view.guilds)
+    test.assertEqual(nil, cardOf(view, "Cog").guildTag)
+end)
+
+test.test("roster list: an officer's card carries the placement rule its player breaks", function()
+    local world = linked()
+    local flagged
+    local view = world.build({ fellowship = FELLOWSHIP, placementFlag = function(playerId)
+        if cardOf(world.build({ fellowship = FELLOWSHIP }), "Anvil").playerId == playerId then
+            flagged = playerId
+            return "3 alts in Hall; Member allows 1."
+        end
+        return nil
+    end })
+    test.assertEqual("3 alts in Hall; Member allows 1.", cardOf(view, "Anvil").flag)
+    test.assertEqual(nil, cardOf(view, "Cog").flag)
+    test.assertTrue(flagged ~= nil)
+    test.assertEqual(nil, cardOf(world.build({ fellowship = FELLOWSHIP }), "Anvil").flag, "a member is asked nothing")
+end)
