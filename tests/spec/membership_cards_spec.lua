@@ -124,6 +124,31 @@ test.test("membership cards: the newest scan wins, so a character that moves gui
         test.assertEqual(nil, Cards.Held(store, "ember-area52").left)
     end)
 
+test.test("membership cards: our report that one left never beats a newer one from the guild it moved to", function()
+    local Cards, addon = load()
+    local store = addon.CardStore.Create({})
+    local members = { ["forge-area52"] = member("Forge-Area52", 1, "Captain", true),
+        ["ember-area52"] = member("Ember-Area52", 3, "Recruit", true) }
+    publish(Cards, store, members, NOW, true)
+    -- Ember joins Knights, whose add-on reports it before we scan.
+    local elsewhere = addon.CardStore.Create({})
+    elsewhere:Merge(Cards.MemberCard("ember-area52", { name = "Ember-Area52", guild = AG, rank = 4, level = 70,
+        online = true, note = "" }, "toolbox-area52", NOW + 50))
+    members["ember-area52"] = nil
+    local cards = publish(Cards, store, members, NOW + 100, true)
+
+    test.assertEqual(NOW + 100, Cards.Decode(cards[1].v).left, "the day it was seen gone")
+    test.assertFalse(elsewhere:Merge(cards[1]), "a third guild keeps Ember in Knights")
+    test.assertEqual(AG, Cards.Held(elsewhere, "ember-area52").guild)
+end)
+
+test.test("membership cards: an offline member with no last online is unknown, not seen today", function()
+    local Cards = load()
+    local facts = Cards.FactsOf({ name = "Ember-Area52", rankIndex = 3, level = 70, online = false }, IV, NOW, false)
+    test.assertEqual(nil, facts.seen)
+    test.assertEqual(Cards.Day(NOW), Cards.FactsOf({ name = "Ember-Area52", online = true }, IV, NOW, false).seen)
+end)
+
 test.test("membership cards: other linked guilds' members are recorded and shown live; ours are the game's",
     function()
         local Cards, addon = load()
@@ -131,6 +156,8 @@ test.test("membership cards: other linked guilds' members are recorded and shown
         local fellowship = addon.FellowshipStore.Create({ schemaVersion = 1, guilds = {} })
         local partition = fellowship:Partition({ name = AG, realm = "Area 52" })
         partition:RecordCharacter("toolbox-area52", { name = "Toolbox-Area52", level = 80 })
+        -- Ember was seen in Iron Vanguard before it left.
+        partition:RecordCharacter("ember-area52", { name = "Ember-Area52", level = 70, guild = IV })
         local function card(key, facts, at)
             store:Merge(Cards.MemberCard(key, facts, "someone", at))
         end
@@ -153,12 +180,25 @@ test.test("membership cards: other linked guilds' members are recorded and shown
         test.assertEqual(1, partition:GetCharacter("forge-area52").rank)
         test.assertEqual(NOW - 5, partition:GetCharacter("ember-area52").departed, "left that guild")
         test.assertEqual(0, Cards.Apply(partition, others, {}), "nothing new")
+        others["forge-area52"].name = "FORGE-Area52"
+        test.assertEqual(1, Cards.Apply(partition, others, {}), "a new spelling counts")
+        others["ember-area52"].left = NOW + 50
+        test.assertEqual(1, Cards.Apply(partition, others, {}))
+        test.assertEqual(NOW + 50, partition:GetCharacter("ember-area52").departed, "the date the card says")
 
         local live = Cards.LiveOf(others)
         test.assertTrue(live["forge-area52"].online)
         test.assertEqual("Captain", live["forge-area52"].rankName)
         test.assertEqual(IV, live["forge-area52"].guild)
         test.assertEqual(nil, live["ember-area52"], "a character that left isn't live")
+        -- An officer removes Ember; the report that it left doesn't bring it
+        -- back, but seeing it in a guild again does.
+        test.assertTrue(partition:Purge("ember-area52", NOW + 60))
+        test.assertEqual(0, Cards.Apply(partition, others, {}))
+        test.assertEqual(nil, partition:GetCharacter("ember-area52"))
+        others["ember-area52"].left = nil
+        test.assertEqual(1, Cards.Apply(partition, others, {}))
+        test.assertTrue(partition:GetCharacter("ember-area52") ~= nil)
     end)
 
 test.test("membership cards: anyone's sensible card is accepted, and nonsense is refused", function()

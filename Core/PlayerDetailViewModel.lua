@@ -490,6 +490,8 @@ function PlayerDetailViewModel.Build(inputs)
                 apart = true
             end
         end
+        -- A player with no character left here is still shown in ours.
+        ours = ours or partition.guild
         if ours ~= nil and apart then
             fellowship = { guilds = { ours }, tags = {}, alone = true }
         end

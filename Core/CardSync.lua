@@ -85,8 +85,9 @@ local _, addon = ...
 --   carriesCard(card) -> whether this conversation carries `card`, of a
 --                 kind it carries (nil: every one)
 --   onSend(cards, published) called with the cards this add-on sent live
---                 (Send) or published (Publish, `published` true), after
---                 they went out
+--                 (Send) or published (Publish, `published` true), once
+--                 handed over to be sent (they may still be waiting their
+--                 turn): a notice of what was sent, not of delivery
 local CardSync = {
     PROTOCOL = 2,
     TYPE_CARDS = "cards",
@@ -491,12 +492,25 @@ function Sync:Start()
         return
     end
     self.started = true
+    local session = self.session
     local delay = CardSync.START_DELAY + self.random(0, CardSync.START_SPREAD)
     if not self:Later(delay, function()
-        self:Announce(1)
+        if self.session == session then
+            self:Announce(1)
+        end
     end) then
         self:Announce(1)
     end
+end
+
+-- A new session (the Fellowship's channel joined again): catches up
+-- afresh, as Start does once; an announcement the last session had
+-- waiting is dropped.
+function Sync:Restart()
+    self.session = (self.session or 0) + 1
+    self.started = false
+    self.catchUp = nil
+    self:Start()
 end
 
 -- Announces tier `index` (of CardRules.Tiers) in the background, once the

@@ -753,6 +753,25 @@ function Page:labelControls()
         or ("Guild: " .. (self.guild ~= nil and tostring(self.guildTag or self.guild) or "All")))
 end
 
+-- Whether the Guild filter's choice is still offered: Former while any
+-- guilds are linked, a guild while it's one of them.
+function Page:guildAvailable()
+    local guilds = self.view and self.view.guilds
+    if guilds == nil then
+        return false
+    end
+    if self.guild == nil then
+        return true
+    end
+    local _, guild
+    for _, guild in ipairs(guilds) do
+        if guild.name == self.guild then
+            return true
+        end
+    end
+    return false
+end
+
 -- Guild's menu: all guilds, each linked guild, then Former (players with
 -- no character in any linked guild).
 function Page:guildMenu(anchor)
@@ -1017,6 +1036,11 @@ function Page:rebuild(focus, keepOrder)
         self.guild, self.guildTag, self.former = nil, nil, nil
         self.search:SetValue("")
         self.onlineSwitch:SetOn(false)
+        build()
+    end
+    -- A Guild or Former filter whose guild is no longer linked is cleared.
+    if (self.guild ~= nil or self.former) and not self:guildAvailable() then
+        self.guild, self.guildTag, self.former = nil, nil, nil
         build()
     end
     if keepOrder then

@@ -198,7 +198,8 @@ function PromotionsViewModel.Editor(inputs)
         local kind = Requirements.AUTOMATED_ORDER[index]
         local held = requirements:ItemOfKind(rank, kind)
         if kind == Requirements.KIND_GUILD_RANK then
-            if inputs.guilds ~= nil then
+            -- Once saved, it stays to be turned off after an unlink.
+            if inputs.guilds ~= nil or held ~= nil then
                 table.insert(model.automated, PromotionsViewModel.GuildRankLine(inputs, held))
             end
         else

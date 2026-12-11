@@ -369,8 +369,9 @@ function Tab:ConfirmRemove(guild)
     local owner = self
     self.confirm:Open({
         title = "Remove " .. tostring(guild) .. "?",
-        text = "This unlinks it for everyone in both guilds. Its characters show as Not in a linked guild"
-            .. " until both guilds list each other again. Nothing is deleted.",
+        text = "This breaks the link between our two guilds for everyone in both. Unless another linked guild"
+            .. " still links it, its characters show as Not in a linked guild until both guilds list each"
+            .. " other again. Nothing is deleted.",
         action = "Remove",
         onConfirm = function()
             owner:call("onRemove", guild)

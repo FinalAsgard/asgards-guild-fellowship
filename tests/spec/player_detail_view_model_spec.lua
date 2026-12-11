@@ -618,6 +618,12 @@ test.test("player detail view model: after an unlink, the other guild's characte
         test.assertEqual("In Hall", nail.status)
         test.assertEqual(nil, view.header.guildRanks, "one guild: no ranks by guild")
 
+        -- Bolt, with no character left here, still shows theirs.
+        world.partition:RecordCharacter(world.keys.Bolt, { guild = "Hall" })
+        local bolt = world.build("Bolt").characterGroups
+        test.assertEqual("Not in a linked guild", bolt[#bolt].label)
+        test.assertEqual(world.keys.Bolt, bolt[#bolt].characters[1].key)
+
         -- Linked again: Nail counts, and a lone guild has no groups.
         world.partition:SetLinkedGuilds({ Knights = true, Hall = true })
         test.assertEqual(nil, world.build("Toolbox").characterGroups)

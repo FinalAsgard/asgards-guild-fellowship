@@ -42,6 +42,9 @@ local function setup(options)
             Start = function()
                 world.starts = world.starts + 1
             end,
+            Restart = function()
+                world.restarts = (world.restarts or 0) + 1
+            end,
         },
         join = function(name, password)
             table.insert(world.joined, name .. ":" .. password)
@@ -84,6 +87,9 @@ local function setup(options)
             return world.ms
         end,
         after = function(seconds, callback)
+            if world.noTimers then
+                return false
+            end
             table.insert(world.timers, { seconds = seconds, callback = callback })
             return true
         end,
@@ -190,6 +196,60 @@ test.test("fellowship network: our guild's membership goes out when linked, and 
         world.fire()
         test.assertEqual(4, #world.written)
         test.assertFalse(world.addon.MembershipCards.Held(world.store, "toolbox-area52").online)
+    end)
+
+test.test("fellowship network: a scanned guild that becomes linked publishes its membership at once", function()
+    local world = setup()
+    world.members = {
+        ["toolbox-area52"] = { name = "Toolbox-Area52", rankIndex = 1, rankName = "Officer", level = 80,
+            online = true, note = "" },
+    }
+    world.network:Refresh()
+    test.assertEqual(0, #world.written, "alone, nothing")
+
+    world.link()
+    world.network:Refresh()
+    test.assertEqual("channel", world.written[1].s)
+    test.assertEqual("member", world.written[2].k, "no waiting for the next scan")
+end)
+
+test.test("fellowship network: joining the channel again catches up afresh", function()
+    local world = setup()
+    world.link()
+    world.network:Refresh()
+    test.assertEqual(1, world.starts)
+
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(IV, AG, false, "forge-area52", 40))
+    world.network:Refresh()
+    test.assertEqual(nil, world.network:Channel())
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(IV, AG, true, "forge-area52", 50))
+    world.network:Refresh()
+    test.assertTrue(world.network:Channel() ~= nil)
+    test.assertEqual(1, world.starts)
+    test.assertEqual(1, world.restarts, "a new catch-up for the new session")
+end)
+
+test.test("fellowship network: with no timer, a join is retried on the next refresh and a roster update goes out now",
+    function()
+        local world = setup({ joinAnswers = { nil, 4 } })
+        world.noTimers = true
+        world.link()
+        world.network:Refresh()
+        test.assertEqual(nil, world.network:Channel())
+        world.network:Refresh()
+        test.assertEqual(2, #world.joined, "tried again, not stuck waiting for a timer that never runs")
+        test.assertEqual(4, world.channel)
+
+        world.members = {
+            ["toolbox-area52"] = { name = "Toolbox-Area52", rankIndex = 1, rankName = "Officer", level = 80,
+                online = true, note = "" },
+        }
+        world.network:Publish(true)
+        local written = #world.written
+        world.members["toolbox-area52"].online = false
+        world.now = world.now + 1
+        world.network:Publish(false)
+        test.assertEqual(written + 1, #world.written, "published rather than dropped")
     end)
 
 test.test("fellowship network: the probe sends at once, counts its own messages coming back, and reports", function()

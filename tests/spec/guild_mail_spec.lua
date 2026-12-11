@@ -116,6 +116,12 @@ test.test("guild mail audience: with linked guilds, only our guild's characters,
     test.assertEqual("Pawn Far,Zed Stone", audience({ [3] = true }), "a main in another guild: their character here")
     test.assertEqual("Bo Reed,Cog Wheel,Hammer Smith,Pawn Far,Zed Stone",
         audience({ [3] = true }, addon.GuildMailAudience.ALL))
+
+    -- The Hall unlinked: a main there no longer counts as in the
+    -- Fellowship, so Mains only leaves the player out, as for any main
+    -- that isn't ours.
+    partition:SetLinkedGuilds({ Knights = true })
+    test.assertEqual("Zed Stone", audience({ [3] = true }))
 end)
 
 test.test("guild mail audience: the sender's own player is never mailed", function()

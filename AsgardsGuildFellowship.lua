@@ -4265,10 +4265,23 @@ if clientProfile.supported then
         if roster == nil or requirements == nil then
             return
         end
+        -- Linked, those from before (naming no guild) also go out naming
+        -- ours, with the same IDs and stamps, so the other guilds see them.
+        local guild = rosterController:QuietContext()
+        local _, _, linked = promotions.guildOf(false)
         local records = requirements:Snapshot()
         local index
         for index = 1, #records do
             roster.store:Merge(addon.RankRequirements.CardFor(records[index]))
+            if linked and guild ~= nil and records[index].guild == nil then
+                local qualified = {}
+                local field, value
+                for field, value in pairs(records[index]) do
+                    qualified[field] = value
+                end
+                qualified.guild = guild.name
+                roster.store:Merge(addon.RankRequirements.CardFor(qualified))
+            end
         end
     end
     promotions.prune = function()
@@ -4523,7 +4536,8 @@ if clientProfile.supported then
         end
         local checklist = addon.RankUpViewModel.Checklist(inputs, playerId)
         if checklist ~= nil then
-            checklist.editable = officer
+            -- Another guild's ticks are made from a character in it.
+            checklist.editable = officer and inputs.ours == true
         end
         return checklist
     end
@@ -5683,7 +5697,9 @@ if clientProfile.supported then
         end
     end
     -- The Fellowship (FellowshipLinks): our guild's officers' cards, plus
-    -- those of any other guild on this realm the account has saved.
+    -- those of any other guild on this realm the account has saved. Its
+    -- settings (channel, home, tags) are only those our Fellowship's
+    -- guilds hold, never another Fellowship's on the same account.
     addon.fellowship.links = function()
         local guild = rosterController:QuietContext()
         local store = rosterController:Store()
@@ -5691,10 +5707,23 @@ if clientProfile.supported then
             return nil
         end
         local cards = {}
-        store:EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card)
-            table.insert(cards, card)
+        store:EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card, from)
+            table.insert(cards, { card = card, from = from })
         end)
-        return addon.FellowshipLinks.Resolve(guild.name, cards)
+        local all = {}
+        local index
+        for index = 1, #cards do
+            all[index] = cards[index].card
+        end
+        local linked = addon.FellowshipLinks.Resolve(guild.name, all).linked
+        local ours = {}
+        for index = 1, #cards do
+            local card = cards[index].card
+            if string.sub(card.s, 1, 5) == "list:" or cards[index].from == guild.name or linked[cards[index].from] then
+                table.insert(ours, card)
+            end
+        end
+        return addon.FellowshipLinks.Resolve(guild.name, ours)
     end
     -- The other linked guilds' public notes (from their membership cards),
     -- key -> text: their `Confirm:`s count here.
@@ -5761,10 +5790,20 @@ if clientProfile.supported then
             return false, "only officers can change the Fellowship"
         end
         local card = make(guild.name, author, now)
+        -- A second edit in the same second still replaces the first.
+        local held = card and roster.store:Get(card.k, card.s)
+        if held ~= nil and held.v ~= card.v and held.t >= card.t then
+            card.t = held.t + 1
+            card.g = card.t
+        end
         if card == nil or not roster.store:Merge(card) then
             return false, "nothing changed"
         end
+        -- Sent first, over the channel too while it's joined, so an unlink
+        -- reaches the other guilds; then it takes effect here (our own
+        -- echo is never heard).
         cardSync:Send({ card })
+        addon.fellowship.refresh()
         return true
     end
     addon.fellowship.tell = function(text)
@@ -5837,6 +5876,9 @@ if clientProfile.supported then
         for index = 1, #cards do
             if cards[index].k == addon.MembershipCards.KIND then
                 addon.fellowship.network:Apply()
+                -- A `Confirm:` in another guild's note may complete a
+                -- request here.
+                handleNotes()
                 return
             end
         end
@@ -6138,6 +6180,13 @@ if clientProfile.supported then
         },
         kinds = addon.CardRules.FellowshipKinds(),
         carriesCard = addon.CardRules.CrossesFellowship,
+        -- Each time on the channel: our requirements from before linking
+        -- are among what's compared.
+        prepare = function()
+            if rosterCardsOf() ~= nil then
+                promotions.requirementsToCards()
+            end
+        end,
         context = cardSync.context,
         ready = cardSync.ready,
         selfKey = cardSync.selfKey,

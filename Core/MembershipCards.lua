@@ -149,7 +149,8 @@ end
 -- The facts of live roster `member` (as the WoW adapter reads one) in
 -- guild `guild` at `now`; `officer` whether its rank counts as officer.
 function MembershipCards.FactsOf(member, guild, now, officer)
-    local seen = MembershipCards.Day(now)
+    -- Offline with no last online known: unknown, not today.
+    local seen = member.online and MembershipCards.Day(now) or nil
     local last = member.lastOnline
     if not member.online and type(last) == "table" then
         local days = (last.years or 0) * 365 + (last.months or 0) * 30 + (last.days or 0)
@@ -241,19 +242,26 @@ function MembershipCards.Publish(inputs)
         end
     end
     if inputs.full and keys[1] ~= nil then
-        local gone = {}
+        local left = {}
         store:Each(MembershipCards.KIND, function(card)
             local held = MembershipCards.Decode(card.v)
             if held ~= nil and held.guild == guild and held.left == nil and inputs.members[card.s] == nil then
                 held.left, held.online = now, false
-                table.insert(gone, MembershipCards.MemberCard(card.s, held, author, now))
+                -- Stamped just after our last word on them, not now: it
+                -- replaces that, but never a newer report of them from
+                -- the guild they moved to.
+                local gone = MembershipCards.MemberCard(card.s, held, author, now)
+                if type(card.t) == "number" and card.t < now then
+                    gone.t = card.t + 1
+                end
+                table.insert(left, gone)
             end
         end)
-        table.sort(gone, function(a, b)
+        table.sort(left, function(a, b)
             return a.s < b.s
         end)
-        for index = 1, #gone do
-            table.insert(cards, gone[index])
+        for index = 1, #left do
+            table.insert(cards, left[index])
         end
     end
     -- The game's rank list, else the ranks members hold, keeping what was
@@ -327,10 +335,16 @@ function MembershipCards.Apply(partition, others, here)
     local changed = 0
     local key, facts
     for key, facts in pairs(others) do
-        if not (here and here[key]) then
+        -- A report that one we don't hold left never adds it: one an
+        -- officer removed stays removed until it's seen in a guild again.
+        if not (here and here[key]) and not (facts.left ~= nil and partition:GetCharacter(key) == nil) then
+            local function snapshotOf(character)
+                return table.concat({ tostring(character.guild), tostring(character.rank),
+                    tostring(character.level), tostring(character.departed), tostring(character.name),
+                    tostring(character.class) }, "|")
+            end
             local before = partition:GetCharacter(key)
-            local snapshot = before and (tostring(before.guild) .. "|" .. tostring(before.rank) .. "|"
-                .. tostring(before.level) .. "|" .. tostring(before.departed)) or nil
+            local snapshot = before and snapshotOf(before) or nil
             partition:RecordCharacter(key, {
                 name = facts.name,
                 classToken = facts.class,
@@ -339,17 +353,16 @@ function MembershipCards.Apply(partition, others, here)
                 guild = facts.guild,
             })
             if facts.left ~= nil then
+                -- The date it left the guild the card names.
                 local character = partition:GetCharacter(key)
-                if character ~= nil and character.departed == nil then
+                if character ~= nil and character.departed ~= facts.left then
                     partition:MarkDeparted(key, facts.left)
                 end
             else
                 partition:MarkRejoined(key)
             end
             local after = partition:GetCharacter(key)
-            if snapshot ~= (tostring(after.guild) .. "|" .. tostring(after.rank) .. "|" .. tostring(after.level)
-                .. "|" .. tostring(after.departed))
-            then
+            if snapshot ~= snapshotOf(after) then
                 changed = changed + 1
             end
         end

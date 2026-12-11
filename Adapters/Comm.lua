@@ -221,7 +221,7 @@ end
 -- Sends `message` to the channel in use at `priority` (BULK when nil),
 -- paced: one message every CHANNEL_GAP_SECONDS, the rest waiting in turn.
 -- `unpaced` sends at once (the probe). Returns false without a channel or
--- when it couldn't be sent.
+-- when it couldn't be sent; true when it was sent, or is waiting its turn.
 function Endpoint:BroadcastChannel(message, priority, unpaced)
     if self.channelNumber == nil or self.endpoint == nil or type(message) ~= "table" then
         return false
@@ -232,28 +232,29 @@ function Endpoint:BroadcastChannel(message, priority, unpaced)
     self.channelQueue = self.channelQueue or {}
     table.insert(self.channelQueue, { message = message, priority = priority or Comm.PRIORITY })
     if not self.pacing then
-        self:drainChannel()
+        return self:drainChannel() ~= false
     end
     return true
 end
 
 -- Sends the next queued channel message, and waits the gap before the
--- one after it.
+-- one after it. Returns whether that one was sent (nil with none).
 function Endpoint:drainChannel()
     local queue = self.channelQueue
     local next = queue and table.remove(queue, 1)
     if next == nil or self.channelNumber == nil then
         self.pacing = false
-        return
+        return nil
     end
     self.pacing = true
-    self:send(next.message, Comm.CHANNEL, self.channelNumber, next.priority, false)
+    local sent = self:send(next.message, Comm.CHANNEL, self.channelNumber, next.priority, false)
     if type(self.client.After) ~= "function" or not self.client:After(Comm.CHANNEL_GAP_SECONDS, function()
         self:drainChannel()
     end) then
         -- With no timers there's no pacing.
         self:drainChannel()
     end
+    return sent
 end
 
 -- Whispers Guild LFG Board `message` to the character named `target`, as

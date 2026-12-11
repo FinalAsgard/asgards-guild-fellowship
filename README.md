@@ -784,16 +784,16 @@ The card of the character you're logged in on has a toggle for each role its cla
 
 ## Linked guilds
 
-Several guilds can link into one **Fellowship**, for example a home guild and an alt guild that holds the characters the home guild has no room for. Linked guilds are equal peers: the Roster shows them as one, while each keeps its own ranks, recruiting and Guild Log. Until a second guild links, nothing changes: a single guild sees no guild tags, no Guild picker and no Placement tab, and its add-ons never join a channel.
+Several guilds can link into one **Fellowship**, for example a home guild and an alt guild that holds the characters the home guild has no room for. Linked guilds are equal peers: the Roster shows them as one, while each keeps its own ranks, recruiting and Guild Log. Until a second guild links, nothing changes: a single guild sees no guild tags, no Guild picker and no Placement tab, and its add-ons never join a channel. Only **Settings → Fellowship** is there from the start, to set up a link.
 
 ### Linking
 
 **Settings → Fellowship** lists the guilds in your Fellowship. Officers edit it; everyone else sees it read-only.
 
-- Type a guild's exact in-game name and press **Add guild** to list it. Two guilds link only once an officer of each has listed the other, so no guild can pull itself into yours. Each guild shows **Linked**, **Waiting for them to list you**, or **They listed you**, with a **＋** to list them back in one click. Three or more guilds link through mutual pairs.
+- Type a guild's exact in-game name and press **Add guild** to list it. Two guilds link only once an officer of each has listed the other, so no guild can pull itself into yours. Until they're linked there's no channel between them, so each guild's listing reaches the other through an account with a character in both guilds (an officer with an alt in the alt guild, say): log into a character in one guild, then one in the other, and the listings carry across. Once linked, the channel carries everything. Each guild shows **Linked**, **Waiting for them to list you**, or **They listed you**, with a **＋** to list them back in one click. Three or more guilds link through mutual pairs.
 - Each guild has a short **tag** (its initials unless an officer edits it), shown on the Roster.
 - One linked guild may be marked **home** (click its radio again to clear it). With a home guild set, **Main must be in the home guild** flags players whose main is in another guild (see [Placement](#placement)).
-- The **trash** icon removes a guild from your list, after a confirm. That unlinks it for everyone in both guilds: its characters show as **Not in a linked guild** until both guilds list each other again. Nothing is deleted on either side, and linking again brings everything back with nothing doubled.
+- The **trash** icon removes a guild from your list, after a confirm. That breaks the link between your two guilds for everyone in both. Unless another linked guild still links it in, its characters show as **Not in a linked guild** until both guilds list each other again. Nothing is deleted on either side, and linking again brings everything back with nothing doubled.
 
 ### Data across guilds
 
@@ -803,7 +803,7 @@ Once 2+ guilds are linked, every add-on joins a hidden, password-protected **Fel
 - A player is one player across the Fellowship: main and alt links, alias, Discord, roles, location and Bio. A guild-note marker like `>Ragnhild` finds a character in any linked guild, and an officer of any linked guild counts as an officer for these.
 - Friends and greetings are shared: a Friend pinned or a greeting added on a character in one guild is there on your characters in the others.
 
-Each guild keeps its own **Recruitment** (ad, settings, ad counts), **Guild Log**, **Welcome mail**, **rank requirements**, promotion ticks and **placement rules**. **Guild Mail** goes to the guild you're logged into, picked by its ranks; with **Mains only**, a player whose main is in another linked guild gets their most recently online character in yours.
+Each guild keeps its own **Recruitment** (ad, settings, ad counts), **Guild Log**, **Welcome mail**, Guild Greet's **Slow mode**, **rank requirements**, promotion ticks and **placement rules**. **Guild Mail** goes to the guild you're logged into, picked by its ranks; with **Mains only**, a player whose main is in another linked guild gets their most recently online character in yours.
 
 A guild that already had add-on data when it linked is merged in on the next login of an account holding both: the guild whose official roster was published first keeps its Fellowship-wide settings, players and characters are joined without doubles, and the other guild's own saved data is kept exactly as it was, as an archive. Nothing is pruned.
 

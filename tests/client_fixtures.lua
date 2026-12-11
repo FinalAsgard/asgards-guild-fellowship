@@ -114,12 +114,17 @@ local function newComm(world)
                 priority = priority,
             })
             if world.channel ~= nil then
+                -- A custom channel's name and password as they are when
+                -- it's sent: leaving the channel later doesn't redirect it.
+                local channelName = distribution == "CHANNEL" and world.channels and world.channels[recipient] or nil
                 table.insert(world.channel.queue, {
                     from = world,
                     prefix = prefix,
                     text = text,
                     distribution = distribution,
                     recipient = recipient,
+                    channelName = channelName,
+                    password = channelName ~= nil and world.passwords and world.passwords[channelName] or nil,
                 })
             end
         end
@@ -755,22 +760,23 @@ function Fixtures.deliver(channel)
             then
                 handler = nil
             end
-            -- Guild and officer messages stay in the sender's guild.
+            -- Guild and officer messages stay in the sender's guild; a
+            -- guildless character hears neither.
             if (message.distribution == "GUILD" or message.distribution == "OFFICER")
-                and message.from.guild ~= nil and receiver.guild ~= nil
-                and message.from.guild.name ~= receiver.guild.name
+                and (message.from.guild == nil or receiver.guild == nil
+                    or message.from.guild.name ~= receiver.guild.name)
             then
                 handler = nil
             end
-            -- Messages to a custom channel reach everyone in one by that
-            -- name, with its password.
+            -- Messages to a custom channel reach everyone in one by the
+            -- name it was sent to, with its password.
             if message.distribution == "CHANNEL" then
-                local name = message.from.channels and message.from.channels[message.recipient]
+                local name = message.channelName
                 local joined = false
                 local number
                 for number = 1, 20 do
                     if name ~= nil and receiver.channels and receiver.channels[number] == name
-                        and receiver.passwords[name] == message.from.passwords[name]
+                        and receiver.passwords[name] == message.password
                     then
                         joined = true
                     end

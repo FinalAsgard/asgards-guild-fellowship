@@ -522,6 +522,16 @@ function Page:labelGuild()
     end
     if linked then
         if self.tab == "placement" then
+            -- A guild unlinked since it was picked: All guilds again
+            -- (before the list is built).
+            local still = false
+            local index
+            for index = 1, #guilds do
+                still = still or guilds[index] == self.placementGuild
+            end
+            if not still then
+                self.placementGuild = nil
+            end
             picked = self.placementGuild or RankManagementPage.ALL_GUILDS
         end
         self.guildPicker:SetLabel(string.format(RankManagementPage.GUILD_LABEL, tostring(picked)))

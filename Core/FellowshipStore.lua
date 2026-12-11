@@ -379,31 +379,42 @@ function Store:sharedKey(key)
     return nil
 end
 
--- The key of a saved partition of a guild `guild` is linked with
--- (FellowshipLinks, by the fellowship cards saved on this realm), or nil.
-function Store:fellowshipKeyFor(guild, key)
+-- The keys of the saved partitions the guilds `guild` is linked with use
+-- (FellowshipLinks, by the fellowship cards saved on this realm), each
+-- once, leaving out `key` and `except`: the Fellowship's partitions not
+-- yet folded into one.
+function Store:fellowshipRootsFor(guild, key, except)
     local links = addon.FellowshipLinks
     if links == nil then
-        return nil
+        return {}
     end
     local cards = {}
     self:EachRealmCard(guild, links.KIND, function(card)
         table.insert(cards, card)
     end)
     if cards[1] == nil then
-        return nil
+        return {}
     end
     local view = links.Resolve(guild.name, cards)
     local suffix = string.sub(key, #guild.name + 1)
+    local roots, seen = {}, { [key] = true }
+    if except ~= nil then
+        seen[except] = true
+    end
     local index
     for index = 1, #view.guilds do
         local other = view.guilds[index]
         local otherKey = other.name .. suffix
         if other.status == links.STATUS_LINKED and type(self.database.guilds[otherKey]) == "table" then
-            return self:sharedKey(otherKey) or otherKey
+            local root = self:sharedKey(otherKey) or otherKey
+            if not seen[root] then
+                seen[root] = true
+                table.insert(roots, root)
+            end
         end
     end
-    return nil
+    table.sort(roots)
+    return roots
 end
 
 -- Makes partition key `key` share partition `dataKey`, and any guild
@@ -421,26 +432,53 @@ function Store:share(key, dataKey)
     self.database.sharedWith[key] = dataKey
 end
 
--- Guild `guild` (partition key `key`) has saved data of its own and is
--- linked with a guild whose partition (`linkedKey`) has its own too: one
--- folds into the other (FellowshipMerge), which then holds both, and the
--- other's saved partition is kept, unchanged, as its archive. Returns the
--- key of the partition `guild` now uses, or nil for its own.
-function Store:fold(guild, key, linkedKey)
+-- Guild `guild` (partition key `key`) is linked with guilds whose saved
+-- partitions are `roots`, and uses partition `own` (its own, or the one it
+-- shares; nil when it has none): the one whose roster was published first
+-- (FellowshipMerge.Winner) holds them all, the others folding into it
+-- (FellowshipMerge), and their saved partitions are kept, unchanged, as
+-- their archives. One that can't be read is left out. Returns the key of
+-- the partition `guild` now uses.
+function Store:fold(guild, key, own, roots)
     local merge = addon.FellowshipMerge
     local guilds = self.database.guilds
-    if merge == nil or not validatePartition(guilds[key]) or not validatePartition(guilds[linkedKey]) then
-        return nil
+    local candidates = {}
+    if own ~= nil then
+        table.insert(candidates, own)
+    end
+    local index
+    for index = 1, #roots do
+        if validatePartition(guilds[roots[index]]) then
+            table.insert(candidates, roots[index])
+        end
+    end
+    if candidates[1] == nil or (own ~= nil and (candidates[2] == nil or merge == nil)) then
+        return own
+    end
+    if merge == nil then
+        self:share(key, candidates[1])
+        return candidates[1]
     end
     local suffix = string.sub(key, #guild.name + 1)
     local function owner(partitionKey)
         return string.sub(partitionKey, 1, #partitionKey - #suffix)
     end
-    local winner, loser = merge.Winner(key, guilds[key], linkedKey, guilds[linkedKey])
-    merge.Merge(guilds[winner], guilds[loser], { fromKey = loser, fromOwner = owner(loser),
-        intoOwner = owner(winner) })
-    self:share(loser, winner)
-    return winner ~= key and winner or nil
+    local winner = candidates[1]
+    for index = 2, #candidates do
+        winner = merge.Winner(winner, guilds[winner], candidates[index], guilds[candidates[index]])
+    end
+    for index = 1, #candidates do
+        local loser = candidates[index]
+        if loser ~= winner then
+            merge.Merge(guilds[winner], guilds[loser], { fromKey = loser, fromOwner = owner(loser),
+                intoOwner = owner(winner) })
+            self:share(loser, winner)
+        end
+    end
+    if winner ~= key then
+        self:share(key, winner)
+    end
+    return winner
 end
 
 -- The guild's partition, created on first use. Returns nil and a reason
@@ -468,14 +506,13 @@ function Store:Partition(guild)
         return nil, "saved data is unavailable"
     end
 
-    local dataKey = self:sharedKey(key)
-    if dataKey == nil then
-        local linkedKey = self:fellowshipKeyFor(guild, key)
-        if linkedKey ~= nil and self.database.guilds[key] == nil then
-            self:share(key, linkedKey)
-            dataKey = linkedKey
-        elseif linkedKey ~= nil then
-            dataKey = self:fold(guild, key, linkedKey)
+    local shared = self:sharedKey(key)
+    local own = shared or (self.database.guilds[key] ~= nil and key or nil)
+    local dataKey = own
+    if own == nil or validatePartition(self.database.guilds[own]) then
+        local roots = self:fellowshipRootsFor(guild, key, shared)
+        if roots[1] ~= nil then
+            dataKey = self:fold(guild, key, own, roots)
         end
     end
     dataKey = dataKey or key
@@ -2265,6 +2302,12 @@ function Partition:guildData(guild)
     return own
 end
 
+-- Whether character `key` is in any linked guild (IsInGuild, which a
+-- ForGuild view narrows to one guild).
+function Partition:IsInFellowship(key)
+    return self:IsInGuild(key)
+end
+
 -- The partition as one linked guild sees it, for rank management, which
 -- works on one guild's ranks at a time: the same partition, except
 -- IsInGuild counts only characters in guild `name`. Read only.
@@ -2273,6 +2316,10 @@ function Partition:ForGuild(name)
     local view = {}
     function view.IsInGuild(_, key)
         return partition:IsInGuild(key) and partition:GuildOf(key) == name
+    end
+    -- ... while IsInFellowship still counts every linked guild's.
+    function view.IsInFellowship(_, key)
+        return partition:IsInGuild(key)
     end
     return setmetatable(view, {
         __index = function(_, field)
@@ -2325,18 +2372,23 @@ function Partition:GetWelcomeConfig()
 end
 
 -- Guild Greet's Slow mode officer setting (see SlowModeConfig), kept as an
--- officer setting like Guild Recruit's, created on first use.
+-- officer setting like Guild Recruit's, this guild's own, created on first
+-- use.
 function Partition:GetSlowModeConfig()
-    if self.data.slowModeConfig == nil then
-        self.data.slowModeConfig = {}
+    if self:guildData().slowModeConfig == nil then
+        self:guildData().slowModeConfig = {}
     end
-    return self.data.slowModeConfig
+    return self:guildData().slowModeConfig
 end
 
--- The Slow mode officer setting if one was ever saved, else nil, without
--- creating it (it's read on every prompt redraw).
+-- This guild's Slow mode officer setting if one was ever saved, else nil,
+-- without creating it (it's read on every prompt redraw).
 function Partition:PeekSlowModeConfig()
-    return self.data.slowModeConfig
+    if self.guild == self.owner then
+        return self.data.slowModeConfig
+    end
+    local own = type(self.data.perGuild) == "table" and self.data.perGuild[self.guild] or nil
+    return type(own) == "table" and own.slowModeConfig or nil
 end
 
 -- Guild Mail's welcome ledger (see GuildWelcome): { seen = { [key] = when

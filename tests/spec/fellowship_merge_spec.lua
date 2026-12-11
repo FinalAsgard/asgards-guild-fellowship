@@ -133,7 +133,7 @@ test.test("fellowship merge: cards merge as cards do, the joiner's guild-only on
     test.assertEqual("Join the Hall", into.perGuild["Iron Vanguard"].cards.setting["recruit|ad"].v)
 end)
 
-test.test("fellowship merge: per-guild data goes under the joiner's guild; its settings are archived", function()
+test.test("fellowship merge: per-guild data goes under the joiner's guild; its other settings are archived", function()
     local addon = load()
     local into, from = fellowship(), joiner()
     local before = serialize(from)
@@ -144,7 +144,8 @@ test.test("fellowship merge: per-guild data goes under the joiner's guild; its s
     test.assertEqual("Join the Hall", own.recruitConfig.ad)
     test.assertEqual("ours", into.guildLog.entries[1], "the Fellowship's own log stays where it was")
     test.assertEqual(nil, into.perGuild["Knights of Camelot"], "a guest copy of ours never replaces ours")
-    test.assertEqual(true, into.slowModeConfig.slow.v, "the first guild's settings")
+    test.assertEqual(true, into.slowModeConfig.slow.v, "the Fellowship's guild keeps its Slow mode")
+    test.assertEqual(false, own.slowModeConfig.slow.v, "the joiner's under its guild")
     test.assertEqual(nil, into.friends)
     test.assertEqual(before, serialize(from), "the joiner's own data is left exactly as it was")
     test.assertEqual("Iron Vanguard", into.merged["Iron Vanguard-Area52"].guild)
@@ -194,4 +195,52 @@ test.test("fellowship merge: a guild with data of its own that links is folded i
     test.assertEqual("Knights of Camelot-Area52", again:Partition({ name = "Knights of Camelot", realm = "Area 52" }).key)
     test.assertEqual(3, database.guilds["Knights of Camelot-Area52"].merged["Iron Vanguard-Area52"].characters,
         "merged once")
+end)
+
+test.test("fellowship merge: three linked guilds with data of their own fold into the earliest, once", function()
+    local addon = load()
+    local Links = addon.FellowshipLinks
+    local A, B, C = "Knights of Camelot", "Iron Vanguard", "Silver Hand"
+    local function partition(origin, character)
+        return {
+            characters = { [character] = { player = 1, name = character, rank = 1 } },
+            players = { [1] = { main = character } },
+            nextPlayerId = 2,
+            cards = { origin = { guild = held(character, origin, character) } },
+        }
+    end
+    local a, b, c = partition(200, "toolbox-area52"), partition(300, "forge-area52"), partition(100, "silver-area52")
+    a.cards.fellowship = {}
+    local cards = addon.CardStore.Create(a.cards)
+    cards:Merge(Links.ListCard(A, B, true, "toolbox-area52", 110))
+    cards:Merge(Links.ListCard(B, A, true, "forge-area52", 120))
+    cards:Merge(Links.ListCard(A, C, true, "toolbox-area52", 130))
+    cards:Merge(Links.ListCard(C, A, true, "silver-area52", 140))
+    local database = { schemaVersion = 1, guilds = {
+        [A .. "-Area52"] = a, [B .. "-Area52"] = b, [C .. "-Area52"] = c,
+    } }
+
+    local used = addon.FellowshipStore.Create(database):Partition({ name = A, realm = "Area 52" })
+
+    test.assertEqual(C .. "-Area52", used.key, "Silver Hand published first")
+    local merged = database.guilds[C .. "-Area52"].merged
+    test.assertTrue(merged[A .. "-Area52"] ~= nil)
+    test.assertTrue(merged[B .. "-Area52"] ~= nil)
+    test.assertEqual(3, (function()
+        local count = 0
+        used:EachCharacter(function()
+            count = count + 1
+        end)
+        return count
+    end)())
+
+    -- Next session, from each guild: the same partition, and nothing folds
+    -- into itself.
+    local again = addon.FellowshipStore.Create(database)
+    local guild
+    for _, guild in ipairs({ A, B, C }) do
+        test.assertEqual(C .. "-Area52", again:Partition({ name = guild, realm = "Area 52" }).key)
+    end
+    test.assertEqual(nil, merged[C .. "-Area52"], "never its own merge source")
+    test.assertEqual(nil, database.guilds[C .. "-Area52"].perGuild[C])
 end)

@@ -56,7 +56,7 @@ function ReconcileEngine.NewResolver(members, normalizer, twoPartNames, partitio
         if partition.guild ~= nil then
             partition:EachCharacter(function(storedKey, character)
                 if members[storedKey] == nil and character.departed == nil and type(character.name) == "string"
-                    and partition:GuildOf(storedKey) ~= partition.guild
+                    and partition:GuildOf(storedKey) ~= partition.guild and partition:IsInGuild(storedKey)
                 then
                     add(storedKey, character.name)
                 end

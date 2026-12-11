@@ -753,6 +753,13 @@ test.test("rank requirements: at least rank X in guild G names its guild and ran
         test.assertTrue(line.enabled)
         test.assertEqual("Asgard's Guild", line.inGuild, "a saved check keeps its guild")
         test.assertEqual("Officer", line.rankText)
+
+        -- Unlinked: the saved check stays, so it can be turned off, with no
+        -- guild to pick.
+        line = lineOf(Model.Editor({ requirements = hall, rank = 3, rankNames = RANKS }))
+        test.assertTrue(line.enabled)
+        test.assertEqual("Asgard's Guild", line.inGuild)
+        test.assertEqual(nil, line.guilds)
     end)
 
 test.test("rank requirements: placement rules per rank, an empty one no limit, travel on the same cards", function()

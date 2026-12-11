@@ -1321,6 +1321,16 @@ test.test("rank management page: Placement lists rule breakers across all guilds
         click(world.page.menu.rows[1])
         test.assertEqual("Guild: All guilds", world.page.guildPicker.label.text)
 
+        -- A picked guild that's unlinked while two others stay: All guilds.
+        click(world.page.guildPicker)
+        click(world.page.menu.rows[3])
+        world.guilds = { "Knights of Camelot", "Silver Hand" }
+        world.page:Update()
+        test.assertEqual(nil, world.page.placementGuild)
+        test.assertEqual("Guild: All guilds", world.page.guildPicker.label.text)
+        test.assertEqual("nil/", flaggedFor[#flaggedFor], "the list built again for All guilds")
+        world.guilds = { "Knights of Camelot", "Iron Vanguard" }
+
         -- Rules: an empty box is no limit.
         click(view.segments.buttons[2])
         test.assertFalse(view.flaggedHost.shown)
@@ -1329,6 +1339,15 @@ test.test("rank management page: Placement lists rule breakers across all guilds
         test.assertEqual("Disciple", disciple.label.text)
         test.assertEqual("1", disciple.boxes.alts:GetValue())
         test.assertEqual("", disciple.boxes.altDays:GetValue())
+        -- A number being typed survives a refresh from elsewhere.
+        disciple.boxes.alts:SetValue("2")
+        disciple.boxes.alts.box.HasFocus = function()
+            return true
+        end
+        world.page:Update()
+        test.assertEqual("2", disciple.boxes.alts:GetValue())
+        disciple.boxes.alts.box.HasFocus = nil
+        disciple.boxes.alts:SetValue("1")
         test.assertEqual("Main must be in the home guild (Knights of Camelot): On", view.homeText.text)
         disciple.boxes.altDays:SetValue("30")
         disciple.boxes.altDays.commit()

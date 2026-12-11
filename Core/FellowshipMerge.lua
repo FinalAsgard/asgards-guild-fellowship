@@ -15,8 +15,8 @@ local _, addon = ...
 --     player, under a new player ID when theirs is taken, or join the
 --     Fellowship's player of a character they share a player with;
 --   * its per-guild containers (PER_GUILD) are kept under its guild;
---   * its other settings (Slow mode, Friends, and the like) give way to
---     the Fellowship's.
+--   * its other settings (Friends and the like) give way to the
+--     Fellowship's.
 -- Nothing is deleted: the joiner's saved partition is left exactly as it
 -- was, as its archive, and the Fellowship notes when it was merged, so
 -- merging again changes nothing.
@@ -26,7 +26,7 @@ local FellowshipMerge = {
     -- Each guild's own containers (see FellowshipStore's guildData).
     PER_GUILD = {
         "recruitLedger", "recruitConfig", "recruitStats", "recruitPosters", "welcomeConfig", "welcomeLedger",
-        "guildLog", "rankRequirements", "promotionChecks", "placementRules",
+        "guildLog", "rankRequirements", "promotionChecks", "placementRules", "slowModeConfig",
     },
     -- Containers by character key, merged in where the Fellowship has
     -- nothing for that key.

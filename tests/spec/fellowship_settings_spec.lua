@@ -109,7 +109,7 @@ test.test("fellowship settings: remove asks first, and only guilds we list have 
     remove.scripts.OnClick(remove)
     test.assertEqual(0, #world.calls, "nothing until confirmed")
     test.assertEqual("Remove Asgard's Hall?", world.tab.confirm.title.text)
-    test.assertTrue(string.find(world.tab.confirm.text.text, "everyone in both guilds", 1, true) ~= nil)
+    test.assertTrue(string.find(world.tab.confirm.text.text, "for everyone in both", 1, true) ~= nil)
     test.assertTrue(string.find(world.tab.confirm.text.text, "Nothing is deleted.", 1, true) ~= nil)
     world.tab.confirm:Confirm()
     test.assertEqual("remove " .. HALL, world.calls[1])
@@ -231,6 +231,11 @@ local function registerProfileTests(profile)
         test.assertEqual("1", held.v)
         test.assertTrue(#world.sentMessages > 0, "sent like any officer setting")
         test.assertEqual("Waiting for them to list you", tab:Rows()[2].status.text)
+        -- Removed and listed again within the same second: each counts.
+        test.assertTrue(addon.fellowship.list("Iron Vanguard", false))
+        test.assertEqual("", partition:GetCards().fellowship["list:" .. guild.name .. "|Iron Vanguard"].v)
+        test.assertTrue(addon.fellowship.list("Iron Vanguard", true))
+        test.assertEqual("1", partition:GetCards().fellowship["list:" .. guild.name .. "|Iron Vanguard"].v)
 
         -- The other guild's officer listed us back (its saved data on this
         -- account): linked.
@@ -247,6 +252,21 @@ local function registerProfileTests(profile)
         } } }
         tab:Refresh()
         test.assertEqual(2, #tab:Rows())
+        -- Two other guilds this account has saved form a Fellowship of
+        -- their own: their channel isn't ours.
+        local Links = addon.FellowshipLinks
+        local function own(guildName, other, extra)
+            local cards = { [Links.ListSubject(guildName, other)] = { v = "1", t = 1000, a = "x" .. suffix, g = 1000 } }
+            local subject, held
+            for subject, held in pairs(extra or {}) do
+                cards[subject] = held
+            end
+            world.database.guilds[guildName .. suffix] = { cards = { fellowship = cards } }
+        end
+        own("Silver Hand", "Gold Hand", { channel = { v = "AGFother:pw", t = 9000, a = "x" .. suffix, g = 9000 } })
+        own("Gold Hand", "Silver Hand")
+        test.assertEqual(nil, addon.fellowship.links().channel)
+        test.assertEqual(2, addon.fellowship.links().linkedCount)
     end)
 
     test.test(profile .. " Settings › Fellowship: a member sees it read-only and can't list a guild", function()

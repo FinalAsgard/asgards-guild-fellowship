@@ -102,7 +102,9 @@ function GuildMailAudience.Recipients(partition, options)
         -- seen as one guild, FellowshipStore's ForGuild) gets the
         -- candidate online most recently instead.
         local pick = mode
-        if mode == GuildMailAudience.MAINS and not (player.main and partition:IsInGuild(player.main)) then
+        if mode == GuildMailAudience.MAINS and player.main ~= nil and not partition:IsInGuild(player.main)
+            and partition.IsInFellowship ~= nil and partition:IsInFellowship(player.main)
+        then
             pick = GuildMailAudience.RECENT
         end
         local candidates = {}

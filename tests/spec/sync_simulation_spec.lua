@@ -790,11 +790,13 @@ local function ironVanguard()
     }
 end
 
-local function settle(channel, worlds, rounds)
+-- `step` seconds a round (15 by default); a short step lets a catch-up's
+-- replies arrive inside its answer window.
+local function settle(channel, worlds, rounds, step)
     local round, index
     for round = 1, rounds or 8 do
         for index = 1, #worlds do
-            fixtures.runTimers(worlds[index], 15)
+            fixtures.runTimers(worlds[index], step or 15)
         end
         fixtures.deliver(channel)
     end
@@ -836,6 +838,8 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel, en
         local worlds = { a, b, bridge }
         settle(channel, worlds)
         test.assertEqual(nil, a.addon.fellowship.network:Channel(), "a single guild never joins a channel")
+        -- A requirement A's officer set before linking, naming no guild.
+        test.assertTrue(a.addon.promotions.add(2, "Raid before linking", false))
 
         test.assertTrue(a.addon.fellowship.add("Iron Vanguard"))
         test.assertTrue(b.addon.fellowship.add("Knights of Camelot"))
@@ -847,20 +851,26 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel, en
         settle(channel, worlds, 2)
         a.addon.fellowship.refresh()
         b.addon.fellowship.refresh()
-        settle(channel, worlds, 10)
+        settle(channel, worlds, 90, 2)
 
         local joined = a.addon.fellowship.network:Channel()
         test.assertTrue(joined ~= nil, "A joined the Fellowship's channel")
         test.assertEqual(joined, b.addon.fellowship.network:Channel(), "B joined the same one")
         test.assertEqual(joined, bridge.addon.fellowship.network:Channel())
         test.assertTrue(a.passwords[joined] ~= nil, "with its password")
-
-        -- Each guild's membership goes to the other.
-        local worldIndex
-        for worldIndex = 1, #worlds do
-            worlds[worldIndex].addon.fellowship.network:Publish(true)
+        -- B's officer sees A's requirement from before the link.
+        local labels = {}
+        b.addon.promotions.picked = "Knights of Camelot"
+        local items = b.addon.promotions.editor(2).items
+        b.addon.promotions.picked = nil
+        local itemIndex
+        for itemIndex = 1, #items do
+            table.insert(labels, items[itemIndex].label)
         end
-        settle(channel, worlds, 4)
+        test.assertEqual("Raid before linking", table.concat(labels, ","))
+
+        -- Each guild's membership went out as it linked; one that went out
+        -- before the other guild joined the channel came by catching up.
         local expected = "anvil-area52=Iron Vanguard, ember-area52=Iron Vanguard, forge-area52=Iron Vanguard, "
             .. "grandmaster-area52=Knights of Camelot, hammer-area52=Knights of Camelot, "
             .. "toolbox-area52=Knights of Camelot, wrench-area52=Knights of Camelot"
@@ -1076,11 +1086,9 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel, en
         for worldIndex = 1, #worlds do
             worlds[worldIndex].addon.fellowship.refresh()
         end
-        settle(channel, worlds, 10)
-        for worldIndex = 1, #worlds do
-            worlds[worldIndex].addon.fellowship.network:Publish(true)
-        end
-        settle(channel, worlds, 4)
+        -- Each catches up afresh on the channel; nothing is published by
+        -- hand.
+        settle(channel, worlds, 90, 2)
         test.assertTrue(a.addon.fellowship.network:Channel() ~= nil, "back on the channel")
         test.assertEqual(expected, fellowshipRoster(a))
         test.assertEqual(expected, fellowshipRoster(b))

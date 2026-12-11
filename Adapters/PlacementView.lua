@@ -346,12 +346,18 @@ function View:drawRules()
         local row = entry ~= nil and self:ruleRow(index) or self.ruleRows[index]
         setShown(row, entry ~= nil)
         if entry ~= nil then
-            row.rank = entry.rank
+            -- A number being typed for the same guild and rank stays.
+            local same = row.rank == entry.rank and row.guild == rules.guild
+            row.rank, row.guild = entry.rank, rules.guild
             row.values = { alts = entry.alts, altDays = entry.altDays, mainDays = entry.mainDays }
             row.label:SetText(entry.text)
             local _, field
             for _, field in ipairs(PlacementView.RULE_FIELDS) do
-                row.boxes[field]:SetValue(entry[field] and tostring(entry[field]) or "")
+                local box = row.boxes[field]
+                local ok, focused = pcall(box.box.HasFocus, box.box)
+                if not (same and ok and focused == true) then
+                    box:SetValue(entry[field] and tostring(entry[field]) or "")
+                end
             end
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", self.rulesHost, "TOPLEFT", 0, -top)

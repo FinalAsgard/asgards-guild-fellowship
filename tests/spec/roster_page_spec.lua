@@ -1628,6 +1628,31 @@ test.test("roster page: with linked guilds, Guild sits beside Sort and Rank and 
         test.assertEqual("Guild: All", world.page.guildButton.label.text)
     end)
 
+test.test("roster page: a Guild filter whose guild is unlinked is cleared, and the list rebuilt without it", function()
+    local world = setup(3, 1)
+    world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Asgard's Hall", tag = "Hall" },
+        { name = "Valhalla Reserve", tag = "VR" } }
+    world.page:Refresh()
+    click(world.page.guildButton)
+    click(world.page.menu.rows[3])
+    test.assertEqual("Asgard's Hall", world.filters.guild)
+
+    -- Hall unlinks; two guilds stay linked.
+    world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Valhalla Reserve", tag = "VR" } }
+    world.page:Refresh()
+    test.assertEqual(nil, world.filters.guild, "the list was built again without it")
+    test.assertEqual("Guild: All", world.page.guildButton.label.text)
+
+    -- Former, and then the last link goes.
+    click(world.page.guildButton)
+    click(world.page.menu.rows[4])
+    test.assertTrue(world.filters.former)
+    world.guilds = nil
+    world.page:Refresh()
+    test.assertEqual(nil, world.filters.former)
+    test.assertFalse(world.page.guildButton.shown)
+end)
+
 test.test("roster page: each card's guild pill names the guild of the character on display", function()
     local world = setup(3, 1)
     world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Asgard's Hall", tag = "Hall" } }

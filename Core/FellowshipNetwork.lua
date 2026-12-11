@@ -107,6 +107,13 @@ function Network:Refresh()
         self:join(channel)
     end
     self:Apply()
+    -- Newly linked (a link card, after this guild was scanned): its
+    -- membership goes out now. Before the first scan there's no roster
+    -- yet, and the scan publishes it.
+    if linked and self.wasLinked == false then
+        self:Publish(true)
+    end
+    self.wasLinked = linked
 end
 
 function Network:join(channel)
@@ -115,16 +122,26 @@ function Network:join(channel)
     if number == nil then
         if not self.retrying then
             self.retrying = true
-            options.after(FellowshipNetwork.JOIN_RETRY_SECONDS, function()
+            if not options.after(FellowshipNetwork.JOIN_RETRY_SECONDS, function()
                 self.retrying = false
                 self:Refresh()
-            end)
+            end) then
+                self.retrying = false
+            end
         end
         return
     end
     options.comm:UseChannel(number)
     self.joined = channel.name
-    options.sync:Start()
+    -- Each time in the channel catches up afresh: edits made while
+    -- unlinked reach the others.
+    if self.sessions == nil then
+        self.sessions = 1
+        options.sync:Start()
+    else
+        self.sessions = self.sessions + 1
+        options.sync:Restart()
+    end
 end
 
 -- Records the other guilds' members, as the cards held now say, and which
@@ -196,13 +213,14 @@ function Network:Publish(full)
             and options.now() - self.publishedAt < FellowshipNetwork.PUBLISH_GAP_SECONDS
         then
             self.publishWaiting = true
-            if not options.after(FellowshipNetwork.PUBLISH_GAP_SECONDS, function()
+            if options.after(FellowshipNetwork.PUBLISH_GAP_SECONDS, function()
                 self.publishWaiting = false
                 self:Publish(false)
             end) then
-                self.publishWaiting = false
+                return
             end
-            return
+            -- No timer: published now rather than not at all.
+            self.publishWaiting = false
         end
     end
     local view, store = self:view(), options.store()
