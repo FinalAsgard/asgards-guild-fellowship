@@ -37,6 +37,7 @@ The `/agf probe` commands are for troubleshooting: `/agf help` doesn't list them
 | `/agf probe greet` | Shows your greet weight, how many guildmates with the add-on count as online, and how much longer your greet prompts wait because of it. Then whether Greet is on and snoozed, the last five guildmates who came online or joined and whether each got a prompt (and why not), and whether the Greetings card is made and showing, with its last drawing error. |
 | `/agf probe discord` | Prints every argument of the next five guild chat lines, with the Discord integration's `discordInfo` expanded field by field, to check what the game sends for lines posted from Discord (anyone). |
 | `/agf probe lfg` | Shows the Guild LFG Board as your add-on sees it: your zone's levels and where they came from (the game, the add-on's table of zone ranges, or your party's levels), what the game's zone-level API returns for your map and the world map's, whether you're in a major city, how many dungeons have the game's art, how many questing zones the game's map tree gave, your listing and whether guildmates' add-ons can read it as sent, the listings on your board by tab, and since login how many board messages went out, how many came in and from whom, and how many were ignored and why (anyone). |
+| `/agf probe channel` | Measures the [Fellowship channel](#data-across-guilds): sends a burst of test messages on it, then reports how many came back and how fast, with the current pacing. Only while your guild is linked (anyone). |
 | `/agf help` | Lists the commands, with the version, client, and library status. |
 
 ## The add-on's window
@@ -59,7 +60,7 @@ Up to v0.17 the add-on also had an older window with picture tabs, for Recruitme
 
 Every setting lives in the add-on's window, and nowhere else:
 
-- **Settings** at the bottom of the sidebar has three tabs. **General** shows or hides the minimap button (the same as `/agf minimap`). **Chat** has the chat tags switch and the colors of the alias tag and the main's-name tag (see [Chat tags](#chat-tags)). **Map** has **Share my location with the guild** and **Show guildmates on the map and minimap** (see [Guild map](#guild-map)).
+- **Settings** at the bottom of the sidebar has four tabs. **General** shows or hides the minimap button (the same as `/agf minimap`). **Chat** has the chat tags switch and the colors of the alias tag and the main's-name tag (see [Chat tags](#chat-tags)). **Map** has **Share my location with the guild** and **Show guildmates on the map and minimap** (see [Guild map](#guild-map)). **Fellowship** lists the guilds linked with yours (see [Linked guilds](#linked-guilds)).
 - A page's own settings sit behind the **gear** at its top right: the Friends page's **Count guild officers as friends** (see [Friends](#friends)), the LFG page's board settings and **Do Not Disturb** (see [The window](#the-window)), and the Greetings page's prompt settings (see [Editing greetings](#editing-greetings)).
 - Greetings and Recruitment have settings tabs of their own (see [Editing greetings](#editing-greetings) and [The Recruitment page](#the-recruitment-page)).
 
@@ -780,6 +781,54 @@ Your **Discord alias** (your nickname on the guild's Discord server, set with **
 ### Roles and Do Not Disturb
 
 The card of the character you're logged in on has a toggle for each role its class can fill (see [Role preferences](#role-preferences)). **Do Not Disturb** is in the LFG Board's settings popup and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
+
+## Linked guilds
+
+Several guilds can link into one **Fellowship**, for example a home guild and an alt guild that holds the characters the home guild has no room for. Linked guilds are equal peers: the Roster shows them as one, while each keeps its own ranks, recruiting and Guild Log. Until a second guild links, nothing changes: a single guild sees no guild tags, no Guild picker and no Placement tab, and its add-ons never join a channel.
+
+### Linking
+
+**Settings → Fellowship** lists the guilds in your Fellowship. Officers edit it; everyone else sees it read-only.
+
+- Type a guild's exact in-game name and press **Add guild** to list it. Two guilds link only once an officer of each has listed the other, so no guild can pull itself into yours. Each guild shows **Linked**, **Waiting for them to list you**, or **They listed you**, with a **＋** to list them back in one click. Three or more guilds link through mutual pairs.
+- Each guild has a short **tag** (its initials unless an officer edits it), shown on the Roster.
+- One linked guild may be marked **home** (click its radio again to clear it). With a home guild set, **Main must be in the home guild** flags players whose main is in another guild (see [Placement](#placement)).
+- The **trash** icon removes a guild from your list, after a confirm. That unlinks it for everyone in both guilds: its characters show as **Not in a linked guild** until both guilds list each other again. Nothing is deleted on either side, and linking again brings everything back with nothing doubled.
+
+### Data across guilds
+
+Once 2+ guilds are linked, every add-on joins a hidden, password-protected **Fellowship channel** that an officer's add-on makes at link time; it never shows in chat. Over it:
+
+- Each guild's add-ons report that guild's membership (who's in it, rank, level, class, last online, online, public note) and its rank names. The newest report of a character wins, and online changes show up near-live, so the Roster's online glow works across guilds.
+- A player is one player across the Fellowship: main and alt links, alias, Discord, roles, location and Bio. A guild-note marker like `>Ragnhild` finds a character in any linked guild, and an officer of any linked guild counts as an officer for these.
+- Friends and greetings are shared: a Friend pinned or a greeting added on a character in one guild is there on your characters in the others.
+
+Each guild keeps its own **Recruitment** (ad, settings, ad counts), **Guild Log**, **Welcome mail**, **rank requirements**, promotion ticks and **placement rules**. **Guild Mail** goes to the guild you're logged into, picked by its ranks; with **Mains only**, a player whose main is in another linked guild gets their most recently online character in yours.
+
+A guild that already had add-on data when it linked is merged in on the next login of an account holding both: the guild whose official roster was published first keeps its Fellowship-wide settings, players and characters are joined without doubles, and the other guild's own saved data is kept exactly as it was, as an archive. Nothing is pruned.
+
+The channel's pacing is a best guess for now; `/agf probe channel` measures it.
+
+### The Roster across guilds
+
+The Roster lists every player in the Fellowship ("575 players in 2 guilds"). Each card carries a small **guild tag**: the guild of the character shown (the one online, else the main). The **Guild** filter narrows the list to one guild, and **Former** finds players with no character left in any linked guild.
+
+A player's **Characters** tab groups their characters by guild, each group headed with the guild and the player's highest rank there, and the panel's title lists those ranks ("Disciple in AG · Member in Hall"). A character that left a linked guild stays on its player, greyed under **Not in a linked guild** with the date it left, until it's seen in a linked guild again; an officer can **Remove from player** to clear one for good.
+
+### Rank management per guild
+
+With 2+ guilds linked, Rank management has a **Guild** picker at its top right. Due, All players, the grid and Requirements work on the picked guild's ranks and characters, judging each player on their highest character in that guild. Ranks are never matched between guilds. Ticks and snoozes for another guild are only made while logged in to a character in it.
+
+The Requirements editor has one more automated check: **At least rank X in guild G**, where X comes from G's own rank list and G starts on the home guild. It's met by the player's highest-ranked character in G ("Disciple in Asgard's Guild").
+
+### Placement
+
+Officers keep each guild tidy on Rank management's **Placement** tab:
+
+- **Rules** sets, per guild and rank: how many alts a player may have in that guild, how many days an alt may be offline, and how many days the main may be. An empty box is no limit. It also shows whether **Main must be in the home guild** is on, with a link to Settings.
+- **Breaking a rule · N** lists the players breaking one, across all guilds by default, with the guild, their rank there, the rule in plain words ("3 alts in Asgard's Guild; Disciple allows 1") and the characters involved, plus **whisper** and **open player** icons.
+
+On the Roster, officers see a red **ⓘ** after a flagged player's name, whose tooltip names the rule, and a line under the player panel's tabs: "3 alts in Asgard's Guild; Disciple allows 1. An officer picks which one moves." Flags are worked out whenever they're shown and never saved. The add-on never moves, invites or kicks anyone: an officer decides.
 
 ## Supported clients
 
