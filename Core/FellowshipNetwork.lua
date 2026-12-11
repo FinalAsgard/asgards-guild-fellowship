@@ -107,6 +107,8 @@ function Network:Refresh()
         -- is left once it's sent, or after LEAVE_TRIES waits at most.
         if self:waitToLeave() then
             self:Apply()
+            -- Unlinked already, so linking again while it waits publishes.
+            self.wasLinked = linked
             return
         end
         options.leave(self.joined)

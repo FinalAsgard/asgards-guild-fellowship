@@ -237,6 +237,32 @@ test.test("fellowship network: an unlink still going out is sent before the chan
     test.assertEqual(nil, world.network:Channel())
 end)
 
+test.test("fellowship network: linking again while an unlink waits to go out publishes membership", function()
+    local world = setup()
+    world.members = {
+        ["toolbox-area52"] = { name = "Toolbox-Area52", rankIndex = 1, rankName = "Officer", level = 80,
+            online = true, note = "" },
+    }
+    world.network:Refresh()
+    world.link()
+    world.network:Refresh()
+    local joined = world.network:Channel()
+
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, false, "toolbox-area52", 40))
+    world.pending = true
+    world.network:Refresh()
+    -- Unlinked here, so a change now isn't published.
+    world.members["toolbox-area52"].level = 81
+    world.network:Publish(true)
+    local written = #world.written
+
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, true, "toolbox-area52", 50))
+    world.network:Refresh()
+    test.assertEqual(joined, world.network:Channel(), "never left")
+    test.assertEqual(written + 1, #world.written)
+    test.assertEqual("member", world.written[#world.written].k, "membership goes out again")
+end)
+
 test.test("fellowship network: leaving gives up waiting after a while", function()
     local world = setup()
     world.link()
