@@ -415,8 +415,9 @@ function Controller:MenuFor(row)
         table.insert(entries, { text = "Split off as own player", action = "detach", key = row.key })
     end
     -- A character that left (greyed under Not in a linked guild): an officer
-    -- can take it off its player for good.
-    if not partition:IsInGuild(row.key) and self:IsOfficerUser() then
+    -- can take it off its player for good. One still in a guild that was
+    -- unlinked stays: it comes back when the guilds link again.
+    if character.departed ~= nil and self:IsOfficerUser() then
         table.insert(entries, { text = "Remove from player", action = "purge", key = row.key })
     end
     return entries
