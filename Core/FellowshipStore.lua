@@ -256,7 +256,7 @@ local function validatePartition(data)
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
         "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
-        "requestOutcomes", "adoptionAsked", "perGuild",
+        "requestOutcomes", "adoptionAsked", "perGuild", "merged",
     }
     local index
     for index = 1, #containers do
@@ -292,7 +292,7 @@ local function validatePartition(data)
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
         rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
-        archive = true, requestOutcomes = true, adoptionAsked = true, perGuild = true,
+        archive = true, requestOutcomes = true, adoptionAsked = true, perGuild = true, merged = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -379,10 +379,8 @@ function Store:sharedKey(key)
     return nil
 end
 
--- For a guild with no saved partition yet: the key of a saved partition
--- of a guild it's linked with (FellowshipLinks, by the fellowship cards
--- saved on this realm), or nil. A guild with data of its own keeps it
--- (FellowshipMerge folds it in).
+-- The key of a saved partition of a guild `guild` is linked with
+-- (FellowshipLinks, by the fellowship cards saved on this realm), or nil.
 function Store:fellowshipKeyFor(guild, key)
     local links = addon.FellowshipLinks
     if links == nil then
@@ -408,12 +406,50 @@ function Store:fellowshipKeyFor(guild, key)
     return nil
 end
 
+-- Makes partition key `key` share partition `dataKey`, and any guild
+-- that shared `key`'s share `dataKey` too.
+function Store:share(key, dataKey)
+    if type(self.database.sharedWith) ~= "table" then
+        self.database.sharedWith = {}
+    end
+    local other, target
+    for other, target in pairs(self.database.sharedWith) do
+        if target == key then
+            self.database.sharedWith[other] = dataKey
+        end
+    end
+    self.database.sharedWith[key] = dataKey
+end
+
+-- Guild `guild` (partition key `key`) has saved data of its own and is
+-- linked with a guild whose partition (`linkedKey`) has its own too: one
+-- folds into the other (FellowshipMerge), which then holds both, and the
+-- other's saved partition is kept, unchanged, as its archive. Returns the
+-- key of the partition `guild` now uses, or nil for its own.
+function Store:fold(guild, key, linkedKey)
+    local merge = addon.FellowshipMerge
+    local guilds = self.database.guilds
+    if merge == nil or not validatePartition(guilds[key]) or not validatePartition(guilds[linkedKey]) then
+        return nil
+    end
+    local suffix = string.sub(key, #guild.name + 1)
+    local function owner(partitionKey)
+        return string.sub(partitionKey, 1, #partitionKey - #suffix)
+    end
+    local winner, loser = merge.Winner(key, guilds[key], linkedKey, guilds[linkedKey])
+    merge.Merge(guilds[winner], guilds[loser], { fromKey = loser, fromOwner = owner(loser),
+        intoOwner = owner(winner) })
+    self:share(loser, winner)
+    return winner ~= key and winner or nil
+end
+
 -- The guild's partition, created on first use. Returns nil and a reason
 -- when the database or that partition can't be used; corrupt data is then
 -- left exactly as it was.
 --
--- A guild linked into a Fellowship whose partition is saved here, and with
--- none of its own, shares that partition: its players and cards are the
+-- A guild linked into a Fellowship whose partition is saved here shares
+-- that partition (one with saved data of its own is first folded in, see
+-- Store:fold): its players and cards are the
 -- Fellowship's, while its per-guild containers (Guild Recruit's, Guild
 -- Mail's welcome settings and ledger, the Guild Log, rank requirements,
 -- promotion checks, placement rules) and those containers' cards are its
@@ -433,13 +469,13 @@ function Store:Partition(guild)
     end
 
     local dataKey = self:sharedKey(key)
-    if dataKey == nil and self.database.guilds[key] == nil then
-        dataKey = self:fellowshipKeyFor(guild, key)
-        if dataKey ~= nil then
-            if type(self.database.sharedWith) ~= "table" then
-                self.database.sharedWith = {}
-            end
-            self.database.sharedWith[key] = dataKey
+    if dataKey == nil then
+        local linkedKey = self:fellowshipKeyFor(guild, key)
+        if linkedKey ~= nil and self.database.guilds[key] == nil then
+            self:share(key, linkedKey)
+            dataKey = linkedKey
+        elseif linkedKey ~= nil then
+            dataKey = self:fold(guild, key, linkedKey)
         end
     end
     dataKey = dataKey or key

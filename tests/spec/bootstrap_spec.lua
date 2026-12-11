@@ -57,6 +57,7 @@ local MANIFEST_FILES = {
     "Core/CardDigest.lua",
     "Core/SettingCards.lua",
     "Core/FellowshipLinks.lua",
+    "Core/FellowshipMerge.lua",
     "Core/MembershipCards.lua",
     "Core/FellowshipNetwork.lua",
     "Core/RosterProjection.lua",

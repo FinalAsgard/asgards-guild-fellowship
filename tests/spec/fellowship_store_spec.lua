@@ -761,7 +761,7 @@ local HALL = { name = "Iron Vanguard", realm = "Area 52" }
 local function linkedStore(cards)
     local database = foundationRoot()
     local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua",
-        "Core/GreetingLibrary.lua")
+        "Core/FellowshipMerge.lua", "Core/GreetingLibrary.lua")
     local store = addon.FellowshipStore.Create(database)
     local partition = store:Partition(GUILD)
     partition:RecordCharacter("toolbox-area52", MEMBER)
@@ -800,15 +800,22 @@ test.test("a linked guild with no saved data of its own shares the Fellowship's 
     test.assertEqual("Knights of Camelot-Area52", addon.FellowshipStore.Create(database):Partition(HALL).key)
 end)
 
-test.test("a guild only listed one way, or with saved data of its own, keeps its own partition", function()
+test.test("a guild only listed one way keeps its own partition; one with data of its own folds in", function()
     local store, database = linkedStore(function(Links)
         return { Links.ListCard(GUILD.name, HALL.name, true, "toolbox-area52", 10) }
     end)
     test.assertEqual("Iron Vanguard-Area52", store:Partition(HALL).key)
 
+    -- With saved data of its own, the two fold into one (FellowshipMerge):
+    -- with no official roster on either side, the lesser key's.
     store, database = linkedStore(mutual)
     database.guilds["Iron Vanguard-Area52"] = { characters = {}, players = {} }
-    test.assertEqual("Iron Vanguard-Area52", store:Partition(HALL).key, "merging it in is another step")
+    local hall = store:Partition(HALL)
+    test.assertEqual("Iron Vanguard-Area52", hall.key)
+    test.assertEqual("Knights of Camelot", hall:GuildOf("toolbox-area52"), "Knights' characters folded in")
+    test.assertEqual("Iron Vanguard-Area52", database.sharedWith["Knights of Camelot-Area52"])
+    test.assertTrue(database.guilds["Knights of Camelot-Area52"].characters["toolbox-area52"] ~= nil,
+        "Knights' own data is kept")
 end)
 
 test.test("each guild keeps its own recruiting, Guild Log, requirements, checks and placement rules", function()
