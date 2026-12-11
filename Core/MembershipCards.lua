@@ -4,10 +4,15 @@ local _, addon = ...
 -- of the Fellowship who's in their guild, as cards (CardRules' "member"
 -- and "ranks", tier 3, anyone's):
 --   member  subject: a character key   value: its membership facts
+--           subject: "left|" guild "|" key   value: the facts it had when
+--           it left that guild
 --   ranks   subject: a guild's name    value: its rank names, highest first
 -- The newest scan wins per character, whoever reported it, so membership
 -- converges however many add-ons report the same guild. A character that
--- moves guild is reported by its new guild with a newer card.
+-- moves guild is reported by its new guild with a newer card. A guild's
+-- word that one left is a card of its own, which counts only against
+-- that guild's report of them: it never undoes a report from the guild
+-- they moved to, whichever is newer or heard first.
 --
 -- A member card's facts, as a table:
 --   name      the name as that guild's roster spells it
@@ -174,16 +179,43 @@ function MembershipCards.MemberCard(key, facts, author, now)
     return { k = MembershipCards.KIND, s = key, v = MembershipCards.Encode(facts), t = now, a = author, g = now }
 end
 
+-- The subject of guild `guild`'s word that character `key` left it.
+function MembershipCards.LeftSubject(key, guild)
+    return "left|" .. guild .. "|" .. key
+end
+
+local function isLeftSubject(subject)
+    return string.sub(subject, 1, 5) == "left|"
+end
+
+-- `facts` (with `left` set) as guild `facts.guild`'s word that character
+-- `key` left it.
+function MembershipCards.LeftCard(key, facts, author, now)
+    local card = MembershipCards.MemberCard(key, facts, author, now)
+    card.s = MembershipCards.LeftSubject(key, facts.guild)
+    return card
+end
+
 -- `names`: guild `guild`'s rank names, by rank index + 1.
 function MembershipCards.RanksCard(guild, names, author, now)
     return { k = MembershipCards.KIND_RANKS, s = guild, v = table.concat(names, MembershipCards.SEPARATOR), t = now,
         a = author, g = now }
 end
 
--- The facts `store` holds for character `key`, or nil.
+-- The facts `store` holds for character `key`, or nil: its guild's
+-- latest report, or that guild's newer word that it left.
 function MembershipCards.Held(store, key)
     local card = store:Get(MembershipCards.KIND, key)
-    return card and MembershipCards.Decode(card.v) or nil
+    local facts = card and MembershipCards.Decode(card.v) or nil
+    if facts == nil then
+        return nil
+    end
+    local left = store:Get(MembershipCards.KIND, MembershipCards.LeftSubject(key, facts.guild))
+    local gone = left and MembershipCards.Decode(left.v) or nil
+    if gone ~= nil and gone.left ~= nil and gone.guild == facts.guild and addon.CardStore.IsNewer(left, card) then
+        return gone
+    end
+    return facts
 end
 
 -- Guild `guild`'s rank names, by rank index + 1, as `store` holds them, or
@@ -244,17 +276,10 @@ function MembershipCards.Publish(inputs)
     if inputs.full and keys[1] ~= nil then
         local left = {}
         store:Each(MembershipCards.KIND, function(card)
-            local held = MembershipCards.Decode(card.v)
+            local held = not isLeftSubject(card.s) and MembershipCards.Held(store, card.s) or nil
             if held ~= nil and held.guild == guild and held.left == nil and inputs.members[card.s] == nil then
                 held.left, held.online = now, false
-                -- Stamped just after our last word on them, not now: it
-                -- replaces that, but never a newer report of them from
-                -- the guild they moved to.
-                local gone = MembershipCards.MemberCard(card.s, held, author, now)
-                if type(card.t) == "number" and card.t < now then
-                    gone.t = card.t + 1
-                end
-                table.insert(left, gone)
+                table.insert(left, MembershipCards.LeftCard(card.s, held, author, now))
             end
         end)
         table.sort(left, function(a, b)
@@ -296,7 +321,7 @@ end
 function MembershipCards.Others(store, linked, ours)
     local others = {}
     store:Each(MembershipCards.KIND, function(card)
-        local facts = MembershipCards.Decode(card.v)
+        local facts = not isLeftSubject(card.s) and MembershipCards.Held(store, card.s) or nil
         if facts ~= nil and facts.guild ~= ours and linked[facts.guild] then
             others[card.s] = facts
         end

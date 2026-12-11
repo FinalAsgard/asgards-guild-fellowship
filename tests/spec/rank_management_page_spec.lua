@@ -1348,6 +1348,26 @@ test.test("rank management page: Placement lists rule breakers across all guilds
         test.assertEqual("2", disciple.boxes.alts:GetValue())
         disciple.boxes.alts.box.HasFocus = nil
         disciple.boxes.alts:SetValue("1")
+        -- Focused but untouched while another officer's change arrives:
+        -- leaving it saves nothing, and it shows the new rule.
+        local before = #set
+        disciple.boxes.alts.box.HasFocus = function()
+            return true
+        end
+        local rules = actions.rules
+        actions.rules = function()
+            local changed = rules()
+            changed.ranks[2].alts = 2
+            return changed
+        end
+        world.page:Update()
+        test.assertEqual("1", disciple.boxes.alts:GetValue(), "kept while focused")
+        disciple.boxes.alts.box.HasFocus = nil
+        disciple.boxes.alts.commit()
+        test.assertEqual(before, #set, "the other officer's 2 isn't undone")
+        test.assertEqual("2", disciple.boxes.alts:GetValue())
+        actions.rules = rules
+        world.page:Update()
         test.assertEqual("Main must be in the home guild (Knights of Camelot): On", view.homeText.text)
         disciple.boxes.altDays:SetValue("30")
         disciple.boxes.altDays.commit()

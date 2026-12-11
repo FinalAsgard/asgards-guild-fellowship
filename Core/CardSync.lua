@@ -269,6 +269,12 @@ function Sync:Queue(work)
     end
 end
 
+-- Whether work is queued or running (a send waiting while the player is
+-- busy among it).
+function Sync:Pending()
+    return self.working == true or self.queue[1] ~= nil
+end
+
 -- Inside background work: yields once this frame's budget is spent. Does
 -- nothing outside it.
 function Sync:Checkpoint()

@@ -38,6 +38,10 @@ local FellowshipNetwork = {
     -- Joining a channel takes the client a moment: it's checked again
     -- this often until it's joined.
     JOIN_RETRY_SECONDS = 10,
+    -- Leaving waits for what's still going out over the channel: checked
+    -- this often, at most this many times.
+    LEAVE_WAIT_SECONDS = 5,
+    LEAVE_TRIES = 12,
     -- Roster updates come in bursts: membership goes out at most this
     -- often from them.
     PUBLISH_GAP_SECONDS = 15,
@@ -99,10 +103,17 @@ function Network:Refresh()
     end
     local channel = linked and view.channel or nil
     if self.joined ~= nil and (channel == nil or channel.name ~= self.joined) then
+        -- What's still going out (an unlink, say) goes first: the channel
+        -- is left once it's sent, or after LEAVE_TRIES waits at most.
+        if self:waitToLeave() then
+            self:Apply()
+            return
+        end
         options.leave(self.joined)
         options.comm:UseChannel(nil)
         self.joined = nil
     end
+    self.leaveTries = nil
     if channel ~= nil and self.joined == nil then
         self:join(channel)
     end
@@ -114,6 +125,29 @@ function Network:Refresh()
         self:Publish(true)
     end
     self.wasLinked = linked
+end
+
+-- Whether leaving the channel waits for messages still to go out over
+-- it; then Refresh runs again in LEAVE_WAIT_SECONDS.
+function Network:waitToLeave()
+    local options = self.options
+    if self.leaveWaiting then
+        return true
+    end
+    local pending = (options.comm.ChannelPending ~= nil and options.comm:ChannelPending())
+        or (options.sync.Pending ~= nil and options.sync:Pending())
+    if not pending or (self.leaveTries or 0) >= FellowshipNetwork.LEAVE_TRIES then
+        return false
+    end
+    self.leaveTries = (self.leaveTries or 0) + 1
+    if not options.after(FellowshipNetwork.LEAVE_WAIT_SECONDS, function()
+        self.leaveWaiting = false
+        self:Refresh()
+    end) then
+        return false
+    end
+    self.leaveWaiting = true
+    return true
 end
 
 function Network:join(channel)

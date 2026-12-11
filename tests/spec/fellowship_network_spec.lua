@@ -31,6 +31,9 @@ local function setup(options)
         UseChannel = function(_, number)
             world.channel = number
         end,
+        ChannelPending = function()
+            return world.pending == true
+        end,
         BroadcastChannel = function(_, message, priority, unpaced)
             table.insert(world.sent, { message = message, priority = priority, unpaced = unpaced })
             return true
@@ -211,6 +214,42 @@ test.test("fellowship network: a scanned guild that becomes linked publishes its
     world.network:Refresh()
     test.assertEqual("channel", world.written[1].s)
     test.assertEqual("member", world.written[2].k, "no waiting for the next scan")
+end)
+
+test.test("fellowship network: an unlink still going out is sent before the channel is left", function()
+    local world = setup()
+    world.link()
+    world.network:Refresh()
+    local joined = world.network:Channel()
+
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, false, "toolbox-area52", 40))
+    world.pending = true
+    world.network:Refresh()
+    test.assertEqual(joined, world.network:Channel(), "still in it while the unlink waits its turn")
+    test.assertEqual(0, #world.left)
+    test.assertEqual(nil, world.network:GuildCount(), "unlinked here at once")
+    world.network:Refresh()
+    test.assertEqual(1, #world.timers, "one wait at a time")
+
+    world.pending = false
+    world.fire()
+    test.assertEqual(joined, world.left[1])
+    test.assertEqual(nil, world.network:Channel())
+end)
+
+test.test("fellowship network: leaving gives up waiting after a while", function()
+    local world = setup()
+    world.link()
+    world.network:Refresh()
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, false, "toolbox-area52", 40))
+    world.pending = true
+    world.network:Refresh()
+    local round
+    for round = 1, world.addon.FellowshipNetwork.LEAVE_TRIES do
+        world.fire()
+    end
+    test.assertEqual(nil, world.network:Channel())
+    test.assertEqual(1, #world.left)
 end)
 
 test.test("fellowship network: joining the channel again catches up afresh", function()

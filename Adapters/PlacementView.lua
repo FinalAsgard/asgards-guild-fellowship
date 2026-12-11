@@ -255,6 +255,14 @@ function View:ruleRow(index)
                 - (PlacementView.BOX_COLUMN - PlacementView.BOX_WIDTH), 0)
         box.box:SetJustifyH("RIGHT")
         local function commit()
+            -- Untouched since it was last shown: nothing typed, so nothing
+            -- to save; it shows the rule as it is now.
+            if box:GetValue() == box.shown then
+                local now = row.values[field] and tostring(row.values[field]) or ""
+                box:SetValue(now)
+                box.shown = now
+                return
+            end
             local text = string.match(box:GetValue(), "^%s*(.-)%s*$")
             local value = nil
             if text ~= "" then
@@ -356,7 +364,8 @@ function View:drawRules()
                 local box = row.boxes[field]
                 local ok, focused = pcall(box.box.HasFocus, box.box)
                 if not (same and ok and focused == true) then
-                    box:SetValue(entry[field] and tostring(entry[field]) or "")
+                    box.shown = entry[field] and tostring(entry[field]) or ""
+                    box:SetValue(box.shown)
                 end
             end
             row:ClearAllPoints()

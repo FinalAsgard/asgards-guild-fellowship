@@ -237,6 +237,12 @@ function Endpoint:BroadcastChannel(message, priority, unpaced)
     return true
 end
 
+-- Whether channel messages are still waiting their turn (or the last one
+-- went out less than CHANNEL_GAP_SECONDS ago).
+function Endpoint:ChannelPending()
+    return self.pacing == true or (self.channelQueue ~= nil and self.channelQueue[1] ~= nil)
+end
+
 -- Sends the next queued channel message, and waits the gap before the
 -- one after it. Returns whether that one was sent (nil with none).
 function Endpoint:drainChannel()

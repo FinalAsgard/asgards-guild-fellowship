@@ -138,9 +138,46 @@ test.test("membership cards: our report that one left never beats a newer one fr
     local cards = publish(Cards, store, members, NOW + 100, true)
 
     test.assertEqual(NOW + 100, Cards.Decode(cards[1].v).left, "the day it was seen gone")
-    test.assertFalse(elsewhere:Merge(cards[1]), "a third guild keeps Ember in Knights")
+    test.assertEqual(NOW + 100, cards[1].t, "stamped when it was seen gone")
+    -- A third guild hearing both, in either order, keeps Ember in Knights.
+    elsewhere:Merge(cards[1])
     test.assertEqual(AG, Cards.Held(elsewhere, "ember-area52").guild)
+    test.assertEqual(nil, Cards.Held(elsewhere, "ember-area52").left)
+    local first = addon.CardStore.Create({})
+    first:Merge(cards[1])
+    first:Merge(elsewhere:Get("member", "ember-area52"))
+    test.assertEqual(AG, Cards.Held(first, "ember-area52").guild)
+    test.assertEqual(nil, Cards.Held(first, "ember-area52").left)
+    -- Our own view: Ember left us.
+    test.assertEqual(NOW + 100, Cards.Held(store, "ember-area52").left)
 end)
+
+test.test("membership cards: our word that one left beats an earlier report of them from our own guild",
+    function()
+        local Cards, addon = load()
+        local store = addon.CardStore.Create({})
+        local members = { ["forge-area52"] = member("Forge-Area52", 1, "Captain", true),
+            ["ember-area52"] = member("Ember-Area52", 3, "Recruit", true) }
+        publish(Cards, store, members, NOW, true)
+        -- Another of our add-ons reported Ember at +50 (a rank change).
+        local facts = Cards.Held(store, "ember-area52")
+        facts.rank = 2
+        store:Merge(Cards.MemberCard("ember-area52", facts, "anvil-area52", NOW + 50))
+        members["ember-area52"] = nil
+        publish(Cards, store, members, NOW + 100, true)
+
+        local receiver = addon.CardStore.Create({})
+        local subject
+        for _, subject in ipairs({ "ember-area52", Cards.LeftSubject("ember-area52", IV) }) do
+            receiver:Merge(store:Get("member", subject))
+        end
+        test.assertEqual(NOW + 100, Cards.Held(receiver, "ember-area52").left, "it left after that report")
+
+        -- Back in our guild later: in again.
+        members["ember-area52"] = member("Ember-Area52", 3, "Recruit", true)
+        publish(Cards, store, members, NOW + 200, true)
+        test.assertEqual(nil, Cards.Held(store, "ember-area52").left)
+    end)
 
 test.test("membership cards: an offline member with no last online is unknown, not seen today", function()
     local Cards = load()
