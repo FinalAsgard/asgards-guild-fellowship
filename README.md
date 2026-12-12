@@ -699,6 +699,8 @@ A party you lead with a guildmate in it shows on the guild's boards as **Playing
 
 When someone leaves your full party, your button glows orange and the drawer asks **Someone left — fill the empty slot?** with the open role. **Yes** posts the slot; **No** keeps the party listed as it was. Nothing is posted without an answer: the question waits, glowing orange, until someone answers, the party fills again, someone else leaves, or it disbands. With the button hidden, the leader gets a chat line pointing to `/agf lfg` instead, and nothing is posted.
 
+The same goes when the leader leaves and the lead passes to a guildmate. The new leader takes the listing over as it was listed, never with more open slots, and is asked whether to fill the slot. A finished run whose players drift off isn't posted as looking again.
+
 ### Ask to join
 
 **Ask to join** is for the character you're on. For a dungeon you pick the open role you'd fill; to bring an alt, whisper the leader. The button then shows **pending**, **accepted**, **declined** or **expired**. When the leader's add-on can't take requests (a leader outside the guild, or one who hid the button), you get **Whisper** instead.

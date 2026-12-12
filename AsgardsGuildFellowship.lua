@@ -3110,6 +3110,25 @@ if clientProfile.supported then
                     "hidden. Type " .. addon.Identity.slashCommand .. " lfg to list it.")
             elseif action.action == addon.LfgTrigger.TAKE_OVER then
                 lfgListing:Start(purposeOf(action.listing), action.listing.note, now, true)
+                -- Never more open than the old listing showed: a party that
+                -- shrank (a finished run, say) stays as it was listed until
+                -- someone says Yes to filling the slot.
+                local members, held = lfgMembers(), {}
+                if action.listing.kind ~= "raid" and #(action.listing.members or {}) > #members then
+                    -- Who's still here keeps their isPlayer (a contact's
+                    -- listing says so); whoever left has none.
+                    local isPlayer = {}
+                    local index
+                    for index = 1, #members do
+                        isPlayer[members[index].name] = members[index].isPlayer
+                    end
+                    for index = 1, #action.listing.members do
+                        local member = action.listing.members[index]
+                        held[index] = { name = member.name, classToken = member.classToken,
+                            level = member.level, role = member.role, isPlayer = isPlayer[member.name] }
+                    end
+                    lfgListing:Hold(held)
+                end
             elseif action.action == addon.LfgTrigger.RAID then
                 lfgListing:Update({ kind = "raid" }, lfgListing:Note())
             elseif action.action == addon.LfgTrigger.CLAIM then

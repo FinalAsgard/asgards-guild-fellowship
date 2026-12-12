@@ -9,7 +9,9 @@ local _, addon = ...
 --       otherwise            -> list it (see below)
 --   the player joins someone else's party while listed solo -> END
 --   the player is made leader
---       the old leader's party was listed -> TAKE_OVER that listing quietly
+--       the old leader's party was listed -> TAKE_OVER that listing quietly;
+--           smaller than it was listed, it stays as listed and the slot
+--           is asked about (SLOT_OPEN), never posted by itself
 --       otherwise, not listed             -> list it
 --   the player hands the lead on while listed -> HAND_OFF (the new leader
 --       takes it over)
@@ -232,6 +234,19 @@ function Trigger:Observe(facts, now)
         act(LfgTrigger.GATE)
     end
     self:slotPath(facts, before, full, listed, now, act)
+    -- A listing taken over that showed more players than the party has
+    -- now (a finished run winding down, say) stays as it was listed, and
+    -- the new lister is asked whether to fill the slot.
+    local index
+    for index = 1, #actions do
+        local taken = actions[index].action == LfgTrigger.TAKE_OVER and actions[index].listing or nil
+        if taken ~= nil and taken.kind ~= "raid" and not facts.isRaid and type(taken.size) == "number"
+            and taken.size > self.state.size and not self:SlotOpen()
+            and not (self.slot ~= nil and self.slot.state == "waiting")
+        then
+            self:openSlot(facts, now, act)
+        end
+    end
     return actions
 end
 
@@ -295,6 +310,12 @@ function Trigger:slotPath(facts, before, full, listed, now, act)
     if not listed and (key == nil or facts.listingOf == nil or facts.listingOf(key) == nil) then
         return
     end
+    self:openSlot(facts, now, act)
+end
+
+-- The slot's open: asked about, or with the button hidden, kept for when
+-- it's back (the lister reminded).
+function Trigger:openSlot(facts, now, act)
     if facts.hidden then
         -- The lister's slot waits for the button to come back (Resume).
         self.slot = { state = "kept" }
