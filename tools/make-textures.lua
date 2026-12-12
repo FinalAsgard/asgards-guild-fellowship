@@ -117,26 +117,31 @@ write("Sweep.tga", SWEEP_SIZE, SWEEP_SIZE, function(x, y)
     return 0.06, 0.22, 0.13, inside(covered) * fade * 0.85
 end)
 
--- The placeholder tree: three stacked green tiers and a brown trunk, until
--- final art is made.
-write("Tree.tga", 64, 64, function(x, y)
-    if x >= 28 and x <= 36 and y >= 46 and y <= 58 then
-        return 0.42, 0.29, 0.17, 1
-    end
-    local tiers = { { top = 4, bottom = 24, half = 14 }, { top = 14, bottom = 36, half = 20 },
-        { top = 24, bottom = 48, half = 26 } }
-    local index
-    for index = 1, #tiers do
-        local tier = tiers[index]
-        if y >= tier.top and y <= tier.bottom then
-            local half = (y - tier.top) / (tier.bottom - tier.top) * tier.half
-            if math.abs(x - 32) <= half then
-                return 0.28, 0.66, 0.38, 1
+-- The placeholder tree: three stacked tiers of `r, g, b` and a brown trunk,
+-- until final art is made.
+local function tree(r, g, b)
+    return function(x, y)
+        if x >= 28 and x <= 36 and y >= 46 and y <= 58 then
+            return 0.42, 0.29, 0.17, 1
+        end
+        local tiers = { { top = 4, bottom = 24, half = 14 }, { top = 14, bottom = 36, half = 20 },
+            { top = 24, bottom = 48, half = 26 } }
+        local index
+        for index = 1, #tiers do
+            local tier = tiers[index]
+            if y >= tier.top and y <= tier.bottom then
+                local half = (y - tier.top) / (tier.bottom - tier.top) * tier.half
+                if math.abs(x - 32) <= half then
+                    return r, g, b, 1
+                end
             end
         end
+        return 0, 0, 0, 0
     end
-    return 0, 0, 0, 0
-end)
+end
+write("Tree.tga", 64, 64, tree(0.28, 0.66, 0.38))
+-- The Dev build's: red, so it's never taken for the release.
+write("TreeDev.tga", 64, 64, tree(0.84, 0.24, 0.22))
 
 -- A white gear: a ring with eight teeth and a hole in the middle.
 write("Gear.tga", 32, 32, function(x, y)

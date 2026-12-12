@@ -82,8 +82,9 @@ local Theme = {
         rounded = MEDIA .. "Textures\\Rounded",
         -- The window's diagonal green sweep, drawn for its fixed size.
         sweep = MEDIA .. "Textures\\Sweep",
-        -- Placeholder add-on icon until final art.
-        tree = MEDIA .. "Textures\\Tree",
+        -- Placeholder add-on icon until final art. The Dev build's is red,
+        -- so it's never taken for the release.
+        tree = MEDIA .. "Textures\\" .. (addon.Identity ~= nil and addon.Identity.isDev and "TreeDev" or "Tree"),
         gear = MEDIA .. "Textures\\Gear",
         close = MEDIA .. "Textures\\Close",
         glow = MEDIA .. "Textures\\Glow",
