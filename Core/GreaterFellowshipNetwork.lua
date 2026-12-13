@@ -155,8 +155,13 @@ function Network:Refresh()
             local number = options.join(options.channel)
             if number ~= nil then
                 self.joined = options.channel
+                self.pending = nil
                 options.comm:UseGreaterChannel(number)
-            elseif not self.retrying then
+            else
+                -- The client may finish joining later.
+                self.pending = true
+            end
+            if number == nil and not self.retrying then
                 self.retrying = options.after(GreaterFellowshipNetwork.JOIN_RETRY_SECONDS, function()
                     self.retrying = false
                     self:Refresh()
@@ -171,19 +176,29 @@ function Network:Refresh()
             self.presences = {}
             options.onChanged()
         end
+    elseif self.pending then
+        -- Switched off while a join was still on its way: leave, in case
+        -- the client finished it.
+        self.pending = nil
+        options.leave(options.channel)
     end
     self:schedule()
 end
 
 -- Our presence, while this add-on is the kind that sends one: an officer's,
--- in the channel, with 1+ partner listed. Else nil.
+-- in the channel, with 1+ partner listed. Else nil. With none listed now
+-- but some last said (sent or heard from our Fellowship), one with no
+-- partners, so a removed partner stops showing us Connected.
 function Network:ownPresence()
     local options = self.options
     if self.joined == nil or not options.selfIsOfficer() then
         return nil
     end
     local view, state = options.links(), options.partners()
-    if view == nil or state == nil or #(state.listed or {}) == 0 then
+    if view == nil or state == nil then
+        return nil
+    end
+    if #(state.listed or {}) == 0 and not self.advertised then
         return nil
     end
     return GreaterFellowshipNetwork.Presence(view, state)
@@ -198,7 +213,13 @@ function Network:schedule()
         return
     end
     local signature = GreaterFellowshipNetwork.Signature(presence)
-    local changed = signature ~= self.sentSignature and signature ~= self.heardSignature
+    -- What we heard counts only while it would still skip our turn (Due).
+    local now = options.now()
+    local heard = self.heardSignature
+    if self.heardAt == nil or type(now) ~= "number" or now - self.heardAt >= GreaterFellowshipNetwork.PRESENCE_SECONDS then
+        heard = nil
+    end
+    local changed = signature ~= self.sentSignature and signature ~= heard
     if changed and not self.soon then
         self.soon = options.after(options.random(GreaterFellowshipNetwork.CHANGE_MIN_SECONDS,
             GreaterFellowshipNetwork.CHANGE_MAX_SECONDS), function()
@@ -238,6 +259,7 @@ function Network:Turn()
         return false
     end
     self.sentAt, self.sentSignature = now, signature
+    self.advertised = #presence.p > 0
     return true
 end
 
@@ -268,6 +290,7 @@ function Network:Heard(message, heardAt)
         if view.linked[message.g[index]] or message.g[index] == view.ours then
             if not handed then
                 self.heardAt, self.heardSignature = now, GreaterFellowshipNetwork.Signature(message)
+                self.advertised = #message.p > 0
             end
             return
         end
@@ -288,7 +311,8 @@ function Network:Heard(message, heardAt)
         end
         if not shares then
             table.insert(kept, held)
-        elseif handed and held.heard >= now then
+        elseif handed and options.now() - held.heard < GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS then
+            -- Heard live since logging in: newer than any handed copy.
             return
         elseif held.signature == signature then
             changed = false
@@ -297,8 +321,20 @@ function Network:Heard(message, heardAt)
     table.insert(kept, { guilds = sortedCopy(message.g), partners = sortedCopy(message.p), heard = now,
         signature = signature })
     self.presences = kept
+    -- Looked at again once it would go stale; heard again by then, it stays.
+    options.after(GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS - (options.now() - now) + 1, function()
+        self:Expire()
+    end)
     if changed then
         options.onChanged()
+    end
+end
+
+-- Drops the presences gone stale, telling onChanged when any went.
+function Network:Expire()
+    local before = #self.presences
+    if #self:Presences() < before then
+        self.options.onChanged()
     end
 end
 

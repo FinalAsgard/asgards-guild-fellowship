@@ -1993,10 +1993,10 @@ if clientProfile.supported then
         -- The drawer's pencil (`kind` nil: the listing), the quick start's
         -- Other… ("dungeon": the dungeon search) and Other ("other") open
         -- the full board's editor.
-        onOpenEditor = function(kind)
+        onOpenEditor = function(kind, shared)
             openBoard()
             if lfgPage ~= nil and (kind ~= nil or lfgListing:IsActive()) then
-                lfgPage:StartEditing(kind)
+                lfgPage:StartEditing(kind, shared)
             end
         end,
         whoMightJoin = function()
@@ -2219,6 +2219,17 @@ if clientProfile.supported then
         end
         return set, count
     end
+    -- Whether `key` is in another linked guild, by its membership cards.
+    function lfgJoin.linkedMember(key)
+        local network = addon.fellowship.network
+        local facts = network ~= nil and key ~= nil and network:FactsOf(key) or nil
+        return facts ~= nil and facts.left == nil
+    end
+    -- Drops the board's partner groups from guilds no longer connected
+    -- (or all of them, off the Greater channel). True when any went.
+    function lfgJoin.keepPartners()
+        return lfgBoard:KeepPartners((lfgJoin.partnerGuilds(lfgJoin.partnerState())))
+    end
     -- The partner guilds the player hid, { [guild] = when }: on this
     -- account only, never synced.
     function lfgJoin.hiddenGuilds()
@@ -2293,11 +2304,13 @@ if clientProfile.supported then
     -- Fellowship's channel) once for the ones guildmates hold; one of them
     -- whispers them, with the presences they heard.
     lfgJoin.handoff = addon.LfgHandoff.Create()
+    -- True when either route took it.
     function lfgJoin.sendHandoff(message)
-        comm:BroadcastLfg(message)
-        if lfgJoin.linked() then
-            comm:BroadcastChannel(message, addon.Comm.PRIORITY_NORMAL)
+        local sent = comm:BroadcastLfg(message) ~= false
+        if lfgJoin.linked() and comm:BroadcastChannel(message, addon.Comm.PRIORITY_NORMAL) then
+            sent = true
         end
+        return sent
     end
     -- Asks once per session, once we're on the public channel with the
     -- Join switch on and a partner listed (connected or not: who's
@@ -2310,8 +2323,12 @@ if clientProfile.supported then
         if state == nil or not state.on or #(state.listed or {}) < 1 then
             return false
         end
-        lfgJoin.partnersAsked = tostring(client:Timestamp() or 0) .. "-" .. tostring(client:Random(1, 99999))
-        lfgJoin.sendHandoff(addon.LfgProtocol.PartnersAsk(lfgJoin.partnersAsked))
+        local request = tostring(client:Timestamp() or 0) .. "-" .. tostring(client:Random(1, 99999))
+        -- Unsent on every route, the next tick asks again.
+        if not lfgJoin.sendHandoff(addon.LfgProtocol.PartnersAsk(request)) then
+            return false
+        end
+        lfgJoin.partnersAsked = request
         return true
     end
     function lfgJoin.freshPartners(now)
@@ -2341,10 +2358,13 @@ if clientProfile.supported then
                 if entries[1] == nil then
                     return
                 end
-                lfgJoin.sendHandoff(addon.LfgProtocol.PartnersTaken(request))
                 local network = addon.fellowship.greaterNetwork
-                comm:WhisperLfg(addon.LfgProtocol.Partners(request, entries,
-                    addon.LfgHandoff.PackPresences(network ~= nil and network:Presences() or {}, at)), requester)
+                -- The claim goes out only once the answer could be sent, so a
+                -- failed whisper leaves the others answering.
+                if comm:WhisperLfg(addon.LfgProtocol.Partners(request, entries,
+                    addon.LfgHandoff.PackPresences(network ~= nil and network:Presences() or {}, at)), requester) ~= false then
+                    lfgJoin.sendHandoff(addon.LfgProtocol.PartnersTaken(request))
+                end
             end)
         elseif message.t == addon.LfgProtocol.TYPE_PARTNERS_TAKEN then
             lfgJoin.handoff:OnClaim(request)
@@ -2694,8 +2714,7 @@ if clientProfile.supported then
     -- The Fellowship's members for Nearby, Who might join and Find
     -- guildmates: our guild's live roster, plus, while linked, the other
     -- guilds' members, each in the zone of the map their shared location
-    -- names (the zone maps by id, looked up once the client's maps give
-    -- any).
+    -- names (each map's name looked up once, by its id).
     function lfgJoin.members(normalizer)
         local network = addon.fellowship.network
         local others = network ~= nil and network:Members() or nil
@@ -2703,13 +2722,7 @@ if clientProfile.supported then
         if others == nil or next(others) == nil then
             return ours
         end
-        if lfgJoin.zoneNames == nil or next(lfgJoin.zoneNames) == nil then
-            lfgJoin.zoneNames = {}
-            local name, mapId
-            for name, mapId in pairs(client:GetZoneMapIds()) do
-                lfgJoin.zoneNames[mapId] = name
-            end
-        end
+        lfgJoin.zoneNames = lfgJoin.zoneNames or {}
         local located = {}
         local entries = locationBoard ~= nil and locationBoard:All() or {}
         local index
@@ -2717,7 +2730,10 @@ if clientProfile.supported then
             located[entries[index].key] = entries[index].mapId
         end
         return addon.LfgNearby.Members(ours, others, located, function(mapId)
-            return lfgJoin.zoneNames[mapId]
+            if mapId ~= nil and lfgJoin.zoneNames[mapId] == nil then
+                lfgJoin.zoneNames[mapId] = client:GetMapName(mapId)
+            end
+            return mapId ~= nil and lfgJoin.zoneNames[mapId] or nil
         end)
     end
     -- Guildmates online in the player's zone, for the Nearby card: each
@@ -4024,15 +4040,18 @@ if clientProfile.supported then
         -- Fellowship's channel: the copies by another route are dropped.
         -- The same message heard again by the same route is sent again
         -- (listed again, asked again), and counts.
+        -- Only a copy that passes the checks below counts as heard for
+        -- that: one refused (a guildmate's naming our guild on the Greater
+        -- channel) never drops a good copy by another route. The stats
+        -- count each refused copy, and each message taken once.
         local now = client:Timestamp() or 0
         lfgJoin.copies = lfgJoin.copies or addon.LfgReach.Copies(addon.LfgProtocol.COPY_SECONDS)
-        if not lfgJoin.copies:Heard(tostring(sender) .. "|" .. addon.LfgProtocol.Fingerprint(message), route, now) then
-            return
-        end
         local senderKey = keyOfSender(sender)
         local stats = lfgJoin.stats
-        stats.heard = stats.heard + 1
-        stats.heardFrom, stats.heardAt, stats.heardType = sender, client:Timestamp(), message and message.t
+        local function heard()
+            stats.heard = stats.heard + 1
+            stats.heardFrom, stats.heardAt, stats.heardType = sender, client:Timestamp(), message and message.t
+        end
         local view = addon.fellowship.links()
         local greater = route == addon.LfgReach.ROUTE_GREATER
         local scope, guild = addon.LfgReach.Classify(message, route, {
@@ -4047,9 +4066,14 @@ if clientProfile.supported then
             or scope == nil and (greater and "not a partner, or full" or "not a linked guild")
             or nil
         if problem ~= nil then
+            heard()
             stats.ignored[problem] = (stats.ignored[problem] or 0) + 1
             return
         end
+        if not lfgJoin.copies:Heard(tostring(sender) .. "|" .. addon.LfgProtocol.Fingerprint(message), route, now) then
+            return
+        end
+        heard()
         if message.t == addon.LfgProtocol.TYPE_LISTING then
             lfgBoard:OnListing(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
         elseif message.t == addon.LfgProtocol.TYPE_PARTY then
@@ -4089,13 +4113,20 @@ if clientProfile.supported then
             end
             local inGuild = partition:IsInGuild(senderKey)
             local partnerState = not inGuild and lfgJoin.partnerState() or nil
+            -- Partners are asked in only while it's shared as they see it:
+            -- open with room (a group that filled was ended to them).
+            local own = partnerState ~= nil and lfgListing:Announcement(lfgMembers(), true) or nil
+            local room = own ~= nil and type(own.s) == "number" and type(own.x) == "number" and own.s < own.x
             local allowed, askerGuild = addon.LfgReach.Asker({
                 inGuild = inGuild,
                 guild = message.g,
                 ours = view ~= nil and view.ours or nil,
-                linked = not inGuild and view ~= nil and view.linkedCount >= 2 and view.linked or nil,
+                -- A linked guild's player only when their guild's membership
+                -- cards hold them: a whisper's claimed guild alone isn't enough.
+                linked = not inGuild and view ~= nil and view.linkedCount >= 2 and lfgJoin.linkedMember(senderKey)
+                    and view.linked or nil,
                 partners = partnerState ~= nil and (lfgJoin.partnerGuilds(partnerState)) or nil,
-                shared = lfgListing:Shared() == true,
+                shared = lfgListing:Shared() == true and room,
             })
             if not allowed then
                 return
@@ -6200,6 +6231,9 @@ if clientProfile.supported then
             addon.fellowship.tell(name .. " is in your Fellowship already.")
             return false
         end
+        if addon.fellowship.partnersFull(name) then
+            return false
+        end
         local done, reason = addon.fellowship.write(function(_, author, now)
             return addon.PartnerLinks.PartnerCard(name, true, author, now)
         end)
@@ -6208,9 +6242,30 @@ if clientProfile.supported then
         end
         return done
     end
+    -- True (and says so) when listing `name` would pass the most partner
+    -- guilds a presence can name, which partners would refuse.
+    addon.fellowship.partnersFull = function(name)
+        local state = addon.fellowship.partners()
+        local listed = state ~= nil and state.listed or {}
+        local index
+        for index = 1, #listed do
+            if listed[index] == name then
+                return false
+            end
+        end
+        if #listed < addon.GreaterFellowshipNetwork.MAX_GUILDS then
+            return false
+        end
+        addon.fellowship.tell("Your Fellowship lists " .. addon.GreaterFellowshipNetwork.MAX_GUILDS
+            .. " partner guilds, the most it can. Remove one first.")
+        return true
+    end
     -- Accepts `name`'s request (or an ignored one): lists it as a partner,
     -- and stops ignoring it.
     addon.fellowship.acceptPartner = function(name)
+        if addon.fellowship.partnersFull(name) then
+            return false
+        end
         local state = addon.fellowship.partners()
         local done, reason = addon.fellowship.write(function(_, author, now)
             return addon.PartnerLinks.PartnerCard(name, true, author, now)
@@ -6853,6 +6908,9 @@ if clientProfile.supported then
         onChanged = function()
             if addon.fellowship.greaterPage ~= nil then
                 addon.fellowship.greaterPage:Refresh()
+            end
+            if lfgJoin.keepPartners ~= nil and lfgJoin.keepPartners() then
+                lfgRefresh()
             end
             if lfgJoin.askPartners ~= nil then
                 lfgJoin.askPartners()
@@ -8795,6 +8853,9 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     -- The board drops listings gone quiet, and the button follows, even
     -- with nothing else happening.
     local function tickLfg()
+        if lfgJoin.keepPartners ~= nil then
+            lfgJoin.keepPartners()
+        end
         lfgRefresh()
         -- Once on the Greater channel, ask for the partner groups
         -- guildmates hold.

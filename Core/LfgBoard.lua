@@ -28,7 +28,9 @@ local Board = {}
 Board.__index = Board
 
 function LfgBoard.Create()
-    return setmetatable({ listings = {}, ended = {}, requests = {}, parties = {} }, Board)
+    -- `gone`: leaders whose listing ended (or turned into a Playing party)
+    -- since they last listed, so a login hand-off can't bring it back.
+    return setmetatable({ listings = {}, ended = {}, requests = {}, parties = {}, gone = {} }, Board)
 end
 
 local function bareName(name)
@@ -52,6 +54,7 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
         openRoles[index] = message.r[index]
     end
     self.ended[leader] = nil
+    self.gone[leader] = nil
     -- Listed now: it's Open, no longer Playing.
     self.parties[leader] = nil
     self.listings[leader] = {
@@ -90,6 +93,7 @@ function Board:OnEnd(leader, left)
     self.listings[leader] = nil
     self.requests[leader] = nil
     self.parties[leader] = nil
+    self.gone[leader] = true
 end
 
 -- Leader `leader` (named `sender`) announced their unlisted party
@@ -104,6 +108,7 @@ function Board:OnParty(message, leader, sender, now, scope, guild)
     end
     self.listings[leader] = nil
     self.requests[leader] = nil
+    self.gone[leader] = true
     self.parties[leader] = {
         id = leader,
         leader = bareName(sender) or leader,
@@ -126,6 +131,27 @@ function Board:DropPartnerGuild(guild)
             self.requests[id] = nil
         end
     end
+end
+
+-- Drops every partner listing whose guild isn't in `guilds` (a set of
+-- names, or nil for none): partners no longer connected, or the Join
+-- switch turned off. True when any went.
+function Board:KeepPartners(guilds)
+    local dropped = false
+    local id, listing
+    for id, listing in pairs(self.listings) do
+        if listing.scope == addon.LfgReach.PARTNER and not (guilds ~= nil and guilds[listing.guild] == true) then
+            self.listings[id] = nil
+            self.requests[id] = nil
+            dropped = true
+        end
+    end
+    return dropped
+end
+
+-- True when leader `id`'s listing ended since they last listed.
+function Board:Gone(id)
+    return id ~= nil and self.gone[id] == true
 end
 
 -- The listing leader `id` had when they left their party, or nil.

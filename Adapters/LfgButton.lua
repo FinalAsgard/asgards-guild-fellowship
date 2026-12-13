@@ -157,9 +157,10 @@ end
 --   sharing         function() -> { on (the tick's starting value), guilds
 --                   (how many partner guilds would see it) } while the
 --                   Fellowship has a connected partner, else nil
---   onOpenEditor    function(kind): opens the full board's editor: on the
---                   player's listing (nil, the pencil), the dungeon search
---                   ("dungeon", Other…) or Other ("other")
+--   onOpenEditor    function(kind, shared): opens the full board's editor:
+--                   on the player's listing (nil, the pencil), the dungeon
+--                   search ("dungeon", Other…) or Other ("other"), with the
+--                   quick start's Share with partners tick
 --   whoMightJoin    function() -> { title, details, sections } for the
 --                   player's listing (LfgWhoMightJoin.Sections), or nil
 --   onWhoWhisper    function(row): whispers `row`'s guildmate, pre-filled
@@ -1610,7 +1611,7 @@ function Button:quickStartPanel()
         owner:CloseQuickStart()
         owner:CloseDrawer()
         if owner.options.onOpenEditor ~= nil then
-            owner.options.onOpenEditor("other")
+            owner.options.onOpenEditor("other", owner.quickShared)
         end
     end)
     quick.other:SetPoint("TOPLEFT", quick.dungeon, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
@@ -1649,7 +1650,7 @@ function Button:quickStartPanel()
         owner:CloseQuickStart()
         owner:CloseDrawer()
         if owner.options.onOpenEditor ~= nil then
-            owner.options.onOpenEditor("dungeon")
+            owner.options.onOpenEditor("dungeon", owner.quickShared)
         end
     end)
     quick.otherDungeon:SetWidth(inner)

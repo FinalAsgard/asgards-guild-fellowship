@@ -355,6 +355,54 @@ test.test("greater network: another Fellowship's presence replaces its last, and
     test.assertEqual(0, #world.net:Presences())
 end)
 
+test.test("greater network: removing the last partner sends one presence with none, then goes quiet", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    table.insert(world.cards, world.addon.PartnerLinks.PartnerCard(BW, true, "me", 3))
+    world.net:Refresh()
+    world.run(Network.CHANGE_MAX_SECONDS)
+    test.assertEqual(1, #world.sent)
+
+    table.insert(world.cards, world.addon.PartnerLinks.PartnerCard(BW, false, "me", 4))
+    world.net:Refresh()
+    world.run(Network.CHANGE_MAX_SECONDS)
+    test.assertEqual(2, #world.sent, "the withdrawal goes out soon")
+    test.assertEqual(0, #world.sent[2].p)
+    test.assertTrue(Network.IsPresence(world.sent[2]))
+    world.run(3600)
+    test.assertEqual(2, #world.sent, "then nothing, as before any partner was listed")
+end)
+
+test.test("greater network: a presence going stale tells the page; one heard again stays", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.net:Refresh()
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } })
+    test.assertEqual(1, world.changed)
+    world.run(600)
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } })
+    world.run(Network.PRESENCE_STALE_SECONDS - 600 + 1)
+    test.assertEqual(1, world.changed, "heard again: still there")
+    test.assertEqual(1, #world.net:Presences())
+    world.run(600)
+    test.assertEqual(2, world.changed, "gone, and the page is told")
+    test.assertEqual(0, #world.net:Presences())
+end)
+
+test.test("greater network: switched off while a join is on its way, it leaves the channel", function()
+    local world = network()
+    world.net.options.join = function(name)
+        table.insert(world.joined, "join " .. name)
+        return nil
+    end
+    world.net:Refresh()
+    table.insert(world.cards, world.addon.PartnerLinks.GreaterCard(false, "me", 2))
+    world.net:Refresh()
+    test.assertEqual("join AGFGreater,leave AGFGreater", table.concat(world.joined, ","))
+    world.run(3600)
+    test.assertEqual("join AGFGreater,leave AGFGreater", table.concat(world.joined, ","), "and stays out")
+end)
+
 -- GreaterFellowshipViewModel ------------------------------------------------------
 
 local function state(addon)

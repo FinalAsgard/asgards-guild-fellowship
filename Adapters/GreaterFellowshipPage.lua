@@ -62,10 +62,13 @@ end
 
 function Page:build()
     local ui, content, owner = self.ui, self.content, self
-    local column = ui:frame("Frame", content)
-    column:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
-    column:SetPoint("BOTTOM", content, "BOTTOM", 0, 0)
-    column:SetWidth(GreaterFellowshipPage.WIDTH)
+    -- Everything scrolls with the mouse wheel once it's taller than the
+    -- page (many partners, requests or hidden guilds).
+    local area, column = ui:ScrollList(content, 48, GreaterFellowshipPage.WIDTH)
+    area:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+    area:SetPoint("BOTTOM", content, "BOTTOM", 0, 0)
+    area:SetWidth(GreaterFellowshipPage.WIDTH)
+    self.area = area
     self.column = column
 
     -- Officers: the Join switch.
@@ -368,6 +371,31 @@ function Page:Refresh()
     self.table:SetHeight(lines * GreaterFellowshipPage.ROW_HEIGHT
         + (canEdit and GreaterFellowshipPage.INPUT_ROW_HEIGHT or 0))
     self:showHidden(view.hidden or {}, self:showIgnored(view))
+    self.column:SetHeight(self:height(view, lines))
+end
+
+-- How tall the page's content is, for its scrolling: a little over, never
+-- under.
+function Page:height(view, lines)
+    local row, heading, gap = GreaterFellowshipPage.ROW_HEIGHT, 24, Theme.SPACING.l
+    local total = (view.canEdit == true and GreaterFellowshipPage.SWITCH_HEIGHT or 40) + gap
+    local requests = #(view.requests or {})
+    if requests > 0 then
+        total = total + heading + requests * (GreaterFellowshipPage.REQUEST_HEIGHT + GreaterFellowshipPage.REQUEST_GAP)
+            + gap
+    end
+    total = total + heading + lines * row + (view.canEdit == true and GreaterFellowshipPage.INPUT_ROW_HEIGHT or 0)
+    if view.ignoredLabel ~= nil then
+        total = total + heading
+        if self.ignoredOpen then
+            total = total + math.max(#(view.ignored or {}), 1) * row
+        end
+    end
+    local hidden = #(view.hidden or {})
+    if hidden > 0 then
+        total = total + gap + heading * 2 + hidden * row
+    end
+    return total + gap
 end
 
 -- The guilds hidden on this account, under `above` (the partners, or the

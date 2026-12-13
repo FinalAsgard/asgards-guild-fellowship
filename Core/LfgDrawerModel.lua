@@ -218,6 +218,11 @@ function Model:Update(facts)
         current[key] = true
         -- A partner guild's group never glows or pulses: it's just there.
         local quiet = relevant[index].scope == addon.LfgReach.PARTNER
+        if quiet then
+            -- Nor does one that was the Fellowship's when first heard.
+            self.unseen[key] = nil
+            self.deferred[key] = nil
+        end
         if not self.known[key] then
             self.known[key] = true
             if not ignored and not quiet then
@@ -264,7 +269,9 @@ function Model:Update(facts)
         local listing = facts.nudge
         top = { kind = LfgDrawerModel.NUDGE, card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
             friends = friendsIn(listing, facts.isFriend),
-            request = facts.requestOf and facts.requestOf(listing.id) or nil } }
+            request = facts.requestOf and facts.requestOf(listing.id) or nil,
+            guildTag = guildTagOf(listing, facts),
+            plainTag = select(2, guildTagOf(listing, facts)) } }
     elseif facts.party ~= nil then
         top = { kind = LfgDrawerModel.PARTY, party = facts.party }
     else

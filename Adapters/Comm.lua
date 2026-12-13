@@ -101,7 +101,10 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel, onGreater)
         local greater = self.greaterPrefix ~= nil and prefix == self.greaterPrefix
         local receive
         if greater then
-            receive = distribution == Comm.CHANNEL and onGreater or nil
+            if distribution ~= Comm.CHANNEL then
+                return
+            end
+            receive = onGreater
         else
             receive = distribution == Comm.DISTRIBUTION and onMessage
                 or distribution == Comm.WHISPER and onWhisper

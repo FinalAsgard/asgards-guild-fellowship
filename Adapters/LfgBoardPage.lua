@@ -535,8 +535,9 @@ end
 
 -- Opens the inline editor, filled from the listing when there is one, on
 -- `kind` when given (the drawer's quick start: "dungeon" for its search,
--- "other" for Other).
-function Page:StartEditing(kind)
+-- "other" for Other). `wanted`, when given, is the quick start's Share
+-- with partners tick.
+function Page:StartEditing(kind, wanted)
     local listing = self.options.listing
     local purpose = listing:IsActive() and listing:Purpose() or nil
     self.draft = {
@@ -552,6 +553,9 @@ function Page:StartEditing(kind)
     local shared
     if listing:IsActive() then
         shared = listing:Shared()
+    end
+    if shared == nil and wanted ~= nil then
+        shared = wanted == true
     end
     if shared == nil then
         shared = self.draft.sharing ~= nil and self.draft.sharing.on == true
@@ -1087,8 +1091,8 @@ function Page:groupMenu(anchor, listing)
         return false
     end
     local owner, guild, whisper = self, listing.guild, listing.sender
+    -- The title only: a card's `whisper` is its Whisper button.
     anchor.title = tostring(listing.leader) .. " \194\183 " .. guild
-    anchor.whisper = whisper
     self:openNameMenu(anchor, {
         { label = "Whisper", disabled = not whisper, onClick = function()
             owner.nameMenuFor = nil

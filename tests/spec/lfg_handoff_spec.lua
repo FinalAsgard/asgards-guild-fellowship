@@ -111,6 +111,49 @@ test.test("lfg handoff: a merge never replaces a listing heard more recently, an
     test.assertEqual(nil, board:Get("hidden-camelot", 1000))
 end)
 
+test.test("lfg handoff: a listing heard live, or seen ending, since login is never replaced by a copy", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local place = function(message, sender)
+        return string.lower(sender), addon.LfgReach.PARTNER, message.g
+    end
+    -- Heard live at 990; the copy's age (packed before its whisper's
+    -- transit) would make it look newer.
+    board:OnListing(listing({ no = "live" }), "valindra-camelot", "Valindra-Camelot", 990, addon.LfgReach.PARTNER,
+        "Bifrost Wardens")
+    board:OnListing(listing(), "brakk-camelot", "Brakk-Camelot", 990, addon.LfgReach.PARTNER, "Bifrost Wardens")
+    board:OnEnd("brakk-camelot")
+    local taken = addon.LfgHandoff.Merge(board, {
+        { m = listing({ no = "copy" }), sd = "Valindra-Camelot", ag = 1 },
+        { m = listing(), sd = "Brakk-Camelot", ag = 1 },
+    }, 1000, place)
+
+    test.assertEqual(0, taken)
+    test.assertEqual("live", board:Get("valindra-camelot", 1000).note)
+    test.assertEqual(nil, board:Get("brakk-camelot", 1000), "ended stays ended")
+    -- Listed again live, it's back as usual.
+    board:OnListing(listing(), "brakk-camelot", "Brakk-Camelot", 1001, addon.LfgReach.PARTNER, "Bifrost Wardens")
+    test.assertFalse(board:Gone("brakk-camelot"))
+end)
+
+test.test("lfg board: partner groups from guilds no longer connected are dropped", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    board:OnListing(listing(), "valindra-camelot", "Valindra-Camelot", 100, addon.LfgReach.PARTNER, "Bifrost Wardens")
+    board:OnListing(listing({ g = "Brass Ravens" }), "ivar-camelot", "Ivar-Camelot", 100, addon.LfgReach.PARTNER,
+        "Brass Ravens")
+    board:OnListing(listing({ g = "Asgard" }), "thora-camelot", "Thora", 100, addon.LfgReach.FELLOWSHIP, "Asgard")
+
+    test.assertFalse(board:KeepPartners({ ["Bifrost Wardens"] = true, ["Brass Ravens"] = true }))
+    test.assertTrue(board:KeepPartners({ ["Bifrost Wardens"] = true }))
+    test.assertEqual(nil, board:Get("ivar-camelot", 100))
+    test.assertTrue(board:Get("valindra-camelot", 100) ~= nil)
+    -- Off the Greater channel: every partner group goes, the Fellowship's stay.
+    test.assertTrue(board:KeepPartners({}))
+    test.assertEqual(nil, board:Get("valindra-camelot", 100))
+    test.assertTrue(board:Get("thora-camelot", 100) ~= nil)
+end)
+
 test.test("lfg handoff: the messages validate, and a bad entry spoils the answer", function()
     local protocol = load().LfgProtocol
     test.assertTrue(protocol.IsValid(protocol.PartnersAsk("q1")))
