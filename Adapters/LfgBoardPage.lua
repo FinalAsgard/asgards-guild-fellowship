@@ -132,6 +132,8 @@ Page.__index = Page
 --   formatDate    function(at) -> the date it shows for a party
 --   dungeonIcon   function(name) -> the game's icon for the dungeon, or nil
 --   onWhisper     function(name): whispers someone
+--   onHideGuild   function(guild): hides a partner guild's groups (a
+--                 partner group's right-click menu)
 --   requestOf     function(id) -> the player's request to join leader
 --                 `id`'s listing (LfgBoard:Request), or nil
 --   askRoles      function(listing) -> the open roles the current
@@ -1078,6 +1080,32 @@ function Page:nameMenu(anchor)
     })
 end
 
+-- The menu a partner's group opens on a right-click: its leader and guild,
+-- Whisper, and Hide groups from <Guild>. True when it opened.
+function Page:groupMenu(anchor, listing)
+    if type(listing) ~= "table" or listing.scope ~= addon.LfgReach.PARTNER or type(listing.guild) ~= "string" then
+        return false
+    end
+    local owner, guild, whisper = self, listing.guild, listing.sender
+    anchor.title = tostring(listing.leader) .. " \194\183 " .. guild
+    anchor.whisper = whisper
+    self:openNameMenu(anchor, {
+        { label = "Whisper", disabled = not whisper, onClick = function()
+            owner.nameMenuFor = nil
+            if whisper then
+                owner.options.onWhisper(whisper)
+            end
+        end },
+        { label = "Hide groups from " .. guild, onClick = function()
+            owner.nameMenuFor = nil
+            if owner.options.onHideGuild ~= nil then
+                owner.options.onHideGuild(guild)
+            end
+        end },
+    })
+    return true
+end
+
 -- Shows `tiles` (5 person tiles) with the first `size` filled.
 local function showSize(tiles, size)
     local index
@@ -1192,6 +1220,13 @@ function Page:largeCard(index)
         owner.options.onWhisper(button.target)
     end)
     self.largeCards[index] = card
+    -- A right-click on a partner's group: Whisper, or hide its guild.
+    card:EnableMouse(true)
+    card:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" then
+            owner:groupMenu(self, self.listing)
+        end
+    end)
     return card
 end
 
@@ -1262,7 +1297,7 @@ function Page:smallCard(index)
     if card ~= nil then
         return card
     end
-    local ui = self.ui
+    local ui, owner = self.ui, self
     card = ui:Panel(self.list)
     card:SetHeight(LfgBoardPage.SMALL_CARD_HEIGHT)
     card.purpose = ui:Text(card, "", "semibold", "body", "text")
@@ -1290,6 +1325,13 @@ function Page:smallCard(index)
     card.count = ui:Text(card, "", "regular", "small", "label")
     card.count:SetPoint("RIGHT", card.raidTile, "LEFT", -Theme.SPACING.xs, 0)
     self.smallCards[index] = card
+    -- A right-click on a partner's group: Whisper, or hide its guild.
+    card:EnableMouse(true)
+    card:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" then
+            owner:groupMenu(self, self.listing)
+        end
+    end)
     return card
 end
 

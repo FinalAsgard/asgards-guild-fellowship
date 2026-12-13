@@ -735,6 +735,25 @@ test.test("the Ask to join sound is on by default, saved account-wide, and an un
     test.assertEqual("corrupt", database.lfgAskSound)
 end)
 
+test.test("hidden partner guilds and Share new groups with partners are kept account-wide", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertEqual(nil, next(store:HiddenGuilds()))
+    test.assertTrue(store:SetGuildHidden("Iron Reserve", true, 500))
+    test.assertEqual(500, newStore(database):HiddenGuilds()["Iron Reserve"], "kept across a reload")
+    test.assertTrue(store:SetGuildHidden("Iron Reserve", false))
+    test.assertEqual(nil, store:HiddenGuilds()["Iron Reserve"])
+    test.assertFalse(store:SetGuildHidden("", true, 1))
+    database.lfgHiddenGuilds = { Good = 5, Bad = "x" }
+    test.assertEqual(5, store:HiddenGuilds().Good)
+    test.assertEqual(nil, store:HiddenGuilds().Bad, "an unusable entry is skipped")
+
+    test.assertTrue(store:LfgSharePartners())
+    test.assertTrue(store:SetLfgSharePartners(false))
+    test.assertFalse(newStore(database):LfgSharePartners())
+end)
+
 test.test("the nudge switches are on by default, saved account-wide, and an unusable value is kept", function()
     local database = foundationRoot()
     local store = newStore(database)

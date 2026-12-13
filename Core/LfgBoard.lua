@@ -117,6 +117,17 @@ function Board:OnParty(message, leader, sender, now, scope, guild)
     }
 end
 
+-- Drops every partner listing from `guild` (the player hid it).
+function Board:DropPartnerGuild(guild)
+    local id, listing
+    for id, listing in pairs(self.listings) do
+        if listing.scope == addon.LfgReach.PARTNER and listing.guild == guild then
+            self.listings[id] = nil
+            self.requests[id] = nil
+        end
+    end
+end
+
 -- The listing leader `id` had when they left their party, or nil.
 function Board:Ended(id)
     return id ~= nil and self.ended[id] or nil

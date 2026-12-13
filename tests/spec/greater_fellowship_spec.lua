@@ -361,6 +361,29 @@ test.test("greater view: officers see each request and the Ignored requests", fu
     test.assertEqual("Ignored Dec 14", view.ignored[1].sub)
 end)
 
+test.test("greater view: everyone sees the guilds hidden on their account, by name", function()
+    local addon = load()
+    local inputs = {
+        state = state(addon),
+        canEdit = false,
+        formatDate = function(time)
+            return "Dec " .. time
+        end,
+        hidden = { ["Iron Reserve"] = 12, ["Dawnward Company"] = 11 },
+    }
+
+    local view = addon.GreaterFellowshipViewModel.Build(inputs)
+    test.assertEqual("Hidden on your account", view.hiddenHeading)
+    test.assertEqual("Right-click a partner group to hide its guild.", view.hiddenLegend)
+    test.assertEqual(2, #view.hidden)
+    test.assertEqual("Dawnward Company", view.hidden[1].name)
+    test.assertEqual("Hidden Dec 11 \194\183 their groups don't show for you", view.hidden[1].sub)
+    inputs.canEdit = true
+    test.assertEqual(2, #addon.GreaterFellowshipViewModel.Build(inputs).hidden, "officers too")
+    inputs.hidden = nil
+    test.assertEqual(0, #addon.GreaterFellowshipViewModel.Build(inputs).hidden)
+end)
+
 test.test("greater view: members see the connected partners read-only", function()
     local addon = load()
 

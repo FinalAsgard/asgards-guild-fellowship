@@ -109,7 +109,7 @@ end
 -- ROUTE_GREATER, or anything else for the guild); facts: { ours = our
 -- guild's name, linked = set of the linked guilds' names, ours included,
 -- or nil, partners = set of the connected partner Fellowships' guilds'
--- names, or nil }.
+-- names, or nil, hidden = set of the guilds the player hid, or nil }.
 --   * From the guild, it's ours: the Fellowship, whatever it names.
 --   * Over the Fellowship's channel, it must name another linked guild. One
 --     naming ours is dropped: our guildmates' messages are heard over the
@@ -117,7 +117,8 @@ end
 --     no guild, or a guild no longer linked, is dropped too.
 --   * Over the Greater channel, it's a partner's: a listing or its end,
 --     naming a guild of a connected partner Fellowship (never ours, nor a
---     linked one). A listing that's full is dropped.
+--     linked one), and not one the player hid. A listing that's full is
+--     dropped.
 function LfgReach.Classify(message, route, facts)
     facts = facts or {}
     if type(message) ~= "table" then
@@ -128,6 +129,7 @@ function LfgReach.Classify(message, route, facts)
         if GREATER_TYPES[message.t] ~= true or type(guild) ~= "string" or guild == facts.ours
             or (facts.linked ~= nil and facts.linked[guild] == true)
             or facts.partners == nil or facts.partners[guild] ~= true
+            or (facts.hidden ~= nil and facts.hidden[guild] ~= nil)
         then
             return nil
         end

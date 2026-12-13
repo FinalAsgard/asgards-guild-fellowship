@@ -238,3 +238,14 @@ test.test("lfg reach: a guildmate, a linked guild or, while shared, a connected 
     test.assertFalse((asker({ guild = "Asgard" })))
 end)
 
+test.test("lfg reach: a partner guild the player hid is dropped over the Greater channel", function()
+    local reach = load().LfgReach
+    local facts = { ours = "Asgard", linked = LINKED, partners = { ["Iron Reserve"] = true, ["Bifrost Wardens"] = true },
+        hidden = { ["Iron Reserve"] = 100 } }
+
+    test.assertEqual(nil, (reach.Classify({ t = "lfg-listing", g = "Iron Reserve", s = 1, x = 5 }, reach.ROUTE_GREATER,
+        facts)))
+    test.assertEqual("partner", (reach.Classify({ t = "lfg-listing", g = "Bifrost Wardens", s = 1, x = 5 },
+        reach.ROUTE_GREATER, facts)))
+end)
+

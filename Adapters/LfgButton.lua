@@ -181,6 +181,8 @@ end
 --                   character can ask to join a dungeon listing as
 --   onAsk           function(listing, role?): Ask to join
 --   onWhisper       function(name): whispers someone
+--   onHideGuild     function(guild): hides a partner guild's groups (a
+--                   partner group's right-click menu)
 --   onEndListing    function(): Stop looking on the player's own listing
 --   onAskInGuild    function(line): types `line` into guild chat, unsent;
 --                   the drawer's Ask in guild for the player's listed
@@ -696,6 +698,15 @@ function Button:newCard(parent)
         end
     end
     card:Hide()
+    -- A right-click on a partner's group: Whisper, or hide its guild.
+    card:EnableMouse(true)
+    card:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" and owner:groupMenu(self, self.listing) then
+            return
+        end
+        -- Any other click on a card, as on the drawer: the board.
+        owner.options.onOpenBoard()
+    end)
     return card
 end
 
@@ -1125,6 +1136,7 @@ function Button:fillCard(card, entry)
     card.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing) }))
     card.guild:SetTag(entry.guildTag, entry.plainTag)
     card.ask.listing = listing
+    card.listing = listing
     if listing.acceptsAsk then
         local label, active = addon.LfgBoard.AskButton(entry.request)
         card.ask:SetLabel(label)
@@ -1135,6 +1147,28 @@ function Button:fillCard(card, entry)
     end
     showTiles(card.tileSlots, entry.tiles or {})
     card:Show()
+end
+
+-- The menu a partner's group opens on a right-click: its leader and guild,
+-- Whisper, and Hide groups from <Guild>. True when it opened.
+function Button:groupMenu(anchor, listing)
+    if type(listing) ~= "table" or listing.scope ~= addon.LfgReach.PARTNER or type(listing.guild) ~= "string" then
+        return false
+    end
+    local options, guild = self.options, listing.guild
+    self.nameMenu:Open(anchor, {
+        { label = "Whisper", onClick = function()
+            if options.onWhisper ~= nil then
+                options.onWhisper(listing.sender)
+            end
+        end },
+        { label = "Hide groups from " .. guild, onClick = function()
+            if options.onHideGuild ~= nil then
+                options.onHideGuild(guild)
+            end
+        end },
+    }, tostring(listing.leader) .. " \194\183 " .. guild)
+    return true
 end
 
 -- Groups for you: a card per group that fits the player. Returns the

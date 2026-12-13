@@ -339,3 +339,67 @@ test.test("Forever asking a partner's group whispers our guild, and its leader's
     test.assertEqual("accepted", addon.lfgBoard:Request("valindra-camelot", world.time).state)
 end)
 
+test.test("Forever right-click a partner group to hide its guild, on this account; Show again brings it back",
+    function()
+    local world, addon = login(connected())
+    hearGreater(world, addon, partnerListing(addon), "Valindra-Camelot")
+    hearGreater(world, addon, partnerListing(addon, { g = "Bifrost Wardens" }), "Brightmane-Camelot")
+    test.assertEqual(2, addon.lfgButton.count.count)
+
+    -- The drawer: Whisper, and Hide groups from its guild.
+    local button = addon.lfgButton
+    button:OpenDrawer()
+    local card = button.drawer.cards[1]
+    card.scripts.OnMouseUp(card, "RightButton")
+    local items = button.nameMenu.items
+    test.assertEqual("Whisper", items[1].label)
+    test.assertContains(items[2].label, "Hide groups from ")
+
+    -- The board: the same menu on a partner's card; Hide drops that guild.
+    addon.agfWindow:Open("lfg")
+    local page = addon.lfgPage
+    local large
+    local index
+    for index = 1, #page.largeCards do
+        if page.largeCards[index].shown and page.largeCards[index].listing.guild == "Iron Reserve" then
+            large = page.largeCards[index]
+        end
+    end
+    large.scripts.OnMouseUp(large, "RightButton")
+    items = page.namesMenu.items
+    test.assertEqual("Whisper", items[1].label)
+    test.assertEqual("Hide groups from Iron Reserve", items[2].label)
+    items[2].onClick()
+    test.assertEqual(nil, addon.lfgBoard:Get("valindra-camelot", world.time))
+    test.assertTrue(addon.lfgBoard:Get("brightmane-camelot", world.time) ~= nil)
+    test.assertEqual(1, addon.lfgButton.count.count)
+    test.assertTrue(type(world.database.lfgHiddenGuilds["Iron Reserve"]) == "number")
+    -- Heard again: still hidden.
+    hearGreater(world, addon, partnerListing(addon), "Valindra-Camelot")
+    test.assertEqual(nil, addon.lfgBoard:Get("valindra-camelot", world.time))
+
+    -- The Greater Fellowship page lists it, with Show again.
+    test.assertTrue(addon.agfWindow:Open("greater"))
+    local greater = addon.fellowship.greaterPage
+    greater:Refresh()
+    local rows = greater:HiddenRows()
+    test.assertEqual(1, #rows)
+    test.assertEqual("Iron Reserve", rows[1].name.text)
+    test.assertTrue(greater.hiddenHeading.shown)
+    rows[1].show.scripts.OnClick(rows[1].show)
+    test.assertEqual(0, #greater:HiddenRows())
+    test.assertEqual(nil, world.database.lfgHiddenGuilds["Iron Reserve"])
+    hearGreater(world, addon, partnerListing(addon), "Valindra-Camelot")
+    test.assertTrue(addon.lfgBoard:Get("valindra-camelot", world.time) ~= nil)
+end)
+
+test.test("Forever a left click on a drawer card still opens the board", function()
+    local world, addon = login(connected())
+    local button = addon.lfgButton
+    hearGreater(world, addon, partnerListing(addon), "Valindra-Camelot")
+    button:OpenDrawer()
+    local card = button.drawer.cards[1]
+    card.scripts.OnMouseUp(card, "LeftButton")
+    test.assertTrue(addon.agfWindow:IsOpen())
+end)
+

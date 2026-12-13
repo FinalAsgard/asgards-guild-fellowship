@@ -4,7 +4,8 @@ local _, addon = ...
 -- partner guilds we share the LFG Board with; officers also get the Join
 -- switch, requests from Fellowships that added us (Accept, Ignore), every
 -- partner we list with its status, Add partner and Remove, and the
--- Ignored requests, each with Accept.
+-- Ignored requests, each with Accept. Everyone sees the partner guilds they
+-- hid on their own account, each with Show again.
 -- Pure: PartnerLinks' state and the formatters are handed in.
 local GreaterFellowshipViewModel = {
     SWITCH_LABEL = "Join the Greater Fellowship",
@@ -15,6 +16,8 @@ local GreaterFellowshipViewModel = {
     HEADING = "Partner guilds",
     REQUESTS_HEADING = "Requests",
     IGNORED = "Ignored requests",
+    HIDDEN_HEADING = "Hidden on your account",
+    HIDDEN_LEGEND = "Right-click a partner group to hide its guild.",
     OFFICER_LEGEND = "Two Fellowships connect once each adds the other.",
     MEMBER_LEGEND = "Officers manage partners.",
     OFFICER_EMPTY = "No partner guilds yet. Add one by its exact name.",
@@ -47,11 +50,13 @@ end
 --   canEdit     whether the user is an officer
 --   formatDate  function(time) -> "Dec 10"
 --   nameOf      function(key) -> a character's name to show
+--   hidden      the guilds the player hid, { [guild] = when }, or nil
 -- Returns nil outside a guild, else { canEdit, on, intro?, heading, legend,
 -- partners = { { name, sub, status, statusText, dot, canRemove } }, empty
 -- (text while there are no rows, else nil), requests = { { name, title,
 -- sub, dot } } and ignored = { { name, sub } } (officers only, else empty),
--- ignoredLabel ("Ignored requests (n)", or nil with none) }.
+-- ignoredLabel ("Ignored requests (n)", or nil with none), hidden = { {
+-- name, sub } } by name, hiddenHeading, hiddenLegend }.
 function GreaterFellowshipViewModel.Build(inputs)
     local state = inputs.state
     if state == nil then
@@ -119,6 +124,14 @@ function GreaterFellowshipViewModel.Build(inputs)
             table.insert(ignored, { name = guild.name, sub = sub or "" })
         end
     end
+    local hidden = {}
+    local name, at
+    for name, at in pairs(inputs.hidden or {}) do
+        table.insert(hidden, { name = name, sub = "Hidden " .. date(at) .. " \194\183 their groups don't show for you" })
+    end
+    table.sort(hidden, function(a, b)
+        return a.name < b.name
+    end)
     local intro
     if not canEdit then
         intro = state.on and GreaterFellowshipViewModel.MEMBER_INTRO or GreaterFellowshipViewModel.MEMBER_OFF
@@ -132,6 +145,9 @@ function GreaterFellowshipViewModel.Build(inputs)
         partners = rows,
         requests = requests,
         ignored = ignored,
+        hidden = hidden,
+        hiddenHeading = GreaterFellowshipViewModel.HIDDEN_HEADING,
+        hiddenLegend = GreaterFellowshipViewModel.HIDDEN_LEGEND,
         ignoredLabel = ignored[1] ~= nil and (GreaterFellowshipViewModel.IGNORED .. " (" .. #ignored .. ")") or nil,
         empty = rows[1] == nil and (canEdit and GreaterFellowshipViewModel.OFFICER_EMPTY
             or GreaterFellowshipViewModel.MEMBER_EMPTY) or nil,

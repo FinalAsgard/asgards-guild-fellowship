@@ -5,7 +5,8 @@ local _, addon = ...
 -- requests from Fellowships that added us (Ignore, Accept), every partner
 -- we list with its status, a box to add one by its exact name, Remove, and
 -- a collapsed Ignored requests list, each with Accept; members see the
--- connected partners read-only.
+-- connected partners read-only. Everyone sees the partner guilds they hid
+-- on their own account, each with Show again.
 --
 -- options:
 --   view()          -> GreaterFellowshipViewModel.Build's view, or nil
@@ -15,6 +16,7 @@ local _, addon = ...
 --   onRemove(name)  stops listing `name` as a partner
 --   onAccept(name)  lists `name` (a request, or an ignored one) as a partner
 --   onIgnore(name)  ignores `name`'s request
+--   onShowGuild(name) shows a hidden guild's groups again
 local Theme = addon.Theme
 
 local GreaterFellowshipPage = {
@@ -129,6 +131,16 @@ function Page:build()
     self.ignoredTable:SetPoint("TOPLEFT", self.ignoredToggle, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     self.ignoredTable:SetPoint("RIGHT", column, "RIGHT", 0, 0)
     self.ignoredRows = {}
+
+    -- Everyone: the partner guilds hidden on this account.
+    self.hiddenHeading = ui:SectionLabel(column, addon.GreaterFellowshipViewModel.HIDDEN_HEADING)
+    self.hiddenLegend = ui:Text(column, addon.GreaterFellowshipViewModel.HIDDEN_LEGEND, "regular", "small", "label")
+    self.hiddenLegend:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+    self.hiddenLegend:SetPoint("BOTTOM", self.hiddenHeading, "BOTTOM", 0, 0)
+    self.hiddenTable = ui:Panel(column, { radius = Theme.RADIUS.button, fill = "surface" })
+    self.hiddenTable:SetPoint("TOPLEFT", self.hiddenHeading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.hiddenTable:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+    self.hiddenRows = {}
 
     self.empty = ui:Text(column, GreaterFellowshipPage.NOT_IN_GUILD, "regular", "body", "muted")
     self.empty:SetPoint("TOPLEFT", column, "TOPLEFT", 0, 0)
@@ -257,6 +269,35 @@ function Page:ignoredRow(index)
     return row
 end
 
+-- Hidden row `index`'s frames, made on first use: the guild and Show again.
+function Page:hiddenRow(index)
+    local row = self.hiddenRows[index]
+    if row ~= nil then
+        return row
+    end
+    local ui, owner = self.ui, self
+    row = ui:frame("Frame", self.hiddenTable)
+    row:SetHeight(GreaterFellowshipPage.ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", self.hiddenTable, "TOPLEFT", 0, -(index - 1) * GreaterFellowshipPage.ROW_HEIGHT)
+    row:SetPoint("RIGHT", self.hiddenTable, "RIGHT", 0, 0)
+    row.show = ui:Button(row, "Show again", "secondary", function(self)
+        owner:call("onShowGuild", self.guild)
+        owner:Refresh()
+    end)
+    row.show:SetWidth(100)
+    row.show:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.m, 0)
+    row.name = ui:Text(row, "", "semibold", "body", "muted")
+    row.name:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m, -9)
+    row.name:SetPoint("RIGHT", row.show, "LEFT", -Theme.SPACING.m, 0)
+    row.name:SetJustifyH("LEFT")
+    row.sub = ui:Text(row, "", "regular", "small", "label")
+    row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -3)
+    row.sub:SetPoint("RIGHT", row.show, "LEFT", -Theme.SPACING.m, 0)
+    row.sub:SetJustifyH("LEFT")
+    self.hiddenRows[index] = row
+    return row
+end
+
 function Page:fill(row, partner)
     row.name:SetText(partner.name)
     row.sub:SetText(partner.sub or "")
@@ -284,6 +325,7 @@ function Page:Refresh()
         self.requestsHeading:Hide()
         self.ignoredToggle:Hide()
         self.ignoredTable:Hide()
+        self:showHidden({})
         self.shownRows = 0
         self:showRequests({})
         return
@@ -325,7 +367,31 @@ function Page:Refresh()
     self.inputRow:SetPoint("RIGHT", self.table, "RIGHT", 0, 0)
     self.table:SetHeight(lines * GreaterFellowshipPage.ROW_HEIGHT
         + (canEdit and GreaterFellowshipPage.INPUT_ROW_HEIGHT or 0))
-    self:showIgnored(view)
+    self:showHidden(view.hidden or {}, self:showIgnored(view))
+end
+
+-- The guilds hidden on this account, under `above` (the partners, or the
+-- Ignored requests), with their heading; nothing with none.
+function Page:showHidden(hidden, above)
+    local shown = hidden[1] ~= nil
+    setShown(self.hiddenHeading, shown)
+    setShown(self.hiddenLegend, shown)
+    setShown(self.hiddenTable, shown)
+    self.hiddenHeading:ClearAllPoints()
+    self.hiddenHeading:SetPoint("TOPLEFT", above or self.table, "BOTTOMLEFT", 0, -Theme.SPACING.l)
+    local index
+    for index = 1, #hidden do
+        local row = self:hiddenRow(index)
+        row.name:SetText(hidden[index].name)
+        row.sub:SetText(hidden[index].sub or "")
+        row.show.guild = hidden[index].name
+        row:Show()
+    end
+    self.shownHidden = #hidden
+    for index = #hidden + 1, #self.hiddenRows do
+        self.hiddenRows[index]:Hide()
+    end
+    self.hiddenTable:SetHeight(math.max(#hidden, 1) * GreaterFellowshipPage.ROW_HEIGHT)
 end
 
 -- Lays out `requests` under the switch, with their heading. Returns the
@@ -357,6 +423,7 @@ function Page:showRequests(requests)
 end
 
 -- The Ignored requests line under the partners, and its list while open.
+-- Returns the lowest of them on show, or nil with none.
 function Page:showIgnored(view)
     local ignored = view.ignored or {}
     local shown = view.ignoredLabel ~= nil
@@ -379,6 +446,7 @@ function Page:showIgnored(view)
         self.ignoredRows[index]:Hide()
     end
     self.ignoredTable:SetHeight(math.max(#ignored, 1) * GreaterFellowshipPage.ROW_HEIGHT)
+    return open and self.ignoredTable or shown and self.ignoredToggle or nil
 end
 
 -- Adds the guild typed in the box as a partner.
@@ -423,6 +491,15 @@ function Page:IgnoredRows()
     local index
     for index = 1, self.shownIgnored or 0 do
         shown[index] = self.ignoredRows[index]
+    end
+    return shown
+end
+
+function Page:HiddenRows()
+    local shown = {}
+    local index
+    for index = 1, self.shownHidden or 0 do
+        shown[index] = self.hiddenRows[index]
     end
     return shown
 end

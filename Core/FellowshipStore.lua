@@ -795,6 +795,39 @@ function Store:SetLfgNudgeSound(enabled)
     return true
 end
 
+-- The partner guilds whose LFG groups the player hid, by name, each with
+-- when it was hidden: { [guild] = time }, a copy. Account-wide, and never
+-- synced: it's the player's own choice.
+function Store:HiddenGuilds()
+    local hidden = {}
+    local saved = type(self.database) == "table" and self.database.lfgHiddenGuilds or nil
+    if type(saved) == "table" then
+        local name, at
+        for name, at in pairs(saved) do
+            if type(name) == "string" and type(at) == "number" then
+                hidden[name] = at
+            end
+        end
+    end
+    return hidden
+end
+
+-- Hides partner guild `guild`'s groups (at `now`), or, `hidden` false,
+-- shows them again. True when saved.
+function Store:SetGuildHidden(guild, hidden, now)
+    if type(self.database) ~= "table" or type(guild) ~= "string" or guild == "" then
+        return false
+    end
+    if type(self.database.lfgHiddenGuilds) ~= "table" then
+        if not hidden then
+            return true
+        end
+        self.database.lfgHiddenGuilds = {}
+    end
+    self.database.lfgHiddenGuilds[guild] = hidden and (type(now) == "number" and now or 0) or nil
+    return true
+end
+
 -- Whether a new listing starts shared with partner guilds (Share new
 -- groups with partners); on unless turned off. Account-wide.
 function Store:LfgSharePartners()

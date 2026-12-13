@@ -1501,6 +1501,9 @@ if clientProfile.supported then
                         onIgnore = function(name)
                             addon.fellowship.ignorePartner(name)
                         end,
+                        onShowGuild = function(name)
+                            lfgJoin.hideGuild(name, false)
+                        end,
                     })
                 end,
                 onShow = function()
@@ -2034,6 +2037,9 @@ if clientProfile.supported then
         onToggleShare = function()
             lfgJoin.toggleShare()
         end,
+        onHideGuild = function(guild)
+            lfgJoin.hideGuild(guild, true)
+        end,
         canSetRole = function(member)
             return lfgJoin.canSetRole(member)
         end,
@@ -2212,6 +2218,28 @@ if clientProfile.supported then
             end
         end
         return set, count
+    end
+    -- The partner guilds the player hid, { [guild] = when }: on this
+    -- account only, never synced.
+    function lfgJoin.hiddenGuilds()
+        local store = rosterController:Store()
+        return store ~= nil and store:HiddenGuilds() or {}
+    end
+    -- Hides partner guild `guild`'s groups (a partner group's right-click
+    -- menu), or shows them again: off the board, drawer and count at once.
+    function lfgJoin.hideGuild(guild, hidden)
+        local store = rosterController:Store()
+        if store == nil or not store:SetGuildHidden(guild, hidden ~= false, client:Timestamp()) then
+            return false
+        end
+        if hidden ~= false then
+            lfgBoard:DropPartnerGuild(guild)
+        end
+        lfgRefresh()
+        if addon.fellowship.greaterPage ~= nil then
+            addon.fellowship.greaterPage:Refresh()
+        end
+        return true
     end
     -- Share with partners' tick: { on (its starting value), guilds } while
     -- we've joined and have a connected partner, else nil (no tick).
@@ -3864,6 +3892,9 @@ if clientProfile.supported then
             onToggleShare = function()
                 lfgJoin.toggleShare()
             end,
+            onHideGuild = function(guild)
+                lfgJoin.hideGuild(guild, true)
+            end,
             onAskInGuild = function(line)
                 client:OpenGuildChat(line)
             end,
@@ -3918,6 +3949,7 @@ if clientProfile.supported then
             ours = view ~= nil and view.ours or nil,
             linked = view ~= nil and (greater or view.linkedCount >= 2) and view.linked or nil,
             partners = greater and (lfgJoin.partnerGuilds(lfgJoin.partnerState())) or nil,
+            hidden = greater and lfgJoin.hiddenGuilds() or nil,
         })
         local problem = addon.LfgProtocol.Problem(message)
             or senderKey == nil and "no guild or sender name"
@@ -6037,6 +6069,7 @@ if clientProfile.supported then
             formatDate = function(at)
                 return client:FormatDate(at)
             end,
+            hidden = lfgJoin.hiddenGuilds(),
             nameOf = function(key)
                 local _, partition = rosterController:QuietContext()
                 local character = partition and partition:GetCharacter(key) or nil
