@@ -801,7 +801,7 @@ Several guilds can link into one **Fellowship**, for example a home guild and an
 
 Once 2+ guilds are linked, every add-on joins a hidden, password-protected **Fellowship channel** that an officer's add-on makes at link time; it never shows in chat. Over it:
 
-- Each guild's add-ons report that guild's membership (who's in it, rank, level, class, last online, online, public note) and its rank names. The newest report of a character wins, and online changes show up near-live, so the Roster's online glow works across guilds.
+- Each guild's add-ons report that guild's membership (who's in it, rank, level, class, last online, online, public note) and its rank names. The newest report of a character wins, and online changes show up near-live, so the Roster's online glow works across guilds. Online status needs someone watching: while linked, each add-on says every 5 minutes that it's watching its guild's roster. When nobody in a guild has said so for 12 minutes (nobody there has the add-on online to report who logged off), that guild's members all show offline, with everything else kept. Your own other characters always show offline: only the one you're logged into can be online.
 - A player is one player across the Fellowship: main and alt links, alias, Discord, roles, location and Bio. A guild-note marker like `>Ragnhild` finds a character in any linked guild, and an officer of any linked guild counts as an officer for these.
 - Friends and greetings are shared: a Friend pinned or a greeting added on a character in one guild is there on your characters in the others.
 

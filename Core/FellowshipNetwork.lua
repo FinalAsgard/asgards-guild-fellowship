@@ -45,6 +45,12 @@ local FellowshipNetwork = {
     -- Roster updates come in bursts: membership goes out at most this
     -- often from them.
     PUBLISH_GAP_SECONDS = 15,
+    -- While linked, our guild's rank list card goes out again this often:
+    -- word that someone's watching our roster. Another guild's online
+    -- counts only while its word is newer than WATCH_STALE_SECONDS; after
+    -- that, nobody's there to report who logged off, so all show offline.
+    WATCH_SECONDS = 5 * 60,
+    WATCH_STALE_SECONDS = 12 * 60,
     -- The probe: how many messages it sends at once, and how long it
     -- listens for them coming back.
     PROBE_COUNT = 40,
@@ -127,6 +133,13 @@ function Network:Refresh()
         self:Publish(true)
     end
     self.wasLinked = linked
+    -- Watching our roster: said once at once, then every WATCH_SECONDS.
+    if linked then
+        if not self.watchSent then
+            self.watchSent = self:Watch()
+        end
+        self:watch()
+    end
 end
 
 -- Whether leaving the channel waits for messages still to go out over
@@ -192,6 +205,7 @@ function Network:Apply()
     if view.linkedCount >= 2 then
         others = addon.MembershipCards.Others(store, view.linked, view.ours)
     end
+    self:offlineUnwatched(others, store, partition)
     local here = {}
     local key
     for key in pairs(options.liveMembers() or {}) do
@@ -214,6 +228,72 @@ function Network:Apply()
     if changed > 0 or stamp ~= before then
         options.onChanged()
     end
+end
+
+-- Marks offline, in `others` (as Others gives them), whoever can't be
+-- online: this install's other characters (only the one logged in can
+-- be), and everyone in a guild nobody's been watching for
+-- WATCH_STALE_SECONDS, whose logging off nobody would report.
+function Network:offlineUnwatched(others, store, partition)
+    local options = self.options
+    local now = options.now()
+    local own = {}
+    local keys = partition.OwnCharacters and partition:OwnCharacters() or {}
+    local index
+    for index = 1, #keys do
+        own[keys[index]] = true
+    end
+    local watched = {}
+    local key, facts
+    for key, facts in pairs(others) do
+        if facts.online then
+            local guild = facts.guild
+            if watched[guild] == nil then
+                local at = addon.MembershipCards.WatchedAt(store, guild)
+                watched[guild] = now == nil or (at ~= nil and now - at < FellowshipNetwork.WATCH_STALE_SECONDS)
+            end
+            if own[key] or not watched[guild] then
+                facts.online = false
+            end
+        end
+    end
+end
+
+-- While linked: our guild's word that someone's watching its roster goes
+-- out every WATCH_SECONDS, and the other guilds' members are looked at
+-- again, so a guild nobody watches any more goes offline.
+function Network:watch()
+    local options = self.options
+    if self.watching or not self:Linked() then
+        return
+    end
+    self.watching = options.after(FellowshipNetwork.WATCH_SECONDS, function()
+        self.watching = false
+        if not self:Linked() then
+            return
+        end
+        self:Watch()
+        self:Apply()
+        self:watch()
+    end) == true
+end
+
+-- Sends our guild's rank list card anew: someone's watching its roster.
+-- True when it went out.
+function Network:Watch()
+    local options = self.options
+    local view, store = self:view(), options.store()
+    local selfKey, now = options.selfKey(), options.now()
+    if view == nil or view.linkedCount < 2 or store == nil or selfKey == nil or now == nil then
+        return false
+    end
+    local card = addon.MembershipCards.WatchCard(store, view.ours, options.rankNames and options.rankNames() or nil,
+        selfKey, now)
+    if card == nil then
+        return false
+    end
+    options.write({ card })
+    return true
 end
 
 -- The other linked guilds' members, as live roster members (key ->

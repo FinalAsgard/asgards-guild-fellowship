@@ -228,6 +228,30 @@ function MembershipCards.RanksOf(store, guild)
     return split(value)
 end
 
+-- Guild `guild`'s rank list: the game's `rankNames`, else the ranks
+-- members hold (`names`, by rank index + 1), keeping what `store` knew of
+-- the others (a rank nobody ever held goes by its number). Then the list
+-- `store` holds, or nil.
+local function rankList(store, guild, rankNames, names)
+    local list = {}
+    local held = MembershipCards.RanksOf(store, guild)
+    local index
+    if type(rankNames) == "table" and rankNames[1] ~= nil then
+        for index = 1, math.min(#rankNames, MembershipCards.MAX_RANKS) do
+            list[index] = clean(rankNames[index])
+        end
+    else
+        local highest = held and #held or 0
+        for index in pairs(names) do
+            highest = math.max(highest, index)
+        end
+        for index = 1, highest do
+            list[index] = names[index] or (held and held[index]) or ("Rank " .. index)
+        end
+    end
+    return list, held
+end
+
 -- The cards to publish for our guild, as `inputs` stand:
 --   store     the card store (CardStore)
 --   guild     our guild's name
@@ -289,23 +313,7 @@ function MembershipCards.Publish(inputs)
             table.insert(cards, left[index])
         end
     end
-    -- The game's rank list, else the ranks members hold, keeping what was
-    -- known of the others (a rank nobody ever held goes by its number).
-    local list = {}
-    local held = MembershipCards.RanksOf(store, guild)
-    if type(inputs.rankNames) == "table" and inputs.rankNames[1] ~= nil then
-        for index = 1, math.min(#inputs.rankNames, MembershipCards.MAX_RANKS) do
-            list[index] = clean(inputs.rankNames[index])
-        end
-    else
-        local highest = held and #held or 0
-        for index in pairs(names) do
-            highest = math.max(highest, index)
-        end
-        for index = 1, highest do
-            list[index] = names[index] or (held and held[index]) or ("Rank " .. index)
-        end
-    end
+    local list, held = rankList(store, guild, inputs.rankNames, names)
     if list[1] ~= nil then
         if held == nil or table.concat(held, MembershipCards.SEPARATOR) ~= table.concat(list, MembershipCards.SEPARATOR)
         then
@@ -313,6 +321,25 @@ function MembershipCards.Publish(inputs)
         end
     end
     return cards
+end
+
+-- Our guild's rank list card written anew at `now`, even unchanged: the
+-- Fellowship's word that someone in guild `guild` is watching its roster,
+-- so its members' online is current (see WatchedAt). From the game's
+-- `rankNames`, else the list `store` holds; nil with neither.
+function MembershipCards.WatchCard(store, guild, rankNames, author, now)
+    local list = rankList(store, guild, rankNames, {})
+    if list[1] == nil then
+        return nil
+    end
+    return MembershipCards.RanksCard(guild, list, author, now)
+end
+
+-- When guild `guild`'s rank list card was last written, as `store` holds
+-- it: the last time anyone said they were watching that guild's roster.
+function MembershipCards.WatchedAt(store, guild)
+    local card = store:Get(MembershipCards.KIND_RANKS, guild)
+    return card and card.t or nil
 end
 
 -- The members of the other linked guilds, as `store` holds them:

@@ -93,6 +93,11 @@ local function setup(options)
             if world.noTimers then
                 return false
             end
+            -- The watch tick waits apart: `world.watch()` fires it.
+            if seconds == addon.FellowshipNetwork.WATCH_SECONDS then
+                world.watchTick = callback
+                return true
+            end
             table.insert(world.timers, { seconds = seconds, callback = callback })
             return true
         end,
@@ -118,6 +123,15 @@ local function setup(options)
         local index
         for index = 1, #timers do
             timers[index].callback()
+        end
+    end
+    -- WATCH_SECONDS pass: the watch tick fires.
+    function world.watch()
+        local tick = world.watchTick
+        world.watchTick = nil
+        world.now = world.now + addon.FellowshipNetwork.WATCH_SECONDS
+        if tick ~= nil then
+            tick()
         end
     end
     return world
@@ -261,6 +275,70 @@ test.test("fellowship network: linking again while an unlink waits to go out pub
     test.assertEqual(joined, world.network:Channel(), "never left")
     test.assertEqual(written + 1, #world.written)
     test.assertEqual("member", world.written[#world.written].k, "membership goes out again")
+end)
+
+-- Iron Vanguard's add-on reported `key` online at the world's time, and
+-- that it's watching its roster.
+local function reportedOnline(world, key, name)
+    local Cards = world.addon.MembershipCards
+    world.store:Merge(Cards.MemberCard(key, { guild = IV, rank = 1, rankName = "Member", level = 60,
+        online = true, note = "", name = name }, "forge-area52", world.now))
+    world.store:Merge(Cards.RanksCard(IV, { "Leader", "Member" }, "forge-area52", world.now))
+end
+
+test.test("fellowship network: a guild nobody's watched for a while shows everyone offline", function()
+    local world = setup()
+    world.link()
+    reportedOnline(world, "anvil-area52", "Anvil")
+    world.network:Refresh()
+    test.assertTrue(world.network:Members()["anvil-area52"].online)
+
+    -- Ten minutes on, Iron Vanguard's word is still fresh enough.
+    world.watch()
+    world.watch()
+    test.assertTrue(world.network:Members()["anvil-area52"].online)
+    -- Fifteen: nobody's there to say who logged off.
+    world.watch()
+    test.assertFalse(world.network:Members()["anvil-area52"].online)
+    test.assertFalse(world.network:FactsOf("anvil-area52").online)
+    test.assertEqual("Member", world.network:Members()["anvil-area52"].rankName, "the rest stays as it was")
+
+    -- Someone in Iron Vanguard watches again.
+    world.store:Merge(world.addon.MembershipCards.RanksCard(IV, { "Leader", "Member" }, "forge-area52", world.now))
+    world.network:Apply()
+    test.assertTrue(world.network:Members()["anvil-area52"].online)
+end)
+
+test.test("fellowship network: our guild's rank list goes out at once and every few minutes, as word we're watching",
+    function()
+        local world = setup()
+        -- Our rank list, from an earlier session.
+        world.store:Merge(world.addon.MembershipCards.RanksCard(AG, { "Leader", "Officer" }, "forge-area52",
+            world.now - 1000))
+        world.link()
+        world.network:Refresh()
+        local ranks = world.store:Get("ranks", AG)
+        test.assertEqual(world.now, ranks.t)
+        test.assertEqual("toolbox-area52", ranks.a)
+        test.assertEqual("Leader,Officer", table.concat(world.addon.MembershipCards.RanksOf(world.store, AG), ","),
+            "the list as it was")
+
+        local at = world.now
+        world.watch()
+        test.assertEqual(at + world.addon.FellowshipNetwork.WATCH_SECONDS, world.store:Get("ranks", AG).t)
+        test.assertEqual("ranks", world.written[#world.written].k)
+        test.assertTrue(world.watchTick ~= nil, "and again after that")
+    end)
+
+test.test("fellowship network: this install's other characters never show online elsewhere", function()
+    local world = setup()
+    world.link()
+    world.partition:RecordOwnCharacter("toolalt-area52", 100)
+    reportedOnline(world, "toolalt-area52", "Toolalt")
+    reportedOnline(world, "anvil-area52", "Anvil")
+    world.network:Refresh()
+    test.assertFalse(world.network:Members()["toolalt-area52"].online, "only the one logged in can be")
+    test.assertTrue(world.network:Members()["anvil-area52"].online)
 end)
 
 test.test("fellowship network: leaving gives up waiting after a while", function()
