@@ -300,3 +300,53 @@ test.test("every message sent carries the add-on's release version, and each one
     test.assertEqual(nil, heard[2].version)
     test.assertEqual(nil, heard[3].version, "a version that isn't text counts as none")
 end)
+
+test.test("the Fellowship channel: joined hidden, sends there paced, and its messages reach only the channel receiver",
+    function()
+        local world, comm = build()
+        local client = comm.client
+        local guild, channel = {}, {}
+        test.assertTrue(comm:Start(function(message)
+            table.insert(guild, message)
+        end, nil, nil, function(message, sender)
+            table.insert(channel, { message = message, sender = sender })
+        end))
+        local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+
+        -- Not in a channel: nothing goes out.
+        test.assertFalse(comm:HasChannel())
+        test.assertFalse(comm:BroadcastChannel({ v = 2 }))
+        test.assertEqual(0, #world.sentMessages)
+
+        local number = client:JoinHiddenChannel("AGFabc123", "secret")
+        test.assertEqual(2, number, "the next free channel number")
+        test.assertEqual("secret", world.passwords.AGFabc123)
+        test.assertEqual(number, client:JoinHiddenChannel("AGFabc123", "secret"), "joined once")
+        comm:UseChannel(number)
+        test.assertTrue(comm:HasChannel())
+
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = 1 }))
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = 2 }))
+        test.assertEqual(1, #world.sentMessages, "the second waits its turn")
+        test.assertEqual("CHANNEL", world.sentMessages[1].distribution)
+        test.assertEqual(number, world.sentMessages[1].recipient)
+        test.assertEqual("BULK", world.sentMessages[1].priority)
+        fixtures.runTimers(world, 0.25)
+        test.assertEqual(2, #world.sentMessages)
+
+        -- The probe's messages go out at once.
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = 3 }, "ALERT", true))
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = 4 }, "ALERT", true))
+        test.assertEqual(4, #world.sentMessages)
+        test.assertEqual("ALERT", world.sentMessages[4].priority)
+
+        world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 2 }), "CHANNEL", "Forge-Area52")
+        test.assertEqual(0, #guild)
+        test.assertEqual(1, #channel)
+        test.assertEqual("Forge-Area52", channel[1].sender)
+
+        test.assertTrue(client:LeaveChannel("AGFabc123"))
+        test.assertFalse(client:LeaveChannel("AGFabc123"), "already left")
+        comm:UseChannel(nil)
+        test.assertFalse(comm:BroadcastChannel({ v = 2 }))
+    end)

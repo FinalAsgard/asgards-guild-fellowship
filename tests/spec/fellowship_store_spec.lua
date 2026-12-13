@@ -751,3 +751,168 @@ test.test("the nudge switches are on by default, saved account-wide, and an unus
     test.assertFalse(store:SetLfgNudgeOpen(false))
     test.assertEqual("corrupt", database.lfgNudgeOpen)
 end)
+
+-- Linked guilds ----------------------------------------------------------------------
+
+local HALL = { name = "Iron Vanguard", realm = "Area 52" }
+
+-- A store whose Knights of Camelot partition holds `cards` (fellowship
+-- cards), as an officer's add-on saved them.
+local function linkedStore(cards)
+    local database = foundationRoot()
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua",
+        "Core/FellowshipMerge.lua", "Core/GreetingLibrary.lua")
+    local store = addon.FellowshipStore.Create(database)
+    local partition = store:Partition(GUILD)
+    partition:RecordCharacter("toolbox-area52", MEMBER)
+    local held = addon.CardStore.Create(partition:GetCards())
+    local list = cards(addon.FellowshipLinks)
+    local index
+    for index = 1, #list do
+        held:Merge(list[index])
+    end
+    return addon.FellowshipStore.Create(database), database, addon
+end
+
+local function mutual(Links)
+    return { Links.ListCard(GUILD.name, HALL.name, true, "toolbox-area52", 10),
+        Links.ListCard(HALL.name, GUILD.name, true, "forge-area52", 20) }
+end
+
+test.test("a linked guild with no saved data of its own shares the Fellowship's partition", function()
+    local store, database, addon = linkedStore(mutual)
+
+    local hall = store:Partition(HALL)
+    test.assertEqual("Knights of Camelot-Area52", hall.key)
+    test.assertEqual(nil, database.guilds["Iron Vanguard-Area52"], "no partition of its own")
+    test.assertEqual("Knights of Camelot-Area52", database.sharedWith["Iron Vanguard-Area52"])
+    test.assertTrue(hall:GetCharacter("toolbox-area52") ~= nil, "the Fellowship's characters")
+
+    -- Its characters carry their guild; ours, being the partition's own,
+    -- carry nothing new.
+    hall:RecordCharacter("forge-area52", { name = "Forge-Area52", level = 80 })
+    test.assertEqual("Iron Vanguard", database.guilds["Knights of Camelot-Area52"].characters["forge-area52"].guild)
+    test.assertEqual(nil, database.guilds["Knights of Camelot-Area52"].characters["toolbox-area52"].guild)
+    test.assertEqual("Iron Vanguard", hall:GuildOf("forge-area52"))
+    test.assertEqual("Knights of Camelot", hall:GuildOf("toolbox-area52"))
+
+    -- The next session finds the same partition.
+    test.assertEqual("Knights of Camelot-Area52", addon.FellowshipStore.Create(database):Partition(HALL).key)
+end)
+
+test.test("a guild only listed one way keeps its own partition; one with data of its own folds in", function()
+    local store, database = linkedStore(function(Links)
+        return { Links.ListCard(GUILD.name, HALL.name, true, "toolbox-area52", 10) }
+    end)
+    test.assertEqual("Iron Vanguard-Area52", store:Partition(HALL).key)
+
+    -- With saved data of its own, the two fold into one (FellowshipMerge):
+    -- with no official roster on either side, the lesser key's.
+    store, database = linkedStore(mutual)
+    database.guilds["Iron Vanguard-Area52"] = { characters = {}, players = {} }
+    local hall = store:Partition(HALL)
+    test.assertEqual("Iron Vanguard-Area52", hall.key)
+    test.assertEqual("Knights of Camelot", hall:GuildOf("toolbox-area52"), "Knights' characters folded in")
+    test.assertEqual("Iron Vanguard-Area52", database.sharedWith["Knights of Camelot-Area52"])
+    test.assertTrue(database.guilds["Knights of Camelot-Area52"].characters["toolbox-area52"] ~= nil,
+        "Knights' own data is kept")
+end)
+
+test.test("each guild keeps its own recruiting, Guild Log, requirements, checks and placement rules", function()
+    local store, database = linkedStore(mutual)
+    local camelot, hall = store:Partition(GUILD), store:Partition(HALL)
+
+    camelot:GetGuildLog().entries = { "ours" }
+    hall:GetGuildLog().entries = { "theirs" }
+    camelot:GetRankRequirements().ranks = 1
+    hall:GetRecruitConfig().ad = "Join the Hall"
+    hall:GetPlacementRules()[3] = { altsInGuild = 1 }
+
+    local saved = database.guilds["Knights of Camelot-Area52"]
+    test.assertEqual("ours", saved.guildLog.entries[1], "a single guild's containers stay where they were")
+    test.assertEqual("theirs", saved.perGuild["Iron Vanguard"].guildLog.entries[1])
+    test.assertEqual("Join the Hall", saved.perGuild["Iron Vanguard"].recruitConfig.ad)
+    test.assertEqual(nil, saved.recruitConfig)
+    test.assertEqual(nil, hall:GetRankRequirements().ranks)
+    test.assertEqual(1, hall:GetPlacementRules()[3].altsInGuild)
+    test.assertEqual(nil, camelot:GetPlacementRules()[3])
+    test.assertEqual("table", type(hall:GetPromotionChecks()))
+    test.assertEqual("table", type(hall:GetRecruitLedger()))
+    test.assertEqual("table", type(hall:GetRecruitStats()))
+    test.assertEqual("table", type(hall:GetRecruitPosters()))
+    test.assertEqual(nil, saved.recruitLedger)
+end)
+
+test.test("each guild keeps its own Welcome mail settings and ledger; Friends and greetings are shared", function()
+    local store, database, addon = linkedStore(mutual)
+    local camelot, hall = store:Partition(GUILD), store:Partition(HALL)
+
+    camelot:GetWelcomeConfig().subject = "Welcome to Camelot"
+    hall:GetWelcomeConfig().subject = "Welcome to the Hall"
+    hall:GetWelcomeLedger().welcomed["forge-area52"] = { main = "forge-area52", at = 5, by = "smith-area52" }
+
+    local saved = database.guilds["Knights of Camelot-Area52"]
+    test.assertEqual("Welcome to Camelot", saved.welcomeConfig.subject)
+    test.assertEqual("Welcome to the Hall", saved.perGuild["Iron Vanguard"].welcomeConfig.subject)
+    test.assertEqual(nil, camelot:GetWelcomeLedger().welcomed["forge-area52"])
+    test.assertEqual(5, hall:GetWelcomeLedger().welcomed["forge-area52"].at)
+
+    test.assertTrue(hall:AddFriend("toolbox-area52"))
+    test.assertEqual("toolbox-area52", camelot:GetFriends()[1], "a Friend pinned in one guild")
+    test.assertEqual(1, #hall:GetFriends())
+
+    -- A greeting added on a Camelot character is there on a Hall one.
+    test.assertEqual(4, addon.GreetingLibrary.Create(store:GetGreetState()):Add("login", "Hail, {name}!"))
+    local later = addon.FellowshipStore.Create(database)
+    later:Partition(HALL)
+    local greetings = addon.GreetingLibrary.Create(later:GetGreetState()):Greetings("login")
+    test.assertEqual("Hail, {name}!", greetings[#greetings])
+end)
+
+test.test("each guild keeps its own settings, welcomed, Guild Log and tick cards; the rest are shared", function()
+    local store, database, addon = linkedStore(mutual)
+    local camelot, hall = store:Partition(GUILD), store:Partition(HALL)
+    local ours = addon.CardStore.Create(camelot:GetCards())
+    local theirs = addon.CardStore.Create(hall:GetCards())
+
+    ours:Write("setting", "recruit|ad", "Join Camelot", "toolbox-area52", 100)
+    theirs:Write("setting", "recruit|ad", "Join the Hall", "forge-area52", 50)
+    theirs:Write("logentry", "1", "x", "forge-area52", 60)
+    theirs:Write("tick", "p|3|a", "1", "forge-area52", 60)
+    theirs:Write("welcomed", "anvil-area52", "x", "forge-area52", 60)
+    theirs:Write("alias", "toolbox-area52", "Tools", "forge-area52", 70)
+
+    test.assertEqual("Join Camelot", ours:Value("setting", "recruit|ad"), "an older card of theirs never wins")
+    test.assertEqual("Join the Hall", theirs:Value("setting", "recruit|ad"))
+    test.assertEqual(nil, ours:Get("logentry", "1"))
+    test.assertEqual(nil, ours:Get("tick", "p|3|a"))
+    test.assertFalse(ours:Holds({ "welcomed" }))
+    test.assertEqual("Tools", ours:Value("alias", "toolbox-area52"), "the Fellowship's cards are shared")
+    test.assertEqual("Join the Hall", database.guilds["Knights of Camelot-Area52"].perGuild["Iron Vanguard"]
+        .cards.setting["recruit|ad"].v)
+
+    -- The next session reads them back the same way.
+    local again = addon.FellowshipStore.Create(database):Partition(HALL)
+    test.assertEqual("Join the Hall", addon.CardStore.Create(again:GetCards()):Value("setting", "recruit|ad"))
+    test.assertEqual("Tools", addon.CardStore.Create(again:GetCards()):Value("alias", "toolbox-area52"))
+end)
+
+test.test("rank management reads any linked guild's requirements, and sees one guild's characters at a time",
+    function()
+        local store = linkedStore(mutual)
+        local camelot, hall = store:Partition(GUILD), store:Partition(HALL)
+        hall:GetRankRequirements().ranks = 2
+
+        test.assertEqual(2, camelot:GetRankRequirements("Iron Vanguard").ranks, "from either guild")
+        test.assertEqual(camelot:GetRankRequirements(), hall:GetRankRequirements("Knights of Camelot"))
+        test.assertEqual(camelot:GetPromotionChecks(), hall:GetPromotionChecks("Knights of Camelot"))
+
+        camelot:RecordCharacter("toolbox-area52", { name = "Toolbox-Area52", rankIndex = 1 })
+        camelot:RecordCharacter("forge-area52", { name = "Forge-Area52", rankIndex = 0, guild = "Iron Vanguard" })
+        local view = camelot:ForGuild("Iron Vanguard")
+        test.assertTrue(view:IsInGuild("forge-area52"))
+        test.assertFalse(view:IsInGuild("toolbox-area52"), "another guild's character")
+        test.assertEqual(0, view:GetCharacter("forge-area52").rank, "everything else is the partition's")
+        test.assertTrue(camelot:ForGuild("Knights of Camelot"):IsInGuild("toolbox-area52"))
+        test.assertTrue(camelot:IsInGuild("forge-area52"), "the partition itself still sees every guild")
+    end)

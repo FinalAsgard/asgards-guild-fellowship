@@ -801,3 +801,47 @@ test.test("once the guild is on cards, notes are requests: no note links or alia
     test.assertEqual("hammer-area52", playerOf(partition, "hammer-area52").main)
     test.assertEqual(nil, playerOf(partition, "toolbox-area52").alias)
 end)
+
+-- Linked guilds ---------------------------------------------------------------------
+
+-- Another linked guild's characters, as membership cards record them in
+-- the shared partition.
+local function otherGuild(partition, entries)
+    local index
+    for index = 1, #entries do
+        partition:RecordCharacter(entries[index][1], { name = entries[index][2], guild = "Hall" })
+    end
+end
+
+test.test("linked guilds: a note naming a main in another linked guild links to it", function()
+    local addon, partition, plan = setup(RETAIL, {
+        { "Ragalt-Area52", ">Ragnhild" },
+        { "Toolalt-Area52", ">TheTool" },
+    })
+    otherGuild(partition, { { "ragnhild-area52", "Ragnhild-Area52" }, { "toolbox-area52", "Toolbox-Area52" } })
+    partition:SetAlias(partition:GetCharacter("toolbox-area52").player, "TheTool", "manual")
+
+    addon.ReconcileEngine.Apply(partition, plan())
+
+    test.assertEqual(playerOf(partition, "ragnhild-area52"), playerOf(partition, "ragalt-area52"))
+    test.assertEqual(playerOf(partition, "toolbox-area52"), playerOf(partition, "toolalt-area52"),
+        "an alias in another guild too")
+    test.assertEqual("Hall", partition:GuildOf("ragnhild-area52"))
+    test.assertEqual(nil, partition:GetCharacter("ragnhild-area52").departed, "the other guild's stay in theirs")
+end)
+
+test.test("linked guilds: on Forever a first name is looked up in every linked guild, and never guessed", function()
+    local addon, partition, plan = setup(FOREVER, {
+        { "Hammer Smith", ">Ragna" },
+        { "Bob Cat", ">Ann" },
+        { "Ann Lee", "" },
+    })
+    otherGuild(partition, { { "ragna stone-camelot", "Ragna Stone" }, { "ann ray-camelot", "Ann Ray" } })
+
+    addon.ReconcileEngine.Apply(partition, plan())
+
+    test.assertEqual(playerOf(partition, "ragna stone-camelot"), playerOf(partition, "hammer smith-camelot"))
+    test.assertTrue(playerOf(partition, "bob cat-camelot") ~= playerOf(partition, "ann lee-camelot"))
+    test.assertTrue(playerOf(partition, "bob cat-camelot") ~= playerOf(partition, "ann ray-camelot"),
+        "Ann is in both guilds: ambiguous")
+end)

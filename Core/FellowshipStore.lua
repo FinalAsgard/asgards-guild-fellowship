@@ -27,6 +27,10 @@ local FellowshipStore = {
     FRIEND_SLOTS = 5,
     -- Who Guild Greet prompts for (Store:GreetFor).
     GREET_FOR = { everyone = "everyone", grouped = "grouped", friends = "friends" },
+    -- The card kinds (CardRules) each linked guild keeps for itself: its
+    -- guild ad, Welcome mail and Slow mode settings, who it welcomed, its
+    -- Guild Log and its promotion ticks (see Partition:GetCards).
+    GUILD_CARD_KINDS = { setting = true, welcomed = true, logentry = true, tick = true },
 }
 -- Player profile text fields (schema 4), each with its longest value: the
 -- Discord ID, Discord alias, location and bio. A character's own: stored
@@ -100,6 +104,10 @@ local function characterProblem(character)
     end
     if character.departed ~= nil and type(character.departed) ~= "number" then
         return "character departure date is invalid"
+    end
+    -- Linked guilds: the guild the character was last seen in.
+    if character.guild ~= nil and not isText(character.guild) then
+        return "character guild is invalid"
     end
     -- Guild sync (schema 2): when this character's main link was last set,
     -- and by whom (a character key).
@@ -248,7 +256,7 @@ local function validatePartition(data)
         "recruitLedger", "recruitConfig", "recruitStats", "groupHistory", "ownCharacters", "dismissedOwn", "withdrawals",
         "welcomeConfig", "welcomeLedger", "guildLog", "membershipDates",
         "rankRequirements", "promotionChecks", "slowModeConfig", "cards", "archive",
-        "requestOutcomes", "adoptionAsked",
+        "requestOutcomes", "adoptionAsked", "perGuild", "merged",
     }
     local index
     for index = 1, #containers do
@@ -284,7 +292,7 @@ local function validatePartition(data)
         recruitStats = true, groupHistory = true, ownCharacters = true, dismissedOwn = true, withdrawals = true,
         welcomeConfig = true, welcomeLedger = true, guildLog = true, membershipDates = true,
         rankRequirements = true, promotionChecks = true, slowModeConfig = true, cards = true,
-        archive = true, requestOutcomes = true, adoptionAsked = true,
+        archive = true, requestOutcomes = true, adoptionAsked = true, perGuild = true, merged = true,
     }
     for index = 1, #containers do
         if not optional[containers[index]] and data[containers[index]] == nil then
@@ -358,9 +366,134 @@ function FellowshipStore.PartitionKey(guild)
     return guild.name .. "-" .. string.gsub(guild.realm, "%s+", "")
 end
 
+-- Linked guilds share one Fellowship partition. `database.sharedWith`
+-- maps the partition key of a guild that has no partition of its own to
+-- the key of the partition it shares: the Fellowship's.
+--
+-- The key of the partition `key` shares, or nil.
+function Store:sharedKey(key)
+    local shared = type(self.database.sharedWith) == "table" and self.database.sharedWith[key] or nil
+    if type(shared) == "string" and shared ~= key and type(self.database.guilds[shared]) == "table" then
+        return shared
+    end
+    return nil
+end
+
+-- The keys of the saved partitions the guilds `guild` is linked with use
+-- (FellowshipLinks, by the fellowship cards saved on this realm), each
+-- once, leaving out `key` and `except`: the Fellowship's partitions not
+-- yet folded into one.
+function Store:fellowshipRootsFor(guild, key, except)
+    local links = addon.FellowshipLinks
+    if links == nil then
+        return {}
+    end
+    local cards = {}
+    self:EachRealmCard(guild, links.KIND, function(card)
+        table.insert(cards, card)
+    end)
+    if cards[1] == nil then
+        return {}
+    end
+    local view = links.Resolve(guild.name, cards)
+    local suffix = string.sub(key, #guild.name + 1)
+    local roots, seen = {}, { [key] = true }
+    if except ~= nil then
+        seen[except] = true
+    end
+    local index
+    for index = 1, #view.guilds do
+        local other = view.guilds[index]
+        local otherKey = other.name .. suffix
+        if other.status == links.STATUS_LINKED and type(self.database.guilds[otherKey]) == "table" then
+            local root = self:sharedKey(otherKey) or otherKey
+            if not seen[root] then
+                seen[root] = true
+                table.insert(roots, root)
+            end
+        end
+    end
+    table.sort(roots)
+    return roots
+end
+
+-- Makes partition key `key` share partition `dataKey`, and any guild
+-- that shared `key`'s share `dataKey` too.
+function Store:share(key, dataKey)
+    if type(self.database.sharedWith) ~= "table" then
+        self.database.sharedWith = {}
+    end
+    local other, target
+    for other, target in pairs(self.database.sharedWith) do
+        if target == key then
+            self.database.sharedWith[other] = dataKey
+        end
+    end
+    self.database.sharedWith[key] = dataKey
+end
+
+-- Guild `guild` (partition key `key`) is linked with guilds whose saved
+-- partitions are `roots`, and uses partition `own` (its own, or the one it
+-- shares; nil when it has none): the one whose roster was published first
+-- (FellowshipMerge.Winner) holds them all, the others folding into it
+-- (FellowshipMerge), and their saved partitions are kept, unchanged, as
+-- their archives. One that can't be read is left out. Returns the key of
+-- the partition `guild` now uses.
+function Store:fold(guild, key, own, roots)
+    local merge = addon.FellowshipMerge
+    local guilds = self.database.guilds
+    local candidates = {}
+    if own ~= nil then
+        table.insert(candidates, own)
+    end
+    local index
+    for index = 1, #roots do
+        if validatePartition(guilds[roots[index]]) then
+            table.insert(candidates, roots[index])
+        end
+    end
+    if candidates[1] == nil or (own ~= nil and (candidates[2] == nil or merge == nil)) then
+        return own
+    end
+    if merge == nil then
+        self:share(key, candidates[1])
+        return candidates[1]
+    end
+    local suffix = string.sub(key, #guild.name + 1)
+    local function owner(partitionKey)
+        return string.sub(partitionKey, 1, #partitionKey - #suffix)
+    end
+    local winner = candidates[1]
+    for index = 2, #candidates do
+        winner = merge.Winner(winner, guilds[winner], candidates[index], guilds[candidates[index]])
+    end
+    for index = 1, #candidates do
+        local loser = candidates[index]
+        if loser ~= winner then
+            merge.Merge(guilds[winner], guilds[loser], { fromKey = loser, fromOwner = owner(loser),
+                intoOwner = owner(winner) })
+            self:share(loser, winner)
+        end
+    end
+    if winner ~= key then
+        self:share(key, winner)
+    end
+    return winner
+end
+
 -- The guild's partition, created on first use. Returns nil and a reason
 -- when the database or that partition can't be used; corrupt data is then
 -- left exactly as it was.
+--
+-- A guild linked into a Fellowship whose partition is saved here shares
+-- that partition (one with saved data of its own is first folded in, see
+-- Store:fold): its players and cards are the
+-- Fellowship's, while its per-guild containers (Guild Recruit's, Guild
+-- Mail's welcome settings and ledger, the Guild Log, rank requirements,
+-- promotion checks, placement rules) and those containers' cards are its
+-- own, kept by guild inside it. Friends and the rest of the player data
+-- are the Fellowship's (greetings are the account's). A guild's own partition keeps those containers
+-- where they always were, so a single guild sees no change.
 function Store:Partition(guild)
     local key = FellowshipStore.PartitionKey(guild)
     if key == nil then
@@ -373,19 +506,61 @@ function Store:Partition(guild)
         return nil, "saved data is unavailable"
     end
 
-    local data = self.database.guilds[key]
+    local shared = self:sharedKey(key)
+    local own = shared or (self.database.guilds[key] ~= nil and key or nil)
+    local dataKey = own
+    if own == nil or validatePartition(self.database.guilds[own]) then
+        local roots = self:fellowshipRootsFor(guild, key, shared)
+        if roots[1] ~= nil then
+            dataKey = self:fold(guild, key, own, roots)
+        end
+    end
+    dataKey = dataKey or key
+    local data = self.database.guilds[dataKey]
     if data == nil then
         data = {}
-        self.database.guilds[key] = data
+        self.database.guilds[dataKey] = data
     end
     if not validatePartition(data) then
         return nil, "saved data for " .. guild.name .. " is unreadable; it was left unchanged"
     end
 
-    local partition = setmetatable({ data = data, key = key }, Partition)
+    -- `guild`: the guild it's used for; `owner`: the guild whose own
+    -- partition it is.
+    local owner = string.sub(dataKey, 1, #dataKey - (#key - #guild.name))
+    local partition = setmetatable({ data = data, key = dataKey, guild = guild.name, owner = owner,
+        guest = dataKey ~= key }, Partition)
     partition:RepairAliasStamps()
     self.partitions[key] = partition
     return partition
+end
+
+-- Every card of kind `kind` held in any saved guild on `guild`'s realm
+-- (this one included), as cards: fn(card, guildName) for each, with the
+-- name of the guild whose partition holds it. Reads only; creates
+-- nothing, and skips what isn't a card.
+function Store:EachRealmCard(guild, kind, fn)
+    local key = FellowshipStore.PartitionKey(guild)
+    if key == nil or type(self.database) ~= "table" or type(self.database.guilds) ~= "table" then
+        return
+    end
+    local suffix = string.sub(key, #guild.name + 1)
+    local partitionKey, data
+    for partitionKey, data in pairs(self.database.guilds) do
+        local cards = type(data) == "table" and type(data.cards) == "table" and data.cards[kind] or nil
+        if type(partitionKey) == "string" and string.sub(partitionKey, -#suffix) == suffix and type(cards) == "table"
+        then
+            local subject, held
+            for subject, held in pairs(cards) do
+                if type(held) == "table" then
+                    local card = { k = kind, s = subject, v = held.v, t = held.t, a = held.a, g = held.g, d = held.d }
+                    if addon.CardStore.IsCard(card) then
+                        fn(card, string.sub(partitionKey, 1, #partitionKey - #suffix))
+                    end
+                end
+            end
+        end
+    end
 end
 
 -- Where the player panel was last left on screen ({ point, relativePoint,
@@ -1568,8 +1743,8 @@ end
 
 -- Records a character seen in the roster. A character with no known
 -- relationships becomes the main of its own single-character player. Only
--- lasting facts (name, class, level, rank) are stored; everything else in
--- `facts` is ignored.
+-- lasting facts (name, class, level, rank, and the guild it's in) are
+-- stored; everything else in `facts` is ignored.
 function Partition:RecordCharacter(key, facts)
     if not isText(key) or type(facts) ~= "table" then
         return nil
@@ -1601,7 +1776,24 @@ function Partition:RecordCharacter(key, facts)
     if isWholeNumber(facts.rankIndex) then
         character.rank = facts.rankIndex
     end
+    -- Where it was seen: the guild the facts name, else the one this
+    -- partition is used for. Kept only when that isn't the partition's own
+    -- guild, so a single guild's characters carry nothing new.
+    local guild = isText(facts.guild) and facts.guild or self.guild
+    if isText(guild) then
+        character.guild = guild ~= self.owner and guild or nil
+    end
     return character
+end
+
+-- The guild character `key` was last seen in, or nil for an unknown
+-- character.
+function Partition:GuildOf(key)
+    local character = self.data.characters[key]
+    if character == nil then
+        return nil
+    end
+    return character.guild or self.owner
 end
 
 -- Stores the fingerprint of a character's current public note (never the
@@ -2091,57 +2283,124 @@ function Partition:ReplaceFriend(playerId, key)
     return true
 end
 
+-- Where guild `guild`'s own containers are kept (default: the guild the
+-- partition is used for): the partition itself for the guild whose own
+-- partition it is, else its table in `perGuild` (created on first use).
+function Partition:guildData(guild)
+    guild = guild or self.guild
+    if guild == self.owner then
+        return self.data
+    end
+    if type(self.data.perGuild) ~= "table" then
+        self.data.perGuild = {}
+    end
+    local own = self.data.perGuild[guild]
+    if type(own) ~= "table" then
+        own = {}
+        self.data.perGuild[guild] = own
+    end
+    return own
+end
+
+-- Whether character `key` is in any linked guild (IsInGuild, which a
+-- ForGuild view narrows to one guild).
+function Partition:IsInFellowship(key)
+    return self:IsInGuild(key)
+end
+
+-- The partition as one linked guild sees it, for rank management, which
+-- works on one guild's ranks at a time: the same partition, except
+-- IsInGuild counts only characters in guild `name`. Read only.
+function Partition:ForGuild(name)
+    local partition = self
+    local view = {}
+    function view.IsInGuild(_, key)
+        return partition:IsInGuild(key) and partition:GuildOf(key) == name
+    end
+    -- ... while IsInFellowship still counts every linked guild's.
+    function view.IsInFellowship(_, key)
+        return partition:IsInGuild(key)
+    end
+    return setmetatable(view, {
+        __index = function(_, field)
+            local value = partition[field]
+            if type(value) ~= "function" then
+                return value
+            end
+            return function(_, ...)
+                return value(partition, ...)
+            end
+        end,
+    })
+end
+
+-- Placement rules (see PlacementPolicy), this guild's own, created on
+-- first use.
+function Partition:GetPlacementRules()
+    local own = self:guildData()
+    if type(own.placementRules) ~= "table" then
+        own.placementRules = {}
+    end
+    return own.placementRules
+end
+
 -- Guild Recruit's ad counts heard from other add-on users, by character
 -- (see RecruitStats), created on first use.
 function Partition:GetRecruitStats()
-    if self.data.recruitStats == nil then
-        self.data.recruitStats = {}
+    if self:guildData().recruitStats == nil then
+        self:guildData().recruitStats = {}
     end
-    return self.data.recruitStats
+    return self:guildData().recruitStats
 end
 
 -- Guild Recruit's officer settings (see RecruitConfig), created on first
 -- use.
 function Partition:GetRecruitConfig()
-    if self.data.recruitConfig == nil then
-        self.data.recruitConfig = {}
+    if self:guildData().recruitConfig == nil then
+        self:guildData().recruitConfig = {}
     end
-    return self.data.recruitConfig
+    return self:guildData().recruitConfig
 end
 
 -- Guild Mail's welcome mail settings (see GuildWelcome), kept as officer
--- settings like Guild Recruit's, created on first use.
+-- settings like Guild Recruit's, this guild's own, created on first use.
 function Partition:GetWelcomeConfig()
-    if self.data.welcomeConfig == nil then
-        self.data.welcomeConfig = {}
+    if self:guildData().welcomeConfig == nil then
+        self:guildData().welcomeConfig = {}
     end
-    return self.data.welcomeConfig
+    return self:guildData().welcomeConfig
 end
 
 -- Guild Greet's Slow mode officer setting (see SlowModeConfig), kept as an
--- officer setting like Guild Recruit's, created on first use.
+-- officer setting like Guild Recruit's, this guild's own, created on first
+-- use.
 function Partition:GetSlowModeConfig()
-    if self.data.slowModeConfig == nil then
-        self.data.slowModeConfig = {}
+    if self:guildData().slowModeConfig == nil then
+        self:guildData().slowModeConfig = {}
     end
-    return self.data.slowModeConfig
+    return self:guildData().slowModeConfig
 end
 
--- The Slow mode officer setting if one was ever saved, else nil, without
--- creating it (it's read on every prompt redraw).
+-- This guild's Slow mode officer setting if one was ever saved, else nil,
+-- without creating it (it's read on every prompt redraw).
 function Partition:PeekSlowModeConfig()
-    return self.data.slowModeConfig
+    if self.guild == self.owner then
+        return self.data.slowModeConfig
+    end
+    local own = type(self.data.perGuild) == "table" and self.data.perGuild[self.guild] or nil
+    return type(own) == "table" and own.slowModeConfig or nil
 end
 
 -- Guild Mail's welcome ledger (see GuildWelcome): { seen = { [key] = when
 -- first seen }, welcomed = { [key] = { main, at, by } }, gone = { [key] =
--- true for a noted newcomer who left } }, created on first use, with any
--- list made when missing or unusable.
+-- true for a noted newcomer who left } }, this guild's own, created on
+-- first use, with any list made when missing or unusable.
 function Partition:GetWelcomeLedger()
-    if type(self.data.welcomeLedger) ~= "table" then
-        self.data.welcomeLedger = {}
+    local own = self:guildData()
+    if type(own.welcomeLedger) ~= "table" then
+        own.welcomeLedger = {}
     end
-    local ledger = self.data.welcomeLedger
+    local ledger = own.welcomeLedger
     if type(ledger.seen) ~= "table" then
         ledger.seen = {}
     end
@@ -2157,36 +2416,63 @@ end
 -- The officers' long-term guild log (see GuildLog), created on first use,
 -- so only an officer's add-on ever stores one.
 function Partition:GetGuildLog()
-    if self.data.guildLog == nil then
-        self.data.guildLog = {}
+    if self:guildData().guildLog == nil then
+        self:guildData().guildLog = {}
     end
-    return self.data.guildLog
+    return self:guildData().guildLog
 end
 
 -- The guild's promotion requirements (see RankRequirements), created on
--- first use.
-function Partition:GetRankRequirements()
-    if self.data.rankRequirements == nil then
-        self.data.rankRequirements = {}
+-- first use: linked guild `guild`'s when given.
+function Partition:GetRankRequirements(guild)
+    local own = self:guildData(guild)
+    if own.rankRequirements == nil then
+        own.rankRequirements = {}
     end
-    return self.data.rankRequirements
+    return own.rankRequirements
 end
 
 -- Officers' ticks on promotion checklists (see PromotionChecks), created
--- on first use.
-function Partition:GetPromotionChecks()
-    if self.data.promotionChecks == nil then
-        self.data.promotionChecks = {}
+-- on first use: linked guild `guild`'s when given.
+function Partition:GetPromotionChecks(guild)
+    local own = self:guildData(guild)
+    if own.promotionChecks == nil then
+        own.promotionChecks = {}
     end
-    return self.data.promotionChecks
+    return own.promotionChecks
 end
 
--- Guild sync v2's cards (see CardStore), created on first use.
+-- Guild sync v2's cards (see CardStore), created on first use. A linked
+-- guild sharing the partition keeps its own cards of the GUILD_CARD_KINDS
+-- by guild inside it, as it does its containers; every other kind is the
+-- Fellowship's.
 function Partition:GetCards()
     if self.data.cards == nil then
         self.data.cards = {}
     end
-    return self.data.cards
+    if self.guild == self.owner then
+        return self.data.cards
+    end
+    local own = self:guildData()
+    if type(own.cards) ~= "table" then
+        own.cards = {}
+    end
+    local shared, guildCards = self.data.cards, own.cards
+    return setmetatable({}, {
+        __index = function(_, kind)
+            if FellowshipStore.GUILD_CARD_KINDS[kind] then
+                return guildCards[kind]
+            end
+            return shared[kind]
+        end,
+        __newindex = function(_, kind, value)
+            if FellowshipStore.GUILD_CARD_KINDS[kind] then
+                guildCards[kind] = value
+            else
+                shared[kind] = value
+            end
+        end,
+    })
 end
 
 -- Whether the guild is on guild sync v2's cards: it holds the origin of
@@ -2335,10 +2621,10 @@ end
 -- Guild Recruit's last ad time in each channel (see RecruitLedger), created
 -- on first use.
 function Partition:GetRecruitLedger()
-    if self.data.recruitLedger == nil then
-        self.data.recruitLedger = {}
+    if self:guildData().recruitLedger == nil then
+        self:guildData().recruitLedger = {}
     end
-    return self.data.recruitLedger
+    return self:guildData().recruitLedger
 end
 
 -- Who posted the ad behind each ledger time, by channel key, as { a = the
@@ -2346,13 +2632,13 @@ end
 -- gave it }, created on first use. Nil when an unusable value is stored
 -- there; it is then left alone.
 function Partition:GetRecruitPosters()
-    if self.data.recruitPosters == nil then
-        self.data.recruitPosters = {}
+    if self:guildData().recruitPosters == nil then
+        self:guildData().recruitPosters = {}
     end
-    if type(self.data.recruitPosters) ~= "table" then
+    if type(self:guildData().recruitPosters) ~= "table" then
         return nil
     end
-    return self.data.recruitPosters
+    return self:guildData().recruitPosters
 end
 
 -- Guild sync ---------------------------------------------------------------
@@ -2724,7 +3010,36 @@ end
 
 function Partition:IsInGuild(key)
     local character = self.data.characters[key]
-    return character ~= nil and character.departed == nil
+    if character == nil or character.departed ~= nil then
+        return false
+    end
+    return self.linked == nil or self.linked[character.guild or self.owner] == true
+end
+
+-- The guilds whose characters count as in the guild: a set of names
+-- (FellowshipLinks' linked set, ours included), or nil for every guild.
+-- In memory only: a character in a guild that's no longer linked keeps
+-- everything it had, and is "Not in a linked guild" until a linked guild
+-- sees it again, or the link comes back.
+function Partition:SetLinkedGuilds(guilds)
+    if self.linked ~= nil and guilds ~= nil then
+        local same = true
+        local name
+        for name in pairs(guilds) do
+            same = same and self.linked[name] == true
+        end
+        for name in pairs(self.linked) do
+            same = same and guilds[name] == true
+        end
+        if same then
+            return false
+        end
+    elseif self.linked == guilds then
+        return false
+    end
+    self.linked = guilds
+    self:ScanInputsChanged()
+    return true
 end
 
 -- Adds an entry to a player's history of former and out-of-guild

@@ -35,6 +35,9 @@ local Theme = {
         -- Errors, e.g. a greeting that can't be saved, and Delete?.
         red = { 0.92, 0.36, 0.33, 1 },
         redHover = { 0.98, 0.45, 0.42, 1 },
+        -- A placement flag's line: the red, faint, with a fainter edge.
+        redSoft = { 0.92, 0.36, 0.33, 0.08 },
+        redEdge = { 0.92, 0.36, 0.33, 0.35 },
         -- Roles: an open role in full color, a filled one in grey.
         tank = { 0.27, 0.52, 0.92, 1 },
         healer = { 0.30, 0.74, 0.40, 1 },
@@ -79,8 +82,9 @@ local Theme = {
         rounded = MEDIA .. "Textures\\Rounded",
         -- The window's diagonal green sweep, drawn for its fixed size.
         sweep = MEDIA .. "Textures\\Sweep",
-        -- Placeholder add-on icon until final art.
-        tree = MEDIA .. "Textures\\Tree",
+        -- Placeholder add-on icon until final art. The Dev build's is red,
+        -- so it's never taken for the release.
+        tree = MEDIA .. "Textures\\" .. (addon.Identity ~= nil and addon.Identity.isDev and "TreeDev" or "Tree"),
         gear = MEDIA .. "Textures\\Gear",
         close = MEDIA .. "Textures\\Close",
         glow = MEDIA .. "Textures\\Glow",
@@ -105,6 +109,11 @@ local Theme = {
         discord = MEDIA .. "Textures\\Discord",
         -- Diagonal stripes that tile, for a hatched region of a track.
         hatch = MEDIA .. "Textures\\Hatch",
+        -- Whisper, and Open (a player), on a list's row.
+        chat = MEDIA .. "Textures\\Chat",
+        chevron = MEDIA .. "Textures\\Chevron",
+        -- A player breaking a placement rule (tinted red).
+        flag = MEDIA .. "Textures\\Flag",
         -- A plain white square for flat, tinted fills; on every client.
         white = "Interface\\Buttons\\WHITE8X8",
     },

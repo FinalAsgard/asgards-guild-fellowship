@@ -59,6 +59,11 @@ local _, addon = ...
 -- requester's own (its subject starts with the requester's key), a
 -- receipt an officer's.
 --
+-- Linked guilds (tier 3, anyone's; see MembershipCards):
+--   member  subject: a character key  value: its membership facts in its
+--                                       guild, as that guild's add-ons saw them
+--   ranks   subject: a guild's name     value: its rank names
+--
 -- The origin (subject "guild") says the guild's official roster was
 -- published, and by whom; the earliest wins, then the lesser author. A
 -- roster card converted from v1 (stamped CONVERTED_TIME) counts only when
@@ -81,6 +86,14 @@ local _, addon = ...
 --                     adoption, whether a card's signer still is one)
 --   now()          -> server time in seconds, or nil
 --   origin()       -> the origin card this add-on holds, or nil
+--   isMember(key)  -> whether `key` is a member of our guild (default: yes)
+--   ourGuild()     -> our guild's name, or nil
+--
+-- Linked guilds: a fellowship card (FellowshipLinks) whose author isn't a
+-- member of our guild comes from another guild's officer, who can't be
+-- judged here before membership crosses (it's how two guilds' add-ons find
+-- each other, see FellowshipNetwork): it's accepted, unless it's a listing
+-- made in our guild's name.
 local CardRules = {
     KIND_BELONGS = "belongs",
     KIND_MAIN = "main",
@@ -107,6 +120,11 @@ local CardRules = {
     KIND_DATE = "date",
     KIND_LOG_ENTRY = "logentry",
     KIND_TICK = "tick",
+    -- Which guilds are linked into the Fellowship (FellowshipLinks).
+    KIND_FELLOWSHIP = "fellowship",
+    -- Linked guilds' membership and rank lists (MembershipCards).
+    KIND_MEMBER = "member",
+    KIND_RANKS = "ranks",
     -- Officers' eyes only: the Guild Log and promotion ticks and snoozes.
     -- Its cards travel only on the officer channel, and only officers'
     -- add-ons keep them.
@@ -146,38 +164,50 @@ local CardRules = {
 }
 addon.CardRules = CardRules
 
--- Each kind's writer and tier.
+-- Each kind's writer and tier, and whether it's Fellowship-wide
+-- (`fellowship`): the same for every linked guild, so it also syncs over
+-- the Fellowship's channel (see FellowshipNetwork). The others (the
+-- origin, requests and receipts, and officers' bookkeeping) are each
+-- guild's own and sync over guild chat alone.
 CardRules.KINDS = {
-    [CardRules.KIND_BELONGS] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
-    [CardRules.KIND_MAIN] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
-    [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
-    [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
+    [CardRules.KIND_BELONGS] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
+    [CardRules.KIND_MAIN] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
+    [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
+    [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
     [CardRules.KIND_ORIGIN] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
-    [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2 },
-    [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
-    [CardRules.KIND_DISCORD_ALIAS] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2 },
-    [CardRules.KIND_DISCORD_MEMBER] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
-    [CardRules.KIND_DISCORD_FIRST] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
-    [CardRules.KIND_DISCORD_SEEN] = { writer = CardRules.WRITER_ANYONE, tier = 3 },
-    [CardRules.KIND_DISCORD_RESET] = { writer = CardRules.WRITER_OFFICER, tier = 3 },
-    [CardRules.KIND_DISCORD_OFFER] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
-    [CardRules.KIND_DISCORD_SPLIT] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
-    [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
-    [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3 },
-    [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2 },
+    [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2, fellowship = true },
+    [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_OFFICER, tier = 2, fellowship = true },
+    [CardRules.KIND_DISCORD_ALIAS] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2, fellowship = true },
+    [CardRules.KIND_DISCORD_MEMBER] = { writer = CardRules.WRITER_OFFICER, tier = 2, fellowship = true },
+    [CardRules.KIND_DISCORD_FIRST] = { writer = CardRules.WRITER_ANYONE, tier = 3, fellowship = true },
+    [CardRules.KIND_DISCORD_SEEN] = { writer = CardRules.WRITER_ANYONE, tier = 3, fellowship = true },
+    [CardRules.KIND_DISCORD_RESET] = { writer = CardRules.WRITER_OFFICER, tier = 3, fellowship = true },
+    [CardRules.KIND_DISCORD_OFFER] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
+    [CardRules.KIND_DISCORD_SPLIT] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
+    [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3, fellowship = true },
+    [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3, fellowship = true },
+    [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2, fellowship = true },
     [CardRules.KIND_REQUEST] = { writer = CardRules.WRITER_REQUESTER, tier = 2 },
     -- Officers' bookkeeping (tier 4): promotion requirements and rank
-    -- settings (RankRequirements).
-    [CardRules.KIND_RANK_REQUIREMENT] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    -- settings (RankRequirements). Each guild has its own: only those
+    -- that name their guild cross the Fellowship (CrossesFellowship).
+    [CardRules.KIND_RANK_REQUIREMENT] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
     -- ... the guild ad and Welcome mail settings (RecruitConfig), and who
     -- was welcomed (GuildWelcome).
     [CardRules.KIND_SETTING] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     [CardRules.KIND_WELCOMED] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
     -- ... and membership dates (MembershipDates).
     [CardRules.KIND_DATE] = { writer = CardRules.WRITER_OFFICER, tier = 4 },
+    -- ... and the guilds the Fellowship links (FellowshipLinks).
+    [CardRules.KIND_FELLOWSHIP] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
     [CardRules.KIND_LOG_ENTRY] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
     [CardRules.KIND_TICK] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
     [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
+    -- Linked guilds' membership (tier 3, with the other cards anyone
+    -- writes): any add-on user's word on their own guild, the newest scan
+    -- winning.
+    [CardRules.KIND_MEMBER] = { writer = CardRules.WRITER_ANYONE, tier = 3, fellowship = true },
+    [CardRules.KIND_RANKS] = { writer = CardRules.WRITER_ANYONE, tier = 3, fellowship = true },
 }
 -- The profile's kinds that carry text, each a FellowshipStore profile
 -- field of the same name.
@@ -220,6 +250,34 @@ end
 function CardRules.IsOfficerOnly(kind)
     local rule = CardRules.KINDS[kind]
     return rule ~= nil and rule.officerOnly == true
+end
+
+-- Whether `kind`'s cards are Fellowship-wide.
+function CardRules.IsFellowshipWide(kind)
+    local rule = CardRules.KINDS[kind]
+    return rule ~= nil and rule.fellowship == true
+end
+
+-- Whether `card` crosses the Fellowship's channel: a Fellowship-wide
+-- kind's, except a requirement that names no guild (from before guilds
+-- linked), which only its own guild's chat carries.
+function CardRules.CrossesFellowship(card)
+    if type(card) ~= "table" or not CardRules.IsFellowshipWide(card.k) then
+        return false
+    end
+    return card.k ~= CardRules.KIND_RANK_REQUIREMENT or addon.RankRequirements.GuildOfCard(card) ~= nil
+end
+
+-- The Fellowship-wide kinds, as a set.
+function CardRules.FellowshipKinds()
+    local kinds = {}
+    local kind, rule
+    for kind, rule in pairs(CardRules.KINDS) do
+        if rule.fellowship then
+            kinds[kind] = true
+        end
+    end
+    return kinds
 end
 
 -- Whether tier `tier` is the officers-only one.
@@ -271,6 +329,12 @@ function CardRules.Create(options)
         origin = options.origin or function()
             return nil
         end,
+        isMember = options.isMember or function()
+            return true
+        end,
+        ourGuild = options.ourGuild or function()
+            return nil
+        end,
     }, Rules)
 end
 
@@ -292,6 +356,12 @@ local function valueProblem(card)
     end
     if card.k == CardRules.KIND_DATE then
         return addon.MembershipDates.FactOfCard(card) == nil and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_FELLOWSHIP then
+        return not addon.FellowshipLinks.IsValid(card) and CardRules.REFUSED_VALUE or nil
+    end
+    if card.k == CardRules.KIND_MEMBER or card.k == CardRules.KIND_RANKS then
+        return not addon.MembershipCards.IsValid(card) and CardRules.REFUSED_VALUE or nil
     end
     if card.k == CardRules.KIND_SETTING then
         return addon.RecruitConfig.EntryOf(card) == nil and CardRules.REFUSED_VALUE or nil
@@ -372,6 +442,13 @@ function Rules:Judge(card)
         return false, problem
     end
     local writer = writerOf(card, rule)
+    if card.k == CardRules.KIND_FELLOWSHIP and not self.isOfficer(card.a) and not self.isMember(card.a) then
+        local what, from = addon.FellowshipLinks.ParseSubject(card.s)
+        if what == "list" and from == self.ourGuild() then
+            return false, CardRules.REFUSED_NOT_OFFICER
+        end
+        return true
+    end
     if writer == CardRules.WRITER_OFFICER and not self.isOfficer(card.a) then
         return false, CardRules.REFUSED_NOT_OFFICER
     end

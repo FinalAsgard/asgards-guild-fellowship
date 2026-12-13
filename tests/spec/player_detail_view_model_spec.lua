@@ -556,3 +556,95 @@ test.test("player detail view model: your own player lists your requests still w
     test.assertEqual(0, #waiting("Toolbox", hammer))
     test.assertEqual(nil, waiting("Bolt", hammer))
 end)
+
+-- Linked guilds ---------------------------------------------------------------------
+
+test.test("player detail view model: with linked guilds, characters group by guild with the rank there", function()
+    local world = setup({
+        Toolbox = { rankIndex = 2, rankName = "Disciple" },
+        Hammer = { rankIndex = 4, rankName = "Recruit" },
+        Nail = { rankIndex = 1, rankName = "Member" },
+    })
+    world.partition:RecordCharacter(world.keys.Nail, { guild = "Hall" })
+    local fellowship = { guilds = { "Knights", "Hall" }, tags = { Knights = "KN", Hall = "Hall" } }
+
+    local view = world.build("Toolbox", { fellowship = fellowship })
+    local groups = view.characterGroups
+    test.assertEqual(2, #groups)
+    test.assertEqual("Knights · Disciple", groups[1].label, "their highest rank there")
+    test.assertEqual(2, #groups[1].characters)
+    test.assertEqual("Hall · Member", groups[2].label)
+    test.assertEqual(world.keys.Nail, groups[2].characters[1].key)
+    test.assertEqual("Disciple in KN · Member in Hall", view.header.guildRanks)
+    test.assertContains(view.header.facts, "Disciple in KN · Member in Hall")
+
+    -- Hammer leaves: greyed, under Not in a linked guild, still on the player.
+    world.partition:MarkDeparted(world.keys.Hammer, 700)
+    view = world.build("Toolbox", { fellowship = fellowship })
+    groups = view.characterGroups
+    test.assertEqual("Not in a linked guild", groups[3].label)
+    local hammer = groups[3].characters[1]
+    test.assertEqual(world.keys.Hammer, hammer.key)
+    test.assertTrue(hammer.greyed)
+    test.assertEqual("Left Knights on day 700", hammer.status)
+    test.assertEqual(3, #view.characters, "counted on the tab")
+
+    -- Seen in a linked guild again: back in its group.
+    world.partition:RecordCharacter(world.keys.Hammer, { guild = "Hall" })
+    world.partition:MarkRejoined(world.keys.Hammer)
+    groups = world.build("Toolbox", { fellowship = fellowship }).characterGroups
+    test.assertEqual(2, #groups)
+    test.assertEqual(2, #groups[2].characters)
+end)
+
+test.test("player detail view model: after an unlink, the other guild's characters stay under Not in a linked guild",
+    function()
+        local world = setup({
+            Toolbox = { rankIndex = 2, rankName = "Disciple" },
+            Hammer = { rankIndex = 4, rankName = "Recruit" },
+        })
+        world.partition:RecordCharacter(world.keys.Nail, { guild = "Hall" })
+        world.partition:SetLinkedGuilds({ Knights = true })
+
+        local view = world.build("Toolbox")
+        local groups = view.characterGroups
+        test.assertEqual(2, #groups)
+        test.assertEqual("Knights · Disciple", groups[1].label)
+        test.assertEqual(2, #groups[1].characters)
+        test.assertEqual("Not in a linked guild", groups[2].label)
+        local nail = groups[2].characters[1]
+        test.assertEqual(world.keys.Nail, nail.key)
+        test.assertTrue(nail.greyed)
+        test.assertEqual("In Hall", nail.status)
+        test.assertEqual(nil, view.header.guildRanks, "one guild: no ranks by guild")
+
+        -- Bolt, with no character left here, still shows theirs.
+        world.partition:RecordCharacter(world.keys.Bolt, { guild = "Hall" })
+        local bolt = world.build("Bolt").characterGroups
+        test.assertEqual("Not in a linked guild", bolt[#bolt].label)
+        test.assertEqual(world.keys.Bolt, bolt[#bolt].characters[1].key)
+
+        -- Linked again: Nail counts, and a lone guild has no groups.
+        world.partition:SetLinkedGuilds({ Knights = true, Hall = true })
+        test.assertEqual(nil, world.build("Toolbox").characterGroups)
+        test.assertEqual(3, #world.build("Toolbox").characters)
+    end)
+
+test.test("player detail view model: a single guild has no guild groups and leaves departed characters out", function()
+    local world = setup({ Toolbox = { rankName = "Officer" } })
+    world.partition:MarkDeparted(world.keys.Hammer, 700)
+    local view = world.build("Toolbox")
+    test.assertEqual(nil, view.characterGroups)
+    test.assertEqual(nil, view.header.guildRanks)
+    test.assertEqual(2, #view.characters)
+end)
+
+test.test("player detail view model: an officer sees the placement rule the player breaks as a line", function()
+    local world = setup({ Toolbox = { rankName = "Officer" } })
+    local line = "3 alts in Knights; Disciple allows 1. An officer picks which one moves."
+    local view = world.build("Toolbox", { placementLine = function()
+        return line
+    end })
+    test.assertEqual(line, view.header.flag)
+    test.assertEqual(nil, world.build("Toolbox").header.flag)
+end)

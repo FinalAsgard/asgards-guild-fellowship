@@ -51,6 +51,9 @@ local RosterPage = {
     SCROLL_STEP = 48,
     SEARCH_PLACEHOLDER = "Search players",
     ANY_RANK = "Any rank",
+    -- Linked guilds: the Guild filter's choices.
+    ALL_GUILDS = "All guilds",
+    FORMER = "Former",
     ONLINE_ONLY = "Online only",
     -- The column's height to lay out for until the frame can say.
     VIEWPORT = 560,
@@ -701,6 +704,12 @@ function Page:buildControls(column)
     end)
     self.rankButton:SetWidth(half)
     self.rankButton:SetPoint("LEFT", self.sortButton, "RIGHT", gap, 0)
+    -- Linked guilds: Guild beside them (labelControls lays out the three).
+    self.guildButton = ui:Button(column, "", "secondary", function(button)
+        owner:guildMenu(button)
+    end)
+    self.guildButton:SetPoint("LEFT", self.rankButton, "RIGHT", gap, 0)
+    self.guildButton:Hide()
     self.onlineSwitch = ui:Toggle(column, function(wanted)
         owner.onlineOnly = wanted
         owner.onlineSwitch:SetOn(wanted)
@@ -724,10 +733,66 @@ local function sortLabel(id)
     return id
 end
 
--- Sort and Rank name what they're set to.
+-- Sort, Rank and Guild name what they're set to. Guild shows only with
+-- 2+ linked guilds, the three then sharing the row.
 function Page:labelControls()
     self.sortButton:SetLabel("Sort: " .. sortLabel(self.sort))
     self.rankButton:SetLabel(self.rank == nil and RosterPage.ANY_RANK or ("Rank: " .. tostring(self.rankName)))
+    local linked = self.view ~= nil and self.view.guilds ~= nil
+    if not linked and (self.guild ~= nil or self.former) then
+        self.guild, self.guildTag, self.former = nil, nil, nil
+    end
+    local gap = Theme.SPACING.s
+    local count = linked and 3 or 2
+    local width = (RosterPage.COLUMN_WIDTH - gap * (count - 1)) / count
+    self.sortButton:SetWidth(width)
+    self.rankButton:SetWidth(width)
+    self.guildButton:SetWidth(width)
+    setShown(self.guildButton, linked)
+    self.guildButton:SetLabel(self.former and RosterPage.FORMER
+        or ("Guild: " .. (self.guild ~= nil and tostring(self.guildTag or self.guild) or "All")))
+end
+
+-- Whether the Guild filter's choice is still offered: Former while any
+-- guilds are linked, a guild while it's one of them.
+function Page:guildAvailable()
+    local guilds = self.view and self.view.guilds
+    if guilds == nil then
+        return false
+    end
+    if self.guild == nil then
+        return true
+    end
+    local _, guild
+    for _, guild in ipairs(guilds) do
+        if guild.name == self.guild then
+            return true
+        end
+    end
+    return false
+end
+
+-- Guild's menu: all guilds, each linked guild, then Former (players with
+-- no character in any linked guild).
+function Page:guildMenu(anchor)
+    local owner = self
+    local items = { { label = RosterPage.ALL_GUILDS, onClick = function()
+        owner.guild, owner.guildTag, owner.former = nil, nil, nil
+        owner:applyFilters()
+    end } }
+    local _, guild
+    for _, guild in ipairs(self.view and self.view.guilds or {}) do
+        local name, tag = guild.name, guild.tag
+        table.insert(items, { label = name, onClick = function()
+            owner.guild, owner.guildTag, owner.former = name, tag, nil
+            owner:applyFilters()
+        end })
+    end
+    table.insert(items, { label = RosterPage.FORMER, onClick = function()
+        owner.guild, owner.guildTag, owner.former = nil, nil, true
+        owner:applyFilters()
+    end })
+    self.menu:Open(anchor, items)
 end
 
 -- Sort's menu: each sort, picking one re-sorts the list.
@@ -813,6 +878,8 @@ function Page:fillRow(frame, row)
         star = row.star,
         online = row.online,
         tag = row.tag,
+        guildTag = row.guildTag,
+        flag = row.flag,
         discord = row.discord,
     })
     frame:SetSelected(row.playerId == self.selected)
@@ -950,6 +1017,8 @@ function Page:rebuild(focus, keepOrder)
             search = self.query,
             sort = self.sort,
             rank = self.rank,
+            guild = self.guild,
+            former = self.former,
             -- An update keeps the cards of players who went offline (keepOrder).
             onlineOnly = self.onlineOnly and not keepOrder,
         })
@@ -960,11 +1029,18 @@ function Page:rebuild(focus, keepOrder)
     build()
     -- A player opened from elsewhere whom the search or a filter hides:
     -- they're cleared, so the player's card shows with the panel.
-    local filtered = (self.query or "") ~= "" or self.rank ~= nil or self.onlineOnly
+    local filtered = (self.query or "") ~= "" or self.rank ~= nil or self.onlineOnly or self.guild ~= nil
+        or self.former
     if focus ~= nil and filtered and rowOf(self.view, focus) == nil then
         self.query, self.rank, self.rankName, self.onlineOnly = "", nil, nil, false
+        self.guild, self.guildTag, self.former = nil, nil, nil
         self.search:SetValue("")
         self.onlineSwitch:SetOn(false)
+        build()
+    end
+    -- A Guild or Former filter whose guild is no longer linked is cleared.
+    if (self.guild ~= nil or self.former) and not self:guildAvailable() then
+        self.guild, self.guildTag, self.former = nil, nil, nil
         build()
     end
     if keepOrder then
@@ -1260,6 +1336,10 @@ function Page:run(entry, title)
         })
     elseif action == "discord" then
         self:openDiscord(key, title, entry.alias, entry.current, entry.locked)
+    elseif action == "purge" then
+        -- A character no longer in any linked guild leaves its player.
+        self:call("onPurge", key)
+        self:changed()
     end
 end
 

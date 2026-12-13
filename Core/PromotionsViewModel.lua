@@ -8,7 +8,32 @@ local PromotionsViewModel = {
     NONE_HERE = "This rank has no requirements.",
     NO_CUSTOM = "No custom requirements at this rank.",
     NO_RANKS = "The guild's ranks aren't known yet.",
+    -- Linked guilds: each has its own ranks and requirements.
+    IN_GUILD = "Checked on the player's highest character in this guild",
+    -- The guild rank check's rank picker, before that guild's ranks are
+    -- known (its add-on users haven't shared them yet).
+    RANKS_UNKNOWN = "Ranks unknown",
 }
+
+-- Linked guilds: the guild the guild rank check names by default: the
+-- home guild, else the first linked guild other than `guild`.
+function PromotionsViewModel.DefaultGuild(guilds, home, guild)
+    if home ~= nil then
+        return home
+    end
+    local index
+    for index = 1, #(guilds or {}) do
+        if guilds[index] ~= guild then
+            return guilds[index]
+        end
+    end
+    return guild
+end
+
+-- The guild rank check's label: "Disciple in Asgard's Guild".
+function PromotionsViewModel.GuildRankLabel(names, n, guild)
+    return tostring((names or {})[n + 1] or ("Rank " .. n)) .. " in " .. tostring(guild)
+end
 addon.PromotionsViewModel = PromotionsViewModel
 
 -- The ranks an officer can give requirements: every rank but the guild
@@ -64,6 +89,36 @@ function PromotionsViewModel.RankList(requirements, rankNames)
     return list
 end
 
+-- The guild rank check's editor line (see Editor) for the item `held`,
+-- or for a new one: the default guild, at its lowest rank.
+function PromotionsViewModel.GuildRankLine(inputs, held)
+    local Requirements = addon.RankRequirements
+    local guild = held and held.inGuild or PromotionsViewModel.DefaultGuild(inputs.guilds, inputs.home, inputs.guild)
+    local names = inputs.rankNamesIn and inputs.rankNamesIn(guild) or {}
+    local ranks = {}
+    local index
+    for index = 1, math.min(#names, Requirements.MAX_RANK + 1) do
+        table.insert(ranks, { rank = index - 1, text = names[index] })
+    end
+    local n = held and held.n or (ranks[1] and ranks[#ranks].rank or nil)
+    local rankText = PromotionsViewModel.RANKS_UNKNOWN
+    if n ~= nil and (names[n + 1] ~= nil or held ~= nil) then
+        rankText = names[n + 1] or ("Rank " .. n)
+    end
+    return {
+        kind = Requirements.KIND_GUILD_RANK,
+        text = Requirements.KINDS[Requirements.KIND_GUILD_RANK],
+        enabled = held ~= nil,
+        id = held and held.id or nil,
+        n = n,
+        inGuild = guild,
+        guilds = inputs.guilds,
+        ranks = ranks,
+        rankText = rankText,
+        label = n ~= nil and PromotionsViewModel.GuildRankLabel(names, n, guild) or nil,
+    }
+end
+
 -- An item's kind in words, with its number: "Days at rank: 14".
 function PromotionsViewModel.KindText(item)
     local text = addon.RankRequirements.KINDS[item.kind] or tostring(item.kind)
@@ -74,17 +129,24 @@ function PromotionsViewModel.KindText(item)
 end
 
 -- inputs: requirements, rank (the one the officer picked, or nil),
--- rankNames (the game's rank names, the guild master's first).
+-- rankNames (the game's rank names, the guild master's first), guild
+-- (the linked guild they're for, nil while only one is linked); with
+-- linked guilds also guilds (their names), home (the home guild, or nil)
+-- and rankNamesIn(guild) -> that guild's rank names.
 -- Returns { rank, rankText, nextText, mismatch, items, automated, empty }:
 --   rank      the rank shown (nil when no rank can be edited)
 --   rankText  "Veteran (rank 3)"
---   nextText  "Promotes to Officer"
+--   nextText  "Promotes to Officer", "... in Iron Vanguard" with a guild
+--   guildText IN_GUILD with a guild, else nil
 --   mismatch  a warning when the rank was set up under another name, or nil
 --   items     the custom (checkbox) items in order:
 --             { id, label, needsNote, kindText, canUp, canDown }
 --   automated one line per automated check, in AUTOMATED_ORDER:
 --             { kind, text, enabled, id?, n?, numberText? }, `numberText`
---             what `n` is called ("Days"), nil for a check without one
+--             what `n` is called ("Days"), nil for a check without one.
+--             The guild rank check, only with linked guilds, has instead
+--             { inGuild, guilds, ranks ({ { rank, text } } of inGuild's
+--             ranks), rankText, label } and no numberText
 --   empty     what to say instead of custom items, or nil
 --   matchAlts whether the rank's "Alts should match this rank" box is
 --             ticked (nil for the guild master's rank, which has none)
@@ -100,7 +162,8 @@ function PromotionsViewModel.Editor(inputs)
     local model = {
         rank = rank,
         rankText = tostring(name) .. " (rank " .. rank .. ")",
-        nextText = "Promotes to " .. tostring(names[rank]),
+        nextText = "Promotes to " .. tostring(names[rank]) .. (inputs.guild and (" in " .. inputs.guild) or ""),
+        guildText = inputs.guild and PromotionsViewModel.IN_GUILD or nil,
         items = {},
         automated = {},
     }
@@ -134,14 +197,21 @@ function PromotionsViewModel.Editor(inputs)
     for index = 1, #Requirements.AUTOMATED_ORDER do
         local kind = Requirements.AUTOMATED_ORDER[index]
         local held = requirements:ItemOfKind(rank, kind)
-        table.insert(model.automated, {
-            kind = kind,
-            text = Requirements.KINDS[kind],
-            enabled = held ~= nil,
-            id = held and held.id or nil,
-            n = held and Requirements.HasNumber(kind) and held.n or nil,
-            numberText = Requirements.AUTOMATED[kind].number,
-        })
+        if kind == Requirements.KIND_GUILD_RANK then
+            -- Once saved, it stays to be turned off after an unlink.
+            if inputs.guilds ~= nil or held ~= nil then
+                table.insert(model.automated, PromotionsViewModel.GuildRankLine(inputs, held))
+            end
+        else
+            table.insert(model.automated, {
+                kind = kind,
+                text = Requirements.KINDS[kind],
+                enabled = held ~= nil,
+                id = held and held.id or nil,
+                n = held and Requirements.HasNumber(kind) and held.n or nil,
+                numberText = Requirements.AUTOMATED[kind].number,
+            })
+        end
     end
     if items[1] == nil then
         model.empty = requirements:Ranks()[1] == nil and PromotionsViewModel.NONE_ANYWHERE

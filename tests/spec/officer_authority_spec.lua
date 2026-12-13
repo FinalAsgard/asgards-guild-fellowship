@@ -73,3 +73,22 @@ test.test("a rank read live is judged by the same rule", function()
     test.assertFalse(authority:IsOfficerRank(3))
     test.assertFalse(authority:IsOfficerRank(nil))
 end)
+
+test.test("an officer in another linked guild counts, by that guild's word", function()
+    local addon = test.newAddon("Core/OfficerAuthority.lua")
+    local authority = addon.OfficerAuthority.Create({
+        rankOf = function(key)
+            return RANKS[key]
+        end,
+        rankCanViewOfficerNotes = function(rank)
+            return rank == 1
+        end,
+        elsewhere = function(key)
+            return key == "warden-area52"
+        end,
+    })
+
+    test.assertTrue(authority:IsOfficer("warden-area52"))
+    test.assertFalse(authority:IsOfficer("visitor-area52"))
+    test.assertTrue(authority:IsOfficer("toolbox-area52"))
+end)

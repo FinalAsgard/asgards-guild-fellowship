@@ -18,6 +18,8 @@ local PlayerDetailViewModel = {
     UNKNOWN = "Unknown",
     ONLINE_NOW = "Online now",
     LEFT_GUILD = "Left the guild",
+    -- Linked guilds: the Characters tab's group for characters in none.
+    NOT_LINKED = "Not in a linked guild",
     FRIEND = "friend",
     TOP = "top",
 }
@@ -258,6 +260,13 @@ end
 --   `hint`. `inputs.now` is the time to count from, and
 --   `inputs.joined(keys)` gives the player's earliest join record
 --   (MembershipDates), or nil.
+-- fellowship (input): with 2+ guilds linked, { guilds (names, ours
+--   first), tags (name -> tag) }. Then `characters` also holds those no
+--   longer in any linked guild, `greyed`, with status "Left <guild> on
+--   <date>"; `characterGroups` lists { guild, label ("<guild> · <their
+--   highest rank there>"), characters } per guild they're in, then { label
+--   NOT_LINKED, characters } for the greyed ones; and `header.guildRanks`
+--   ("Disciple in AG · Member in Hall") stands in for the rank in `facts`.
 -- characters: the in-guild characters, main first, each { key, name,
 --   color, level, race, classToken, className, isMain, status, roles,
 --   online, note (the live guild note), roleToggles } (the Characters
@@ -466,14 +475,38 @@ function PlayerDetailViewModel.Build(inputs)
     }
 
     -- The Characters tab: in-guild characters, main first (as the old
-    -- panel lists them).
+    -- panel lists them). With linked guilds, those that left one too,
+    -- greyed, and the lot grouped by guild.
+    local fellowship = inputs.fellowship
+    -- After an unlink leaves our guild alone, a player's characters in the
+    -- guild it left still show, under Not in a linked guild.
+    if fellowship == nil then
+        local ours, apart
+        for index = 1, #panel.rows do
+            local row = panel.rows[index]
+            if row.kind == "character" and row.inGuild then
+                ours = ours or partition:GuildOf(row.key)
+            elseif row.kind == "character" and (partition:GetCharacter(row.key) or {}).departed == nil then
+                apart = true
+            end
+        end
+        -- A player with no character left here is still shown in ours.
+        ours = ours or partition.guild
+        if ours ~= nil and apart then
+            fellowship = { guilds = { ours }, tags = {}, alone = true }
+        end
+    end
+    local linked = {}
+    for index = 1, fellowship and #fellowship.guilds or 0 do
+        linked[fellowship.guilds[index]] = true
+    end
     local characters = {}
     for index = 1, #panel.rows do
         local row = panel.rows[index]
-        if row.kind == "character" and row.inGuild then
+        if row.kind == "character" and (row.inGuild or fellowship ~= nil) then
             local character = partition:GetCharacter(row.key) or {}
             local token = (members[row.key] or {}).classToken or character.class
-            table.insert(characters, {
+            local entry = {
                 key = row.key,
                 name = row.name,
                 color = row.color,
@@ -488,8 +521,57 @@ function PlayerDetailViewModel.Build(inputs)
                 note = (members[row.key] or {}).note,
                 roleToggles = panel.isSelf and row.key == inputs.selfKey
                     and roleToggles(inputs.roleCatalog, partition, row.key, token) or nil,
-            })
+            }
+            local guild = partition:GuildOf(row.key)
+            if not row.inGuild and character.departed ~= nil then
+                entry.greyed, entry.online, entry.note = true, false, nil
+                entry.status = "Left " .. tostring(guild) .. " on " .. formatDate(character.departed)
+            elseif not row.inGuild or (fellowship ~= nil and not linked[guild]) then
+                -- In a guild that's no longer linked.
+                entry.greyed, entry.online, entry.note = true, false, nil
+                entry.status = "In " .. tostring(guild)
+            end
+            table.insert(characters, entry)
         end
+    end
+    local groups, guildRanks
+    if fellowship ~= nil then
+        groups, guildRanks = {}, {}
+        local guildIndex
+        for guildIndex = 1, #fellowship.guilds do
+            local guild = fellowship.guilds[guildIndex]
+            local group = { guild = guild, characters = {} }
+            local best, bestName
+            for index = 1, #characters do
+                local entry = characters[index]
+                if not entry.greyed and partition:GuildOf(entry.key) == guild then
+                    table.insert(group.characters, entry)
+                    local rankIndex = (members[entry.key] or {}).rankIndex
+                        or (partition:GetCharacter(entry.key) or {}).rank
+                    if type(rankIndex) == "number" and (best == nil or rankIndex < best) then
+                        best = rankIndex
+                        bestName = (members[entry.key] or {}).rankName or ("Rank " .. rankIndex)
+                    end
+                end
+            end
+            if group.characters[1] ~= nil then
+                group.label = guild .. (bestName and (DOT .. bestName) or "")
+                table.insert(groups, group)
+                if bestName ~= nil then
+                    table.insert(guildRanks, bestName .. " in " .. (fellowship.tags[guild] or guild))
+                end
+            end
+        end
+        local gone = { label = PlayerDetailViewModel.NOT_LINKED, characters = {} }
+        for index = 1, #characters do
+            if characters[index].greyed then
+                table.insert(gone.characters, characters[index])
+            end
+        end
+        if gone.characters[1] ~= nil then
+            table.insert(groups, gone)
+        end
+        guildRanks = guildRanks[1] ~= nil and not fellowship.alone and table.concat(guildRanks, DOT) or nil
     end
 
     -- The Grouped tab: the parties holding any of this player's
@@ -533,6 +615,7 @@ function PlayerDetailViewModel.Build(inputs)
         panel = panel,
         isSelf = panel.isSelf,
         characters = characters,
+        characterGroups = groups,
         suggested = panel.isSelf and suggestedOwn(inputs, partition, members, playerId) or nil,
         waiting = panel.isSelf and waitingRequests(inputs, partition) or nil,
         bioRows = panel.bioRows,
@@ -549,7 +632,13 @@ function PlayerDetailViewModel.Build(inputs)
             race = race,
             className = className,
             rank = rank,
-            facts = factsText(level, race, className, rank),
+            -- Linked guilds: "Disciple in AG · Member in Hall".
+            guildRanks = guildRanks,
+            facts = factsText(level, race, className, guildRanks or rank),
+            -- Officers, linked guilds: the placement rule the player breaks
+            -- ("3 alts in Asgard's Guild; Disciple allows 1. An officer
+            -- picks which one moves."), or nil.
+            flag = ask(inputs.placementLine, playerId),
             badge = badge,
             online = onlineKey ~= nil,
             left = left,

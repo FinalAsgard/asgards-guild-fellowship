@@ -396,3 +396,17 @@ test.test("lfg button: the flashing glow plays a repeating pulse until it's turn
     test.assertEqual("Stop,SetLooping=NONE", table.concat(groups[1].calls, ","))
     test.assertFalse(glow.flashing)
 end)
+
+test.test("the Dev build's tree is red, the release's green, so one is never taken for the other", function()
+    local trees = {}
+    local index
+    for index = 1, #fixtures.BUILDS do
+        local world = fixtures.newEnvironment("Retail", { addonName = fixtures.BUILDS[index] })
+        fixtures.loadAddon(world)
+        trees[fixtures.BUILDS[index]] = world.addon.Theme.TEXTURES.tree
+    end
+    test.assertEqual("Interface\\AddOns\\AsgardsGuildFellowship\\Media\\Textures\\Tree",
+        trees.AsgardsGuildFellowship)
+    test.assertEqual("Interface\\AddOns\\AsgardsGuildFellowshipDev\\Media\\Textures\\TreeDev",
+        trees.AsgardsGuildFellowshipDev)
+end)

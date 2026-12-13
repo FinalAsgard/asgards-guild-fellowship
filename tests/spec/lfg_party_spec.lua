@@ -1732,6 +1732,81 @@ test.test("Forever someone leaving a full party glows orange and asks to fill th
         test.assertTrue(button.view.flash)
     end)
 
+test.test("Forever a finished run's leader leaving hands the listing on without posting the slots", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon = fullStrat(channel)
+    local zap = login(channel, "Zap Arcane")
+    -- The run's over: Bolt leaves, nobody answers, then Tool leaves too.
+    boltLeaves(tool, hammer)
+    fixtures.deliver(channel)
+    leaveParty(tool)
+    fixtures.deliver(channel)
+    partyUp(hammer, { "Hammer Smith", "Spark Arcane", "Flint Smith" }, "Hammer Smith")
+    fixtures.deliver(channel)
+    fixtures.runTimers(hammer, LONG)
+    fixtures.deliver(channel)
+
+    test.assertTrue(addon.lfgListing:IsActive())
+    local listings = zap.addon.lfgBoard:Listings(zap.time)
+    test.assertEqual(1, #listings)
+    test.assertEqual("Hammer Smith", listings[1].leader)
+    test.assertEqual(5, listings[1].size, "as the old listing showed: no slot posted")
+    test.assertEqual("", table.concat(listings[1].openRoles, ","))
+
+    -- Yes posts the party as it is now.
+    addon.lfgButton:OpenDrawer()
+    click(addon.lfgButton.listButton)
+    fixtures.deliver(channel)
+    test.assertEqual(3, zap.addon.lfgBoard:Listings(zap.time)[1].size)
+end)
+
+test.test("Forever the lead passed after someone left: the new leader leads the held listing, asked for the right role",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon, hammer, addon = fullStrat(channel)
+        local zap = login(channel, "Zap Arcane")
+        -- Bolt, the healer, leaves; then Tool passes the lead to Hammer and stays.
+        boltLeaves(tool, hammer)
+        fixtures.deliver(channel)
+        partyUp(tool, BOLT_LEFT, "Hammer Smith")
+        partyUp(hammer, BOLT_LEFT, "Hammer Smith")
+        fixtures.runTimers(tool, 5)
+        fixtures.deliver(channel)
+
+        local heard = zap.addon.lfgBoard:Listings(zap.time)[1]
+        test.assertEqual("Hammer Smith", heard.leader)
+        test.assertFalse(heard.contact, "Hammer leads it; he isn't a go-between")
+        test.assertEqual("Hammer", heard.members[1].name, "listed first")
+        test.assertEqual(5, heard.size, "still as it was listed")
+
+        test.assertTrue(addon.lfgTrigger:SlotOpen())
+        addon.lfgButton:OpenDrawer()
+        test.assertEqual("Stratholme \194\183 needs Healer", addon.lfgButton.drawer.slotDetails.text)
+        click(addon.lfgButton.listButton)
+        fixtures.deliver(channel)
+        heard = zap.addon.lfgBoard:Listings(zap.time)[1]
+        test.assertEqual(4, heard.size)
+        test.assertEqual("healer", table.concat(heard.openRoles, ","))
+    end)
+
+test.test("Forever a leader leaving a full run hands it on as full, asking the new leader about the slot", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon = fullStrat(channel)
+    local zap = login(channel, "Zap Arcane")
+    leaveParty(tool)
+    fixtures.deliver(channel)
+    partyUp(hammer, { "Hammer Smith", "Spark Arcane", "Bolt Smith", "Flint Smith" }, "Hammer Smith")
+    fixtures.deliver(channel)
+    fixtures.runTimers(hammer, LONG)
+    fixtures.deliver(channel)
+
+    test.assertTrue(addon.lfgTrigger:SlotOpen())
+    local heard = zap.addon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual("Hammer Smith", heard.leader)
+    test.assertEqual(5, heard.size)
+    test.assertEqual("", table.concat(heard.openRoles, ","))
+end)
+
 test.test("Forever no slot is posted when another member leaves while it's open", function()
     local channel = fixtures.newChannel()
     local tool, toolAddon, hammer, addon = fullStrat(channel)

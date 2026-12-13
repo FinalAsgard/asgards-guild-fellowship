@@ -1106,6 +1106,43 @@ function Client:joinedChannel(name)
     return nil
 end
 
+-- Joins custom channel `name` with `password` (unless already in it), keeps
+-- it out of every chat window, and returns its number, or nil while the
+-- client hasn't joined it yet (joining takes a moment: ask again).
+function Client:JoinHiddenChannel(name, password)
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    local number = self:joinedChannel(name)
+    if number == nil then
+        callFunction(self.environment.JoinTemporaryChannel or self.environment.JoinChannelByName, name, password)
+        number = self:joinedChannel(name)
+    end
+    if number == nil then
+        return nil
+    end
+    local util = self.environment.ChatFrameUtil
+    local remove = self.environment.ChatFrame_RemoveChannel
+        or (type(util) == "table" and util.RemoveChannel or nil)
+    local windows = type(self.environment.NUM_CHAT_WINDOWS) == "number" and self.environment.NUM_CHAT_WINDOWS or 10
+    local index
+    for index = 1, windows do
+        local frame = self.environment["ChatFrame" .. index]
+        if frame ~= nil then
+            callFunction(remove, frame, name)
+        end
+    end
+    return number
+end
+
+-- Leaves custom channel `name`. Returns true when the client accepted it.
+function Client:LeaveChannel(name)
+    if type(name) ~= "string" or name == "" or self:joinedChannel(name) == nil then
+        return false
+    end
+    return (callFunction(self.environment.LeaveChannelByName, name))
+end
+
 -- The number of a server channel the player is in and can post to here, or
 -- nil. The channel is found by its English name (`name`) in the client's
 -- channel list, which also names channels the client has disabled here (out

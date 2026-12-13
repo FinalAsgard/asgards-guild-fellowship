@@ -16,6 +16,9 @@ local _, addon = ...
 --   rankNames     the game's rank names, the guild master's first
 --   discord       optional function(playerId) -> the player's Discord
 --                 verification (DiscordSightings:Verification), or nil
+--   rankNamesIn   optional function(guild) -> linked guild `guild`'s rank
+--                 names, the guild master's first (empty when unknown),
+--                 for the guild rank check
 local PromotionPolicy = {
     DAY = 24 * 60 * 60,
 }
@@ -141,6 +144,30 @@ PromotionPolicy.STATUS = {
         return true, text, "verified"
     end,
 }
+
+-- Linked guilds: the player's highest character in guild `item.inGuild`
+-- is at rank `item.n` or above (a lower index). Ranks are compared only
+-- within that guild; with no character there it fails.
+PromotionPolicy.STATUS[addon.RankRequirements.KIND_GUILD_RANK] = function(inputs, key, item, character)
+    local there = inputs.partition:ForGuild(item.inGuild)
+    local rank
+    if character.player ~= nil then
+        rank = PromotionPolicy.HighestRank(there, character.player)
+    elseif there:IsInGuild(key) then
+        rank = character.rank
+    end
+    local names = inputs.rankNamesIn and inputs.rankNamesIn(item.inGuild) or {}
+    local function nameOf(index)
+        return names[index + 1] or ("Rank " .. index)
+    end
+    if type(rank) ~= "number" then
+        return false, "no character in " .. item.inGuild, "none there"
+    end
+    if rank <= item.n then
+        return true, nameOf(rank) .. " in " .. item.inGuild, nameOf(rank)
+    end
+    return false, nameOf(rank) .. " in " .. item.inGuild .. " (needs " .. nameOf(item.n) .. ")", nameOf(rank)
+end
 
 -- Player `playerId`'s Discord verification (see `inputs.discord`), or nil.
 function PromotionPolicy.DiscordOf(inputs, playerId)

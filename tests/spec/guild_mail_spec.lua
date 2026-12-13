@@ -100,6 +100,30 @@ test.test("guild mail audience: a player whose main is outside the ticked ranks 
     test.assertEqual(nil, string.find(names(recipients), "Bo Reed", 1, true))
 end)
 
+test.test("guild mail audience: with linked guilds, only our guild's characters, by our ranks", function()
+    local addon, partition = setup()
+    -- Rook Far is a Member of the linked Hall; their alt Pawn Far is one of
+    -- our Initiates.
+    partition:RecordCharacter("rook far-camelot", { name = "Rook Far", rankIndex = 2, guild = "Hall" })
+    partition:RecordCharacter("pawn far-camelot", { name = "Pawn Far", rankIndex = 3 })
+    partition:JoinPlayerOf("pawn far-camelot", "rook far-camelot", "note")
+    local knights = partition:ForGuild("Knights")
+    local function audience(ranks, mode)
+        return names(addon.GuildMailAudience.Recipients(knights, { ranks = ranks, mode = mode }))
+    end
+
+    test.assertEqual("Ann Bell,Gus Reed", audience({ [2] = true }), "the Hall's Member isn't ours")
+    test.assertEqual("Pawn Far,Zed Stone", audience({ [3] = true }), "a main in another guild: their character here")
+    test.assertEqual("Bo Reed,Cog Wheel,Hammer Smith,Pawn Far,Zed Stone",
+        audience({ [3] = true }, addon.GuildMailAudience.ALL))
+
+    -- The Hall unlinked: a main there no longer counts as in the
+    -- Fellowship, so Mains only leaves the player out, as for any main
+    -- that isn't ours.
+    partition:SetLinkedGuilds({ Knights = true })
+    test.assertEqual("Zed Stone", audience({ [3] = true }))
+end)
+
 test.test("guild mail audience: the sender's own player is never mailed", function()
     test.assertEqual("Tool Box", names(recipientsFor({ [1] = true })))
     test.assertEqual("", names(recipientsFor({ [1] = true }, "tool box-camelot")))
