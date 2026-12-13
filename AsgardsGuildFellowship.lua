@@ -3116,7 +3116,9 @@ if clientProfile.supported then
                 local members, held = lfgMembers(), {}
                 if action.listing.kind ~= "raid" and #(action.listing.members or {}) > #members then
                     -- Who's still here keeps their isPlayer (a contact's
-                    -- listing says so); whoever left has none.
+                    -- listing says so); whoever left has none. Whoever
+                    -- leads now goes first, so the board names them as
+                    -- the leader even when the old one stayed.
                     local isPlayer = {}
                     local index
                     for index = 1, #members do
@@ -3124,10 +3126,14 @@ if clientProfile.supported then
                     end
                     for index = 1, #action.listing.members do
                         local member = action.listing.members[index]
-                        held[index] = { name = member.name, classToken = member.classToken,
+                        local entry = { name = member.name, classToken = member.classToken,
                             level = member.level, role = member.role, isPlayer = isPlayer[member.name] }
+                        table.insert(held, members[1] ~= nil and member.name == members[1].name and 1
+                            or #held + 1, entry)
                     end
                     lfgListing:Hold(held)
+                    -- The slot asked about next is one this listing showed.
+                    lfgJoin.taken = held
                 end
             elseif action.action == addon.LfgTrigger.RAID then
                 lfgListing:Update({ kind = "raid" }, lfgListing:Note())
@@ -3138,7 +3144,9 @@ if clientProfile.supported then
             elseif action.action == addon.LfgTrigger.SLOT_OPEN or action.action == addon.LfgTrigger.SLOT_REMIND then
                 -- The listing stays as the party was until someone says Yes
                 -- to posting the slot; nothing is posted on a timer.
-                lfgJoin.slot = { role = lfgJoin.leftRole(lfgJoin.before, lfgMembers()) }
+                -- Taken over, the open role is one the old listing showed,
+                -- even when nobody left just now (the lead was passed).
+                lfgJoin.slot = { role = lfgJoin.leftRole(lfgJoin.taken or lfgJoin.before, lfgMembers()) }
                 lfgListing:Hold(lfgJoin.before)
                 if action.action == addon.LfgTrigger.SLOT_REMIND then
                     rosterController:Print("Someone left your party. Type " .. addon.Identity.slashCommand ..
@@ -3156,6 +3164,7 @@ if clientProfile.supported then
                 end)
             end
         end
+        lfgJoin.taken = nil
         if lfgListing:IsActive() and lfgLister() then
             -- Grown past five (a raid that filled up): only a raid listing
             -- can say so.
@@ -3172,18 +3181,20 @@ if clientProfile.supported then
         lfgJoin.sharePlaying()
         lfgRefresh()
     end
-    -- The role of whoever left (in `before`, not in `after`): the one the
-    -- party's slotting gave them (the game's, the leader's, or their
-    -- class's); else DPS, the best guess.
+    -- The role of whoever left (in `before`, not in `after`; by key, or by
+    -- name for a listing's members, who have none): the one the party's
+    -- slotting gave them (the game's, the leader's, or their class's); else
+    -- DPS, the best guess.
     lfgJoin.leftRole = function(before, after)
         local still = {}
         local index
         for index = 1, #after do
-            still[after[index].key] = true
+            still[after[index].key or after[index].name] = true
+            still[after[index].name or after[index].key] = true
         end
         for index = 1, #before do
             local member = before[index]
-            if not still[member.key] then
+            if not still[member.key or member.name] then
                 return member.role or "dps"
             end
         end
