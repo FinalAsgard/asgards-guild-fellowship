@@ -97,6 +97,7 @@ local MANIFEST_FILES = {
     "Core/ZoneCatalog.lua",
     "Core/LfgProtocol.lua",
     "Core/LfgReach.lua",
+    "Core/LfgHandoff.lua",
     "Core/LfgListing.lua",
     "Core/LfgRoleChange.lua",
     "Core/LfgQuickStart.lua",

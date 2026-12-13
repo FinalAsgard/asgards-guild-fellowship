@@ -403,3 +403,115 @@ test.test("Forever a left click on a drawer card still opens the board", functio
     test.assertTrue(addon.agfWindow:IsOpen())
 end)
 
+
+-- The login hand-off --------------------------------------------------------------
+
+local function decode(world, entry)
+    local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+    local _, message = serializer:Deserialize(entry.text)
+    return message
+end
+
+-- The messages of type `kind` Tool sent under the board's prefix (guild
+-- messages go again under the sync prefix, for older add-ons), each with
+-- how it went.
+local function sentOf(world, kind)
+    local found = {}
+    local index
+    for index = 1, #world.sentMessages do
+        local message = decode(world, world.sentMessages[index])
+        if type(message) == "table" and message.t == kind and world.sentMessages[index].prefix == "AGFLfg" then
+            table.insert(found, { message = message, distribution = world.sentMessages[index].distribution,
+                recipient = world.sentMessages[index].recipient })
+        end
+    end
+    return found
+end
+
+local function hearGuild(world, addon, message, sender, distribution)
+    local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+    local prefix = addon.Identity.lfgCommPrefix
+    world.commHandlers[prefix](prefix, serializer:Serialize(message), distribution or "GUILD", sender)
+end
+
+test.test("Forever logging in asks the guild once for partner groups, only joined with a partner listed", function()
+    local world, addon = login(connected())
+    fixtures.runTimers(world, addon.LfgBoard.REFRESH_SECONDS)
+    local asks = sentOf(world, "lfg-partners-ask")
+    test.assertEqual(1, #asks)
+    test.assertEqual("GUILD", asks[1].distribution)
+    fixtures.runTimers(world, addon.LfgBoard.REFRESH_SECONDS * 4)
+    test.assertEqual(1, #sentOf(world, "lfg-partners-ask"), "once per session")
+
+    local state = connected()
+    state.on = false
+    local quiet = login(state)
+    fixtures.runTimers(quiet, addon.LfgBoard.REFRESH_SECONDS)
+    test.assertEqual(0, #sentOf(quiet, "lfg-partners-ask"), "the Join switch is off")
+    state = connected()
+    state.listed = {}
+    quiet = login(state)
+    fixtures.runTimers(quiet, addon.LfgBoard.REFRESH_SECONDS)
+    test.assertEqual(0, #sentOf(quiet, "lfg-partners-ask"), "no partner listed")
+end)
+
+test.test("Forever holding partner groups, a request is answered after a random wait, by whisper", function()
+    local world, addon = login(connected())
+    hearGreater(world, addon, partnerListing(addon), "Valindra")
+
+    hearGuild(world, addon, addon.LfgProtocol.PartnersAsk("q1"), "Hammer Smith")
+    test.assertEqual(0, #sentOf(world, "lfg-partners"), "not before the wait")
+    fixtures.runTimers(world, addon.LfgHandoff.WAIT_HIGH)
+
+    local claims = sentOf(world, "lfg-partners-taken")
+    test.assertEqual(1, #claims)
+    test.assertEqual("q1", claims[1].message.q)
+    local answers = sentOf(world, "lfg-partners")
+    test.assertEqual(1, #answers)
+    test.assertEqual("WHISPER", answers[1].distribution)
+    test.assertEqual("Hammer Smith", answers[1].recipient)
+    test.assertEqual(1, #answers[1].message.ls)
+    test.assertEqual("Iron Reserve", answers[1].message.ls[1].m.g)
+    test.assertEqual("Valindra", answers[1].message.ls[1].sd)
+
+    -- With no partner groups held, a request is left to others.
+    local empty, emptyAddon = login(connected())
+    hearGuild(empty, emptyAddon, emptyAddon.LfgProtocol.PartnersAsk("q2"), "Hammer Smith")
+    fixtures.runTimers(empty, addon.LfgHandoff.WAIT_HIGH)
+    test.assertEqual(0, #sentOf(empty, "lfg-partners-taken"))
+    test.assertEqual(0, #sentOf(empty, "lfg-partners"))
+end)
+
+test.test("Forever another add-on's answer to the same request keeps ours quiet", function()
+    local world, addon = login(connected())
+    hearGreater(world, addon, partnerListing(addon), "Valindra")
+
+    hearGuild(world, addon, addon.LfgProtocol.PartnersAsk("q1"), "Hammer Smith")
+    hearGuild(world, addon, addon.LfgProtocol.PartnersTaken("q1"), "Hammer Smith")
+    fixtures.runTimers(world, addon.LfgHandoff.WAIT_HIGH)
+    test.assertEqual(0, #sentOf(world, "lfg-partners-taken"))
+    test.assertEqual(0, #sentOf(world, "lfg-partners"))
+end)
+
+test.test("Forever the handed-over partner groups show at once and still expire normally", function()
+    local world, addon = login(connected())
+    fixtures.runTimers(world, addon.LfgBoard.REFRESH_SECONDS)
+    local request = sentOf(world, "lfg-partners-ask")[1].message.q
+    local entries = {
+        { m = partnerListing(addon), sd = "Valindra", ag = 600 },
+        { m = partnerListing(addon, { g = "Strangers" }), sd = "Stranger", ag = 10 },
+    }
+
+    -- An answer to some other request is ignored.
+    hearGuild(world, addon, addon.LfgProtocol.Partners("other", entries), "Hammer Smith", "WHISPER")
+    test.assertEqual(0, #addon.lfgBoard:Listings(world.time))
+
+    hearGuild(world, addon, addon.LfgProtocol.Partners(request, entries), "Hammer Smith", "WHISPER")
+    local listings = addon.lfgBoard:Listings(world.time)
+    test.assertEqual(1, #listings, "a guild that isn't a connected partner is dropped")
+    test.assertEqual(addon.LfgReach.PARTNER, listings[1].scope)
+    test.assertEqual("Iron Reserve", listings[1].guild)
+
+    fixtures.runTimers(world, addon.LfgReach.PARTNER_STALE_SECONDS - 600)
+    test.assertEqual(0, #addon.lfgBoard:Listings(world.time), "its freshness ran out where it left off")
+end)

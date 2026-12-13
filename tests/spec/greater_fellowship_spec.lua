@@ -283,6 +283,24 @@ test.test("greater network: an officer skips its turn when another add-on sent o
     test.assertEqual(1, #world.sent)
 end)
 
+test.test("greater network: a presence handed over at login keeps its age and never replaces a newer one", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.net:Refresh()
+
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } }, world.now - 600)
+    test.assertEqual(world.now - 600, world.net:Presences()[1].heard)
+    world.run(Network.PRESENCE_STALE_SECONDS - 600)
+    test.assertEqual(0, #world.net:Presences(), "stale on the same clock it was heard on")
+
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } })
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW, BR }, p = {} }, world.now - 60)
+    test.assertEqual(AG, table.concat(world.net:Presences()[1].partners, ","), "the one heard live is newer")
+    -- Our own, handed over, doesn't count as heard from another add-on.
+    world.net:Heard({ v = 1, t = "gf-presence", g = { AG }, p = { BW } }, world.now - 60)
+    test.assertEqual(1, #world.net:Presences())
+end)
+
 test.test("greater network: another Fellowship's presence replaces its last, and goes stale", function()
     local world = network()
     local Network = world.addon.GreaterFellowshipNetwork

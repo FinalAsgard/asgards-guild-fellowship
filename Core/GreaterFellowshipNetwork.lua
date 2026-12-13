@@ -238,8 +238,10 @@ end
 -- A message heard on the public channel. A presence naming any of our
 -- guilds is our Fellowship's own (another add-on's turn, or ours coming
 -- back): it counts for skipping our turn. Any other replaces what that
--- Fellowship said before.
-function Network:Heard(message)
+-- Fellowship said before. `heardAt` is when it was heard, for one a
+-- guildmate handed over at login (LfgHandoff): it never replaces what that
+-- Fellowship was heard saying since.
+function Network:Heard(message, heardAt)
     local options = self.options
     if self.joined == nil or not GreaterFellowshipNetwork.IsPresence(message) then
         return
@@ -248,10 +250,16 @@ function Network:Heard(message)
     if view == nil or type(now) ~= "number" then
         return
     end
+    local handed = type(heardAt) == "number"
+    if handed then
+        now = heardAt
+    end
     local index
     for index = 1, #message.g do
         if view.linked[message.g[index]] or message.g[index] == view.ours then
-            self.heardAt, self.heardSignature = now, GreaterFellowshipNetwork.Signature(message)
+            if not handed then
+                self.heardAt, self.heardSignature = now, GreaterFellowshipNetwork.Signature(message)
+            end
             return
         end
     end
@@ -271,6 +279,8 @@ function Network:Heard(message)
         end
         if not shares then
             table.insert(kept, held)
+        elseif handed and held.heard >= now then
+            return
         elseif held.signature == signature then
             changed = false
         end

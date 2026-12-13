@@ -2288,6 +2288,96 @@ if clientProfile.supported then
             lfgJoin.partnersSent = nil
         end
     end
+    -- The login hand-off (LfgHandoff): partner listings come only with
+    -- the slow keep-alive, so a player logging in asks the guild (and the
+    -- Fellowship's channel) once for the ones guildmates hold; one of them
+    -- whispers them, with the presences they heard.
+    lfgJoin.handoff = addon.LfgHandoff.Create()
+    function lfgJoin.sendHandoff(message)
+        comm:BroadcastLfg(message)
+        if lfgJoin.linked() then
+            comm:BroadcastChannel(message, addon.Comm.PRIORITY_NORMAL)
+        end
+    end
+    -- Asks once per session, once we're on the public channel with the
+    -- Join switch on and a partner listed (connected or not: who's
+    -- connected isn't known yet before a presence is heard).
+    function lfgJoin.askPartners()
+        if lfgJoin.partnersAsked ~= nil then
+            return false
+        end
+        local state = lfgJoin.partnerState()
+        if state == nil or not state.on or #(state.listed or {}) < 1 then
+            return false
+        end
+        lfgJoin.partnersAsked = tostring(client:Timestamp() or 0) .. "-" .. tostring(client:Random(1, 99999))
+        lfgJoin.sendHandoff(addon.LfgProtocol.PartnersAsk(lfgJoin.partnersAsked))
+        return true
+    end
+    function lfgJoin.freshPartners(now)
+        return addon.LfgHandoff.Pack(lfgBoard:Listings(now), now)
+    end
+    -- A hand-off message heard over the guild, the Fellowship's channel or
+    -- a whisper.
+    function lfgJoin.onHandoff(message, sender)
+        local senderKey = keyOfSender(sender)
+        if not addon.LfgProtocol.IsValid(message) or senderKey == nil or senderKey == rosterController:SelfKey() then
+            return
+        end
+        local now = client:Timestamp() or 0
+        local request = message.q
+        if message.t == addon.LfgProtocol.TYPE_PARTNERS_ASK then
+            if lfgJoin.freshPartners(now)[1] == nil then
+                return
+            end
+            local wait = lfgJoin.handoff:OnAsk(request, sender, now, client:Random(0, 999) / 1000)
+            if wait == nil then
+                return
+            end
+            client:After(wait, function()
+                local requester = lfgJoin.handoff:Take(request)
+                local at = client:Timestamp() or 0
+                local entries = requester ~= nil and lfgJoin.freshPartners(at) or {}
+                if entries[1] == nil then
+                    return
+                end
+                lfgJoin.sendHandoff(addon.LfgProtocol.PartnersTaken(request))
+                local network = addon.fellowship.greaterNetwork
+                comm:WhisperLfg(addon.LfgProtocol.Partners(request, entries,
+                    addon.LfgHandoff.PackPresences(network ~= nil and network:Presences() or {}, at)), requester)
+            end)
+        elseif message.t == addon.LfgProtocol.TYPE_PARTNERS_TAKEN then
+            lfgJoin.handoff:OnClaim(request)
+        elseif message.t == addon.LfgProtocol.TYPE_PARTNERS and request == lfgJoin.partnersAsked then
+            local network = addon.fellowship.greaterNetwork
+            local index
+            for index = 1, #(message.pr or {}) do
+                local presence, heardAt = addon.LfgHandoff.Presence(message.pr[index], now,
+                    addon.GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS)
+                if presence ~= nil and network ~= nil then
+                    network:Heard(presence, heardAt)
+                end
+            end
+            local view = addon.fellowship.links()
+            local facts = {
+                ours = view ~= nil and view.ours or nil,
+                linked = view ~= nil and view.linked or nil,
+                partners = (lfgJoin.partnerGuilds(lfgJoin.partnerState())),
+                hidden = lfgJoin.hiddenGuilds(),
+            }
+            local taken = addon.LfgHandoff.Merge(lfgBoard, message.ls, now, function(listing, from)
+                local key = keyOfSender(from)
+                if key == nil or key == rosterController:SelfKey() then
+                    return nil
+                end
+                local scope, guild = addon.LfgReach.Classify(listing, addon.LfgReach.ROUTE_GREATER, facts)
+                return key, scope, guild
+            end)
+            if taken > 0 then
+                lfgRefresh()
+            end
+        end
+    end
     local function flushLfg()
         lfgFlushing = false
         if lfgWaiting == nil and lfgEndFirst == nil then
@@ -6748,6 +6838,9 @@ if clientProfile.supported then
             if addon.fellowship.greaterPage ~= nil then
                 addon.fellowship.greaterPage:Refresh()
             end
+            if lfgJoin.askPartners ~= nil then
+                lfgJoin.askPartners()
+            end
         end,
     })
     -- `/agf probe officer`'s ping and pong (the log's entries travel as
@@ -8687,6 +8780,11 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     -- with nothing else happening.
     local function tickLfg()
         lfgRefresh()
+        -- Once on the Greater channel, ask for the partner groups
+        -- guildmates hold.
+        if lfgJoin.askPartners ~= nil then
+            lfgJoin.askPartners()
+        end
         client:After(addon.LfgBoard.REFRESH_SECONDS, tickLfg)
     end
     tickLfg()
@@ -8704,11 +8802,14 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             guildGreet:OnGreeted(message, sender)
         elseif addon.GuildRecruit.TYPES[message.t] ~= nil then
             guildRecruit:OnMessage(message, sender)
+        elseif message.t == addon.LfgProtocol.TYPE_PARTNERS_ASK or message.t == addon.LfgProtocol.TYPE_PARTNERS_TAKEN then
+            lfgJoin.onHandoff(message, sender)
         elseif addon.LfgProtocol.TYPES[message.t] ~= nil and message.t ~= addon.LfgProtocol.TYPE_ASK
             and message.t ~= addon.LfgProtocol.TYPE_ANSWER and message.t ~= addon.LfgProtocol.TYPE_ROLE
-            and message.t ~= addon.LfgProtocol.TYPE_REPLY
+            and message.t ~= addon.LfgProtocol.TYPE_REPLY and message.t ~= addon.LfgProtocol.TYPE_PARTNERS
         then
-            -- Asks, answers, roles and replies are only ever whispered.
+            -- Asks, answers, roles, replies and handed-over partner groups
+            -- are only ever whispered.
             onLfgMessage(message, sender, prefix)
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
@@ -8725,6 +8826,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             or message.t == addon.LfgProtocol.TYPE_ROLE or message.t == addon.LfgProtocol.TYPE_REPLY
         then
             onLfgMessage(message, sender, prefix)
+        elseif message.t == addon.LfgProtocol.TYPE_PARTNERS then
+            lfgJoin.onHandoff(message, sender)
         elseif addon.CardSync.IsMessage(message) then
             -- Officers' cards whispered to an officer who can't hear the
             -- officer channel.
@@ -8752,6 +8855,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             addon.fellowship.sync:Receive(message, sender)
         elseif addon.LfgReach.CarriesGuild(message.t) then
             onLfgMessage(message, sender, addon.LfgReach.ROUTE_CHANNEL)
+        elseif message.t == addon.LfgProtocol.TYPE_PARTNERS_ASK or message.t == addon.LfgProtocol.TYPE_PARTNERS_TAKEN then
+            lfgJoin.onHandoff(message, sender)
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender, addon.LfgReach.ROUTE_CHANNEL)
         elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then

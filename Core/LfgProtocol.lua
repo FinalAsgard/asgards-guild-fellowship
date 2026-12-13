@@ -60,6 +60,18 @@ local LfgProtocol = {
     -- for Who might join. An add-on that doesn't know it ignores it.
     TYPE_REPLY = "lfg-reply",
     REPLIES = { busy = true, ignored = true },
+    -- The login hand-off (LfgHandoff). { v, t, q = the request's id }: the
+    -- sender just logged in and asks the guild (and the Fellowship's
+    -- channel) for the partner groups they hold.
+    TYPE_PARTNERS_ASK = "lfg-partners-ask",
+    -- { v, t, q }: the sender answers request q; the others stay quiet.
+    TYPE_PARTNERS_TAKEN = "lfg-partners-taken",
+    -- { v, t, q, ls = the partner listings, each { m = its TYPE_LISTING
+    -- message, sd = its sender, ag = how many seconds ago it was heard },
+    -- pr = the other Fellowships' presences heard, each { g = their guilds,
+    -- p = their partners, ag }? }: whispered to whoever asked. The
+    -- presences come too, so the partners show as connected at once.
+    TYPE_PARTNERS = "lfg-partners",
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -139,6 +151,20 @@ local function isRange(message)
     return isLevel(message.lo) and isLevel(message.hi) and message.lo <= message.hi
 end
 
+-- A list of short texts (a presence's guild names).
+local function isNames(list)
+    if type(list) ~= "table" then
+        return false
+    end
+    local index
+    for index = 1, #list do
+        if not isShortText(list[index]) then
+            return false
+        end
+    end
+    return true
+end
+
 local CHECKS = {
     [LfgProtocol.TYPE_LISTING] = function(message)
         if not LfgProtocol.KINDS[message.k] or not isRange(message) then
@@ -194,6 +220,42 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_REPLY] = function(message)
         return LfgProtocol.REPLIES[message.a] == true and (message.li == nil or isShortText(message.li))
+    end,
+    [LfgProtocol.TYPE_PARTNERS_ASK] = function(message)
+        return isShortText(message.q)
+    end,
+    [LfgProtocol.TYPE_PARTNERS_TAKEN] = function(message)
+        return isShortText(message.q)
+    end,
+    [LfgProtocol.TYPE_PARTNERS] = function(message)
+        if not isShortText(message.q) or type(message.ls) ~= "table" then
+            return false
+        end
+        local index
+        for index = 1, #message.ls do
+            local entry = message.ls[index]
+            if type(entry) ~= "table" or not isShortText(entry.sd) or not isCount(entry.ag, 0, math.huge)
+                or type(entry.m) ~= "table" or entry.m.t ~= LfgProtocol.TYPE_LISTING
+                or not LfgProtocol.IsValid(entry.m)
+            then
+                return false
+            end
+        end
+        if message.pr == nil then
+            return true
+        end
+        if type(message.pr) ~= "table" then
+            return false
+        end
+        for index = 1, #message.pr do
+            local presence = message.pr[index]
+            if type(presence) ~= "table" or not isCount(presence.ag, 0, math.huge)
+                or not isNames(presence.g) or not isNames(presence.p)
+            then
+                return false
+            end
+        end
+        return true
     end,
 }
 
@@ -336,6 +398,22 @@ end
 -- announcement's `li`).
 function LfgProtocol.Reply(reply, instance)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_REPLY, a = reply, li = instance }
+end
+
+-- The login hand-off's request `request` (its id).
+function LfgProtocol.PartnersAsk(request)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS_ASK, q = request }
+end
+
+-- The claim on request `request`: the sender answers it.
+function LfgProtocol.PartnersTaken(request)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS_TAKEN, q = request }
+end
+
+-- The answer to request `request`: `entries` (LfgHandoff.Pack) and
+-- `presences` (LfgHandoff.PackPresences), or nil.
+function LfgProtocol.Partners(request, entries, presences)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS, q = request, ls = entries, pr = presences }
 end
 
 -- Whether `message` is a Guild LFG Board message this version understands.
