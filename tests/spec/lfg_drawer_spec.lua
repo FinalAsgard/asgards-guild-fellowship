@@ -1469,3 +1469,23 @@ test.test("lfg button: partners' groups sit under their own heading, each naming
     test.assertFalse(button.sectionLabels[1].shown)
     test.assertFalse(drawer.cards[2].shown)
 end)
+
+test.test("lfg button: a request's line names a partner's guild; the shared icon's hint names who sees it",
+    function()
+    local _, _, addon = newButton()
+
+    test.assertEqual("Healer, 60", addon.LfgButton.RequestDetails({ role = "healer", level = 60 }))
+    test.assertEqual("Healer, 60 \194\183 Iron Reserve",
+        addon.LfgButton.RequestDetails({ role = "healer", level = 60, guild = "Iron Reserve" }))
+    test.assertEqual("Level 24, wants to join \194\183 Iron Reserve",
+        addon.LfgButton.RequestDetails({ level = 24, guild = "Iron Reserve" }))
+
+    local guilds = { "Bifrost Wardens", "Iron Reserve" }
+    test.assertEqual("Shared with partners: Bifrost Wardens, Iron Reserve.\nClick to keep it to the Fellowship.",
+        addon.Widgets.ShareHint({ shared = true, guilds = guilds }))
+    test.assertEqual("Fellowship only.\nClick to share it with partners: Bifrost Wardens, Iron Reserve.",
+        addon.Widgets.ShareHint({ shared = false, guilds = guilds }))
+    test.assertEqual("1 guild", addon.Widgets.GuildCount(1))
+    test.assertEqual("2 guilds", addon.Widgets.GuildCount(2))
+end)
+

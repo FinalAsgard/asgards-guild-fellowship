@@ -206,3 +206,35 @@ test.test("lfg reach: partners' groups come after the Fellowship's, and both sec
     test.assertEqual(1, #sections)
     test.assertEqual("Partners", sections[1].label)
 end)
+
+test.test("lfg reach: a guildmate, a linked guild or, while shared, a connected partner may ask to join", function()
+    local reach = load().LfgReach
+    local base = { ours = "Asgard", linked = LINKED, partners = { ["Iron Reserve"] = true }, shared = true }
+    local function asker(changes)
+        local facts = {}
+        local key, value
+        for key, value in pairs(base) do
+            facts[key] = value
+        end
+        for key, value in pairs(changes) do
+            facts[key] = value
+        end
+        return reach.Asker(facts)
+    end
+
+    test.assertTrue((asker({ inGuild = true })))
+    test.assertEqual(nil, select(2, asker({ inGuild = true })), "ours: no guild on the toast")
+    test.assertTrue((asker({ guild = "Asgard Hall" })))
+    test.assertEqual(nil, select(2, asker({ guild = "Asgard Hall" })), "a linked guild is ours too")
+    local allowed, guild = asker({ guild = "Iron Reserve" })
+    test.assertTrue(allowed)
+    test.assertEqual("Iron Reserve", guild)
+
+    -- Refused: a partner while it's kept to the Fellowship, a stranger, no
+    -- guild named, and someone claiming our guild who isn't in it.
+    test.assertFalse((asker({ guild = "Iron Reserve", shared = false })))
+    test.assertFalse((asker({ guild = "Strangers" })))
+    test.assertFalse((asker({})))
+    test.assertFalse((asker({ guild = "Asgard" })))
+end)
+

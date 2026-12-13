@@ -152,6 +152,9 @@ Page.__index = Page
 --   onSave        function(purpose, note, shared) -> true, or false and
 --                 why not; `shared` is the Share with partners tick (nil
 --                 when it isn't shown)
+--   shareState    function() -> the listing's sharing, { shared, guilds },
+--                 while it could be shared, else nil (no shared icon)
+--   onToggleShare function(): the shared icon's click
 --   sharing       function() -> { on (the tick's starting value), guilds
 --                 (how many partner guilds would see it) } while the
 --                 Fellowship has a connected partner, else nil
@@ -294,6 +297,15 @@ function Page:buildView(card)
     view.note = ui:Text(view, "", "italic", "small", "muted")
     view.note:SetPoint("TOPLEFT", view.details, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     local owner = self
+    -- Shared with partners (two rings) beside what it's for.
+    self.shareButton = ui:IconButton(view, Theme.TEXTURES.shared, 22, function()
+        if owner.options.onToggleShare ~= nil then
+            owner.options.onToggleShare()
+        end
+    end)
+    self.shareButton:SetPoint("LEFT", view.purpose, "RIGHT", Theme.SPACING.s, 0)
+    ui:Hint(self.shareButton, "")
+    self.shareButton:Hide()
     self.notLookingButton = ui:Button(view, LfgBoardPage.STOP_LOOKING, "secondary", function()
         owner.options.onNotLooking()
         owner:Refresh()
@@ -674,6 +686,7 @@ function Page:refreshView()
     view.details:SetText(join({ addon.LfgListing.KindLabel(fields.k), range(fields.lo, fields.hi),
         fields.k == "raid" and (fields.s .. " players") or (fields.s .. "/" .. fields.x) }))
     view.note:SetText(listing:Note() or "")
+    addon.Widgets.ShowShare(self.shareButton, self.options.shareState and self.options.shareState() or nil)
     if purpose.kind == "dungeon" then
         -- As the guild sees it: the roster announced (the party as it was,
         -- until an open slot's posted) and the roles asked for.
@@ -813,7 +826,7 @@ function Page:refreshEditor()
     setShown(editor.shareCount, sharing ~= nil)
     if sharing ~= nil then
         self.shareBox:SetChecked(draft.shared)
-        editor.shareCount:SetText(addon.LfgButton.GuildCount(sharing.guilds))
+        editor.shareCount:SetText(addon.Widgets.GuildCount(sharing.guilds))
     end
     self:refreshRoles()
 end

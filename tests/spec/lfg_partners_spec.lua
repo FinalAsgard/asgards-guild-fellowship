@@ -240,3 +240,102 @@ test.test("Forever Share new groups with partners shows in the LFG popup once th
     test.assertFalse(addon.settings:Get("lfgSharePartners"))
     test.assertEqual(false, world.database.lfgSharePartners)
 end)
+
+-- Start a group from the drawer: Questing here, shared.
+local function listQuesting(addon)
+    local button = addon.lfgButton
+    button:OpenDrawer()
+    button.startButton.scripts.OnClick(button.startButton)
+    button.quick.questing.scripts.OnClick(button.quick.questing)
+    button:OpenDrawer()
+end
+
+-- `message` whispered to the world under the board's prefix, from `sender`.
+local function hearWhisper(world, addon, message, sender)
+    local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+    local prefix = addon.Identity.lfgCommPrefix
+    world.commHandlers[prefix](prefix, serializer:Serialize(message), "WHISPER", sender)
+end
+
+test.test("Forever the shared icon names the partner guilds; a click keeps the group to the Fellowship and back",
+    function()
+    local world, addon = login(connected())
+    listQuesting(addon)
+    local button = addon.lfgButton
+    local icon = button.shareButton
+
+    test.assertTrue(icon.shown)
+    test.assertTrue(icon.selected)
+    test.assertEqual("Shared with partners: Bifrost Wardens, Iron Reserve.\nClick to keep it to the Fellowship.",
+        icon.hint)
+    addon.agfWindow:Open("lfg")
+    test.assertTrue(addon.lfgPage.shareButton.shown)
+    test.assertEqual(icon.hint, addon.lfgPage.shareButton.hint)
+    local sent = #world.greater
+
+    -- Fellowship only: partners drop it, and the icon dims.
+    icon.scripts.OnClick(icon)
+    test.assertFalse(addon.lfgListing:Shared())
+    test.assertEqual(sent + 1, #world.greater)
+    test.assertEqual("lfg-end", world.greater[#world.greater].t)
+    test.assertTrue(icon.shown)
+    test.assertFalse(icon.selected)
+    test.assertContains(icon.hint, "Fellowship only")
+    test.assertFalse(addon.lfgPage.shareButton.selected)
+
+    -- Shared again from the board: it's back on partners' boards.
+    addon.lfgPage.shareButton.scripts.OnClick(addon.lfgPage.shareButton)
+    test.assertTrue(addon.lfgListing:Shared())
+    test.assertEqual("lfg-listing", world.greater[#world.greater].t)
+    test.assertTrue(icon.selected)
+
+    -- No connected partner: no icon.
+    world.state.connected = 0
+    world.state.partners[1].status = "waiting"
+    addon.lfgButton:Refresh()
+    button:OpenDrawer()
+    test.assertFalse(icon.shown)
+end)
+
+test.test("Forever a partner's Ask to join reaches the leader of a shared group, its toast naming their guild",
+    function()
+    local world, addon = login(connected())
+    listQuesting(addon)
+    local button = addon.lfgButton
+
+    hearWhisper(world, addon, addon.LfgProtocol.Ask(nil, 58, "MAGE", "Iron Reserve"), "Valindra-Camelot")
+    local requests = addon.lfgButton.view.requests
+    test.assertEqual(1, #requests)
+    test.assertEqual("Iron Reserve", requests[1].guild)
+    button:OpenDrawer()
+    test.assertTrue(button.toasts[1].shown)
+    test.assertEqual("Level 58, wants to join \194\183 Iron Reserve", button.toasts[1].details.text)
+
+    -- Refused: a stranger guild, and a partner once it's Fellowship only.
+    hearWhisper(world, addon, addon.LfgProtocol.Ask(nil, 58, "MAGE", "Strangers"), "Stranger-Camelot")
+    test.assertEqual(1, #addon.lfgButton.view.requests)
+    button.shareButton.scripts.OnClick(button.shareButton)
+    hearWhisper(world, addon, addon.LfgProtocol.Ask(nil, 50, "ROGUE", "Iron Reserve"), "Gorlak-Camelot")
+    test.assertEqual(1, #addon.lfgButton.view.requests)
+end)
+
+test.test("Forever asking a partner's group whispers our guild, and its leader's answer comes back", function()
+    local world, addon = login(connected())
+    hearGreater(world, addon, partnerListing(addon), "Valindra-Camelot")
+    local listing = addon.lfgBoard:Get("valindra-camelot", world.time)
+
+    addon.lfgPage = nil
+    addon.agfWindow:Open("lfg")
+    addon.lfgPage.options.onAsk(listing, nil)
+    local whisper = world.sentMessages[#world.sentMessages]
+    test.assertEqual("WHISPER", whisper.distribution)
+    test.assertEqual("Valindra-Camelot", whisper.recipient)
+    local _, ask = world.environment.LibStub.libs["AceSerializer-3.0"]:Deserialize(whisper.text)
+    test.assertEqual("lfg-ask", ask.t)
+    test.assertEqual("Knights of Camelot", ask.g)
+    test.assertEqual("pending", addon.lfgBoard:Request("valindra-camelot", world.time).state)
+
+    hearWhisper(world, addon, addon.LfgProtocol.Answer("invited"), "Valindra-Camelot")
+    test.assertEqual("accepted", addon.lfgBoard:Request("valindra-camelot", world.time).state)
+end)
+

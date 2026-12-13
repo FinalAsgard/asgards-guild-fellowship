@@ -2028,6 +2028,12 @@ if clientProfile.supported then
         sharing = function()
             return lfgJoin.sharing()
         end,
+        shareState = function()
+            return lfgJoin.shareState()
+        end,
+        onToggleShare = function()
+            lfgJoin.toggleShare()
+        end,
         canSetRole = function(member)
             return lfgJoin.canSetRole(member)
         end,
@@ -3476,7 +3482,10 @@ if clientProfile.supported then
             lfgRefresh()
             return
         end
-        local message = addon.LfgProtocol.Ask(role, client:GetPlayerLevel(), client:GetPlayerClass())
+        -- Our guild's name, so a linked or partner guild's leader takes it.
+        local guild = client:GetGuildIdentity()
+        local message = addon.LfgProtocol.Ask(role, client:GetPlayerLevel(), client:GetPlayerClass(),
+            guild and guild.name or nil)
         if comm:WhisperLfg(message, listing.sender) then
             lfgBoard:Ask(listing.id, role, client:Timestamp() or 0)
         else
@@ -3583,6 +3592,35 @@ if clientProfile.supported then
     -- keeping a listing's note.
     lfgJoin.quickList = function(purpose, shared)
         return saveListing(purpose, lfgListing:IsActive() and lfgListing:Note() or nil, shared)
+    end
+    -- The shared icon on the player's listing: { shared, guilds (the
+    -- connected partner guilds, by name) } while they list it and we have
+    -- a connected partner, else nil.
+    lfgJoin.shareState = function()
+        if not lfgListing:IsActive() or not lfgLister() then
+            return nil
+        end
+        local state = lfgJoin.partnerState()
+        if state == nil or not state.on or (state.connected or 0) < 1 then
+            return nil
+        end
+        local guilds = {}
+        local name
+        for name in pairs((lfgJoin.partnerGuilds(state))) do
+            table.insert(guilds, name)
+        end
+        table.sort(guilds)
+        return { shared = lfgListing:Shared() == true, guilds = guilds }
+    end
+    -- Its click: shared or Fellowship only. Partners hear the listing, or
+    -- its end, at once.
+    lfgJoin.toggleShare = function()
+        if lfgJoin.shareState() == nil then
+            return
+        end
+        lfgListing:SetShared(lfgListing:Shared() ~= true)
+        announceListing()
+        lfgRefresh()
     end
     -- Whether the player may change party member `member`'s role: the
     -- lister anyone's, a member only their own.
@@ -3820,6 +3858,12 @@ if clientProfile.supported then
             sharing = function()
                 return lfgJoin.sharing()
             end,
+            shareState = function()
+                return lfgJoin.shareState()
+            end,
+            onToggleShare = function()
+                lfgJoin.toggleShare()
+            end,
             onAskInGuild = function(line)
                 client:OpenGuildChat(line)
             end,
@@ -3911,13 +3955,27 @@ if clientProfile.supported then
             end
         elseif message.t == addon.LfgProtocol.TYPE_ASK then
             -- Only a listing that takes asks hears them: led by the player,
-            -- with the LFG button shown, and asked by a guildmate. A new one
+            -- with the LFG button shown, and asked by a guildmate, a linked
+            -- guild's player, or, while it's shared, a connected partner's
+            -- (LfgReach.Asker; the toast names a partner's guild). A new one
             -- opens the drawer.
             local _, partition = rosterController:QuietContext()
             if not lfgListing:IsActive() or not (not client:IsInGroup() or client:IsGroupLeader())
-                or partition == nil or not partition:IsInGuild(senderKey)
-                or settings:Get("lfgButton") ~= true
+                or partition == nil or settings:Get("lfgButton") ~= true
             then
+                return
+            end
+            local inGuild = partition:IsInGuild(senderKey)
+            local partnerState = not inGuild and lfgJoin.partnerState() or nil
+            local allowed, askerGuild = addon.LfgReach.Asker({
+                inGuild = inGuild,
+                guild = message.g,
+                ours = view ~= nil and view.ours or nil,
+                linked = not inGuild and view ~= nil and view.linkedCount >= 2 and view.linked or nil,
+                partners = partnerState ~= nil and (lfgJoin.partnerGuilds(partnerState)) or nil,
+                shared = lfgListing:Shared() == true,
+            })
+            if not allowed then
                 return
             end
             -- Do Not Disturb declines them without a word to the player.
@@ -3927,7 +3985,7 @@ if clientProfile.supported then
             end
             local added = lfgJoin.requests:Add({ key = senderKey, sender = sender,
                 name = string.match(sender, "^[^%-]+") or sender, classToken = message.c, level = message.l,
-                role = message.r }, client:Timestamp() or 0)
+                role = message.r, guild = askerGuild }, client:Timestamp() or 0)
             -- Looked at again when it would expire.
             client:After(addon.LfgRequests.EXPIRE_SECONDS, lfgRefresh)
             lfgRefresh()

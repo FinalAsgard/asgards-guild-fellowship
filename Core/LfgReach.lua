@@ -151,6 +151,36 @@ function LfgReach.Classify(message, route, facts)
     return LfgReach.FELLOWSHIP, guild
 end
 
+-- Whether an Ask to join may reach the player's listing, and the guild its
+-- toast names. facts:
+--   inGuild   the asker is in our guild's roster
+--   guild     the guild the ask names (LfgProtocol's `g`), or nil
+--   ours      our guild's name
+--   linked    set of the linked guilds' names, or nil
+--   partners  set of the connected partner Fellowships' guilds' names, or
+--             nil
+--   shared    the listing is shared with partners
+-- Returns (true, nil) for our guild or a linked one, (true, guild) for a
+-- connected partner's player while the listing is shared, else false. An
+-- ask naming our own guild from someone not in it is refused.
+function LfgReach.Asker(facts)
+    facts = facts or {}
+    if facts.inGuild == true then
+        return true, nil
+    end
+    local guild = facts.guild
+    if type(guild) ~= "string" or guild == facts.ours then
+        return false, nil
+    end
+    if facts.linked ~= nil and facts.linked[guild] == true then
+        return true, nil
+    end
+    if facts.shared == true and facts.partners ~= nil and facts.partners[guild] == true then
+        return true, guild
+    end
+    return false, nil
+end
+
 -- `listings` (each with a `scope`) split into the board's sections, in
 -- SECTIONS order, empty ones left out: a list of { scope, label?, listings }.
 -- `headings` gives each its label; without it, none has one (a single

@@ -38,8 +38,9 @@ local LfgProtocol = {
     -- guildmates stop being asked about it.
     TYPE_CONTACT = "lfg-contact",
     -- { v, t, r = the role asked for (dungeon only)?, l = level, c = class
-    -- token? }: whispered to a listing's leader, asking to join it as the
-    -- sender's current character.
+    -- token?, g = the sender's guild? }: whispered to a listing's leader,
+    -- asking to join it as the sender's current character. The guild lets
+    -- a linked or partner guild's player ask.
     TYPE_ASK = "lfg-ask",
     -- { v, t, a = one of ANSWERS }: whispered back to whoever asked.
     TYPE_ANSWER = "lfg-answer",
@@ -179,6 +180,7 @@ local CHECKS = {
     [LfgProtocol.TYPE_ASK] = function(message)
         return (message.r == nil or ROLES[message.r] == true) and isLevel(message.l)
             and (message.c == nil or isShortText(message.c))
+            and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_ANSWER] = function(message)
         return LfgProtocol.ANSWERS[message.a] == true
@@ -237,9 +239,9 @@ function LfgProtocol.Contact(leaderName)
 end
 
 -- Asking to join as `role` (a dungeon's; nil otherwise), at `level`, as a
--- `classToken`.
-function LfgProtocol.Ask(role, level, classToken)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken }
+-- `classToken`, from `guild` (the asker's guild's name, or nil).
+function LfgProtocol.Ask(role, level, classToken, guild)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken, g = guild }
 end
 
 -- The answer `answer` (invited, declined, expired or roleFilled) to an ask.

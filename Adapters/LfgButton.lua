@@ -150,6 +150,10 @@ end
 --   onQuickList     function(purpose, shared) -> true, or false and why:
 --                   lists the party for a quick start purpose; `shared` is
 --                   the Share with partners tick (nil when it wasn't shown)
+--   shareState      function() -> the player's listing's sharing, {
+--                   shared, guilds (the connected partner guilds' names) },
+--                   while it could be shared, else nil (no shared icon)
+--   onToggleShare   function(): the shared icon's click
 --   sharing         function() -> { on (the tick's starting value), guilds
 --                   (how many partner guilds would see it) } while the
 --                   Fellowship has a connected partner, else nil
@@ -390,6 +394,16 @@ function Button:buildDrawer()
     end)
     self.editListingButton:SetPoint("TOPRIGHT", slot, "TOPRIGHT", -Theme.SPACING.xs, -Theme.SPACING.xs)
     ui:Hint(self.editListingButton, "Edit on the LFG Board")
+    -- Shared with partners (two rings): its hint names the guilds that see
+    -- it, a click switches between shared and Fellowship only.
+    self.shareButton = ui:IconButton(slot, Theme.TEXTURES.shared, 22, function()
+        if owner.options.onToggleShare ~= nil then
+            owner.options.onToggleShare()
+        end
+    end)
+    self.shareButton:SetPoint("RIGHT", self.editListingButton, "LEFT", -Theme.SPACING.xs, 0)
+    ui:Hint(self.shareButton, "")
+    self.shareButton:Hide()
     -- "Your role: Healer" over a dungeon party's tiles: a click changes it,
     -- as a click on the player's own tile does.
     self.myRoleButton = ui:TextButton(slot, "", LfgButton.MY_ROLE_WIDTH, function()
@@ -727,12 +741,22 @@ end
 
 -- "Healer, 24" for a request with a role; "Level 24, wants to join"
 -- without one.
-local function requestDetails(request)
+-- A request's line under the asker's name: "Healer, 60", or "Level 60,
+-- wants to join", then their guild when it isn't one of ours (a partner's:
+-- "Healer, 60 · Bifrost Wardens").
+function LfgButton.RequestDetails(request)
+    local text
     if request.role ~= nil then
-        return (addon.Widgets.ROLE_LABELS[request.role] or request.role) .. ", " .. tostring(request.level)
+        text = (addon.Widgets.ROLE_LABELS[request.role] or request.role) .. ", " .. tostring(request.level)
+    else
+        text = "Level " .. tostring(request.level) .. ", wants to join"
     end
-    return "Level " .. tostring(request.level) .. ", wants to join"
+    if type(request.guild) == "string" and request.guild ~= "" then
+        text = text .. " \194\183 " .. request.guild
+    end
+    return text
 end
+local requestDetails = LfgButton.RequestDetails
 
 -- The requests stacked under the open drawer.
 function Button:refreshToasts()
@@ -1017,6 +1041,7 @@ function Button:refreshSlot(top)
     local listed = party ~= nil and party.listed == true
     setShown(self.editListingButton, own)
     local actions = own and listed
+    addon.Widgets.ShowShare(self.shareButton, actions and self.options.shareState and self.options.shareState() or nil)
     setShown(self.whoButton, actions)
     setShown(self.endListingButton, actions)
     local guildLine = actions and party.guildLine or nil
@@ -1488,14 +1513,6 @@ end
 
 -- The quick start ------------------------------------------------------------------
 
--- How many partner guilds see a shared group: "1 guild", "2 guilds".
-function LfgButton.GuildCount(count)
-    if type(count) ~= "number" or count < 1 then
-        return ""
-    end
-    return count .. (count == 1 and " guild" or " guilds")
-end
-
 -- The quick start popup, made on first use: "What's it for?" with
 -- Questing, Dungeon and Other; Dungeon turns it to the dungeons that fit
 -- the player's level, with Other… for the board's search.
@@ -1712,7 +1729,7 @@ function Button:showQuickPage(page)
         local sharing = self.quickSharing
         if sharing ~= nil then
             quick.share:SetChecked(self.quickShared)
-            quick.shareCount:SetText(LfgButton.GuildCount(sharing.guilds))
+            quick.shareCount:SetText(addon.Widgets.GuildCount(sharing.guilds))
             last = quick.share
             height = height + Theme.SPACING.m + addon.Widgets.CHECK_SIZE
         end

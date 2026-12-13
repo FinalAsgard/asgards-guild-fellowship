@@ -308,6 +308,39 @@ function UI:GuildPill(parent)
     return pill
 end
 
+-- Sharing with partners ----------------------------------------------------
+
+-- The shared icon's hint for `state` ({ shared, guilds = names }).
+function Widgets.ShareHint(state)
+    local guilds = table.concat(state.guilds or {}, ", ")
+    if state.shared then
+        return "Shared with partners: " .. guilds .. ".\nClick to keep it to the Fellowship."
+    end
+    return "Fellowship only.\nClick to share it with partners: " .. guilds .. "."
+end
+
+-- Shows the shared icon `button` for `state` (the listing's sharing, {
+-- shared, guilds }), or hides it for nil: lit while shared, muted while
+-- it's kept to the Fellowship.
+function Widgets.ShowShare(button, state)
+    if state == nil then
+        button:Hide()
+        return
+    end
+    button.hint = Widgets.ShareHint(state)
+    button:SetSelected(state.shared == true)
+    button.icon:SetVertexColor(Theme.Color(state.shared == true and "text" or "muted"))
+    button:Show()
+end
+
+-- How many partner guilds see a shared group: "1 guild", "2 guilds".
+function Widgets.GuildCount(count)
+    if type(count) ~= "number" or count < 1 then
+        return ""
+    end
+    return count .. (count == 1 and " guild" or " guilds")
+end
+
 -- Buttons -------------------------------------------------------------------
 
 local BUTTON_COLORS = {
