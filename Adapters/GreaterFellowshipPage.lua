@@ -341,6 +341,7 @@ function Page:Refresh()
     -- The heading sits under the requests, else the switch (officers) or
     -- the intro (members).
     local above = self:showRequests(view.requests or {}) or (canEdit and self.switch or self.intro)
+    self.heading:SetText(Theme.Label(view.heading or addon.GreaterFellowshipViewModel.HEADING))
     self.heading:ClearAllPoints()
     self.heading:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.l)
     self.legend:ClearAllPoints()
@@ -370,6 +371,8 @@ function Page:Refresh()
     self.inputRow:SetPoint("RIGHT", self.table, "RIGHT", 0, 0)
     self.table:SetHeight(lines * GreaterFellowshipPage.ROW_HEIGHT
         + (canEdit and GreaterFellowshipPage.INPUT_ROW_HEIGHT or 0))
+    self.hiddenHeading:SetText(Theme.Label(view.hiddenHeading or addon.GreaterFellowshipViewModel.HIDDEN_HEADING))
+    self.hiddenLegend:SetText(view.hiddenLegend or "")
     self:showHidden(view.hidden or {}, self:showIgnored(view))
     self.column:SetHeight(self:height(view, lines))
 end
@@ -432,6 +435,7 @@ function Page:showRequests(requests)
     local index
     for index = 1, #requests do
         local row = self:requestRow(index)
+        row.dot:SetVertexColor(Theme.Color(requests[index].dot or "gold"))
         row.title:SetText(requests[index].title)
         row.sub:SetText(requests[index].sub or "")
         row.accept.guild = requests[index].name
