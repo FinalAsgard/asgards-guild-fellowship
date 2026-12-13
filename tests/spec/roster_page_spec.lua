@@ -1653,17 +1653,17 @@ test.test("roster page: a Guild filter whose guild is unlinked is cleared, and t
     test.assertFalse(world.page.guildButton.shown)
 end)
 
-test.test("roster page: each card's guild pill names the guild of the character on display", function()
-    local world = setup(3, 1)
+test.test("roster page: an online card's guild pill names the guild they're playing in; offline, none", function()
+    local world = setup(3, 2)
     world.guilds = { { name = "Asgard's Guild", tag = "AG" }, { name = "Asgard's Hall", tag = "Hall" } }
-    world.guildTags = { [1] = "AG", [2] = "Hall" }
+    world.guildTags = { [1] = "AG", [2] = "Hall", [3] = "AG" }
     world.page:Refresh()
 
     local card = cardNamed(world, "Player002")
     test.assertTrue(card.guild.shown)
     test.assertEqual("Hall", card.guild.label.text)
     test.assertTrue(card.scripts.OnClick ~= nil, "rows are Buttons")
-    test.assertFalse(cardNamed(world, "Player003").guild.shown)
+    test.assertFalse(cardNamed(world, "Player003").guild.shown, "offline: no pill")
 end)
 
 test.test("roster page: the Characters tab groups characters under each guild, greyed ones last", function()

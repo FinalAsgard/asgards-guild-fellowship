@@ -813,7 +813,7 @@ The channel's pacing is a best guess for now; `/agf probe channel` measures it.
 
 ### The Roster across guilds
 
-The Roster lists every player in the Fellowship ("575 players in 2 guilds"). Each card carries a small **guild tag**: the guild of the character shown (the one online, else the main). The **Guild** filter narrows the list to one guild, and **Former** finds players with no character left in any linked guild.
+The Roster lists every player in the Fellowship ("575 players in 2 guilds"). An online player's card carries a small **guild tag** beside the online dot: the guild they're playing in right now. Offline players have none. The **Guild** filter narrows the list to one guild, and **Former** finds players with no character left in any linked guild.
 
 A player's **Characters** tab groups their characters by guild, each group headed with the guild and the player's highest rank there, and the panel's title lists those ranks ("Disciple in AG · Member in Hall"). A character that left a linked guild stays on its player, greyed under **Not in a linked guild** with the date it left, until it's seen in a linked guild again; an officer can **Remove from player** to clear one for good.
 

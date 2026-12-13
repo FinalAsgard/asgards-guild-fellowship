@@ -75,8 +75,9 @@ end
 -- game's class icon in the initial's place, where the game has it), sub
 -- (may carry color codes), color (the initial's class color, "ffrrggbb"), star,
 -- online, count (text shown in the online dot's place), greyed, tag (quiet
--- text after the name and star), guildTag (linked guilds: a pill bottom
--- right naming the guild of the character on display), flag (officers,
+-- text after the name and star), guildTag (linked guilds: a pill just
+-- left of the online dot naming the guild of the character on display,
+-- shown only while online), flag (officers,
 -- linked guilds: the placement rule the player breaks, shown as a red mark
 -- after the name whose tooltip says it), discord (the hover of the Discord mark
 -- after the name, for a verified player; nil for none). ShowEmpty
@@ -134,10 +135,10 @@ function PlayerCards.Small(ui, parent, callbacks)
     card.dot:SetPoint("TOPRIGHT", card, "TOPRIGHT", -pad - 2, -pad - 2)
     card.count = ui:Text(card, "", "semibold", "small", "muted")
     card.count:SetPoint("TOPRIGHT", card, "TOPRIGHT", -pad, -pad)
-    -- Linked guilds: the guild tag pill, bottom right.
+    -- Linked guilds: the guild tag pill, on the first row just left of the
+    -- online dot (placed as the card's shown).
     card.guild = ui:Panel(card, { radius = Theme.RADIUS.small, fill = "background", border = true })
     card.guild:SetHeight(PlayerCards.GUILD_PILL_HEIGHT)
-    card.guild:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -pad, pad - 2)
     card.guild.label = ui:Text(card.guild, "", "semibold", "small", "muted")
     card.guild.label:SetPoint("CENTER", card.guild, "CENTER", 0, 0)
     card.guild:Hide()
@@ -232,26 +233,30 @@ function PlayerCards.Small(ui, parent, callbacks)
             card.star:Hide()
         end
         card.tag:SetText(fields.tag or "")
-        -- The guild pill, with the sub line stopping short of it.
-        local guildTag = type(fields.guildTag) == "string" and fields.guildTag ~= "" and fields.guildTag or nil
+        -- The guild pill, on the first row just left of the online dot (or
+        -- the count in its place); the name, marks and tag stop short of it.
+        -- Only while online: the guild they're playing in right now.
+        local guildTag = fields.online and type(fields.guildTag) == "string" and fields.guildTag ~= ""
+            and fields.guildTag or nil
         card.guild.label:SetText(guildTag or "")
-        card.sub:ClearAllPoints()
-        card.sub:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -3)
+        card.guild:ClearAllPoints()
+        local guildRoom = 0
         if guildTag ~= nil then
             local width = card.guild.label:GetStringWidth()
-            card.guild:SetWidth((type(width) == "number" and width > 0 and width or 24) + PlayerCards.GUILD_PILL_PAD)
+            local pillWidth = (type(width) == "number" and width > 0 and width or 24) + PlayerCards.GUILD_PILL_PAD
+            card.guild:SetWidth(pillWidth)
+            card.guild:SetPoint("RIGHT", fields.count ~= nil and card.count or card.dot, "LEFT", -Theme.SPACING.xs, 0)
             card.guild:Show()
-            card.sub:SetPoint("RIGHT", card.guild, "LEFT", -Theme.SPACING.xs, 0)
+            guildRoom = pillWidth + Theme.SPACING.xs
         else
             card.guild:Hide()
-            card.sub:SetPoint("RIGHT", card, "RIGHT", -pad, 0)
         end
         -- A long name is cut short before it crowds out the marks and tag.
         local cardWidth, nameWidth = card:GetWidth(), card.name:GetStringWidth()
         if type(cardWidth) == "number" and type(nameWidth) == "number" and cardWidth > 0 and nameWidth > 0 then
             local room = cardWidth - (2 * pad + 2 + PlayerCards.INITIAL_SIZE) - (pad + PlayerCards.DOT_SIZE + 6)
                 - (starred and PlayerCards.STAR_SIZE + 4 or 0) - ((fields.tag or "") ~= "" and PlayerCards.TAG_ROOM or 0)
-                - (type(fields.flag) == "string" and PlayerCards.FLAG_SIZE + 4 or 0)
+                - (type(fields.flag) == "string" and PlayerCards.FLAG_SIZE + 4 or 0) - guildRoom
             card.name:SetWidth(math.max(1, math.min(nameWidth, room)))
         end
         -- The star, the placement flag, then the tag, after the name.
@@ -271,8 +276,9 @@ function PlayerCards.Small(ui, parent, callbacks)
         end
         card.tag:ClearAllPoints()
         card.tag:SetPoint("LEFT", last, "RIGHT", Theme.SPACING.xs + 2, 0)
-        -- Clear of the online dot; a long tag is cut short.
-        card.tag:SetPoint("RIGHT", card, "RIGHT", -pad - PlayerCards.DOT_SIZE - 6, 0)
+        -- Clear of the online dot and the guild pill; a long tag is cut
+        -- short.
+        card.tag:SetPoint("RIGHT", card, "RIGHT", -pad - PlayerCards.DOT_SIZE - 6 - guildRoom, 0)
         card.dot:SetVertexColor(Theme.Color(fields.online and "green" or "disabled"))
         card.count:SetText(fields.count or "")
         if fields.greyed or fields.count ~= nil then
