@@ -869,6 +869,41 @@ test.test("a guild that unlinks goes back to its own partition, with its Friends
     test.assertEqual(2, #database.guilds["Knights of Camelot-Area52"].groupHistory, "nothing deleted")
 end)
 
+test.test("in a chain whose first guild left, the guild still sharing its partition splits off with its settings",
+    function()
+    local SILVER = { name = "Silver Hand", realm = "Area 52" }
+    local store, database, addon = linkedStore(function(Links)
+        return { Links.ListCard(GUILD.name, HALL.name, true, "toolbox-area52", 10),
+            Links.ListCard(HALL.name, GUILD.name, true, "forge-area52", 20),
+            Links.ListCard(HALL.name, SILVER.name, true, "forge-area52", 30),
+            Links.ListCard(SILVER.name, HALL.name, true, "ember-area52", 40) }
+    end)
+    store:Partition(HALL)
+    store:Partition(SILVER)
+    local root = "Knights of Camelot-Area52"
+    test.assertEqual(root, database.sharedWith["Silver Hand-Area52"], "all three share the first's partition")
+    database.guilds[root].perGuild = database.guilds[root].perGuild or {}
+    database.guilds[root].perGuild[SILVER.name] = { recruitStats = { total = 9 } }
+    -- Silver Hand's own partition from before it linked, kept as its archive.
+    database.guilds["Silver Hand-Area52"] = { characters = {}, players = {}, recruitStats = { total = 1 } }
+
+    -- Knights of Camelot leaves; Iron Vanguard and Silver Hand stay linked.
+    local cards = addon.CardStore.Create(database.guilds[root].cards)
+    cards:Merge(addon.FellowshipLinks.ListCard(GUILD.name, HALL.name, false, "toolbox-area52", 50))
+    cards:Merge(addon.FellowshipLinks.ListCard(HALL.name, GUILD.name, false, "forge-area52", 60))
+
+    -- Iron Vanguard logs in first and wins the fold (the lesser key): Silver
+    -- Hand splits off before folding in, bringing its total.
+    store = addon.FellowshipStore.Create(database)
+    local hall = store:Partition(HALL)
+    test.assertTrue(hall.key ~= root, "no longer the departed guild's")
+    local again = addon.FellowshipStore.Create(database)
+    hall = again:Partition(HALL)
+    local silver = again:Partition(SILVER)
+    test.assertEqual(hall.key, silver.key, "the two still share one")
+    test.assertEqual(9, silver:GetRecruitStats().total, "Silver Hand's settings from the shared time")
+end)
+
 test.test("an unlinked guild keeps sharing while the shared partition can't be read", function()
     local store, database, addon = linkedStore(mutual)
     local hall = store:Partition(HALL)

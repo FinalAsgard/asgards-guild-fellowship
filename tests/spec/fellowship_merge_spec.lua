@@ -263,6 +263,39 @@ test.test("fellowship split: a party the archive holds takes the shared copy's l
     test.assertEqual(300, archive.groupHistory[2].at)
 end)
 
+test.test("fellowship split: a party both copies hold keeps the members and dungeon of each", function()
+    local Merge = load().FellowshipMerge
+    local shared = fellowship()
+    shared.characters["forge-area52"] = { player = 3, name = "Forge-Area52", guild = "Iron Vanguard" }
+    shared.groupHistory = { { at = 100, characters = { "forge-area52", "toolbox-area52" } } }
+    local archive = { groupHistory = { { at = 100, characters = { "forge-area52", "wrench-area52" },
+        dungeon = "Deadmines" } } }
+
+    Merge.Split(shared, archive, { guild = "Iron Vanguard", fromKey = "Iron Vanguard-Area52", slots = 5 })
+    test.assertEqual("forge-area52,toolbox-area52,wrench-area52",
+        table.concat(archive.groupHistory[1].characters, ","))
+    test.assertEqual("Deadmines", archive.groupHistory[1].dungeon, "the archive's dungeon stays")
+end)
+
+test.test("fellowship split: a guild that split off still brings its own settings back through another winner",
+    function()
+    local Merge = load().FellowshipMerge
+    local shared = fellowship()
+    shared.perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 2 } } }
+    local archive = {}
+    Merge.Split(shared, archive, { guild = "Iron Vanguard", fromKey = OPTIONS.fromKey, slots = 5 })
+    archive.recruitStats.total = 3
+
+    -- The partition it left folds into an older one, then it links there.
+    local older = { characters = {}, players = {} }
+    Merge.Merge(older, shared, { fromKey = "Knights of Camelot-Area52", fromOwner = "Knights of Camelot",
+        intoOwner = "Ashen Hand" })
+    test.assertEqual(2, older.perGuild["Iron Vanguard"].recruitStats.total, "the kept copy came along")
+    archive.characters, archive.players = {}, {}
+    Merge.Merge(older, archive, { fromKey = OPTIONS.fromKey, fromOwner = "Iron Vanguard", intoOwner = "Ashen Hand" })
+    test.assertEqual(3, older.perGuild["Iron Vanguard"].recruitStats.total, "its newer total")
+end)
+
 test.test("fellowship split: a guild that relinks brings its newer per-guild settings back", function()
     local Merge = load().FellowshipMerge
     local shared = fellowship()

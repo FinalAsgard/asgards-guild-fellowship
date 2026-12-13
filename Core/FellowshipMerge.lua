@@ -243,6 +243,15 @@ function FellowshipMerge.Merge(into, from, options)
         end
     end
 
+    -- Guilds that split off from the joiner: their containers it kept, now
+    -- kept here, are older than their own likewise.
+    for guild in pairs(type(from.splitOff) == "table" and from.splitOff or {}) do
+        if guild ~= intoOwner then
+            into.splitOff = type(into.splitOff) == "table" and into.splitOff or {}
+            into.splitOff[guild] = true
+        end
+    end
+
     into.merged = type(into.merged) == "table" and into.merged or {}
     into.merged[fromKey] = { at = options.now, guild = fromOwner, characters = summary.characters,
         players = summary.players, reissued = summary.reissued }
@@ -282,9 +291,9 @@ function FellowshipMerge.Split(from, into, options)
         mergeCards(into.cards, own.cards)
     end
 
-    -- Parties: the shared copy of one the archive already holds (by its
-    -- time) replaces it, as members or a name may have been added since;
-    -- newer ones are added.
+    -- Parties: one the archive already holds (by its time) takes the
+    -- shared copy's members and dungeon too, as either may have gained
+    -- some since; newer ones are added.
     into.groupHistory = type(into.groupHistory) == "table" and into.groupHistory or {}
     local last
     local held = {}
@@ -306,8 +315,24 @@ function FellowshipMerge.Split(from, into, options)
             for position = 1, #party.characters do
                 mine = mine or ours(party.characters[position])
             end
-            if mine and held[party.at] ~= nil then
-                into.groupHistory[held[party.at]] = copy(party)
+            local kept = held[party.at] ~= nil and into.groupHistory[held[party.at]] or nil
+            if mine and kept ~= nil then
+                local members = {}
+                local each
+                for each = 1, #(type(kept.characters) == "table" and kept.characters or {}) do
+                    members[kept.characters[each]] = true
+                end
+                for each = 1, #party.characters do
+                    if not members[party.characters[each]] then
+                        members[party.characters[each]] = true
+                        kept.characters = type(kept.characters) == "table" and kept.characters or {}
+                        table.insert(kept.characters, party.characters[each])
+                    end
+                end
+                table.sort(kept.characters)
+                if kept.dungeon == nil then
+                    kept.dungeon = party.dungeon
+                end
             elseif mine and (last == nil or party.at > last) then
                 table.insert(into.groupHistory, copy(party))
             end

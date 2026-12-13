@@ -319,7 +319,10 @@ function Network:Heard(message, heardAt)
         elseif handed and options.now() - held.heard < GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS then
             -- Heard live since logging in: newer than any handed copy.
             return
-        elseif held.signature == signature then
+        elseif held.signature == signature
+            and options.now() - held.heard < GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS
+        then
+            -- A keep-alive; one heard again after going stale changed back.
             changed = false
         end
     end

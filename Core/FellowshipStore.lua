@@ -408,11 +408,12 @@ function Store:fellowshipRootsFor(guild, key, except)
         if other.status == links.STATUS_LINKED and type(self.database.guilds[otherKey]) == "table" then
             local root = self:sharedKey(otherKey) or otherKey
             -- A linked guild still sharing the partition of a guild that
-            -- left the Fellowship (it hasn't logged in since): its own.
+            -- left the Fellowship (it hasn't logged in since) splits off
+            -- first, taking what it built there; left out when it can't.
             if not view.linked[string.sub(root, 1, #root - #suffix)] then
-                root = otherKey
+                root = (root == otherKey or self:split(other, otherKey, root)) and otherKey or nil
             end
-            if not seen[root] then
+            if root ~= nil and not seen[root] then
                 seen[root] = true
                 table.insert(roots, root)
             end

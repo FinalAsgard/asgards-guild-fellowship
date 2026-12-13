@@ -414,6 +414,18 @@ test.test("greater network: an expiry is still told when a read saw it stale fir
     test.assertEqual(2, world.changed, "the expiry still tells the page")
 end)
 
+test.test("greater network: the same presence heard again after it went stale tells the page", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.net:Refresh()
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } })
+    world.now = world.now + Network.PRESENCE_STALE_SECONDS
+    test.assertEqual(0, #world.net:Presences(), "the page reads it stale")
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } })
+    test.assertEqual(2, world.changed, "back: the page is told")
+    test.assertEqual(1, #world.net:Presences())
+end)
+
 test.test("greater network: our presence put back after another add-on changed it goes out soon", function()
     local world = network()
     local Network = world.addon.GreaterFellowshipNetwork
