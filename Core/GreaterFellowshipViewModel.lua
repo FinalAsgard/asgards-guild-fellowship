@@ -2,7 +2,9 @@ local _, addon = ...
 
 -- The Greater Fellowship page's rows (boards P4, P5). Everyone sees the
 -- partner guilds we share the LFG Board with; officers also get the Join
--- switch, every partner we list with its status, Add partner and Remove.
+-- switch, requests from Fellowships that added us (Accept, Ignore), every
+-- partner we list with its status, Add partner and Remove, and the
+-- Ignored requests, each with Accept.
 -- Pure: PartnerLinks' state and the formatters are handed in.
 local GreaterFellowshipViewModel = {
     SWITCH_LABEL = "Join the Greater Fellowship",
@@ -11,6 +13,8 @@ local GreaterFellowshipViewModel = {
         .. " Partners.",
     MEMBER_OFF = "Your guild hasn't joined the Greater Fellowship. Officers can turn it on here.",
     HEADING = "Partner guilds",
+    REQUESTS_HEADING = "Requests",
+    IGNORED = "Ignored requests",
     OFFICER_LEGEND = "Two Fellowships connect once each adds the other.",
     MEMBER_LEGEND = "Officers manage partners.",
     OFFICER_EMPTY = "No partner guilds yet. Add one by its exact name.",
@@ -45,7 +49,9 @@ end
 --   nameOf      function(key) -> a character's name to show
 -- Returns nil outside a guild, else { canEdit, on, intro?, heading, legend,
 -- partners = { { name, sub, status, statusText, dot, canRemove } }, empty
--- (text while there are no rows, else nil) }.
+-- (text while there are no rows, else nil), requests = { { name, title,
+-- sub, dot } } and ignored = { { name, sub } } (officers only, else empty),
+-- ignoredLabel ("Ignored requests (n)", or nil with none) }.
 function GreaterFellowshipViewModel.Build(inputs)
     local state = inputs.state
     if state == nil then
@@ -89,6 +95,30 @@ function GreaterFellowshipViewModel.Build(inputs)
             })
         end
     end
+    local requests, ignored = {}, {}
+    if canEdit then
+        for index = 1, #(state.incoming or {}) do
+            local request = state.incoming[index]
+            local with = withText(request)
+            local heard = request.heard and date(request.heard) or nil
+            local sub = with
+            if heard ~= nil then
+                sub = with and (with .. " \194\183 " .. heard) or heard
+            end
+            table.insert(requests, { name = request.name, title = request.name .. " added you as a partner",
+                sub = sub or "", dot = "gold" })
+        end
+        for index = 1, #(state.ignored or {}) do
+            local guild = state.ignored[index]
+            local with = withText(guild)
+            local at = guild.ignoredAt and ("ignored " .. date(guild.ignoredAt)) or nil
+            local sub = with
+            if at ~= nil then
+                sub = with and (with .. " \194\183 " .. at) or ("Ignored " .. date(guild.ignoredAt))
+            end
+            table.insert(ignored, { name = guild.name, sub = sub or "" })
+        end
+    end
     local intro
     if not canEdit then
         intro = state.on and GreaterFellowshipViewModel.MEMBER_INTRO or GreaterFellowshipViewModel.MEMBER_OFF
@@ -100,6 +130,9 @@ function GreaterFellowshipViewModel.Build(inputs)
         heading = GreaterFellowshipViewModel.HEADING,
         legend = canEdit and GreaterFellowshipViewModel.OFFICER_LEGEND or GreaterFellowshipViewModel.MEMBER_LEGEND,
         partners = rows,
+        requests = requests,
+        ignored = ignored,
+        ignoredLabel = ignored[1] ~= nil and (GreaterFellowshipViewModel.IGNORED .. " (" .. #ignored .. ")") or nil,
         empty = rows[1] == nil and (canEdit and GreaterFellowshipViewModel.OFFICER_EMPTY
             or GreaterFellowshipViewModel.MEMBER_EMPTY) or nil,
     }

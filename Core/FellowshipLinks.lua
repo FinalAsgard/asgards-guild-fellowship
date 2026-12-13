@@ -20,6 +20,8 @@ local _, addon = ...
 --                     Fellowship (see PartnerLinks)
 --   partner:<guild>   "1" while the Fellowship lists <guild> as a partner,
 --                     "" once it doesn't
+--   ignored:<guild>   "1" while the Fellowship ignores <guild>'s partner
+--                     request, "" once it doesn't
 -- The newest card per subject wins (value time, then author), wherever it
 -- was held, so every add-on settles on the same Fellowship.
 --
@@ -112,8 +114,12 @@ function FellowshipLinks.PartnerSubject(guild)
     return "partner:" .. guild
 end
 
+function FellowshipLinks.IgnoredSubject(guild)
+    return "ignored:" .. guild
+end
+
 -- What a fellowship card's subject is about: "list", from, to; "tag",
--- guild; "partner", guild; "home"; "mainInHome"; "channel"; "greater"; or
+-- guild; "partner", guild; "ignored", guild; "home"; "mainInHome"; "channel"; "greater"; or
 -- nil.
 function FellowshipLinks.ParseSubject(subject)
     if subject == FellowshipLinks.HOME_SUBJECT or subject == FellowshipLinks.MAIN_IN_HOME_SUBJECT
@@ -136,13 +142,17 @@ function FellowshipLinks.ParseSubject(subject)
     if guild ~= nil and FellowshipLinks.IsGuildName(guild) then
         return "partner", guild
     end
+    guild = string.match(subject, "^ignored:(.+)$")
+    if guild ~= nil and FellowshipLinks.IsGuildName(guild) then
+        return "ignored", guild
+    end
     return nil
 end
 
 -- Whether `card`'s subject and value make sense for a fellowship card.
 function FellowshipLinks.IsValid(card)
     local what = FellowshipLinks.ParseSubject(card.s)
-    if what == "list" or what == "partner" or what == FellowshipLinks.MAIN_IN_HOME_SUBJECT
+    if what == "list" or what == "partner" or what == "ignored" or what == FellowshipLinks.MAIN_IN_HOME_SUBJECT
         or what == FellowshipLinks.GREATER_SUBJECT
     then
         return card.v == "1" or card.v == ""

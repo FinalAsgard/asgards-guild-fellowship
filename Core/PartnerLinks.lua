@@ -10,12 +10,16 @@ local _, addon = ...
 --   greater           "1" while we've joined the Greater Fellowship
 --   partner:<guild>   "1" while we list <guild> as a partner, "" once we
 --                     don't (a tombstone, so it beats the older listing)
+--   ignored:<guild>   "1" while we ignore <guild>'s request, "" once we
+--                     don't
 -- What they decide reaches us as presences (GreaterFellowshipNetwork): each
 -- names a Fellowship's guilds and the guilds it lists as partners.
 --
 -- A partner we list is connected once its Fellowship's presence lists any
 -- of our guilds; until then it's waiting. A Fellowship whose presence lists
--- us while we list none of its guilds is incoming. Removing from either
+-- us while we list none of its guilds is incoming, until an officer
+-- accepts (lists it) or ignores it; ignored, it waits on the Ignored list,
+-- where it can still be accepted. Removing from either
 -- side disconnects both: our tombstone drops the row, theirs drops us from
 -- their presence.
 --
@@ -41,6 +45,11 @@ end
 -- We list (or, `listed` false, stop listing) `guild` as a partner.
 function PartnerLinks.PartnerCard(guild, listed, author, now)
     return card(Links.PartnerSubject(guild), listed and "1" or "", author, now)
+end
+
+-- We ignore (or, `ignored` false, stop ignoring) `guild`'s request.
+function PartnerLinks.IgnoredCard(guild, ignored, author, now)
+    return card(Links.IgnoredSubject(guild), ignored and "1" or "", author, now)
 end
 
 local function setOf(list)
@@ -77,8 +86,12 @@ end
 --              just `name`), listedAt, listedBy }, connected first, then
 --              by name
 --   incoming   a row per Fellowship whose presence lists us while we list
---              none of its guilds: { name (its first guild), status,
---              guilds }, by name
+--              none of its guilds nor ignore any: { name (its first
+--              guild), status, guilds, heard (when its presence was last
+--              heard) }, by name
+--   ignored    a row per guild we ignore and don't list: { name, guilds
+--              (its Fellowship's, when its presence is heard, else just
+--              `name`), ignoredAt }, by name
 --   connected  how many partner Fellowships are connected
 function PartnerLinks.Resolve(view, cards, presences)
     local linked = {}
@@ -91,13 +104,18 @@ function PartnerLinks.Resolve(view, cards, presences)
     end
     local held = Links.Newest(cards)
     local switch = held[Links.GREATER_SUBJECT]
-    local listedCards = {}
+    local listedCards, ignoredCards = {}, {}
     local subject, chosen
     for subject, chosen in pairs(held) do
         local what, guild = Links.ParseSubject(subject)
         if what == "partner" and chosen.v == "1" and not linked[guild] then
             listedCards[guild] = chosen
+        elseif what == "ignored" and chosen.v == "1" and not linked[guild] then
+            ignoredCards[guild] = chosen
         end
+    end
+    for name in pairs(listedCards) do
+        ignoredCards[name] = nil
     end
     -- Each other Fellowship's presence, and whether it lists us.
     local others = {}
@@ -115,7 +133,7 @@ function PartnerLinks.Resolve(view, cards, presences)
             for name in pairs(setOf(presence.partners)) do
                 listsUs = listsUs or linked[name] == true
             end
-            table.insert(others, { guilds = guilds, listsUs = listsUs })
+            table.insert(others, { guilds = guilds, listsUs = listsUs, heard = presence.heard })
         end
     end
     local function presenceOf(guild)
@@ -157,9 +175,15 @@ function PartnerLinks.Resolve(view, cards, presences)
     local incoming = {}
     for index = 1, #others do
         local presence = others[index]
-        if presence.listsUs and rowOf[presence] == nil then
+        local ignoredOne = false
+        local guild
+        for guild in pairs(presence.guilds) do
+            ignoredOne = ignoredOne or ignoredCards[guild] ~= nil
+        end
+        if presence.listsUs and rowOf[presence] == nil and not ignoredOne then
             local guilds = sorted(presence.guilds)
-            table.insert(incoming, { name = guilds[1], status = PartnerLinks.STATUS_INCOMING, guilds = guilds })
+            table.insert(incoming, { name = guilds[1], status = PartnerLinks.STATUS_INCOMING, guilds = guilds,
+                heard = presence.heard })
         end
     end
     table.sort(incoming, function(a, b)
@@ -171,8 +195,17 @@ function PartnerLinks.Resolve(view, cards, presences)
             connected = connected + 1
         end
     end
+    local ignored = {}
+    local ignoredNames = sorted(ignoredCards)
+    for index = 1, #ignoredNames do
+        local guild = ignoredNames[index]
+        local presence = presenceOf(guild)
+        table.insert(ignored, { name = guild, guilds = presence ~= nil and sorted(presence.guilds) or { guild },
+            ignoredAt = ignoredCards[guild].t })
+    end
     return {
         on = switch ~= nil and switch.v == "1",
+        ignored = ignored,
         listed = listed,
         partners = partners,
         incoming = incoming,

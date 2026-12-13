@@ -1470,6 +1470,12 @@ if clientProfile.supported then
                         onRemove = function(name)
                             addon.fellowship.removePartner(name)
                         end,
+                        onAccept = function(name)
+                            addon.fellowship.acceptPartner(name)
+                        end,
+                        onIgnore = function(name)
+                            addon.fellowship.ignorePartner(name)
+                        end,
                     })
                 end,
                 onShow = function()
@@ -5884,6 +5890,37 @@ if clientProfile.supported then
         end)
         if not done then
             addon.fellowship.tell("Couldn't add " .. name .. ": " .. tostring(reason) .. ".")
+        end
+        return done
+    end
+    -- Accepts `name`'s request (or an ignored one): lists it as a partner,
+    -- and stops ignoring it.
+    addon.fellowship.acceptPartner = function(name)
+        local state = addon.fellowship.partners()
+        local done, reason = addon.fellowship.write(function(_, author, now)
+            return addon.PartnerLinks.PartnerCard(name, true, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't accept " .. tostring(name) .. ": " .. tostring(reason) .. ".")
+            return false
+        end
+        local index
+        for index = 1, #((state and state.ignored) or {}) do
+            if state.ignored[index].name == name then
+                addon.fellowship.write(function(_, author, now)
+                    return addon.PartnerLinks.IgnoredCard(name, false, author, now)
+                end)
+            end
+        end
+        return true
+    end
+    -- Ignores `name`'s request, for every officer in the Fellowship.
+    addon.fellowship.ignorePartner = function(name)
+        local done, reason = addon.fellowship.write(function(_, author, now)
+            return addon.PartnerLinks.IgnoredCard(name, true, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't ignore " .. tostring(name) .. ": " .. tostring(reason) .. ".")
         end
         return done
     end

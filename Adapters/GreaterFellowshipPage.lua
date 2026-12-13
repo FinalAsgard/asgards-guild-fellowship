@@ -2,8 +2,10 @@ local _, addon = ...
 
 -- The Greater Fellowship page (boards P4, P5): the partner guilds our
 -- Fellowship shares the LFG Board with. Officers get the Join switch,
--- every partner we list with its status, a box to add one by its exact
--- name, and Remove; members see the connected partners read-only.
+-- requests from Fellowships that added us (Ignore, Accept), every partner
+-- we list with its status, a box to add one by its exact name, Remove, and
+-- a collapsed Ignored requests list, each with Accept; members see the
+-- connected partners read-only.
 --
 -- options:
 --   view()          -> GreaterFellowshipViewModel.Build's view, or nil
@@ -11,12 +13,16 @@ local _, addon = ...
 --   onSwitch(on)    turns the Join switch on or off
 --   onAdd(name)     -> true, or false (it says why)
 --   onRemove(name)  stops listing `name` as a partner
+--   onAccept(name)  lists `name` (a request, or an ignored one) as a partner
+--   onIgnore(name)  ignores `name`'s request
 local Theme = addon.Theme
 
 local GreaterFellowshipPage = {
     WIDTH = 700,
     SWITCH_HEIGHT = 58,
     ROW_HEIGHT = 46,
+    REQUEST_HEIGHT = 50,
+    REQUEST_GAP = 6,
     INPUT_ROW_HEIGHT = 50,
     STATUS_WIDTH = 220,
     ACTION_WIDTH = 32,
@@ -82,6 +88,10 @@ function Page:build()
     self.intro:SetPoint("RIGHT", column, "RIGHT", 0, 0)
     self.intro:SetJustifyH("LEFT")
 
+    -- Officers: requests from Fellowships that added us.
+    self.requestsHeading = ui:SectionLabel(column, addon.GreaterFellowshipViewModel.REQUESTS_HEADING)
+    self.requestRows = {}
+
     self.heading = ui:SectionLabel(column, addon.GreaterFellowshipViewModel.HEADING)
     self.legend = ui:Text(column, "", "regular", "small", "label")
 
@@ -109,6 +119,16 @@ function Page:build()
     self.nameBox.box:SetScript("OnEnterPressed", function()
         owner:Add()
     end)
+
+    -- Officers: Ignored requests (n), collapsed until clicked.
+    self.ignoredToggle = ui:TextButton(column, "", 160, function()
+        owner.ignoredOpen = not owner.ignoredOpen
+        owner:Refresh()
+    end)
+    self.ignoredTable = ui:Panel(column, { radius = Theme.RADIUS.button, fill = "surface" })
+    self.ignoredTable:SetPoint("TOPLEFT", self.ignoredToggle, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    self.ignoredTable:SetPoint("RIGHT", column, "RIGHT", 0, 0)
+    self.ignoredRows = {}
 
     self.empty = ui:Text(column, GreaterFellowshipPage.NOT_IN_GUILD, "regular", "body", "muted")
     self.empty:SetPoint("TOPLEFT", column, "TOPLEFT", 0, 0)
@@ -168,6 +188,75 @@ function Page:row(index)
     return row
 end
 
+-- Request `index`'s card, made on first use: a gold dot, "<Guild> added
+-- you as a partner", the line under it, Ignore and Accept.
+function Page:requestRow(index)
+    local row = self.requestRows[index]
+    if row ~= nil then
+        return row
+    end
+    local ui, owner = self.ui, self
+    row = ui:Panel(self.column, { radius = Theme.RADIUS.button, fill = "surface", border = "gold" })
+    row:SetHeight(GreaterFellowshipPage.REQUEST_HEIGHT)
+    row.dot = row:CreateTexture(nil, "ARTWORK")
+    row.dot:SetTexture(Theme.TEXTURES.rounded)
+    row.dot:SetSize(7, 7)
+    row.dot:SetPoint("LEFT", row, "LEFT", Theme.SPACING.m, 0)
+    row.dot:SetVertexColor(Theme.Color("gold"))
+    row.accept = ui:Button(row, "Accept", "primary", function(self)
+        owner:call("onAccept", self.guild)
+        owner:Refresh()
+    end)
+    row.accept:SetWidth(80)
+    row.accept:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.m, 0)
+    row.ignore = ui:Button(row, "Ignore", "secondary", function(self)
+        owner:call("onIgnore", self.guild)
+        owner:Refresh()
+    end)
+    row.ignore:SetWidth(80)
+    row.ignore:SetPoint("RIGHT", row.accept, "LEFT", -Theme.SPACING.s, 0)
+    row.title = ui:Text(row, "", "semibold", "body", "text")
+    row.title:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m + 7 + Theme.SPACING.s, -10)
+    row.title:SetPoint("RIGHT", row.ignore, "LEFT", -Theme.SPACING.m, 0)
+    row.title:SetJustifyH("LEFT")
+    row.sub = ui:Text(row, "", "regular", "small", "label")
+    row.sub:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -3)
+    row.sub:SetPoint("RIGHT", row.ignore, "LEFT", -Theme.SPACING.m, 0)
+    row.sub:SetJustifyH("LEFT")
+    self.requestRows[index] = row
+    return row
+end
+
+-- Ignored request `index`'s row, made on first use: the guild, the line
+-- under it, and Accept.
+function Page:ignoredRow(index)
+    local row = self.ignoredRows[index]
+    if row ~= nil then
+        return row
+    end
+    local ui, owner = self.ui, self
+    row = ui:frame("Frame", self.ignoredTable)
+    row:SetHeight(GreaterFellowshipPage.ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", self.ignoredTable, "TOPLEFT", 0, -(index - 1) * GreaterFellowshipPage.ROW_HEIGHT)
+    row:SetPoint("RIGHT", self.ignoredTable, "RIGHT", 0, 0)
+    row.accept = ui:Button(row, "Accept", "secondary", function(self)
+        owner:call("onAccept", self.guild)
+        owner:Refresh()
+    end)
+    row.accept:SetWidth(80)
+    row.accept:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.m, 0)
+    row.name = ui:Text(row, "", "semibold", "body", "muted")
+    row.name:SetPoint("TOPLEFT", row, "TOPLEFT", Theme.SPACING.m, -9)
+    row.name:SetPoint("RIGHT", row.accept, "LEFT", -Theme.SPACING.m, 0)
+    row.name:SetJustifyH("LEFT")
+    row.sub = ui:Text(row, "", "regular", "small", "label")
+    row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -3)
+    row.sub:SetPoint("RIGHT", row.accept, "LEFT", -Theme.SPACING.m, 0)
+    row.sub:SetJustifyH("LEFT")
+    self.ignoredRows[index] = row
+    return row
+end
+
 function Page:fill(row, partner)
     row.name:SetText(partner.name)
     row.sub:SetText(partner.sub or "")
@@ -192,7 +281,11 @@ function Page:Refresh()
     if view == nil then
         self.switch:Hide()
         self.intro:Hide()
+        self.requestsHeading:Hide()
+        self.ignoredToggle:Hide()
+        self.ignoredTable:Hide()
         self.shownRows = 0
+        self:showRequests({})
         return
     end
     local canEdit = view.canEdit == true
@@ -200,8 +293,9 @@ function Page:Refresh()
     self.toggle:SetOn(view.on == true)
     setShown(self.intro, view.intro ~= nil)
     self.intro:SetText(view.intro or "")
-    -- The heading sits under the switch (officers) or the intro (members).
-    local above = canEdit and self.switch or self.intro
+    -- The heading sits under the requests, else the switch (officers) or
+    -- the intro (members).
+    local above = self:showRequests(view.requests or {}) or (canEdit and self.switch or self.intro)
     self.heading:ClearAllPoints()
     self.heading:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -Theme.SPACING.l)
     self.legend:ClearAllPoints()
@@ -231,6 +325,60 @@ function Page:Refresh()
     self.inputRow:SetPoint("RIGHT", self.table, "RIGHT", 0, 0)
     self.table:SetHeight(lines * GreaterFellowshipPage.ROW_HEIGHT
         + (canEdit and GreaterFellowshipPage.INPUT_ROW_HEIGHT or 0))
+    self:showIgnored(view)
+end
+
+-- Lays out `requests` under the switch, with their heading. Returns the
+-- last card, or nil with none.
+function Page:showRequests(requests)
+    setShown(self.requestsHeading, requests[1] ~= nil)
+    self.requestsHeading:ClearAllPoints()
+    self.requestsHeading:SetPoint("TOPLEFT", self.switch, "BOTTOMLEFT", 0, -Theme.SPACING.l)
+    local above = self.requestsHeading
+    local index
+    for index = 1, #requests do
+        local row = self:requestRow(index)
+        row.title:SetText(requests[index].title)
+        row.sub:SetText(requests[index].sub or "")
+        row.accept.guild = requests[index].name
+        row.ignore.guild = requests[index].name
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, index == 1 and -Theme.SPACING.s
+            or -GreaterFellowshipPage.REQUEST_GAP)
+        row:SetPoint("RIGHT", self.column, "RIGHT", 0, 0)
+        row:Show()
+        above = row
+    end
+    self.shownRequests = #requests
+    for index = #requests + 1, #self.requestRows do
+        self.requestRows[index]:Hide()
+    end
+    return requests[1] ~= nil and above or nil
+end
+
+-- The Ignored requests line under the partners, and its list while open.
+function Page:showIgnored(view)
+    local ignored = view.ignored or {}
+    local shown = view.ignoredLabel ~= nil
+    setShown(self.ignoredToggle, shown)
+    self.ignoredToggle:ClearAllPoints()
+    self.ignoredToggle:SetPoint("TOPLEFT", self.table, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.ignoredToggle.label:SetText(((self.ignoredOpen and shown) and "- " or "+ ") .. (view.ignoredLabel or ""))
+    local open = shown and self.ignoredOpen == true
+    setShown(self.ignoredTable, open)
+    local index
+    for index = 1, #ignored do
+        local row = self:ignoredRow(index)
+        row.name:SetText(ignored[index].name)
+        row.sub:SetText(ignored[index].sub or "")
+        row.accept.guild = ignored[index].name
+        setShown(row, open)
+    end
+    self.shownIgnored = open and #ignored or 0
+    for index = #ignored + 1, #self.ignoredRows do
+        self.ignoredRows[index]:Hide()
+    end
+    self.ignoredTable:SetHeight(math.max(#ignored, 1) * GreaterFellowshipPage.ROW_HEIGHT)
 end
 
 -- Adds the guild typed in the box as a partner.
@@ -258,6 +406,25 @@ function Page:ConfirmRemove(guild)
             owner:Refresh()
         end,
     })
+end
+
+-- The request cards and ignored rows on show, for tests.
+function Page:Requests()
+    local shown = {}
+    local index
+    for index = 1, self.shownRequests or 0 do
+        shown[index] = self.requestRows[index]
+    end
+    return shown
+end
+
+function Page:IgnoredRows()
+    local shown = {}
+    local index
+    for index = 1, self.shownIgnored or 0 do
+        shown[index] = self.ignoredRows[index]
+    end
+    return shown
 end
 
 -- The rows on show, for tests.

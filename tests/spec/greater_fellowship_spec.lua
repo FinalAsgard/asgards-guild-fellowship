@@ -118,6 +118,35 @@ test.test("partner links: removing from either side disconnects both, the newest
     test.assertFalse(state.on)
 end)
 
+test.test("partner links: Ignore moves a request to the Ignored list; Accept from either lists it", function()
+    local Partners = load().PartnerLinks
+    local presences = { { guilds = { IV, "Iron Reserve" }, partners = { AG }, heard = 50 } }
+    local cards = {}
+
+    local state = Partners.Resolve(VIEW, cards, presences)
+    test.assertEqual(1, #state.incoming)
+    test.assertEqual(50, state.incoming[1].heard)
+    test.assertEqual(0, #state.ignored)
+
+    -- Ignoring either of its guilds ignores the whole Fellowship's request.
+    table.insert(cards, Partners.IgnoredCard(IV, true, "officer2", 60))
+    test.assertTrue(load().FellowshipLinks.IsValid(Partners.IgnoredCard(IV, true, "officer2", 60)))
+    state = Partners.Resolve(VIEW, cards, presences)
+    test.assertEqual(0, #state.incoming)
+    test.assertEqual(1, #state.ignored)
+    test.assertEqual(IV, state.ignored[1].name)
+    test.assertEqual("Iron Reserve,Iron Vanguard", table.concat(state.ignored[1].guilds, ","))
+    test.assertEqual(60, state.ignored[1].ignoredAt)
+    -- Still ignored with nobody hearing them.
+    test.assertEqual(IV, Partners.Resolve(VIEW, cards, {}).ignored[1].name)
+
+    -- Accepted: listed, so connected, and off the Ignored list.
+    table.insert(cards, Partners.PartnerCard(IV, true, "me", 70))
+    state = Partners.Resolve(VIEW, cards, presences)
+    test.assertEqual(0, #state.ignored)
+    test.assertEqual("Iron Vanguard=connected(Iron Reserve,Iron Vanguard)", statuses(state))
+end)
+
 -- GreaterFellowshipNetwork --------------------------------------------------------
 
 -- A network over fake parts: `world.officer`, `world.cards` and the clock.
@@ -278,7 +307,10 @@ end)
 local function state(addon)
     local Partners = addon.PartnerLinks
     return Partners.Resolve(VIEW, { Partners.GreaterCard(true, "me", 1), Partners.PartnerCard(BW, true, "brightmane", 10),
-        Partners.PartnerCard(SC, true, "thorgrim", 12) }, { { guilds = { BW, BR }, partners = { AG } } })
+        Partners.PartnerCard(SC, true, "thorgrim", 12), Partners.IgnoredCard("Dawnward Company", true, "me", 14) }, {
+        { guilds = { BW, BR }, partners = { AG } },
+        { guilds = { IV, "Iron Reserve" }, partners = { HALL }, heard = 13 },
+    })
 end
 
 local function build(addon, canEdit)
@@ -314,6 +346,21 @@ test.test("greater view: officers see every partner with its status, the switch,
     test.assertEqual("gold", view.partners[2].dot)
 end)
 
+test.test("greater view: officers see each request and the Ignored requests", function()
+    local addon = load()
+
+    local view = build(addon, true)
+
+    test.assertEqual(1, #view.requests)
+    test.assertEqual("Iron Reserve", view.requests[1].name)
+    test.assertEqual("Iron Reserve added you as a partner", view.requests[1].title)
+    test.assertEqual("With Iron Vanguard \194\183 Dec 13", view.requests[1].sub)
+    test.assertEqual("gold", view.requests[1].dot)
+    test.assertEqual("Ignored requests (1)", view.ignoredLabel)
+    test.assertEqual("Dawnward Company", view.ignored[1].name)
+    test.assertEqual("Ignored Dec 14", view.ignored[1].sub)
+end)
+
 test.test("greater view: members see the connected partners read-only", function()
     local addon = load()
 
@@ -325,6 +372,9 @@ test.test("greater view: members see the connected partners read-only", function
     test.assertEqual(1, #view.partners)
     test.assertEqual("With Bifrost Reserve \194\183 partner since Dec 10", view.partners[1].sub)
     test.assertFalse(view.partners[1].canRemove)
+    test.assertEqual(0, #view.requests, "members never see requests")
+    test.assertEqual(0, #view.ignored)
+    test.assertEqual(nil, view.ignoredLabel)
 
     -- Nothing joined, no partners: say so.
     local empty = addon.GreaterFellowshipViewModel.Build({ state = addon.PartnerLinks.Resolve(VIEW, {}, {}) })
@@ -357,6 +407,12 @@ local function page(canEdit)
         onRemove = function(name)
             table.insert(world.calls, "remove " .. name)
         end,
+        onAccept = function(name)
+            table.insert(world.calls, "accept " .. name)
+        end,
+        onIgnore = function(name)
+            table.insert(world.calls, "ignore " .. name)
+        end,
     })
     return world
 end
@@ -387,4 +443,33 @@ test.test("greater page: a member sees the connected partners, no controls", fun
     test.assertFalse(world.page.switch.shown)
     test.assertFalse(world.page.inputRow.shown)
     test.assertTrue(world.page.intro.shown)
+end)
+
+test.test("greater page: an officer's request has Ignore and Accept; Ignored requests opens on a click", function()
+    local world = page(true)
+
+    local requests = world.page:Requests()
+    test.assertEqual(1, #requests)
+    test.assertEqual("Iron Reserve added you as a partner", requests[1].title:GetText())
+    requests[1].ignore.scripts.OnClick(requests[1].ignore)
+    requests[1].accept.scripts.OnClick(requests[1].accept)
+    test.assertEqual("ignore Iron Reserve,accept Iron Reserve", table.concat(world.calls, ","))
+
+    -- Collapsed until clicked.
+    test.assertTrue(world.page.ignoredToggle.shown)
+    test.assertEqual(0, #world.page:IgnoredRows())
+    world.page.ignoredToggle.scripts.OnClick(world.page.ignoredToggle)
+    local ignored = world.page:IgnoredRows()
+    test.assertEqual(1, #ignored)
+    test.assertEqual("Dawnward Company", ignored[1].name:GetText())
+    ignored[1].accept.scripts.OnClick(ignored[1].accept)
+    test.assertEqual("accept Dawnward Company", world.calls[3])
+end)
+
+test.test("greater page: a member sees no requests and no Ignored list", function()
+    local world = page(false)
+
+    test.assertEqual(0, #world.page:Requests())
+    test.assertFalse(world.page.requestsHeading.shown)
+    test.assertFalse(world.page.ignoredToggle.shown)
 end)
