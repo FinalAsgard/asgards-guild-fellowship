@@ -5560,6 +5560,7 @@ if clientProfile.supported then
         " notes changed; probe sync:" ..
         " guild sync v2's cards per tier, their digest, the official roster's origin, and waiting" ..
         " requests; probe channel: how many messages the linked guilds' Fellowship channel takes;" ..
+        " probe greater: how many the Greater Fellowship's public channel takes;" ..
         " probe log: the" ..
         " guild event log; probe officer: the officer channel; probe ready: the Ready flags on the game's" ..
         " guild roster; officers; probe player <name or" ..
@@ -5581,7 +5582,7 @@ if clientProfile.supported then
                 end
                 if what == "" then
                     client:Print("  Also: " .. addon.Identity.slashCommand ..
-                        " probe sync, probe channel, probe log," ..
+                        " probe sync, probe channel, probe greater, probe log," ..
                         " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
                         " probe lfg, probe menu or probe discord.")
                 end
@@ -5626,6 +5627,17 @@ if clientProfile.supported then
                 rosterController:Print("Fellowship channel probe: listening for " ..
                     addon.FellowshipNetwork.PROBE_SECONDS .. " seconds.")
                 addon.fellowship.network:Probe(function(lines)
+                    local index
+                    for index = 1, #lines do
+                        client:Print("  " .. lines[index])
+                    end
+                end)
+                return
+            end
+            if what == "greater" then
+                rosterController:Print("Greater Fellowship channel probe: listening for " ..
+                    addon.GreaterFellowshipNetwork.PROBE_SECONDS .. " seconds.")
+                addon.fellowship.greaterNetwork:Probe(function(lines)
                     local index
                     for index = 1, #lines do
                         client:Print("  " .. lines[index])
@@ -5712,6 +5724,7 @@ if clientProfile.supported then
             if what ~= "log" then
                 rosterController:Print("Use " .. addon.Identity.slashCommand .. " probe sync, " ..
                     addon.Identity.slashCommand .. " probe channel, " ..
+                    addon.Identity.slashCommand .. " probe greater, " ..
                     addon.Identity.slashCommand .. " probe log, " ..
                     addon.Identity.slashCommand .. " probe officer, " .. addon.Identity.slashCommand ..
                     " probe ready, " ..
@@ -6830,6 +6843,9 @@ if clientProfile.supported then
         end,
         random = function(low, high)
             return client:Random(low, high)
+        end,
+        preciseMs = function()
+            return client:PreciseMilliseconds()
         end,
         after = function(seconds, callback)
             return client:After(seconds, callback)

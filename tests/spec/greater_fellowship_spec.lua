@@ -8,7 +8,7 @@ local AG, HALL = "Asgard's Guild", "Asgard's Hall"
 local BW, BR, SC, IV = "Bifrost Wardens", "Bifrost Reserve", "Silver Covenant", "Iron Vanguard"
 
 local function load()
-    return test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/PartnerLinks.lua",
+    return test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/PartnerLinks.lua", "Core/LfgReach.lua",
         "Core/GreaterFellowshipNetwork.lua", "Core/GreaterFellowshipViewModel.lua")
 end
 
@@ -281,6 +281,41 @@ test.test("greater network: an officer skips its turn when another add-on sent o
     -- Nobody else sent it for a round: our turn.
     world.run(Network.PRESENCE_SECONDS)
     test.assertEqual(1, #world.sent)
+end)
+
+test.test("greater network: the probe sends a burst, counts what comes back, and reports the pacing", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    local reports = {}
+    local function report(lines)
+        table.insert(reports, table.concat(lines, "\n"))
+    end
+
+    -- Not joined: refused with a clear line.
+    world.net:Probe(report)
+    test.assertContains(reports[1], "Not in the Greater Fellowship channel")
+    test.assertEqual(0, #world.sent)
+
+    world.net:Refresh()
+    world.net:Probe(report)
+    test.assertEqual(Network.PROBE_COUNT, #world.sent)
+    world.net:Probe(report)
+    test.assertContains(reports[2], "already running")
+    -- All but one come back, plus someone else's probe, which doesn't count.
+    local index
+    for index = 1, Network.PROBE_COUNT - 1 do
+        world.net:Heard(world.sent[index])
+    end
+    world.net:Heard({ v = 1, t = "gf-probe", p = "someone else's", n = 1 })
+    test.assertEqual(0, #world.net:Presences(), "a probe is never a presence")
+    world.run(Network.PROBE_SECONDS)
+
+    local result = reports[3]
+    test.assertContains(result, "sent " .. Network.PROBE_COUNT .. " probe messages at once")
+    test.assertContains(result, "Heard back " .. (Network.PROBE_COUNT - 1) .. " of them in " .. Network.PROBE_SECONDS
+        .. " seconds")
+    test.assertContains(result, "Current pacing: shared listings again every 5 minutes, dropped after 12;"
+        .. " presence every 10-15 minutes, dropped after 35.")
 end)
 
 test.test("greater network: a presence handed over at login keeps its age and never replaces a newer one", function()

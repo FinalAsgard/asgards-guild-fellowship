@@ -43,6 +43,12 @@ local GreaterFellowshipNetwork = {
     PRESENCE_STALE_SECONDS = 35 * 60,
     -- The most guilds a presence names, of either kind.
     MAX_GUILDS = 20,
+    -- `/agf probe greater`: how many messages it sends at once, and how
+    -- long it listens for them coming back. The pacing it measures is
+    -- tuned here (presence) and in LfgReach (the listings' keep-alive).
+    PROBE_COUNT = 20,
+    PROBE_SECONDS = 20,
+    TYPE_PROBE = "gf-probe",
 }
 addon.GreaterFellowshipNetwork = GreaterFellowshipNetwork
 
@@ -243,6 +249,9 @@ end
 -- Fellowship was heard saying since.
 function Network:Heard(message, heardAt)
     local options = self.options
+    if self:heardProbe(message) then
+        return
+    end
     if self.joined == nil or not GreaterFellowshipNetwork.IsPresence(message) then
         return
     end
@@ -307,4 +316,78 @@ function Network:Presences()
     end
     self.presences = fresh
     return fresh
+end
+
+-- The probe ----------------------------------------------------------------------
+
+local function minutes(seconds)
+    return string.format("%g", seconds / 60)
+end
+
+-- `/agf probe greater`: sends PROBE_COUNT messages to the public channel
+-- at once and listens PROBE_SECONDS for them coming back. Reports what went
+-- out, what came back, how fast, and the pacing in use, through
+-- `report(lines)`.
+function Network:Probe(report)
+    local options = self.options
+    if self.joined == nil then
+        report({ "Not in the Greater Fellowship channel: the Join switch is off, or the channel isn't joined yet." })
+        return
+    end
+    if self.probe ~= nil then
+        report({ "A Greater Fellowship probe is already running." })
+        return
+    end
+    local function clock()
+        if options.preciseMs ~= nil and options.preciseMs() ~= nil then
+            return options.preciseMs()
+        end
+        return (options.now() or 0) * 1000
+    end
+    local probe = { id = tostring(options.random(1, 999999)), heard = 0, sent = 0, started = clock(), clock = clock }
+    self.probe = probe
+    local index
+    for index = 1, GreaterFellowshipNetwork.PROBE_COUNT do
+        if options.comm:BroadcastGreater({ v = GreaterFellowshipNetwork.VERSION, t = GreaterFellowshipNetwork.TYPE_PROBE,
+            p = probe.id, n = index })
+        then
+            probe.sent = probe.sent + 1
+        end
+    end
+    local function finish()
+        self.probe = nil
+        local seconds = probe.last and (probe.last - probe.started) / 1000 or nil
+        local lines = {
+            "Greater Fellowship channel " .. tostring(self.joined) .. ": sent " .. probe.sent
+                .. " probe messages at once.",
+            "Heard back " .. probe.heard .. " of them in " .. GreaterFellowshipNetwork.PROBE_SECONDS .. " seconds.",
+        }
+        if seconds ~= nil and seconds > 0 then
+            table.insert(lines, string.format("The last came back after %.1f seconds: about %.1f messages a second.",
+                seconds, probe.heard / seconds))
+        end
+        local reach = addon.LfgReach
+        table.insert(lines, "Current pacing: shared listings again every " .. minutes(reach.PARTNER_KEEPALIVE_SECONDS)
+            .. " minutes, dropped after " .. minutes(reach.PARTNER_STALE_SECONDS) .. "; presence every "
+            .. minutes(GreaterFellowshipNetwork.PRESENCE_SECONDS) .. "-"
+            .. minutes(GreaterFellowshipNetwork.PRESENCE_SECONDS + GreaterFellowshipNetwork.PRESENCE_JITTER_SECONDS)
+            .. " minutes, dropped after " .. minutes(GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS) .. ".")
+        report(lines)
+    end
+    if not options.after(GreaterFellowshipNetwork.PROBE_SECONDS, finish) then
+        finish()
+    end
+end
+
+-- Whether `message` is one of the running probe's own, come back: it counts.
+function Network:heardProbe(message)
+    local probe = self.probe
+    if type(message) ~= "table" or message.t ~= GreaterFellowshipNetwork.TYPE_PROBE then
+        return false
+    end
+    if probe ~= nil and message.p == probe.id then
+        probe.heard = probe.heard + 1
+        probe.last = probe.clock()
+    end
+    return true
 end
