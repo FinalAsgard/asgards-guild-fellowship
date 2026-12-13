@@ -869,6 +869,30 @@ test.test("a guild that unlinks goes back to its own partition, with its Friends
     test.assertEqual(2, #database.guilds["Knights of Camelot-Area52"].groupHistory, "nothing deleted")
 end)
 
+test.test("an unlinked guild keeps sharing while the shared partition can't be read", function()
+    local store, database, addon = linkedStore(mutual)
+    local hall = store:Partition(HALL)
+    addon.CardStore.Create(hall:GetCards()):Merge(addon.FellowshipLinks.ListCard(HALL.name, GUILD.name, false,
+        "forge-area52", 30))
+    database.guilds["Knights of Camelot-Area52"].groupHistory = "bad"
+
+    local again = addon.FellowshipStore.Create(database)
+    test.assertEqual(nil, (again:Partition(HALL)))
+    test.assertEqual("Knights of Camelot-Area52", database.sharedWith["Iron Vanguard-Area52"], "nothing changed")
+    test.assertEqual(nil, database.guilds["Iron Vanguard-Area52"], "no store made for it")
+end)
+
+test.test("Friends show at most the slots' worth of players; the rest wait for a free slot", function()
+    local store = newStore(foundationRoot())
+    local partition = store:Partition(GUILD)
+    partition.data.friends = { "a-area52", "b-area52", "c-area52", "d-area52", "e-area52", "f-area52" }
+    test.assertEqual("a-area52,b-area52,c-area52,d-area52,e-area52", table.concat(partition:GetFriends(), ","))
+    local ok = partition:AddFriend("g-area52")
+    test.assertFalse(ok)
+    test.assertTrue(partition:RemoveFriend("a-area52"))
+    test.assertEqual("b-area52,c-area52,d-area52,e-area52,f-area52", table.concat(partition:GetFriends(), ","))
+end)
+
 test.test("each guild keeps its own recruiting, Guild Log, requirements, checks and placement rules", function()
     local store, database = linkedStore(mutual)
     local camelot, hall = store:Partition(GUILD), store:Partition(HALL)

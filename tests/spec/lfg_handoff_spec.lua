@@ -136,6 +136,20 @@ test.test("lfg handoff: a listing heard live, or seen ending, since login is nev
     test.assertFalse(board:Gone("brakk-camelot"))
 end)
 
+test.test("lfg handoff: an expired copy never blocks a fresher one", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local stale = addon.LfgReach.PARTNER_STALE_SECONDS
+    local place = function(message, sender)
+        return string.lower(sender), addon.LfgReach.PARTNER, message.g
+    end
+    test.assertEqual(1, addon.LfgHandoff.Merge(board, { { m = listing(), sd = "Valindra-Camelot", ag = stale - 1 } },
+        1000, place))
+    test.assertEqual(1, addon.LfgHandoff.Merge(board, { { m = listing({ no = "fresh" }), sd = "Valindra-Camelot", ag = 1 } },
+        1002, place))
+    test.assertEqual("fresh", board:Get("valindra-camelot", 1002).note)
+end)
+
 test.test("lfg board: partner groups from guilds no longer connected are dropped", function()
     local addon = load()
     local board = addon.LfgBoard.Create()

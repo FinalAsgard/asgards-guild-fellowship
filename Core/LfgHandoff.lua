@@ -136,7 +136,7 @@ end
 -- Merges answer `entries` into `board` at `now`. `place(message, sender)`
 -- says where each goes: (key, scope, guild), or nil to drop it (not a
 -- connected partner's, hidden, full, or our own). An entry is skipped when
--- the board already holds that leader's listing or saw it end: whatever we
+-- the board holds that leader's listing (still fresh) or saw it end: whatever we
 -- heard live since logging in is newer than the copy, whose age doesn't
 -- count its time in transit. Returns how many were taken.
 function LfgHandoff.Merge(board, entries, now, place)
@@ -149,7 +149,7 @@ function LfgHandoff.Merge(board, entries, now, place)
         if heardAt ~= nil then
             key, scope, guild = place(entry.m, entry.sd)
         end
-        if key ~= nil and scope ~= nil and board.listings[key] == nil and not board:Gone(key) then
+        if key ~= nil and scope ~= nil and board:Get(key, now) == nil and not board:Gone(key) then
             board:OnListing(entry.m, key, entry.sd, heardAt, scope, guild)
             taken = taken + 1
         end

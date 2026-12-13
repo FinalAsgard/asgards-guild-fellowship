@@ -291,6 +291,11 @@ function Network:Heard(message, heardAt)
             if not handed then
                 self.heardAt, self.heardSignature = now, GreaterFellowshipNetwork.Signature(message)
                 self.advertised = #message.p > 0
+                -- Another add-on said something else since we sent ours: ours
+                -- no longer stands, so saying it again isn't a repeat.
+                if self.sentSignature ~= nil and self.sentSignature ~= self.heardSignature then
+                    self.sentAt, self.sentSignature = nil, nil
+                end
             end
             return
         end
@@ -332,14 +337,16 @@ end
 
 -- Drops the presences gone stale, telling onChanged when any went.
 function Network:Expire()
-    local before = #self.presences
-    if #self:Presences() < before then
+    local fresh = self:Presences()
+    if #fresh < #self.presences then
+        self.presences = fresh
         self.options.onChanged()
     end
 end
 
 -- The other Fellowships' presences heard in the last
--- PRESENCE_STALE_SECONDS: each { guilds, partners, heard }.
+-- PRESENCE_STALE_SECONDS: each { guilds, partners, heard }. Reading leaves
+-- the stale ones in place for Expire, which drops them and says so.
 function Network:Presences()
     local now = self.options.now()
     local fresh = {}
@@ -350,7 +357,6 @@ function Network:Presences()
             table.insert(fresh, held)
         end
     end
-    self.presences = fresh
     return fresh
 end
 

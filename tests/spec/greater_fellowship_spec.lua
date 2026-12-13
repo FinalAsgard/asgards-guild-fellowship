@@ -403,6 +403,32 @@ test.test("greater network: switched off while a join is on its way, it leaves t
     test.assertEqual("join AGFGreater,leave AGFGreater", table.concat(world.joined, ","), "and stays out")
 end)
 
+test.test("greater network: an expiry is still told when a read saw it stale first", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.net:Refresh()
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } })
+    world.now = world.now + Network.PRESENCE_STALE_SECONDS
+    test.assertEqual(0, #world.net:Presences(), "the LFG tick reads it stale")
+    world.run(1)
+    test.assertEqual(2, world.changed, "the expiry still tells the page")
+end)
+
+test.test("greater network: our presence put back after another add-on changed it goes out soon", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    table.insert(world.cards, world.addon.PartnerLinks.PartnerCard(BW, true, "me", 3))
+    world.net:Refresh()
+    world.run(Network.CHANGE_MAX_SECONDS)
+    test.assertEqual(1, #world.sent)
+    -- Another officer's add-on says we list nobody; then ours lists BW again.
+    world.net:Heard({ v = 1, t = "gf-presence", g = { HALL, AG }, p = {} })
+    world.net:Refresh()
+    world.run(Network.CHANGE_MAX_SECONDS)
+    test.assertEqual(2, #world.sent, "not held back as a repeat of what we sent before")
+    test.assertEqual(BW, table.concat(world.sent[2].p, ","))
+end)
+
 -- GreaterFellowshipViewModel ------------------------------------------------------
 
 local function state(addon)

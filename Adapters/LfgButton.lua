@@ -1611,7 +1611,7 @@ function Button:quickStartPanel()
         owner:CloseQuickStart()
         owner:CloseDrawer()
         if owner.options.onOpenEditor ~= nil then
-            owner.options.onOpenEditor("other", owner.quickShared)
+            owner.options.onOpenEditor("other", owner:quickShareChoice())
         end
     end)
     quick.other:SetPoint("TOPLEFT", quick.dungeon, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
@@ -1650,7 +1650,7 @@ function Button:quickStartPanel()
         owner:CloseQuickStart()
         owner:CloseDrawer()
         if owner.options.onOpenEditor ~= nil then
-            owner.options.onOpenEditor("dungeon", owner.quickShared)
+            owner.options.onOpenEditor("dungeon", owner:quickShareChoice())
         end
     end)
     quick.otherDungeon:SetWidth(inner)
@@ -1672,6 +1672,15 @@ function Button:quickStartPanel()
     quick:Hide()
     self.quick = quick
     return quick
+end
+
+-- The quick start's Share with partners choice: true or false when its
+-- tick showed, else nil (the setting decides).
+function Button:quickShareChoice()
+    if self.quickSharing == nil then
+        return nil
+    end
+    return self.quickShared == true
 end
 
 -- Opens the quick start beside the drawer, on its first page.
@@ -1808,11 +1817,7 @@ function Button:quickList(purpose, reason)
     if purpose ~= nil and self.options.onQuickList ~= nil then
         -- Shared or not, when the tick was shown; else nil: the setting
         -- decides.
-        local shared
-        if self.quickSharing ~= nil then
-            shared = self.quickShared == true
-        end
-        listed, reason = self.options.onQuickList(purpose, shared)
+        listed, reason = self.options.onQuickList(purpose, self:quickShareChoice())
     end
     if listed then
         self:CloseQuickStart()

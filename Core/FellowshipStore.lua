@@ -407,6 +407,11 @@ function Store:fellowshipRootsFor(guild, key, except)
         local otherKey = other.name .. suffix
         if other.status == links.STATUS_LINKED and type(self.database.guilds[otherKey]) == "table" then
             local root = self:sharedKey(otherKey) or otherKey
+            -- A linked guild still sharing the partition of a guild that
+            -- left the Fellowship (it hasn't logged in since): its own.
+            if not view.linked[string.sub(root, 1, #root - #suffix)] then
+                root = otherKey
+            end
             if not seen[root] then
                 seen[root] = true
                 table.insert(roots, root)
@@ -442,17 +447,18 @@ end
 function Store:split(guild, key, shared)
     local guilds = self.database.guilds
     local own = guilds[key]
-    if own ~= nil and not validatePartition(own) then
+    -- Nothing changes unless both can be read and the copy can run.
+    if addon.FellowshipMerge == nil or not validatePartition(guilds[shared])
+        or (own ~= nil and not validatePartition(own))
+    then
         return false
     end
     if own == nil then
         own = {}
         guilds[key] = own
     end
-    if addon.FellowshipMerge ~= nil and validatePartition(guilds[shared]) then
-        addon.FellowshipMerge.Split(guilds[shared], own, { guild = guild.name, fromKey = key,
-            slots = FellowshipStore.FRIEND_SLOTS })
-    end
+    addon.FellowshipMerge.Split(guilds[shared], own, { guild = guild.name, fromKey = key,
+        slots = FellowshipStore.FRIEND_SLOTS })
     self.database.sharedWith[key] = nil
     return true
 end
@@ -2287,10 +2293,21 @@ function Partition:GetFriends()
     if type(stored) ~= "table" then
         return keys
     end
+    -- At most FRIEND_SLOTS players: Friends from a guild that links again
+    -- may pass that, and the rest wait for a free slot.
+    local players, count = {}, 0
     local index
     for index = 1, #stored do
-        if isText(stored[index]) and not self:friendAway(stored[index]) then
-            table.insert(keys, stored[index])
+        local key = stored[index]
+        if isText(key) and not self:friendAway(key) then
+            local owner = self:friendOwner(key)
+            if players[owner] or count < FellowshipStore.FRIEND_SLOTS then
+                if not players[owner] then
+                    players[owner] = true
+                    count = count + 1
+                end
+                table.insert(keys, key)
+            end
         end
     end
     return keys

@@ -244,3 +244,38 @@ test.test("fellowship merge: three linked guilds with data of their own fold int
     test.assertEqual(nil, merged[C .. "-Area52"], "never its own merge source")
     test.assertEqual(nil, database.guilds[C .. "-Area52"].perGuild[C])
 end)
+
+test.test("fellowship split: a party the archive holds takes the shared copy's later members", function()
+    local Merge = load().FellowshipMerge
+    local shared = fellowship()
+    shared.characters["forge-area52"] = { player = 3, name = "Forge-Area52", guild = "Iron Vanguard" }
+    shared.groupHistory = {
+        { at = 100, characters = { "forge-area52", "toolbox-area52" }, dungeon = "Deadmines" },
+        { at = 300, characters = { "forge-area52" } },
+        { at = 400, characters = { "wrench-area52" } },
+    }
+    local archive = { groupHistory = { { at = 100, characters = { "forge-area52" } } } }
+
+    Merge.Split(shared, archive, { guild = "Iron Vanguard", fromKey = "Iron Vanguard-Area52", slots = 5 })
+    test.assertEqual(2, #archive.groupHistory, "only its own parties")
+    test.assertEqual(2, #archive.groupHistory[1].characters, "the archived party took its later members")
+    test.assertEqual("Deadmines", archive.groupHistory[1].dungeon)
+    test.assertEqual(300, archive.groupHistory[2].at)
+end)
+
+test.test("fellowship split: a guild that relinks brings its newer per-guild settings back", function()
+    local Merge = load().FellowshipMerge
+    local shared = fellowship()
+    shared.perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 2 } } }
+    shared.merged = { [OPTIONS.fromKey] = { at = 1 } }
+    local archive = {}
+    Merge.Split(shared, archive, { guild = "Iron Vanguard", fromKey = OPTIONS.fromKey, slots = 5 })
+    test.assertEqual(2, archive.recruitStats.total)
+
+    -- Standalone, it records more; then links again.
+    archive.recruitStats.total = 3
+    archive.characters, archive.players = {}, {}
+    test.assertTrue(Merge.Merge(shared, archive, OPTIONS) ~= nil, "merged again after the split")
+    test.assertEqual(3, shared.perGuild["Iron Vanguard"].recruitStats.total, "its newer total, not the kept one")
+end)
+

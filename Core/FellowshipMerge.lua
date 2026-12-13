@@ -218,12 +218,17 @@ function FellowshipMerge.Merge(into, from, options)
 
     -- Per-guild containers: the joiner's own under its guild, and those
     -- of guilds it shared with likewise, where the Fellowship has none.
+    -- A guild returning after it split off brings its own, newer ones.
     local own = guildData(into, fromOwner)
+    local returning = type(into.splitOff) == "table" and into.splitOff[fromOwner] == true
     for index = 1, #FellowshipMerge.PER_GUILD do
         local name = FellowshipMerge.PER_GUILD[index]
-        if own[name] == nil and from[name] ~= nil then
+        if (own[name] == nil or returning) and from[name] ~= nil then
             own[name] = copy(from[name])
         end
+    end
+    if returning then
+        into.splitOff[fromOwner] = nil
     end
     local guild, data
     for guild, data in pairs(type(from.perGuild) == "table" and from.perGuild or {}) do
@@ -277,26 +282,34 @@ function FellowshipMerge.Split(from, into, options)
         mergeCards(into.cards, own.cards)
     end
 
+    -- Parties: the shared copy of one the archive already holds (by its
+    -- time) replaces it, as members or a name may have been added since;
+    -- newer ones are added.
     into.groupHistory = type(into.groupHistory) == "table" and into.groupHistory or {}
     local last
+    local held = {}
     for index = 1, #into.groupHistory do
         local at = type(into.groupHistory[index]) == "table" and into.groupHistory[index].at or nil
-        if type(at) == "number" and (last == nil or at > last) then
-            last = at
+        if type(at) == "number" then
+            held[at] = index
+            if last == nil or at > last then
+                last = at
+            end
         end
     end
     local parties = type(from.groupHistory) == "table" and from.groupHistory or {}
     for index = 1, #parties do
         local party = parties[index]
-        if type(party) == "table" and type(party.at) == "number" and (last == nil or party.at > last)
-            and type(party.characters) == "table"
-        then
+        if type(party) == "table" and type(party.at) == "number" and type(party.characters) == "table" then
+            local mine = false
             local position
             for position = 1, #party.characters do
-                if ours(party.characters[position]) then
-                    table.insert(into.groupHistory, copy(party))
-                    break
-                end
+                mine = mine or ours(party.characters[position])
+            end
+            if mine and held[party.at] ~= nil then
+                into.groupHistory[held[party.at]] = copy(party)
+            elseif mine and (last == nil or party.at > last) then
+                table.insert(into.groupHistory, copy(party))
             end
         end
     end
@@ -331,4 +344,8 @@ function FellowshipMerge.Split(from, into, options)
     if type(from.merged) == "table" then
         from.merged[options.fromKey] = nil
     end
+    -- Its containers kept here are now older than its own: linking again
+    -- takes its own (Merge).
+    from.splitOff = type(from.splitOff) == "table" and from.splitOff or {}
+    from.splitOff[guild] = true
 end

@@ -3127,7 +3127,11 @@ if clientProfile.supported then
         if current ~= nil then
             local index
             for index = 1, #relevant do
-                if relevant[index].id == current.listing.id then
+                -- Kept while it's still there, unless it's now a partner's
+                -- (which never nudges).
+                if relevant[index].id == current.listing.id
+                    and relevant[index].scope ~= addon.LfgReach.PARTNER
+                then
                     current.listing = relevant[index]
                     return
                 end
