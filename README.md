@@ -38,6 +38,7 @@ The `/agf probe` commands are for troubleshooting: `/agf help` doesn't list them
 | `/agf probe discord` | Prints every argument of the next five guild chat lines, with the Discord integration's `discordInfo` expanded field by field, to check what the game sends for lines posted from Discord (anyone). |
 | `/agf probe lfg` | Shows the Guild LFG Board as your add-on sees it: your zone's levels and where they came from (the game, the add-on's table of zone ranges, or your party's levels), what the game's zone-level API returns for your map and the world map's, whether you're in a major city, how many dungeons have the game's art, how many questing zones the game's map tree gave, your listing and whether guildmates' add-ons can read it as sent, the listings on your board by tab, and since login how many board messages went out, how many came in and from whom, and how many were ignored and why (anyone). |
 | `/agf probe channel` | Measures the [Fellowship channel](#data-across-guilds): sends a burst of test messages on it, then reports how many came back and how fast, with the current pacing. Only while your guild is linked (anyone). |
+| `/agf probe greater` | Measures the [Greater Fellowship's public channel](#the-greater-fellowship): sends a burst of test messages on it, then reports how many came back and how fast, with the current pacing (how often shared groups and presence go out, and when they're dropped). Only while your guild has joined the Greater Fellowship (anyone). |
 | `/agf help` | Lists the commands, with the version, client, and library status. |
 
 ## The add-on's window
@@ -45,7 +46,7 @@ The `/agf probe` commands are for troubleshooting: `/agf help` doesn't list them
 Everything the add-on shows is in one window. `/agf`, the minimap button, the add-on compartment, and the guild window's **Guild Fellowship** button open it on the **Guild Roster**. Its sidebar has:
 
 - **Roster**: the guild's players, mains and alts (see [Using the roster](#using-the-roster)).
-- **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)), **Greetings** (see [Editing greetings](#editing-greetings)) and **Recruitment** (see [The Recruitment page](#the-recruitment-page)).
+- **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)), **Greater Fellowship** (the [partner guilds](#the-greater-fellowship) you share the LFG Board with), **Greetings** (see [Editing greetings](#editing-greetings)) and **Recruitment** (see [The Recruitment page](#the-recruitment-page)).
 - **Note requests** (officers only, under **Officer**, once the guild has an official roster): guild notes whose requests were handled and need clearing (see [Guild notes as requests](#guild-notes-as-requests)).
 - **Rank management** (officers only, under **Officer**): who's due a promotion, every player's standing, and each rank's requirements (see [Promotions](#promotions)). Its sidebar button counts the players due.
 - **Guild Log** (officers only, under **Officer**): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
@@ -602,7 +603,7 @@ Due welcomes collect in a **Welcome mails** row in the Guild Mail tab, and the t
 
 The **Guild LFG Board** (**LFG** where space is short) shows the parties your guildmates are forming, and lists yours. Listings come from parties, not forms, and a party is never listed without your yes: list it yourself, or turn on **Auto-list my parties**. Nobody ever gets a prompt they didn't ask for: you **Ask to join** a listing, and the leader decides.
 
-Only guildmates with the add-on see the board. To reach the others, use [Ask in guild](#ask-in-guild).
+Only guildmates with the add-on see the board. To reach the others, use [Ask in guild](#ask-in-guild). With [linked guilds](#linked-guilds), the board is shared across the whole Fellowship, and groups you choose to share also reach [partner guilds](#the-greater-fellowship) (see [Linked and partner guilds](#linked-and-partner-guilds)).
 
 ### The LFG button
 
@@ -658,7 +659,7 @@ When a new group you could join is listed, your drawer opens on it with a small 
 
 ### The window
 
-`/agf lfg` and **Open Guild LFG Board** open the add-on's window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Recruitment**, **Rank management** and the **Guild Log** (see [Guild Log](#guild-log)) for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, **Open the drawer for new groups**, **Sound for new groups**, the chat line for new groups, **Play a sound for Ask to join requests**, and at the bottom **Do Not Disturb**, the same account-wide setting as `/agf dnd`); the **X** closes the window. Chat tags and Guild Map have their own tabs on the Settings page (see [Settings](#settings)).
+`/agf lfg` and **Open Guild LFG Board** open the add-on's window on the board. Its sidebar is described under [The add-on's window](#the-add-ons-window): **Roster**, **Friends** (see [Friends](#friends)), **LFG**, **Greetings** (see [Editing greetings](#editing-greetings)), **Recruitment**, **Rank management** and the **Guild Log** (see [Guild Log](#guild-log)) for officers, and **Settings** at the bottom. The **gear** at the top right opens the LFG settings (**Show LFG button**, **Auto-list my parties**, **Show my party on the guild's board**, **Open the drawer for new groups**, **Sound for new groups**, the chat line for new groups, **Play a sound for Ask to join requests**, and at the bottom **Do Not Disturb**, the same account-wide setting as `/agf dnd`; and, once your Fellowship has a partner, **Share new groups with partners**, see [Linked and partner guilds](#linked-and-partner-guilds)); the **X** closes the window. Chat tags and Guild Map have their own tabs on the Settings page (see [Settings](#settings)).
 
 ### The board
 
@@ -730,6 +731,19 @@ Your role preferences reach the whole guild through [guild sync](#guild-sync), e
 Your add-on remembers, on your computer only, each party you've been in with guildmates: any party, not just listed ones. It records when, which guild characters, and the dungeon when it knows it (the one your party is listed for on the [Guild LFG Board](#guild-lfg-board), or the instance you're in). Guildmates joining later count as the same party, and so does reloading while in it. Your own alts never count. The history is never sent to anyone.
 
 A guildmate's player panel then shows **3 times** on its **Grouped** tile, counted across all their characters, the parties on its **Grouped** tab, and when you last grouped. Players you've never grouped with show **Never**. Guild Greet uses the same history to mark your [group friends](#group-friends) on their prompts. The history is never trimmed, however long it gets.
+
+### Linked and partner guilds
+
+**Linked guilds.** With 2+ [linked guilds](#linked-guilds), the board works across the whole Fellowship exactly as it does in one guild: listings, Playing parties, nudges, Ask to join and Who might join all reach every linked guild, over the [Fellowship channel](#data-across-guilds). Each group shows its leader's guild tag, and a group heard over more than one channel shows once. A single, unlinked guild sees no change.
+
+**Partner guilds.** Once your Fellowship has a connected partner (see [The Greater Fellowship](#the-greater-fellowship)):
+
+- **Sharing.** **Start a group** and the board's editor get a **Share with partners** tick, with how many partner guilds would see it. It starts from **Share new groups with partners** in the LFG gear menu (on by default). Only open groups with room are shared: a full group drops off partners' boards and comes back when a slot opens. Playing parties are never shared.
+- **The shared icon.** Your listed party shows a small icon of two rings beside the pencil: lit while it's shared, muted while it's Fellowship only. Hover it for the guilds that see it; click it to switch.
+- **Partners' groups** sit under their own **Partners** heading, below your Fellowship's groups, on the board and in the drawer, each naming its guild. A heading only shows when it has groups. They count in the LFG button's number, but never nudge you, play a sound or glow the button. Ask to join works the same, and the leader's request toast names the asker's guild.
+- **Hiding a guild.** Right-click a partner group for **Whisper** and **Hide groups from <Guild>**. Its groups leave your board and drawer at once. Hides are on your own account only, never shared, and listed on the Greater Fellowship page with **Show again**.
+- **Logging in.** Partners' groups are only re-sent on the public channel every few minutes, so when you log in your add-on asks the guild for the ones guildmates hold. One guildmate's add-on, after a short random wait, whispers them to you; the others stay quiet. They show straight away, and drop off at the usual time.
+- [Who might join](#who-might-join) never suggests partner players.
 
 ## Guild map
 
@@ -810,6 +824,22 @@ Each guild keeps its own **Recruitment** (ad, settings, ad counts), **Guild Log*
 A guild that already had add-on data when it linked is merged in on the next login of an account holding both: the guild whose official roster was published first keeps its Fellowship-wide settings, players and characters are joined without doubles, and the other guild's own saved data is kept exactly as it was, as an archive. Nothing is pruned.
 
 The channel's pacing is a best guess for now; `/agf probe channel` measures it.
+
+### The Greater Fellowship
+
+The **Greater Fellowship** is your Fellowship plus **partner guilds**: friendly guilds that aren't yours, with whom you share the [Guild LFG Board](#linked-and-partner-guilds). Partners see only the groups a leader chooses to share, never any roster or player data.
+
+The **Greater Fellowship** page in the window's sidebar (after LFG) shows it. Everyone sees the partner guilds; only officers of any linked guild get the controls:
+
+- **Join the Greater Fellowship** turns it on for the whole Fellowship. While it's on, every add-on joins one hidden public channel that never shows in chat. Until you have a partner, add-ons only listen there.
+- **Add partner** lists a guild by its exact name. A partner is a whole Fellowship: adding any of its guilds covers all of them, and each partner row shows its other linked guilds. Two Fellowships connect once each has added the other; until then a partner shows **Waiting for them to add you**.
+- **Requests:** "<Guild> added you as a partner", with **Accept** (connects both Fellowships at once) and **Ignore** (hides that request for every officer in your Fellowship). **Ignored requests** stays collapsed until clicked, each with **Accept** to undo the Ignore.
+- **Remove partner** stops sharing with that guild; removal from either side disconnects both.
+- **Hidden on your account** lists the partner guilds you hid, each with **Show again**.
+
+Each Fellowship's presence (its guilds and partner list) goes out on the public channel from one officer's add-on at a time, every 10–15 minutes. Shared groups go out when they open, change or end, and again every 5 minutes; a partner group not heard for 12 minutes drops off. These numbers are a best guess for now; `/agf probe greater` measures what the channel takes.
+
+Partner sharing is semi-public, like the game's Group Finder: the add-on enforces the mutual handshake, but it isn't encrypted.
 
 ### The Roster across guilds
 
