@@ -1377,3 +1377,31 @@ test.test("Forever the quick start's dungeons fit my level; picking one lists it
         test.assertEqual("other", addon.lfgPage.draft.kind)
         test.assertEqual(nil, hammer.messages[1])
     end)
+
+test.test("lfg nudges: a linked guild's fitting group nudges like our own guild's", function()
+    local addon = test.newAddon("Core/LfgReach.lua", "Core/LfgNudgePolicy.lua")
+    local policy = addon.LfgNudgePolicy.Create()
+    local theirs = { id = "bolt", listedAt = 100, scope = addon.LfgReach.FELLOWSHIP, guild = "Asgard Hall" }
+
+    test.assertEqual(addon.LfgNudgePolicy.NOW, policy:Decide(theirs, { fits = true, enabled = true, now = 1000 }))
+    test.assertEqual(addon.LfgNudgePolicy.LATER, policy:Decide(theirs, { fits = true, enabled = true, now = 1000,
+        combat = true }))
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(theirs, { fits = true, enabled = false, now = 1000 }))
+    policy:Nudged(theirs)
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(theirs, { fits = true, enabled = true, now = 1000 }))
+end)
+
+test.test("lfg drawer model: a linked guild's fitting group counts, glows and pulses like our own", function()
+    local model = newModel().Create()
+    model:Update({ groups = groups(), headings = true })
+    local ours = listing("a")
+    ours.guild = "Asgard"
+    local theirs = listing("b", 2)
+    theirs.guild = "Asgard Hall"
+
+    local view = model:Update({ groups = groups(ours, theirs), headings = true })
+    test.assertEqual(2, view.count)
+    test.assertEqual("gold", view.glow)
+    test.assertEqual(2, #view.fresh)
+    test.assertEqual("b", view.fresh[2].id)
+end)

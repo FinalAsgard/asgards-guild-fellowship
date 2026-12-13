@@ -26,7 +26,8 @@ local LfgProtocol = {
     -- ends the sender's party announcement (TYPE_PARTY).
     TYPE_END = "lfg-end",
     -- { v, t, s = size, mb = the members, each { n = name, c = class
-    -- token?, l = level? }, w = where it is (a dungeon or zone)? }: the
+    -- token?, l = level? }, w = where it is (a dungeon or zone)?, g = the
+    -- sender's guild? }: the
     -- party the sender leads, unlisted, with a guildmate in it: Playing on
     -- guildmates' boards, with nothing to join. Re-sent every
     -- HEARTBEAT_SECONDS while it lasts; a listing of the party replaces it.
@@ -170,6 +171,7 @@ local CHECKS = {
     [LfgProtocol.TYPE_PARTY] = function(message)
         return isCount(message.s, 2, LfgProtocol.MOST_PLAYERS) and isMembers(message.mb, message.s)
             and (message.w == nil or isShortText(message.w))
+            and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_CONTACT] = function(message)
         return isShortText(message.ld)

@@ -1,9 +1,9 @@
 local _, addon = ...
 
 -- Who hears the Guild LFG Board's messages, and what a heard one is.
--- Outgoing, a message always goes to the guild; listings and their ends also
--- go over the Fellowship's channel while 2+ guilds are linked, so every
--- linked guild's board shows them. Incoming, a message is classed by where
+-- Outgoing, a message always goes to the guild; listings, their ends and
+-- Playing parties also go over the Fellowship's channel while 2+ guilds are
+-- linked, so every linked guild's board shows them. Incoming, a message is classed by where
 -- it came from and the guild it names: the Fellowship (our guild or a linked
 -- one), or dropped. The same message often arrives more than once (under
 -- the board's prefix, again under the sync prefix for older add-ons, and
@@ -26,6 +26,7 @@ addon.LfgReach = LfgReach
 local FELLOWSHIP_TYPES = {
     ["lfg-listing"] = true,
     ["lfg-end"] = true,
+    ["lfg-party"] = true,
 }
 
 -- Where a message of type `messageType` goes: { guild = true, fellowship =

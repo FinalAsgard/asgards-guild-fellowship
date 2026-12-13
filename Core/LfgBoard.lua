@@ -93,8 +93,8 @@ end
 
 -- Leader `leader` (named `sender`) announced their unlisted party
 -- (`message`, an LfgProtocol.TYPE_PARTY) at `now`. It replaces a listing of
--- theirs: they stopped looking.
-function Board:OnParty(message, leader, sender, now)
+-- theirs: they stopped looking. `scope` and `guild` as for OnListing.
+function Board:OnParty(message, leader, sender, now, scope, guild)
     local members = {}
     local index
     for index = 1, #message.mb do
@@ -110,6 +110,8 @@ function Board:OnParty(message, leader, sender, now)
         size = message.s,
         members = members,
         place = message.w,
+        scope = scope or addon.LfgReach.FELLOWSHIP,
+        guild = guild or message.g,
         heardAt = now,
     }
 end
@@ -153,7 +155,7 @@ function Board:Listings(now)
 end
 
 -- The Playing parties at `now` (stale ones are dropped), by leader:
--- { id, leader, sender, size, members, place, heardAt }.
+-- { id, leader, sender, size, members, place, scope, guild?, heardAt }.
 function Board:Parties(now)
     local list = {}
     local id, party

@@ -1271,7 +1271,7 @@ function Page:showPlaying(card, party)
     local leader = party.members ~= nil and party.members[1] or nil
     local color = leader ~= nil and self.options.classColor(leader.classToken) or nil
     self:showName(card.leader, { text = colored(party.leader, color), whisper = party.sender })
-    card.guild:SetTag(nil)
+    card.guild:SetTag(self:guildTagOf(party))
     local index
     for index = 1, #card.roleTiles do
         card.roleTiles[index]:Hide()
@@ -1502,8 +1502,8 @@ function Page:historyList(top, empty)
     return top
 end
 
--- The tag of `listing`'s guild while the board has headings (2+ guilds
--- linked), else nil.
+-- The tag of `listing`'s (or a Playing party's) guild while the board has
+-- headings (2+ guilds linked), else nil.
 function Page:guildTagOf(listing)
     local options = self.options
     if listing.guild == nil or options.guildTag == nil or options.headings == nil or options.headings() ~= true then

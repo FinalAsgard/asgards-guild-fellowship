@@ -75,6 +75,11 @@ test.test("lfg board: a listing keeps its section and its leader's guild", funct
     -- A linked guild's end removes it as our own guild's does.
     board:OnEnd("Tool-Camelot", false)
     test.assertEqual(nil, board:Get("Tool-Camelot", 100))
+    -- A linked guild's Playing party keeps its guild too.
+    board:OnParty(addon.LfgProtocol.Party({ { name = "Tool" }, { name = "Zap" } }, "Duskwood"), "Tool-Camelot",
+        "Tool-Camelot", 100, "fellowship", "Asgard Hall")
+    test.assertEqual("Asgard Hall", board:Parties(100)[1].guild)
+    test.assertEqual("fellowship", board:Parties(100)[1].scope)
 end)
 
 test.test("lfg protocol: Problem names why a message is ignored, for the probe", function()
@@ -2951,6 +2956,15 @@ test.test("lfg page: linked guilds' groups sit under a Fellowship heading, each 
     page:ShowTab("other")
     test.assertTrue(page.sectionLabels[1].shown)
     test.assertEqual("Hall", page.smallCards[1].guild.label.text)
+    -- A linked guild's Playing party under Other Parties, with its tag.
+    page.groups.playing = { { id = "Kettle", leader = "Kettle", sender = "Kettle-Camelot", size = 2,
+        members = { { name = "Kettle" }, { name = "Brew" } }, place = "Duskwood", guild = "Asgard Hall" } }
+    local groupsNow = page.groups
+    page.options.groups = function() return groupsNow end
+    page:Refresh()
+    test.assertTrue(page.playingLabel.shown)
+    test.assertEqual("Duskwood", page.smallCards[2].purpose.text)
+    test.assertEqual("Hall", page.smallCards[2].guild.label.text)
 
     -- A single guild: no heading, no tags, as it always was.
     linked = false

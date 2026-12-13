@@ -3708,7 +3708,7 @@ if clientProfile.supported then
         if message.t == addon.LfgProtocol.TYPE_LISTING then
             lfgBoard:OnListing(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
         elseif message.t == addon.LfgProtocol.TYPE_PARTY then
-            lfgBoard:OnParty(message, senderKey, sender, client:Timestamp() or 0)
+            lfgBoard:OnParty(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
         elseif message.t == addon.LfgProtocol.TYPE_CONTACT or message.t == addon.LfgProtocol.TYPE_SLOT then
             -- Only a claim or an answer from a guildmate in the player's
             -- party counts.
@@ -8294,8 +8294,8 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             onOfficerLogMessage(message, sender)
         end
     end, function(message, sender)
-        -- The Fellowship's channel: its cards, linked guilds' LFG listings
-        -- and their ends, and the channel probe.
+        -- The Fellowship's channel: its cards, linked guilds' LFG listings,
+        -- their ends and Playing parties, and the channel probe.
         if addon.CardSync.IsMessage(message) then
             addon.fellowship.sync:Receive(message, sender)
         elseif addon.LfgReach.CarriesGuild(message.t) then

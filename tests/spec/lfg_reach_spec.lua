@@ -21,6 +21,9 @@ test.test("lfg reach: a message always goes to the guild; listings and ends reac
     test.assertTrue(reach.Outgoing("lfg-listing", true).guild)
     test.assertTrue(reach.Outgoing("lfg-listing", true).fellowship)
     test.assertTrue(reach.Outgoing("lfg-end", true).fellowship)
+    -- Playing parties too, never at all for a single guild.
+    test.assertTrue(reach.Outgoing("lfg-party", true).fellowship)
+    test.assertFalse(reach.Outgoing("lfg-party", false).fellowship)
     -- The party's own messages stay in the guild.
     test.assertFalse(reach.Outgoing("lfg-contact", true).fellowship)
     test.assertFalse(reach.Outgoing("lfg-slot", true).fellowship)
@@ -52,6 +55,7 @@ test.test("lfg reach: over the channel, only a linked guild's listing or end is 
     test.assertEqual("fellowship", scope)
     test.assertEqual("Asgard Hall", guild)
     test.assertEqual("fellowship", (reach.Classify({ t = "lfg-end", g = "Asgard Hall" }, channel, facts)))
+    test.assertEqual("fellowship", (reach.Classify({ t = "lfg-party", g = "Asgard Hall" }, channel, facts)))
 
     -- Dropped: no guild named, a guild not linked (any more), our own
     -- guild's copy (heard over the guild already), a single guild, and a
