@@ -2426,6 +2426,35 @@ if clientProfile.supported then
         end)
         return current, alts
     end
+    -- The Fellowship's members for Nearby, Who might join and Find
+    -- guildmates: our guild's live roster, plus, while linked, the other
+    -- guilds' members, each in the zone of the map their shared location
+    -- names (the zone maps by id, looked up once the client's maps give
+    -- any).
+    function lfgJoin.members(normalizer)
+        local network = addon.fellowship.network
+        local others = network ~= nil and network:Members() or nil
+        local ours = rosterController:LiveMembers(normalizer)
+        if others == nil or next(others) == nil then
+            return ours
+        end
+        if lfgJoin.zoneNames == nil or next(lfgJoin.zoneNames) == nil then
+            lfgJoin.zoneNames = {}
+            local name, mapId
+            for name, mapId in pairs(client:GetZoneMapIds()) do
+                lfgJoin.zoneNames[mapId] = name
+            end
+        end
+        local located = {}
+        local entries = locationBoard ~= nil and locationBoard:All() or {}
+        local index
+        for index = 1, #entries do
+            located[entries[index].key] = entries[index].mapId
+        end
+        return addon.LfgNearby.Members(ours, others, located, function(mapId)
+            return lfgJoin.zoneNames[mapId]
+        end)
+    end
     -- Guildmates online in the player's zone, for the Nearby card: each
     -- character there, whispered by their full name.
     local function lfgNearby()
@@ -2436,7 +2465,7 @@ if clientProfile.supported then
         end
         local entries = addon.LfgNearby.List({
             partition = partition,
-            members = rosterController:LiveMembers(normalizer),
+            members = lfgJoin.members(normalizer),
             display = function(name)
                 return normalizer:Display(name)
             end,
@@ -2503,7 +2532,7 @@ if clientProfile.supported then
             listing = listing,
             sections = addon.LfgWhoMightJoin.Sections({
                 partition = partition,
-                members = rosterController:LiveMembers(normalizer),
+                members = lfgJoin.members(normalizer),
                 rolesOf = rolesOf,
                 listing = listing,
                 selfKey = rosterController:SelfKey(),
@@ -2556,7 +2585,7 @@ if clientProfile.supported then
         local grouped = lfgJoin.groupedKeys()
         local rows = addon.LfgFillCandidates.List({
             partition = partition,
-            members = rosterController:LiveMembers(normalizer),
+            members = lfgJoin.members(normalizer),
             rolesOf = rolesOf,
             listing = listing,
             selfKey = rosterController:SelfKey(),
@@ -7892,8 +7921,8 @@ if clientProfile.supported then
     end
     locationBoard = addon.LocationBoard.Create({ isOwn = isOwnCharacter })
     locationScheduler = addon.LocationScheduler.Create()
-    -- Guildmates the roster shows offline, or no longer lists, leave the
-    -- board (and so stop getting whispers). Nothing is dropped while the
+    -- Guildmates the roster (or, for a linked guild's, its add-ons) shows
+    -- offline, or no longer lists, leave the board (and so stop getting whispers). Nothing is dropped while the
     -- roster hasn't loaded.
     dropOfflineLocations = function()
         local guild, _, normalizer = rosterController:QuietContext()
@@ -7904,8 +7933,12 @@ if clientProfile.supported then
         if next(members) == nil then
             return
         end
+        -- Linked guilds' members, as their add-ons report them, too.
+        local network = addon.fellowship.network
+        local others = network ~= nil and network:Members() or {}
         locationBoard:Keep(function(key)
-            return members[key] ~= nil and members[key].online == true
+            local member = members[key] or others[key]
+            return member ~= nil and member.online == true
         end)
     end
     -- A guildmate the game reports offline, gone from the guild, or not
@@ -8112,15 +8145,23 @@ if clientProfile.supported then
             return store == nil or store:GuildMapEnabled("show")
         end,
     })
-    -- A location from a guildmate: only from a character in the guild,
-    -- about itself.
-    onLocationMessage = function(message, sender)
+    -- A location from a guildmate: only from a character in the guild (a
+    -- linked guild's counts), about itself. Over the Fellowship's channel
+    -- (`route` LfgReach.ROUTE_CHANNEL), only where a linked guild's member
+    -- is, or that it's off the map: our guildmates' are heard over the
+    -- guild, in order, while the channel's copy may come late.
+    onLocationMessage = function(message, sender, route)
         if not addon.LocationProtocol.IsValid(message) then
             return
         end
         local guild, partition, normalizer = rosterController:QuietContext()
         local senderKey = guild and normalizer:Key(sender) or nil
         if senderKey == nil or not partition:IsInGuild(senderKey) then
+            return
+        end
+        if route == addon.LfgReach.ROUTE_CHANNEL and (addon.LocationProtocol.FELLOWSHIP_TYPES[message.t] ~= true
+            or rosterController:LiveMembers(normalizer)[senderKey] ~= nil)
+        then
             return
         end
         local changed
@@ -8161,6 +8202,10 @@ if clientProfile.supported then
             inInstance = inInstance })
         if message ~= nil then
             comm:Broadcast(message)
+            -- Linked guilds' members hear it over the Fellowship's channel.
+            if lfgJoin.linked() and addon.LocationProtocol.FELLOWSHIP_TYPES[message.t] then
+                comm:BroadcastChannel(message)
+            end
         end
         if not sharing or inInstance then
             return
@@ -8295,11 +8340,14 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         end
     end, function(message, sender)
         -- The Fellowship's channel: its cards, linked guilds' LFG listings,
-        -- their ends and Playing parties, and the channel probe.
+        -- their ends and Playing parties, their members' locations, and the
+        -- channel probe.
         if addon.CardSync.IsMessage(message) then
             addon.fellowship.sync:Receive(message, sender)
         elseif addon.LfgReach.CarriesGuild(message.t) then
             onLfgMessage(message, sender, addon.LfgReach.ROUTE_CHANNEL)
+        elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
+            onLocationMessage(message, sender, addon.LfgReach.ROUTE_CHANNEL)
         elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
             addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
         end

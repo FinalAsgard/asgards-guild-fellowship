@@ -57,6 +57,15 @@ for type_ in pairs(CHECKS) do
     LocationProtocol.TYPES[type_] = true
 end
 
+-- The types that also go over the Fellowship's channel while 2+ guilds are
+-- linked (where the sender is, and that it's off the map), so linked
+-- guilds' members show on the map and in Nearby and Who might join. A
+-- whisper to one guildmate stays a whisper.
+LocationProtocol.FELLOWSHIP_TYPES = {
+    [LocationProtocol.TYPE_LOCATION] = true,
+    [LocationProtocol.TYPE_HIDE] = true,
+}
+
 -- A coordinate rounded to 3 decimals, kept within 0-1.
 local function round(value)
     local rounded = math.floor(value * 1000 + 0.5) / 1000

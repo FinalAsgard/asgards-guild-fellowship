@@ -85,3 +85,58 @@ test.test("lfg nearby: one entry per player, with each of their characters there
     -- Each character carries its key, to whisper it by its saved name.
     test.assertEqual("hammer", nearby[1].characters[2].key)
 end)
+
+-- Linked guilds ---------------------------------------------------------------
+
+-- The guild linked with Asgard Hall: Anvil (Hall, 23, online in Westfall),
+-- and Stranger, a partner guild's player (online in Westfall) the partition
+-- happens to know.
+local function linkedGuild()
+    local world = newGuild()
+    world.partition:RecordCharacter("anvil", { name = "Anvil", classToken = "PALADIN", level = 23,
+        guild = "Asgard Hall" })
+    world.partition:RecordCharacter("stranger", { name = "Stranger", classToken = "ROGUE", level = 24,
+        guild = "Strangers" })
+    world.partition:SetLinkedGuilds({ ["Knights of Camelot"] = true, ["Asgard Hall"] = true })
+    world.members.anvil = { online = true, zone = "Westfall", level = 23, name = "Anvil" }
+    world.members.stranger = { online = true, zone = "Westfall", level = 24, name = "Stranger" }
+    return world
+end
+
+test.test("lfg nearby: linked guilds' members are nearby too; a partner guild's player never is", function()
+    local world = linkedGuild()
+
+    local nearby = world.nearby("Westfall")
+
+    test.assertEqual("Anvil, Busy, Zap", labels(nearby))
+    test.assertEqual("Anvil 23", names(nearby[1].characters))
+end)
+
+test.test("lfg nearby: the linked guilds' members join ours, in the zone their shared location names", function()
+    local Nearby = test.newAddon("Core/LfgNearby.lua").LfgNearby
+    local ours = { bolt = { online = true, zone = "Ironforge", level = 22, name = "Bolt" } }
+    local others = {
+        anvil = { online = true, level = 23, name = "Anvil" },
+        quiet = { online = true, level = 30, name = "Quiet" },
+        gone = { online = false, level = 40, name = "Gone" },
+        bolt = { online = false, level = 20, name = "Bolt" },
+    }
+    local zones = { [1436] = "Westfall" }
+
+    local members = Nearby.Members(ours, others, { anvil = 1436, quiet = 9999, gone = 1436 }, function(mapId)
+        return zones[mapId]
+    end)
+
+    test.assertEqual("Westfall", members.anvil.zone)
+    test.assertEqual(23, members.anvil.level)
+    -- No zone: a map that names no zone, or offline.
+    test.assertEqual(nil, members.quiet.zone)
+    test.assertTrue(members.quiet.online)
+    test.assertEqual(nil, members.gone.zone)
+    -- Our roster wins; the others' tables are left as they were.
+    test.assertEqual("Ironforge", members.bolt.zone)
+    test.assertEqual(nil, others.anvil.zone)
+    -- No other guilds: our roster as it is.
+    test.assertTrue(Nearby.Members(ours, {}, {}, nil) == ours)
+    test.assertTrue(Nearby.Members(ours, nil) == ours)
+end)

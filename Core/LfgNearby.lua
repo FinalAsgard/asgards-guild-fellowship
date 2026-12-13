@@ -2,7 +2,9 @@ local _, addon = ...
 
 -- The Guild LFG Board's Nearby line: guildmates online in the player's
 -- zone, at any level and whatever their availability, one entry per
--- Fellowship player. Pure: the guild's facts are handed in.
+-- Fellowship player. Linked guilds' members count as guildmates; anyone
+-- else (a partner guild's player) never does. Pure: the guild's facts are
+-- handed in.
 local LfgNearby = {}
 addon.LfgNearby = LfgNearby
 
@@ -30,7 +32,8 @@ function LfgNearby.List(inputs, zone, selfKey)
     local byPlayer, entries = {}, {}
     local key, live
     for key, live in pairs(members) do
-        local character = live.online and zone ~= nil and live.zone == zone and partition:GetCharacter(key)
+        local character = live.online and zone ~= nil and live.zone == zone and partition:IsInGuild(key)
+            and partition:GetCharacter(key)
         if character and not (own and character.player == own.player) then
             local entry = byPlayer[character.player]
             if entry == nil then
@@ -56,4 +59,35 @@ function LfgNearby.List(inputs, zone, selfKey)
         end)
     end
     return entries
+end
+
+-- The Fellowship's members, for Nearby and Who might join: our guild's
+-- live roster `ours`, plus the other linked guilds' members `others` (as
+-- their add-ons report them: key -> { online, level, name, ... }, with no
+-- zone). Each online one of those gets the zone its shared location names:
+-- `located` is key -> map id (LocationBoard), `zoneOf(mapId)` the zone's
+-- name, as the roster names zones, or nil. Our roster wins over the
+-- others' word. `ours` itself when there are no others; the tables given
+-- are never changed.
+function LfgNearby.Members(ours, others, located, zoneOf)
+    ours = ours or {}
+    if others == nil or next(others) == nil then
+        return ours
+    end
+    local combined = {}
+    local key, member
+    for key, member in pairs(others) do
+        local copy = {}
+        local field, value
+        for field, value in pairs(member) do
+            copy[field] = value
+        end
+        local mapId = located and located[key]
+        copy.zone = member.online and mapId ~= nil and zoneOf ~= nil and zoneOf(mapId) or nil
+        combined[key] = copy
+    end
+    for key, member in pairs(ours) do
+        combined[key] = member
+    end
+    return combined
 end

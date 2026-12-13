@@ -7,7 +7,8 @@ local _, addon = ...
 -- another, to ask to log over. The player's own characters and everyone in
 -- the party (by player) are left out, and so are players with nothing
 -- online. Guildmates in a listed group on the board are marked and go last.
--- Pure: the guild's facts are handed in.
+-- Linked guilds' members count as guildmates; anyone else (a partner
+-- guild's player) never does. Pure: the guild's facts are handed in.
 local LfgFillCandidates = {
     ONLINE = "online",
     ALT = "alt",
@@ -67,7 +68,7 @@ function LfgFillCandidates.List(inputs)
     local onlineOf = {}
     local key, live
     for key, live in pairs(members) do
-        local character = live.online and partition:GetCharacter(key)
+        local character = live.online and partition:IsInGuild(key) and partition:GetCharacter(key)
         if character and not excluded[character.player] then
             local current = onlineOf[character.player]
             if current == nil or nameOf(key) < nameOf(current) then
@@ -103,7 +104,7 @@ function LfgFillCandidates.List(inputs)
             local key = keys[index]
             local character = partition:GetCharacter(key)
             local live = members[key]
-            if character ~= nil and live ~= nil then
+            if character ~= nil and live ~= nil and partition:IsInGuild(key) then
                 local level = live.level or character.level
                 if fits(key, level) then
                     if live.online then
