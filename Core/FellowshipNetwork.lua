@@ -99,6 +99,9 @@ function Network:Refresh()
         return
     end
     local linked = view.linkedCount >= 2
+    if not linked then
+        self.watchSent = nil
+    end
     if linked and view.channel == nil and options.selfIsOfficer() then
         local selfKey, now = options.selfKey(), options.now()
         if selfKey ~= nil and now ~= nil then
@@ -134,6 +137,7 @@ function Network:Refresh()
     end
     self.wasLinked = linked
     -- Watching our roster: said once at once, then every WATCH_SECONDS.
+    -- Linking again says it at once too.
     if linked then
         if not self.watchSent then
             self.watchSent = self:Watch()

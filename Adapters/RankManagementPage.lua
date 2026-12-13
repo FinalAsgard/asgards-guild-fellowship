@@ -540,6 +540,17 @@ function Page:labelGuild()
     if self.options.guilds ~= nil then
         guilds, picked = self.options.guilds()
     end
+    -- The guild the lists work on changed under the page (it unlinked,
+    -- say): its ranks went with it, so the rank filters start over.
+    if picked ~= self.guild then
+        if self.guild ~= nil then
+            self.rank, self.rankText, self.selected, self.missing = nil, nil, nil, nil
+            self.editor.rank = nil
+            setShown(self.chip, false)
+            self:labelPicker()
+        end
+        self.guild = picked
+    end
     local linked = guilds ~= nil and guilds[2] ~= nil
     setShown(self.guildPicker, linked)
     -- Placement: linked guilds only.

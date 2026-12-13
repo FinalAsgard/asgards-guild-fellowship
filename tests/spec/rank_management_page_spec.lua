@@ -1251,6 +1251,25 @@ test.test("rank management page: a Guild picker shows only with 2+ guilds, and p
         test.assertFalse(world.page.guildPicker.shown, "unlinked: hidden again")
     end)
 
+test.test("rank management page: the picked guild unlinking drops its rank filter", function()
+    local world = setup()
+    world.guilds, world.picked = { "Knights of Camelot", "Iron Vanguard" }, "Iron Vanguard"
+    world.page:Refresh()
+    pick(world, 2)
+    test.assertEqual(3, world.ranks[#world.ranks])
+
+    -- Iron Vanguard unlinks: the page works on our own guild again.
+    world.guilds, world.picked = nil, "Knights of Camelot"
+    world.page:Update()
+    test.assertEqual("any", world.ranks[#world.ranks], "Iron Vanguard's rank isn't ours")
+    test.assertEqual("Promotions for: All ranks", world.page.picker.label.text)
+
+    -- A tick in the same guild keeps what's picked.
+    pick(world, 2)
+    world.page:Update()
+    test.assertEqual(3, world.ranks[#world.ranks])
+end)
+
 test.test("rank management page: at least rank X in guild G picks a rank and a guild, turning it on", function()
     local world = setup()
     world.guildRank = { kind = "guild-rank", text = "At least rank", enabled = false, n = 3, inGuild = "Asgard's Guild",

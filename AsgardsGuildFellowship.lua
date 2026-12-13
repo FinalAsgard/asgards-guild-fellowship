@@ -5903,6 +5903,7 @@ if clientProfile.supported then
                 return
             end
         end
+        local watched = false
         for index = 1, #cards do
             if cards[index].k == addon.MembershipCards.KIND then
                 addon.fellowship.network:Apply()
@@ -5911,6 +5912,12 @@ if clientProfile.supported then
                 handleNotes()
                 return
             end
+            watched = watched or cards[index].k == addon.MembershipCards.KIND_RANKS
+        end
+        -- A rank list alone: someone's watching that guild again, so its
+        -- members show online once more.
+        if watched then
+            addon.fellowship.network:Apply()
         end
     end
     -- Merges `cards` this add-on wrote and sends them: a handful live, many

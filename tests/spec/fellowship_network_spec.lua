@@ -273,8 +273,8 @@ test.test("fellowship network: linking again while an unlink waits to go out pub
     table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, true, "toolbox-area52", 50))
     world.network:Refresh()
     test.assertEqual(joined, world.network:Channel(), "never left")
-    test.assertEqual(written + 1, #world.written)
-    test.assertEqual("member", world.written[#world.written].k, "membership goes out again")
+    test.assertEqual("member", world.written[written + 1].k, "membership goes out again")
+    test.assertEqual("ranks", world.written[written + 2].k, "and word we're watching")
 end)
 
 -- Iron Vanguard's add-on reported `key` online at the world's time, and
@@ -329,6 +329,22 @@ test.test("fellowship network: our guild's rank list goes out at once and every 
         test.assertEqual("ranks", world.written[#world.written].k)
         test.assertTrue(world.watchTick ~= nil, "and again after that")
     end)
+
+test.test("fellowship network: linking again says at once that we're watching", function()
+    local world = setup()
+    world.store:Merge(world.addon.MembershipCards.RanksCard(AG, { "Leader", "Officer" }, "forge-area52",
+        world.now - 1000))
+    world.link()
+    world.network:Refresh()
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, false, "toolbox-area52", 40))
+    world.network:Refresh()
+
+    -- Long enough unlinked that our old word has gone stale.
+    world.now = world.now + 20 * 60
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, true, "toolbox-area52", 50))
+    world.network:Refresh()
+    test.assertEqual(world.now, world.store:Get("ranks", AG).t, "no waiting for the next tick")
+end)
 
 test.test("fellowship network: this install's other characters never show online elsewhere", function()
     local world = setup()
