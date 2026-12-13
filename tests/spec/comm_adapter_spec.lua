@@ -351,6 +351,44 @@ test.test("the Fellowship channel: joined hidden, sends there paced, and its mes
         test.assertFalse(comm:BroadcastChannel({ v = 2 }))
     end)
 
+test.test("the Greater channel: its own prefix, only to its channel, heard only by its receiver", function()
+    local world = fixtures.newEnvironment("Retail")
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua")
+    local client = addon.Compatibility.Create(world.environment)
+    local comm = addon.Comm.Create(client, "AGFSync", nil, nil, "AGFGreater")
+    local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+    local guild, channel, greater = {}, {}, {}
+    test.assertTrue(comm:Start(function(message)
+        table.insert(guild, message)
+    end, nil, nil, function(message)
+        table.insert(channel, message)
+    end, function(message, sender)
+        table.insert(greater, { message = message, sender = sender })
+    end))
+
+    -- Not in the public channel: nothing goes out.
+    test.assertFalse(comm:BroadcastGreater({ v = 1 }))
+    comm:UseGreaterChannel(client:JoinHiddenChannel("AGFGreater"))
+    test.assertTrue(comm:BroadcastGreater({ v = 1, n = 1 }))
+    test.assertEqual(1, #world.sentMessages)
+    test.assertEqual("AGFGreater", world.sentMessages[1].prefix)
+    test.assertEqual("CHANNEL", world.sentMessages[1].distribution)
+
+    -- Heard under the Greater prefix on a channel: only the Greater receiver.
+    world.commHandlers.AGFGreater("AGFGreater", serializer:Serialize({ v = 1 }), "CHANNEL", "Stranger-Area52")
+    test.assertEqual(1, #greater)
+    test.assertEqual("Stranger-Area52", greater[1].sender)
+    -- Under the Greater prefix anywhere else: nobody.
+    world.commHandlers.AGFGreater("AGFGreater", serializer:Serialize({ v = 1 }), "GUILD", "Stranger-Area52")
+    test.assertEqual(0, #guild)
+    test.assertEqual(1, #greater)
+    -- The Fellowship's channel receiver never hears the Greater prefix.
+    test.assertEqual(0, #channel)
+
+    comm:UseGreaterChannel(nil)
+    test.assertFalse(comm:BroadcastGreater({ v = 1 }))
+end)
+
 test.test("the Fellowship channel: an LFG message waits only behind others above BULK, not a sync's backlog",
     function()
         local world, comm = build()

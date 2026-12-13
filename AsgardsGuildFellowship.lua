@@ -272,7 +272,7 @@ if clientProfile.supported then
         end,
     })
     comm = addon.Comm.Create(client, addon.Identity.commPrefix, addon.Identity.liveCommPrefix,
-        addon.Identity.lfgCommPrefix)
+        addon.Identity.lfgCommPrefix, addon.Identity.greaterCommPrefix)
     -- Every message says which release sent it; a Dev build says nothing.
     comm:SetVersion(addon.AddonVersion.Advertised(version))
     -- This install has logged in on this character: your own player on the
@@ -1452,6 +1452,29 @@ if clientProfile.supported then
                 onShow = function()
                     if lfgPage ~= nil then
                         lfgPage:Refresh()
+                    end
+                end },
+            -- The partner guilds the Fellowship shares the LFG Board with.
+            { id = "greater", label = "Greater Fellowship", title = "Greater Fellowship",
+                draw = function(content, ui)
+                    addon.fellowship.greaterPage = addon.GreaterFellowshipPage.Create(content, ui, {
+                        view = function()
+                            return addon.fellowship.greaterView and addon.fellowship.greaterView() or nil
+                        end,
+                        onSwitch = function(on)
+                            addon.fellowship.greaterSwitch(on)
+                        end,
+                        onAdd = function(name)
+                            return addon.fellowship.addPartner(name)
+                        end,
+                        onRemove = function(name)
+                            addon.fellowship.removePartner(name)
+                        end,
+                    })
+                end,
+                onShow = function()
+                    if addon.fellowship.greaterPage ~= nil then
+                        addon.fellowship.greaterPage:Refresh()
                     end
                 end },
             -- Guild Greet's greetings, from saved data each time it's shown.
@@ -5805,7 +5828,97 @@ if clientProfile.supported then
                 table.insert(ours, card)
             end
         end
-        return addon.FellowshipLinks.Resolve(guild.name, ours)
+        local view = addon.FellowshipLinks.Resolve(guild.name, ours)
+        -- The cards it came from, for PartnerLinks.
+        view.cards = ours
+        return view
+    end
+    -- The Greater Fellowship (PartnerLinks): the Join switch, our partners
+    -- and their state, from our Fellowship's cards and the presences heard
+    -- on the public channel. Nil outside a guild.
+    addon.fellowship.partners = function()
+        local view = addon.fellowship.links()
+        if view == nil then
+            return nil
+        end
+        local network = addon.fellowship.greaterNetwork
+        return addon.PartnerLinks.Resolve(view, view.cards, network ~= nil and network:Presences() or {})
+    end
+    -- The Greater Fellowship page's view.
+    addon.fellowship.greaterView = function()
+        return addon.GreaterFellowshipViewModel.Build({
+            state = addon.fellowship.partners(),
+            canEdit = selfIsOfficer(),
+            formatDate = function(at)
+                return client:FormatDate(at)
+            end,
+            nameOf = function(key)
+                local _, partition = rosterController:QuietContext()
+                local character = partition and partition:GetCharacter(key) or nil
+                return character and character.name or string.match(key, "^[^%-]+") or key
+            end,
+        })
+    end
+    addon.fellowship.greaterSwitch = function(on)
+        local done, reason = addon.fellowship.write(function(_, author, now)
+            return addon.PartnerLinks.GreaterCard(on, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't change the Greater Fellowship: " .. tostring(reason) .. ".")
+        end
+        return done
+    end
+    addon.fellowship.addPartner = function(typed)
+        local name = addon.FellowshipLinks.Tidy(typed)
+        if name == nil then
+            addon.fellowship.tell("Type the guild's name exactly as it shows in game.")
+            return false
+        end
+        local view = addon.fellowship.links()
+        if view ~= nil and view.linked[name] then
+            addon.fellowship.tell(name .. " is in your Fellowship already.")
+            return false
+        end
+        local done, reason = addon.fellowship.write(function(_, author, now)
+            return addon.PartnerLinks.PartnerCard(name, true, author, now)
+        end)
+        if not done then
+            addon.fellowship.tell("Couldn't add " .. name .. ": " .. tostring(reason) .. ".")
+        end
+        return done
+    end
+    -- Stops listing partner `name`, and every other guild of its
+    -- Fellowship we list.
+    addon.fellowship.removePartner = function(name)
+        local state = addon.fellowship.partners()
+        if state == nil then
+            return false
+        end
+        local listed = {}
+        local index
+        for index = 1, #state.listed do
+            listed[state.listed[index]] = true
+        end
+        local names = { name }
+        for index = 1, #state.partners do
+            local row = state.partners[index]
+            if row.name == name then
+                names = row.guilds
+            end
+        end
+        local done = false
+        for index = 1, #names do
+            if listed[names[index]] then
+                local removed, reason = addon.fellowship.write(function(_, author, now)
+                    return addon.PartnerLinks.PartnerCard(names[index], false, author, now)
+                end)
+                if not removed then
+                    addon.fellowship.tell("Couldn't remove " .. names[index] .. ": " .. tostring(reason) .. ".")
+                end
+                done = done or removed
+            end
+        end
+        return done
     end
     -- The other linked guilds' public notes (from their membership cards),
     -- key -> text: their `Confirm:`s count here.
@@ -6012,6 +6125,10 @@ if clientProfile.supported then
             end
         end
         addon.fellowship.network:Refresh()
+        addon.fellowship.greaterNetwork:Refresh()
+        if addon.fellowship.greaterPage ~= nil then
+            addon.fellowship.greaterPage:Refresh()
+        end
     end
     -- The guild ad and Welcome mail settings, and who was welcomed, that
     -- this add-on held before guild sync v2, as its own copy of their
@@ -6349,6 +6466,41 @@ if clientProfile.supported then
     rosterController.fellowshipMembers = function()
         return addon.fellowship.network:Members()
     end
+    -- The Greater Fellowship's public channel: joined while the Join switch
+    -- is on; our presence goes out from officers' add-ons.
+    addon.fellowship.greaterNetwork = addon.GreaterFellowshipNetwork.Create({
+        comm = comm,
+        channel = addon.Identity.greaterChannel,
+        join = function(name)
+            return client:JoinHiddenChannel(name)
+        end,
+        leave = function(name)
+            client:LeaveChannel(name)
+        end,
+        links = function()
+            return addon.fellowship.links()
+        end,
+        partners = function()
+            return addon.fellowship.partners()
+        end,
+        selfIsOfficer = function()
+            return selfIsOfficer()
+        end,
+        now = function()
+            return client:Timestamp()
+        end,
+        random = function(low, high)
+            return client:Random(low, high)
+        end,
+        after = function(seconds, callback)
+            return client:After(seconds, callback)
+        end,
+        onChanged = function()
+            if addon.fellowship.greaterPage ~= nil then
+                addon.fellowship.greaterPage:Refresh()
+            end
+        end,
+    })
     -- `/agf probe officer`'s ping and pong (the log's entries travel as
     -- officer-only cards).
     onOfficerLogMessage = function(message, sender)
@@ -8341,7 +8493,12 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     end, function(message, sender)
         -- The Fellowship's channel: its cards, linked guilds' LFG listings,
         -- their ends and Playing parties, their members' locations, and the
-        -- channel probe.
+        -- channel probe. Nothing while we aren't in one: anything heard
+        -- then came from another channel (the Greater Fellowship's public
+        -- one, where only the Greater prefix counts).
+        if addon.fellowship.network:Channel() == nil then
+            return
+        end
         if addon.CardSync.IsMessage(message) then
             addon.fellowship.sync:Receive(message, sender)
         elseif addon.LfgReach.CarriesGuild(message.t) then
@@ -8351,6 +8508,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
             addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
         end
+    end, function(message)
+        -- The Greater Fellowship's public channel: other Fellowships'
+        -- presences, and our own.
+        addon.fellowship.greaterNetwork:Heard(message)
     end) then
         cardSync:Start()
         startLocations()

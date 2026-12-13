@@ -16,6 +16,10 @@ local _, addon = ...
 --   channel           "<name>:<password>": the hidden custom channel the
 --                     linked guilds' add-ons share (see FellowshipNetwork),
 --                     made by an officer's add-on once 2+ guilds link
+--   greater           "1" while the Fellowship has joined the Greater
+--                     Fellowship (see PartnerLinks)
+--   partner:<guild>   "1" while the Fellowship lists <guild> as a partner,
+--                     "" once it doesn't
 -- The newest card per subject wins (value time, then author), wherever it
 -- was held, so every add-on settles on the same Fellowship.
 --
@@ -25,6 +29,7 @@ local FellowshipLinks = {
     HOME_SUBJECT = "home",
     MAIN_IN_HOME_SUBJECT = "mainInHome",
     CHANNEL_SUBJECT = "channel",
+    GREATER_SUBJECT = "greater",
     -- A made channel's name: CHANNEL_PREFIX and CHANNEL_LETTERS random
     -- letters and digits; its password PASSWORD_LETTERS of them.
     CHANNEL_PREFIX = "AGF",
@@ -103,11 +108,16 @@ function FellowshipLinks.TagSubject(guild)
     return "tag:" .. guild
 end
 
+function FellowshipLinks.PartnerSubject(guild)
+    return "partner:" .. guild
+end
+
 -- What a fellowship card's subject is about: "list", from, to; "tag",
--- guild; "home"; "mainInHome"; "channel"; or nil.
+-- guild; "partner", guild; "home"; "mainInHome"; "channel"; "greater"; or
+-- nil.
 function FellowshipLinks.ParseSubject(subject)
     if subject == FellowshipLinks.HOME_SUBJECT or subject == FellowshipLinks.MAIN_IN_HOME_SUBJECT
-        or subject == FellowshipLinks.CHANNEL_SUBJECT
+        or subject == FellowshipLinks.CHANNEL_SUBJECT or subject == FellowshipLinks.GREATER_SUBJECT
     then
         return subject
     end
@@ -122,13 +132,19 @@ function FellowshipLinks.ParseSubject(subject)
     if guild ~= nil and FellowshipLinks.IsGuildName(guild) then
         return "tag", guild
     end
+    guild = string.match(subject, "^partner:(.+)$")
+    if guild ~= nil and FellowshipLinks.IsGuildName(guild) then
+        return "partner", guild
+    end
     return nil
 end
 
 -- Whether `card`'s subject and value make sense for a fellowship card.
 function FellowshipLinks.IsValid(card)
     local what = FellowshipLinks.ParseSubject(card.s)
-    if what == "list" or what == FellowshipLinks.MAIN_IN_HOME_SUBJECT then
+    if what == "list" or what == "partner" or what == FellowshipLinks.MAIN_IN_HOME_SUBJECT
+        or what == FellowshipLinks.GREATER_SUBJECT
+    then
         return card.v == "1" or card.v == ""
     end
     if what == "tag" then
@@ -199,8 +215,9 @@ function FellowshipLinks.ChannelCard(name, password, author, now)
     return card(FellowshipLinks.CHANNEL_SUBJECT, name .. ":" .. password, author, now)
 end
 
--- The newest valid fellowship card per subject among `cards`.
-local function newest(cards)
+-- The newest valid fellowship card per subject among `cards`: subject ->
+-- card.
+function FellowshipLinks.Newest(cards)
     local held = {}
     local index
     for index = 1, #(cards or {}) do
@@ -231,7 +248,7 @@ end
 --   channel     { name, password } of the Fellowship's channel (the
 --               newest card's), only while 2+ guilds are linked; else nil
 function FellowshipLinks.Resolve(ours, cards)
-    local held = newest(cards)
+    local held = FellowshipLinks.Newest(cards)
     -- Who lists whom, from the live listings.
     local lists = {}
     local subject, chosen

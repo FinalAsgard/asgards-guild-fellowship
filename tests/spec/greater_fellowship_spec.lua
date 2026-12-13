@@ -1,0 +1,390 @@
+local test = require("tests.test_helper")
+local fakeFrames = require("tests.fake_frames")
+
+-- The Greater Fellowship: partner guilds (PartnerLinks), the public
+-- channel's presence (GreaterFellowshipNetwork) and the page's rows
+-- (GreaterFellowshipViewModel, GreaterFellowshipPage).
+local AG, HALL = "Asgard's Guild", "Asgard's Hall"
+local BW, BR, SC, IV = "Bifrost Wardens", "Bifrost Reserve", "Silver Covenant", "Iron Vanguard"
+
+local function load()
+    return test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/PartnerLinks.lua",
+        "Core/GreaterFellowshipNetwork.lua", "Core/GreaterFellowshipViewModel.lua")
+end
+
+-- Our Fellowship: Asgard's Guild linked with Asgard's Hall.
+local VIEW = { ours = AG, linked = { [AG] = true, [HALL] = true } }
+
+local function statuses(state)
+    local parts = {}
+    local index
+    for index = 1, #state.partners do
+        local row = state.partners[index]
+        parts[index] = row.name .. "=" .. row.status .. "(" .. table.concat(row.guilds, ",") .. ")"
+    end
+    return table.concat(parts, " ")
+end
+
+-- PartnerLinks ------------------------------------------------------------------
+
+test.test("partner links: the Join switch and partner listings are fellowship cards", function()
+    local addon = load()
+    local Links, Partners = addon.FellowshipLinks, addon.PartnerLinks
+
+    test.assertTrue(Links.IsValid(Partners.GreaterCard(true, "me", 10)))
+    test.assertTrue(Links.IsValid(Partners.PartnerCard(BW, true, "me", 10)))
+    test.assertTrue(Links.IsValid(Partners.PartnerCard(BW, false, "me", 10)), "a tombstone")
+    test.assertFalse(Links.IsValid({ k = "fellowship", s = "partner:" .. BW, v = "yes", t = 1, a = "me", g = 1 }))
+    test.assertFalse(Links.IsValid({ k = "fellowship", s = "partner:a|b", v = "1", t = 1, a = "me", g = 1 }))
+    -- They don't change who's linked.
+    local view = Links.Resolve(AG, { Partners.PartnerCard(BW, true, "me", 10) })
+    test.assertEqual(1, view.linkedCount)
+end)
+
+test.test("partner links: a partner waits until its presence lists one of our guilds, then it's connected",
+    function()
+        local Partners = load().PartnerLinks
+        local cards = { Partners.GreaterCard(true, "brightmane", 5), Partners.PartnerCard(BW, true, "brightmane", 10) }
+
+        local state = Partners.Resolve(VIEW, cards, {})
+        test.assertTrue(state.on)
+        test.assertEqual("Bifrost Wardens=waiting(Bifrost Wardens)", statuses(state))
+        test.assertEqual(10, state.partners[1].listedAt)
+        test.assertEqual("brightmane", state.partners[1].listedBy)
+        test.assertEqual(0, state.connected)
+
+        -- Their presence, not listing us yet: still waiting.
+        state = Partners.Resolve(VIEW, cards, { { guilds = { BW }, partners = { SC } } })
+        test.assertEqual("Bifrost Wardens=waiting(Bifrost Wardens)", statuses(state))
+
+        -- Listing our linked guild (not the one we're logged into): connected.
+        state = Partners.Resolve(VIEW, cards, { { guilds = { BW }, partners = { HALL } } })
+        test.assertEqual("Bifrost Wardens=connected(Bifrost Wardens)", statuses(state))
+        test.assertEqual(1, state.connected)
+        test.assertEqual(BW, state.listed[1])
+    end)
+
+test.test("partner links: a partner is a whole Fellowship, its linked guilds on one row", function()
+    local Partners = load().PartnerLinks
+    local cards = { Partners.PartnerCard(BR, true, "me", 10), Partners.PartnerCard(BW, true, "me", 11),
+        Partners.PartnerCard(SC, true, "me", 12) }
+    local presences = { { guilds = { BW, BR }, partners = { AG } } }
+
+    local state = Partners.Resolve(VIEW, cards, presences)
+
+    -- Bifrost's two guilds make one connected row; Silver Covenant waits.
+    test.assertEqual("Bifrost Reserve=connected(Bifrost Reserve,Bifrost Wardens) Silver Covenant=waiting(Silver Covenant)",
+        statuses(state))
+    test.assertEqual(1, state.connected)
+end)
+
+test.test("partner links: a Fellowship listing us that we don't list is incoming; our own is never a partner",
+    function()
+        local Partners = load().PartnerLinks
+        local presences = {
+            { guilds = { IV, "Iron Reserve" }, partners = { AG } },
+            { guilds = { HALL }, partners = { BW } },
+            { guilds = { SC }, partners = { BW } },
+        }
+
+        local state = Partners.Resolve(VIEW, { Partners.PartnerCard(HALL, true, "me", 10) }, presences)
+
+        test.assertEqual(0, #state.partners, "a linked guild can't be a partner")
+        test.assertEqual(1, #state.incoming)
+        test.assertEqual("Iron Reserve", state.incoming[1].name)
+        test.assertEqual("Iron Reserve,Iron Vanguard", table.concat(state.incoming[1].guilds, ","))
+    end)
+
+test.test("partner links: removing from either side disconnects both, the newest card winning", function()
+    local Partners = load().PartnerLinks
+    local cards = { Partners.PartnerCard(BW, true, "me", 10) }
+    local theyListUs = { { guilds = { BW }, partners = { AG } } }
+    test.assertEqual(1, Partners.Resolve(VIEW, cards, theyListUs).connected)
+
+    -- We remove them: no row, and they no longer show as connected to us.
+    table.insert(cards, Partners.PartnerCard(BW, false, "officer2", 20))
+    local state = Partners.Resolve(VIEW, cards, theyListUs)
+    test.assertEqual(0, #state.partners)
+    test.assertEqual(0, #state.listed)
+    -- An older listing heard late doesn't bring them back.
+    table.insert(cards, Partners.PartnerCard(BW, true, "me", 15))
+    test.assertEqual(0, #Partners.Resolve(VIEW, cards, theyListUs).partners)
+
+    -- Listed again, but they removed us: back to waiting.
+    table.insert(cards, Partners.PartnerCard(BW, true, "me", 30))
+    state = Partners.Resolve(VIEW, cards, { { guilds = { BW }, partners = {} } })
+    test.assertEqual("Bifrost Wardens=waiting(Bifrost Wardens)", statuses(state))
+    -- And the switch is off until an officer turns it on.
+    test.assertFalse(state.on)
+end)
+
+-- GreaterFellowshipNetwork --------------------------------------------------------
+
+-- A network over fake parts: `world.officer`, `world.cards` and the clock.
+local function network()
+    local addon = load()
+    local world = { addon = addon, officer = true, now = 1000, sent = {}, joined = {}, timers = {}, changed = 0 }
+    world.cards = { addon.PartnerLinks.GreaterCard(true, "me", 1) }
+    world.comm = {
+        UseGreaterChannel = function(_, number)
+            world.number = number
+        end,
+        BroadcastGreater = function(_, message)
+            if world.number == nil then
+                return false
+            end
+            table.insert(world.sent, message)
+            return true
+        end,
+    }
+    world.net = addon.GreaterFellowshipNetwork.Create({
+        comm = world.comm,
+        channel = "AGFGreater",
+        join = function(name)
+            table.insert(world.joined, "join " .. name)
+            return 7
+        end,
+        leave = function(name)
+            table.insert(world.joined, "leave " .. name)
+        end,
+        links = function()
+            return VIEW
+        end,
+        partners = function()
+            return addon.PartnerLinks.Resolve(VIEW, world.cards, world.net:Presences())
+        end,
+        selfIsOfficer = function()
+            return world.officer
+        end,
+        now = function()
+            return world.now
+        end,
+        random = function(low)
+            return low
+        end,
+        after = function(seconds, callback)
+            table.insert(world.timers, { at = world.now + seconds, callback = callback })
+            return true
+        end,
+        onChanged = function()
+            world.changed = world.changed + 1
+        end,
+    })
+    -- Runs the timers due by `world.now`.
+    function world.run(seconds)
+        world.now = world.now + seconds
+        local due = {}
+        local kept = {}
+        local index
+        for index = 1, #world.timers do
+            table.insert(world.timers[index].at <= world.now and due or kept, world.timers[index])
+        end
+        world.timers = kept
+        for index = 1, #due do
+            due[index].callback()
+        end
+    end
+    return world
+end
+
+test.test("greater network: joins the public channel with the switch on, leaves it when off", function()
+    local world = network()
+
+    world.net:Refresh()
+    test.assertEqual("join AGFGreater", table.concat(world.joined, ","))
+    test.assertEqual(7, world.number)
+    test.assertEqual("AGFGreater", world.net:Channel())
+
+    table.insert(world.cards, world.addon.PartnerLinks.GreaterCard(false, "me", 2))
+    world.net:Refresh()
+    test.assertEqual("join AGFGreater,leave AGFGreater", table.concat(world.joined, ","))
+    test.assertEqual(nil, world.number)
+    test.assertEqual(nil, world.net:Channel())
+end)
+
+test.test("greater network: nothing goes out until a partner is listed, and never from a member", function()
+    local world = network()
+    world.net:Refresh()
+    world.run(3600)
+    test.assertEqual(0, #world.sent, "joined, listening only")
+
+    world.officer = false
+    table.insert(world.cards, world.addon.PartnerLinks.PartnerCard(BW, true, "me", 3))
+    world.net:Refresh()
+    world.run(3600)
+    test.assertEqual(0, #world.sent, "a member's add-on never sends presence")
+
+    world.officer = true
+    world.net:Refresh()
+    world.run(5)
+    test.assertEqual(1, #world.sent, "an officer's goes out soon after the change")
+    local presence = world.sent[1]
+    test.assertEqual("gf-presence", presence.t)
+    test.assertEqual(AG .. "," .. HALL, table.concat(presence.g, ","))
+    test.assertEqual(BW, table.concat(presence.p, ","))
+    test.assertTrue(world.addon.GreaterFellowshipNetwork.IsPresence(presence))
+end)
+
+test.test("greater network: an officer skips its turn when another add-on sent our presence recently", function()
+    local addon = load()
+    local Network = addon.GreaterFellowshipNetwork
+    local timing = { now = 2000, signature = "A>B" }
+
+    test.assertTrue(Network.Due(timing))
+    timing.heardAt, timing.heardSignature = 1900, "A>B"
+    test.assertFalse(Network.Due(timing), "heard ours 100 seconds ago")
+    timing.heardSignature = "A>B|C"
+    test.assertTrue(Network.Due(timing), "heard an older partner list")
+    timing.heardSignature, timing.heardAt = "A>B", 2000 - Network.PRESENCE_SECONDS
+    test.assertTrue(Network.Due(timing), "heard it a round ago")
+    timing.heardAt, timing.sentAt, timing.sentSignature = nil, 1990, "A>B"
+    test.assertFalse(Network.Due(timing), "sent it itself just now")
+
+    -- In the network: our presence heard from another officer's add-on
+    -- holds ours back.
+    local world = network()
+    table.insert(world.cards, addon.PartnerLinks.PartnerCard(BW, true, "me", 3))
+    world.net:Refresh()
+    world.net:Heard({ v = 1, t = "gf-presence", g = { HALL, AG }, p = { BW } })
+    world.run(Network.CHANGE_MAX_SECONDS)
+    test.assertEqual(0, #world.sent, "the change was sent by another add-on")
+    test.assertEqual(0, #world.net:Presences(), "our own isn't a partner's")
+    -- Nobody else sent it for a round: our turn.
+    world.run(Network.PRESENCE_SECONDS)
+    test.assertEqual(1, #world.sent)
+end)
+
+test.test("greater network: another Fellowship's presence replaces its last, and goes stale", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.net:Refresh()
+
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = {} })
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW, BR }, p = { AG } })
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW, BR }, p = { AG } })
+    world.net:Heard({ v = 1, t = "gf-presence", g = { "bad|name" }, p = {} })
+    world.net:Heard({ v = 2, t = "gf-presence", g = { SC }, p = {} })
+    local presences = world.net:Presences()
+    test.assertEqual(1, #presences)
+    test.assertEqual(BR .. "," .. BW, table.concat(presences[1].guilds, ","))
+    test.assertEqual(2, world.changed, "the same presence again changes nothing")
+
+    world.now = world.now + Network.PRESENCE_STALE_SECONDS
+    test.assertEqual(0, #world.net:Presences())
+end)
+
+-- GreaterFellowshipViewModel ------------------------------------------------------
+
+local function state(addon)
+    local Partners = addon.PartnerLinks
+    return Partners.Resolve(VIEW, { Partners.GreaterCard(true, "me", 1), Partners.PartnerCard(BW, true, "brightmane", 10),
+        Partners.PartnerCard(SC, true, "thorgrim", 12) }, { { guilds = { BW, BR }, partners = { AG } } })
+end
+
+local function build(addon, canEdit)
+    return addon.GreaterFellowshipViewModel.Build({
+        state = state(addon),
+        canEdit = canEdit,
+        formatDate = function(time)
+            return "Dec " .. time
+        end,
+        nameOf = function(key)
+            return key:gsub("^%l", string.upper)
+        end,
+    })
+end
+
+test.test("greater view: officers see every partner with its status, the switch, Add and Remove", function()
+    local addon = load()
+
+    local view = build(addon, true)
+
+    test.assertTrue(view.canEdit)
+    test.assertTrue(view.on)
+    test.assertEqual(nil, view.intro)
+    test.assertEqual("Two Fellowships connect once each adds the other.", view.legend)
+    test.assertEqual(2, #view.partners)
+    test.assertEqual(BW, view.partners[1].name)
+    test.assertEqual("With Bifrost Reserve \194\183 added Dec 10 by Brightmane", view.partners[1].sub)
+    test.assertEqual("Connected", view.partners[1].statusText)
+    test.assertEqual("green", view.partners[1].dot)
+    test.assertTrue(view.partners[1].canRemove)
+    test.assertEqual("Added Dec 12 by Thorgrim", view.partners[2].sub)
+    test.assertEqual("Waiting for them to add you", view.partners[2].statusText)
+    test.assertEqual("gold", view.partners[2].dot)
+end)
+
+test.test("greater view: members see the connected partners read-only", function()
+    local addon = load()
+
+    local view = build(addon, false)
+
+    test.assertFalse(view.canEdit)
+    test.assertEqual(addon.GreaterFellowshipViewModel.MEMBER_INTRO, view.intro)
+    test.assertEqual("Officers manage partners.", view.legend)
+    test.assertEqual(1, #view.partners)
+    test.assertEqual("With Bifrost Reserve \194\183 partner since Dec 10", view.partners[1].sub)
+    test.assertFalse(view.partners[1].canRemove)
+
+    -- Nothing joined, no partners: say so.
+    local empty = addon.GreaterFellowshipViewModel.Build({ state = addon.PartnerLinks.Resolve(VIEW, {}, {}) })
+    test.assertEqual(addon.GreaterFellowshipViewModel.MEMBER_OFF, empty.intro)
+    test.assertEqual("No partner guilds yet.", empty.empty)
+    test.assertEqual(nil, addon.GreaterFellowshipViewModel.Build({}), "outside a guild")
+end)
+
+-- GreaterFellowshipPage -----------------------------------------------------------
+
+local function page(canEdit)
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/PartnerLinks.lua",
+        "Core/GreaterFellowshipViewModel.lua", "Adapters/Theme.lua", "Adapters/Widgets.lua",
+        "Adapters/GreaterFellowshipPage.lua")
+    local environment = fakeFrames.install({})
+    local ui = addon.Widgets.Create(environment)
+    local content = environment.CreateFrame("Frame")
+    local world = { calls = {} }
+    world.page = addon.GreaterFellowshipPage.Create(content, ui, {
+        view = function()
+            return build(addon, canEdit)
+        end,
+        onSwitch = function(on)
+            table.insert(world.calls, "switch " .. tostring(on))
+        end,
+        onAdd = function(name)
+            table.insert(world.calls, "add " .. name)
+            return true
+        end,
+        onRemove = function(name)
+            table.insert(world.calls, "remove " .. name)
+        end,
+    })
+    return world
+end
+
+test.test("greater page: an officer's rows, the switch, Add partner and Remove", function()
+    local world = page(true)
+    local rows = world.page:Rows()
+
+    test.assertEqual(2, #rows)
+    test.assertEqual(BW, rows[1].name:GetText())
+    test.assertEqual("Connected", rows[1].status:GetText())
+    test.assertTrue(rows[1].remove.shown)
+    test.assertTrue(world.page.switch.shown)
+    test.assertTrue(world.page.inputRow.shown)
+
+    world.page.nameBox:SetValue(IV)
+    world.page:Add()
+    test.assertEqual("add " .. IV, world.calls[1])
+    test.assertEqual("", world.page.nameBox:GetValue())
+end)
+
+test.test("greater page: a member sees the connected partners, no controls", function()
+    local world = page(false)
+    local rows = world.page:Rows()
+
+    test.assertEqual(1, #rows)
+    test.assertFalse(rows[1].remove.shown)
+    test.assertFalse(world.page.switch.shown)
+    test.assertFalse(world.page.inputRow.shown)
+    test.assertTrue(world.page.intro.shown)
+end)

@@ -7,6 +7,8 @@ local VARIANTS = {
         commPrefix = "AGFSync",
         liveCommPrefix = "AGFLive",
         lfgCommPrefix = "AGFLfg",
+        greaterCommPrefix = "AGFGreater",
+        greaterChannel = "AGFGreater",
         displayName = "Asgard's Guild Fellowship",
         shortName = "Guild Fellowship",
         slashAlias = "/asgardsfellowship",
@@ -16,6 +18,8 @@ local VARIANTS = {
         commPrefix = "AGFSyncDev",
         liveCommPrefix = "AGFLiveDev",
         lfgCommPrefix = "AGFLfgDev",
+        greaterCommPrefix = "AGFGreaterDev",
+        greaterChannel = "AGFGreaterDev",
         displayName = "Asgard's Guild Fellowship (Dev)",
         shortName = "Guild Fellowship (Dev)",
         slashAlias = "/asgardsfellowshipdev",
@@ -40,6 +44,10 @@ addon.Identity = {
     -- The Guild LFG Board's own prefix, so listings never wait behind sync
     -- or the live messages.
     lfgCommPrefix = variant.lfgCommPrefix,
+    -- The Greater Fellowship's prefix and the public channel it uses
+    -- (GreaterFellowshipNetwork), kept apart from the Fellowship's.
+    greaterCommPrefix = variant.greaterCommPrefix,
+    greaterChannel = variant.greaterChannel,
     databaseName = addonName .. "DB",
     displayName = variant.displayName,
     shortName = variant.shortName,

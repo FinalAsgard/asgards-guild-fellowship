@@ -27,6 +27,13 @@ local _, addon = ...
 -- message every CHANNEL_GAP_SECONDS, a best guess until `/agf probe
 -- channel` measures what the channel takes.
 --
+-- The Greater Fellowship (see GreaterFellowshipNetwork) shares a public
+-- channel anyone can join. Its messages go under a prefix of their own
+-- (the "Greater" prefix), only ever to that channel (UseGreaterChannel,
+-- BroadcastGreater), and are heard only by onGreater: nothing said there
+-- under another prefix is taken from it, and nothing under the Greater
+-- prefix reaches the other handlers.
+--
 -- Every message sent carries the add-on's release version (SetVersion) as
 -- its VERSION_FIELD, which older versions ignore, and every message heard
 -- passes its sender's on to OnHeard.
@@ -58,11 +65,12 @@ local Endpoint = {}
 Endpoint.__index = Endpoint
 
 -- `client` is the WoW adapter; `prefix` the build's add-on message prefix,
--- `livePrefix`, when given, its prefix for live messages, and `lfgPrefix`,
--- when given, its prefix for the Guild LFG Board's.
-function Comm.Create(client, prefix, livePrefix, lfgPrefix)
-    return setmetatable({ client = client, prefix = prefix, livePrefix = livePrefix, lfgPrefix = lfgPrefix },
-        Endpoint)
+-- `livePrefix`, when given, its prefix for live messages, `lfgPrefix`,
+-- when given, its prefix for the Guild LFG Board's, and `greaterPrefix`,
+-- when given, its prefix for the Greater Fellowship's public channel.
+function Comm.Create(client, prefix, livePrefix, lfgPrefix, greaterPrefix)
+    return setmetatable({ client = client, prefix = prefix, livePrefix = livePrefix, lfgPrefix = lfgPrefix,
+        greaterPrefix = greaterPrefix }, Endpoint)
 end
 
 -- Starts listening: onMessage(message, sender, prefix) runs for every guild
@@ -70,10 +78,13 @@ end
 -- sender, prefix), when given, for every whispered one,
 -- onOfficer(message, sender, prefix), when given, for every one sent to the
 -- officer channel, and onChannel(message, sender, prefix), when given, for
--- every one sent to a custom channel (the Fellowship's). `prefix` is the one it came under, so a copy sent under
--- two can be told from a message sent twice. Returns
--- false when the libraries are missing, so sync simply stays off.
-function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel)
+-- every one sent to a custom channel (the Fellowship's), and
+-- onGreater(message, sender), when given, for every one sent to a channel
+-- under the Greater prefix (the Greater Fellowship's). `prefix` is the one
+-- it came under, so a copy sent under two can be told from a message sent
+-- twice. Returns false when the libraries are missing, so sync simply
+-- stays off.
+function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel, onGreater)
     if self.endpoint ~= nil then
         return true
     end
@@ -87,10 +98,16 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel)
         return false
     end
     local function heard(prefix, text, distribution, sender)
-        local receive = distribution == Comm.DISTRIBUTION and onMessage
-            or distribution == Comm.WHISPER and onWhisper
-            or distribution == Comm.OFFICER and onOfficer
-            or distribution == Comm.CHANNEL and onChannel or nil
+        local greater = self.greaterPrefix ~= nil and prefix == self.greaterPrefix
+        local receive
+        if greater then
+            receive = distribution == Comm.CHANNEL and onGreater or nil
+        else
+            receive = distribution == Comm.DISTRIBUTION and onMessage
+                or distribution == Comm.WHISPER and onWhisper
+                or distribution == Comm.OFFICER and onOfficer
+                or distribution == Comm.CHANNEL and onChannel or nil
+        end
         if type(text) ~= "string" or type(sender) ~= "string" then
             return
         end
@@ -103,7 +120,11 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel)
             pcall(self.onHeard, sender, type(version) == "string" and version or nil)
         end
         if type(receive) == "function" then
-            pcall(receive, message, sender, prefix)
+            if greater then
+                pcall(receive, message, sender)
+            else
+                pcall(receive, message, sender, prefix)
+            end
         end
     end
     if not pcall(endpoint.RegisterComm, endpoint, self.prefix, heard) then
@@ -117,6 +138,10 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel)
     -- Without the LFG prefix, the board's messages go out live instead.
     if self.lfgPrefix ~= nil and not pcall(endpoint.RegisterComm, endpoint, self.lfgPrefix, heard) then
         self.lfgPrefix = nil
+    end
+    -- Without the Greater prefix, nothing goes to the public channel.
+    if self.greaterPrefix ~= nil and not pcall(endpoint.RegisterComm, endpoint, self.greaterPrefix, heard) then
+        self.greaterPrefix = nil
     end
     self.endpoint = endpoint
     self.serializer = serializer
@@ -245,6 +270,28 @@ function Endpoint:BroadcastChannel(message, priority, unpaced)
         return self:drainChannel() ~= false
     end
     return true
+end
+
+-- Sends to the Greater Fellowship's public channel, number `number`, from
+-- now on (nil: none).
+function Endpoint:UseGreaterChannel(number)
+    self.greaterNumber = type(number) == "number" and number or nil
+end
+
+-- Sends `message` to the Greater Fellowship's public channel under the
+-- Greater prefix (at BULK priority), never under another. Returns false
+-- without that channel or prefix, or when it couldn't be sent.
+function Endpoint:BroadcastGreater(message)
+    if self.greaterNumber == nil or self.greaterPrefix == nil or self.endpoint == nil or type(message) ~= "table"
+    then
+        return false
+    end
+    local serialized, text = pcall(self.serializer.Serialize, self.serializer, self:stamped(message))
+    if not serialized or type(text) ~= "string" then
+        return false
+    end
+    return (pcall(self.endpoint.SendCommMessage, self.endpoint, self.greaterPrefix, text, Comm.CHANNEL,
+        self.greaterNumber, Comm.PRIORITY))
 end
 
 -- Whether channel messages are still waiting their turn (or the last one
