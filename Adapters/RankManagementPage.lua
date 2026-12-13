@@ -410,21 +410,50 @@ function Page:showDetail()
     end
 end
 
--- After the list is built: the selection kept while its player is listed,
--- else the first row's player, and the panel beside the list (none beside
--- the grid).
+-- After the list is built: the selection kept while its player is listed.
+-- Gone from the same list (an Update: snoozed, ticked, promoted), the
+-- next player below it as the list was, else the one above; otherwise
+-- the first row's player. Then the panel beside the list (none beside the
+-- grid).
 function Page:follow(grid)
     local rows = self.view and self.view.rows or {}
-    local listed = false
+    local listed = {}
     local _, row
     for _, row in ipairs(rows) do
-        if row.playerId == self.selected then
-            listed = true
+        if row.playerId ~= nil then
+            listed[row.playerId] = true
         end
     end
-    if not listed and not grid then
-        self.selected = rows[1] and rows[1].playerId or nil
+    if not listed[self.selected] and not grid then
+        local before, at = self.updating and self.order or {}, nil
+        local index
+        for index = 1, #before do
+            if before[index] == self.selected then
+                at = index
+            end
+        end
+        local following = nil
+        if at ~= nil then
+            for index = at + 1, #before do
+                if following == nil and listed[before[index]] then
+                    following = before[index]
+                end
+            end
+            for index = at - 1, 1, -1 do
+                if following == nil and listed[before[index]] then
+                    following = before[index]
+                end
+            end
+        end
+        self.selected = following or (rows[1] and rows[1].playerId or nil)
         self.list.Layout()
+    end
+    -- The list's order, for the next time its selection goes.
+    self.order = {}
+    for _, row in ipairs(rows) do
+        if row.playerId ~= nil then
+            table.insert(self.order, row.playerId)
+        end
     end
     setShown(self.side, not grid)
     if not grid then
@@ -1072,7 +1101,11 @@ function Page:Update()
         local players = self.options.players("", "all")
         self:labelAll(players and players.count or 0)
     end
+    -- The same list changed: a selected player who left it gives way to
+    -- the next in line (see follow).
+    self.updating = true
     self:rebuild(true)
+    self.updating = false
 end
 
 -- The selected player's id, or nil.

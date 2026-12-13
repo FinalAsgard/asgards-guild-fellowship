@@ -901,13 +901,48 @@ test.test("rank management page: a tick in the panel saves at once and the panel
     test.assertEqual("Bolt", world.page.detail.name.text)
 end)
 
-test.test("rank management page: a selected player who leaves the list gives way to the first row", function()
+test.test("rank management page: the last player snoozed gives way to the one above", function()
     local world = setup()
     click(shown(world)[2])
     click(world.page.detail.snooze)
 
     test.assertEqual(1, world.page:Selected())
     test.assertEqual("TheTool", world.page.detail.name.text)
+end)
+
+-- Two more Due players after Bolt: Cog and Dent.
+local function moreDue(world)
+    table.insert(world.rows, { playerId = 6, key = "cog", name = "Cog", status = "Due", rankText = "→ Veteran",
+        statusText = "Due" })
+    table.insert(world.rows, { playerId = 7, key = "dent", name = "Dent", status = "Due", rankText = "→ Veteran",
+        statusText = "Due" })
+    world.page:Update()
+end
+
+test.test("rank management page: snoozing a player selects the next one down, not the top", function()
+    local world = setup()
+    moreDue(world)
+    click(shown(world)[2])
+    click(world.page.detail.snooze)
+    test.assertEqual("bolt", world.snoozed[1])
+    test.assertEqual(6, world.page:Selected(), "Cog, next after Bolt")
+    test.assertEqual("Cog", world.page.detail.name.text)
+
+    -- From the menu too.
+    world.page:snooze(world.page.view.rows[2])
+    test.assertEqual(7, world.page:Selected(), "Dent, next after Cog")
+end)
+
+test.test("rank management page: a search that hides the selected player starts at the first match", function()
+    local world = setup()
+    moreDue(world)
+    click(shown(world)[2])
+    local box = world.page.search.box
+    box:SetText("e")
+    box.scripts.OnTextChanged(box, true)
+    -- TheTool and Dent match; Dent is next after Bolt, but a search starts
+    -- at its top.
+    test.assertEqual(1, world.page:Selected())
 end)
 
 test.test("rank management page: the grid takes the page's width, without the panel", function()
