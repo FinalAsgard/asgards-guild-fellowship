@@ -904,6 +904,18 @@ test.test("in a chain whose first guild left, the guild still sharing its partit
     test.assertEqual(9, silver:GetRecruitStats().total, "Silver Hand's settings from the shared time")
 end)
 
+test.test("a split makes another partition's note of folding that guild in stale", function()
+    local store, database = linkedStore(mutual)
+    store:Partition(HALL)
+    database.guilds["Ashen Hand-Area52"] = { characters = {}, players = {},
+        merged = { ["Iron Vanguard-Area52"] = { at = 1 } } }
+
+    test.assertTrue(store:split(HALL, "Iron Vanguard-Area52", "Knights of Camelot-Area52"))
+    local other = database.guilds["Ashen Hand-Area52"]
+    test.assertEqual(nil, other.merged["Iron Vanguard-Area52"], "folds it in again")
+    test.assertTrue(other.splitOff["Iron Vanguard"], "taking its own settings")
+end)
+
 test.test("an unlinked guild keeps sharing while the shared partition can't be read", function()
     local store, database, addon = linkedStore(mutual)
     local hall = store:Partition(HALL)

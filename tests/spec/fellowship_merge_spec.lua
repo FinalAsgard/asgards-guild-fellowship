@@ -296,6 +296,55 @@ test.test("fellowship split: a guild that split off still brings its own setting
     test.assertEqual(3, older.perGuild["Iron Vanguard"].recruitStats.total, "its newer total")
 end)
 
+test.test("fellowship split: an older shared party one of its characters joined later comes back, in time order",
+    function()
+    local Merge = load().FellowshipMerge
+    local shared = fellowship()
+    shared.characters["forge-area52"] = { player = 3, name = "Forge-Area52", guild = "Iron Vanguard" }
+    shared.groupHistory = { { at = 100, characters = { "forge-area52", "toolbox-area52" } } }
+    local archive = { groupHistory = { { at = 200, characters = { "forge-area52" } } } }
+
+    Merge.Split(shared, archive, { guild = "Iron Vanguard", fromKey = "Iron Vanguard-Area52", slots = 5 })
+    test.assertEqual(2, #archive.groupHistory)
+    test.assertEqual(100, archive.groupHistory[1].at)
+    test.assertEqual(200, archive.groupHistory[2].at)
+end)
+
+test.test("fellowship split: its characters' membership dates come back, the newer of each kind", function()
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua",
+        "Core/FellowshipMerge.lua", "Core/MembershipDates.lua")
+    local shared = fellowship()
+    shared.characters["forge-area52"] = { player = 3, name = "Forge-Area52", guild = "Iron Vanguard" }
+    shared.characters["anvil-area52"] = { player = 4, name = "Anvil-Area52", guild = "Iron Vanguard" }
+    shared.membershipDates = { characters = {
+        ["forge-area52"] = { addonSeen = { time = 500 } },
+        ["anvil-area52"] = { addonSeen = { time = 400 } },
+        ["toolbox-area52"] = { addonSeen = { time = 400 } },
+    } }
+    local archive = { membershipDates = { characters = { ["forge-area52"] = { addonSeen = { time = 300 } } } } }
+
+    addon.FellowshipMerge.Split(shared, archive, { guild = "Iron Vanguard", fromKey = "Iron Vanguard-Area52",
+        slots = 5 })
+    local dates = archive.membershipDates.characters
+    test.assertEqual(500, dates["forge-area52"].addonSeen.time, "the newer date")
+    test.assertEqual(400, dates["anvil-area52"].addonSeen.time, "one it didn't have")
+    test.assertEqual(nil, dates["toolbox-area52"], "not another guild's")
+end)
+
+test.test("fellowship merge: a guild's kept settings give way to its newer ones arriving from another partition",
+    function()
+    local Merge = load().FellowshipMerge
+    local older = fellowship()
+    older.perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 2 } } }
+    older.splitOff = { ["Iron Vanguard"] = true }
+    local joiner = { characters = {}, players = {}, perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 3 } } } }
+
+    Merge.Merge(older, joiner, { fromKey = "Ashen Hand-Area52", fromOwner = "Ashen Hand",
+        intoOwner = "Knights of Camelot" })
+    test.assertEqual(3, older.perGuild["Iron Vanguard"].recruitStats.total)
+    test.assertEqual(nil, older.splitOff["Iron Vanguard"], "now current")
+end)
+
 test.test("fellowship split: a guild that relinks brings its newer per-guild settings back", function()
     local Merge = load().FellowshipMerge
     local shared = fellowship()
