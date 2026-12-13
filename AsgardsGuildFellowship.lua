@@ -2108,6 +2108,18 @@ if clientProfile.supported then
     local function refreshLfg()
         lfgRefresh()
     end
+    -- While 2+ guilds are linked, the board's groups sit under section
+    -- headings (Fellowship), each with its leader's guild tag.
+    -- (Only once in the Fellowship's channel: a single guild never asks for
+    -- its links, which would make its saved data before a scan.)
+    function lfgJoin.linked()
+        local network = addon.fellowship.network
+        return network ~= nil and network:Channel() ~= nil and network:Linked()
+    end
+    function lfgJoin.guildTag(guild)
+        local roster = addon.fellowship.roster and addon.fellowship.roster() or nil
+        return roster ~= nil and roster.tags[guild] or nil
+    end
     local function flushLfg()
         lfgFlushing = false
         if lfgWaiting == nil and lfgEndFirst == nil then
@@ -2136,11 +2148,21 @@ if clientProfile.supported then
         else
             stats.refused = stats.refused + 1
         end
+        -- Linked guilds hear it over the Fellowship's channel (LfgReach).
+        if addon.LfgReach.Outgoing(message.t, lfgJoin.linked()).fellowship then
+            comm:BroadcastChannel(message, addon.Comm.PRIORITY_NORMAL)
+        end
         if lfgWaiting ~= nil and not lfgFlushing then
             flushLfg()
         end
     end
     local function sendLfg(message)
+        -- What may reach linked guilds names our guild, so their boards know
+        -- where it's from.
+        local guild = client:GetGuildIdentity()
+        if guild ~= nil and addon.LfgReach.CarriesGuild(message.t) then
+            message.g = guild.name
+        end
         local ended = addon.LfgProtocol.TYPE_END
         if lfgWaiting ~= nil and lfgWaiting.t == ended and message.t ~= ended then
             lfgEndFirst = lfgWaiting
@@ -2863,6 +2885,8 @@ if clientProfile.supported then
                 local key = keyOfSender(name)
                 return key ~= nil and addon.GroupFriends.IsStarred(lfgFriendTier(key))
             end,
+            headings = lfgJoin.linked(),
+            tagOf = lfgJoin.guildTag,
         })
         if lfgButton ~= nil then
             lfgButton:Update(view)
@@ -3514,6 +3538,8 @@ if clientProfile.supported then
                 local current, alts = lfgCharacters()
                 return lfgBoard:Groups(client:Timestamp(), current, alts)
             end,
+            headings = lfgJoin.linked,
+            guildTag = lfgJoin.guildTag,
             nearby = lfgNearby,
             classColor = function(classToken)
                 return client:GetClassColor(classToken)
@@ -3648,42 +3674,39 @@ if clientProfile.supported then
     end
     -- Guildmates' listings and their ends; the player's own echo is
     -- ignored.
-    onLfgMessage = function(message, sender, prefix)
-        -- Each message comes under the board's prefix and again under the
-        -- sync prefix for older add-ons: the copy under the other prefix is
-        -- dropped. The same message heard again under the same prefix is
-        -- sent again (listed again, asked again), and counts.
+    -- `route` is the prefix it came under, or LfgReach.ROUTE_CHANNEL for the
+    -- Fellowship's channel.
+    onLfgMessage = function(message, sender, route)
+        -- Each message comes under the board's prefix, again under the sync
+        -- prefix for older add-ons, and, while linked, over the
+        -- Fellowship's channel: the copies by another route are dropped.
+        -- The same message heard again by the same route is sent again
+        -- (listed again, asked again), and counts.
         local now = client:Timestamp() or 0
-        local fingerprint = tostring(sender) .. "|" .. addon.LfgProtocol.Fingerprint(message)
-        local copies = lfgJoin.copies or {}
-        lfgJoin.copies = copies
-        local seen, heard
-        for seen, heard in pairs(copies) do
-            if now - heard.at > addon.LfgProtocol.COPY_SECONDS then
-                copies[seen] = nil
-            end
-        end
-        local earlier = copies[fingerprint]
-        if earlier ~= nil and prefix ~= nil and earlier.prefix ~= prefix then
-            -- The other copy: both are in, so the next one is new.
-            copies[fingerprint] = nil
+        lfgJoin.copies = lfgJoin.copies or addon.LfgReach.Copies(addon.LfgProtocol.COPY_SECONDS)
+        if not lfgJoin.copies:Heard(tostring(sender) .. "|" .. addon.LfgProtocol.Fingerprint(message), route, now) then
             return
         end
-        copies[fingerprint] = { at = now, prefix = prefix }
         local senderKey = keyOfSender(sender)
         local stats = lfgJoin.stats
         stats.heard = stats.heard + 1
         stats.heardFrom, stats.heardAt, stats.heardType = sender, client:Timestamp(), message and message.t
+        local view = addon.fellowship.links()
+        local scope, guild = addon.LfgReach.Classify(message, route, {
+            ours = view ~= nil and view.ours or nil,
+            linked = view ~= nil and view.linkedCount >= 2 and view.linked or nil,
+        })
         local problem = addon.LfgProtocol.Problem(message)
             or senderKey == nil and "no guild or sender name"
             or senderKey == rosterController:SelfKey() and "your own"
+            or scope == nil and "not a linked guild"
             or nil
         if problem ~= nil then
             stats.ignored[problem] = (stats.ignored[problem] or 0) + 1
             return
         end
         if message.t == addon.LfgProtocol.TYPE_LISTING then
-            lfgBoard:OnListing(message, senderKey, sender, client:Timestamp() or 0)
+            lfgBoard:OnListing(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
         elseif message.t == addon.LfgProtocol.TYPE_PARTY then
             lfgBoard:OnParty(message, senderKey, sender, client:Timestamp() or 0)
         elseif message.t == addon.LfgProtocol.TYPE_CONTACT or message.t == addon.LfgProtocol.TYPE_SLOT then
@@ -8271,9 +8294,12 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             onOfficerLogMessage(message, sender)
         end
     end, function(message, sender)
-        -- The Fellowship's channel: its cards, and the channel probe.
+        -- The Fellowship's channel: its cards, linked guilds' LFG listings
+        -- and their ends, and the channel probe.
         if addon.CardSync.IsMessage(message) then
             addon.fellowship.sync:Receive(message, sender)
+        elseif addon.LfgReach.CarriesGuild(message.t) then
+            onLfgMessage(message, sender, addon.LfgReach.ROUTE_CHANNEL)
         elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
             addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
         end

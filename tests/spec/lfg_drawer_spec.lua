@@ -5,7 +5,7 @@ local fakeFrames = require("tests.fake_frames")
 -- LfgDrawerModel ---------------------------------------------------------------------
 
 local function newModel()
-    return test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua").LfgDrawerModel
+    return test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua").LfgDrawerModel
 end
 
 local function listing(id, listedAt)
@@ -22,6 +22,31 @@ test.test("lfg drawer model: the count is the relevant groups, in a party too", 
     test.assertEqual(0, model:Update({ groups = groups() }).count)
     test.assertEqual(2, model:Update({ groups = groups(listing("a"), listing("b")) }).count)
     test.assertEqual(2, model:Update({ groups = groups(listing("a"), listing("b")), party = { size = 2 } }).count)
+end)
+
+test.test("lfg drawer model: linked, the groups sit under a Fellowship heading with their guild tags", function()
+    local model = newModel().Create()
+    local ours = listing("a")
+    ours.guild = "Asgard"
+    local theirs = listing("b")
+    theirs.guild = "Asgard Hall"
+    local tags = { ["Asgard"] = "AG", ["Asgard Hall"] = "Hall" }
+    local tagOf = function(guild) return tags[guild] end
+
+    local view = model:Update({ groups = groups(ours, theirs), headings = true, tagOf = tagOf })
+    test.assertEqual(2, view.count)
+    test.assertEqual(1, #view.sections)
+    test.assertEqual("Fellowship", view.sections[1].label)
+    test.assertEqual(2, #view.sections[1].cards)
+    test.assertEqual("AG", view.cards[1].guildTag)
+    test.assertEqual("Hall", view.cards[2].guildTag)
+
+    -- A single guild: the same cards, no heading and no tags.
+    view = model:Update({ groups = groups(ours, theirs), tagOf = tagOf })
+    test.assertEqual(nil, view.sections[1].label)
+    test.assertEqual(nil, view.cards[1].guildTag)
+    -- No groups, no section.
+    test.assertEqual(0, #model:Update({ groups = groups(), headings = true }).sections)
 end)
 
 test.test("lfg drawer model: a new relevant group glows gold and pulses once, until the drawer opens", function()
@@ -202,7 +227,7 @@ end
 
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
-        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
+        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
         "Core/LfgFillCandidates.lua", "Core/LfgWhoMightJoin.lua",
         "Core/LfgBoard.lua")
     local environment = fakeFrames.install({})
@@ -400,6 +425,27 @@ test.test("lfg button: a group card shows what it is, its leader, size and range
         test.assertEqual(addon.LfgButton.CARD_HEIGHT, drawer.groupsArea.height)
         test.assertFalse(drawer.cards[2].shown)
     end)
+
+test.test("lfg button: linked guilds' groups sit under Fellowship, each with its leader's guild tag", function()
+    local button, _, addon = newButton()
+    button:OpenDrawer()
+    local drawer = button.drawer
+    local card = { listing = STRAT, tiles = addon.LfgDrawerModel.Tiles(STRAT), guildTag = "Hall" }
+    local view = startView({ card })
+    view.sections = { { scope = "fellowship", label = "Fellowship", cards = { card } } }
+
+    button:Update(view)
+    test.assertEqual("FELLOWSHIP", drawer.groupsLabel.text)
+    test.assertTrue(drawer.cards[1].guild.shown)
+    test.assertEqual("Hall", drawer.cards[1].guild.label.text)
+
+    -- A single guild: Groups for you, no tag.
+    card.guildTag = nil
+    view.sections[1].label = nil
+    button:Update(view)
+    test.assertEqual("GROUPS FOR YOU", drawer.groupsLabel.text)
+    test.assertFalse(drawer.cards[1].guild.shown)
+end)
 
 test.test("lfg button: your listed party shows its tiles, yours glowing, and Edit, Who might join, Ask in guild and" ..
     " Stop looking", function()

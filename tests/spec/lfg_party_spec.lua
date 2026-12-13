@@ -953,7 +953,7 @@ test.test("lfg protocol: contact claims, contact listings and ends by leaving ar
 end)
 
 test.test("lfg board: a listing ended by leaving is kept for a guildmate to take over", function()
-    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgRelevance.lua", "Core/LfgBoard.lua")
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgRelevance.lua", "Core/LfgReach.lua", "Core/LfgBoard.lua")
     local board = addon.LfgBoard.Create()
     local message = addon.LfgProtocol.Listing({ k = "raid", s = 2, x = 40,
         mb = { { n = "Stranger" }, { n = "Tool" } }, aj = true, ct = true })
@@ -1472,7 +1472,7 @@ test.test("lfg trigger: no slot opens in a raid, a party that wasn't full, or on
     end)
 
 test.test("lfg drawer model: an open slot glows orange and asks to fill it, under the party's questions", function()
-    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua")
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua")
     local model = addon.LfgDrawerModel.Create()
     local info = { label = "Stratholme", kind = "dungeon", size = 5, maxSize = 5, slotRole = "dps" }
     local view = model:Update({ party = info, slotOpen = true })
@@ -1596,7 +1596,7 @@ test.test("lfg listing: a full dungeon party asks for no roles", function()
 end)
 
 test.test("lfg board: a listing's end takes the player's answered request with it", function()
-    local addon = test.newAddon("Core/LfgBoard.lua")
+    local addon = test.newAddon("Core/LfgReach.lua", "Core/LfgBoard.lua")
     local board = addon.LfgBoard.Create()
     board:Ask("tool", "healer", 0)
     board:OnAnswer("tool", "declined")
@@ -1606,7 +1606,7 @@ test.test("lfg board: a listing's end takes the player's answered request with i
 end)
 
 test.test("lfg drawer model: a group that appears in combat pulses once combat's over", function()
-    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua")
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua")
     local model = addon.LfgDrawerModel.Create()
     local groups = { relevant = { { id = "tool", listedAt = 1 } } }
     local view = model:Update({ groups = groups, combat = true })

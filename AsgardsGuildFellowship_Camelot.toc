@@ -106,6 +106,7 @@ Core/GuildRecruit.lua
 Core/DungeonCatalog.lua
 Core/ZoneCatalog.lua
 Core/LfgProtocol.lua
+Core/LfgReach.lua
 Core/LfgListing.lua
 Core/LfgRoleChange.lua
 Core/LfgQuickStart.lua

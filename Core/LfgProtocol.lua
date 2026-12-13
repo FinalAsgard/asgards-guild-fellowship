@@ -15,11 +15,13 @@ local LfgProtocol = {
     -- mb = the members, each { n = name, c = class token?, l = level?,
     -- r = role? }, aj = accepts Ask to join, ct = true when the sender is
     -- the contact for a party whose leader isn't in the guild, li = which
-    -- of the sender's listings it is? }: the
+    -- of the sender's listings it is?, g = the sender's guild? }: the
     -- sender's party listing, re-sent every HEARTBEAT_SECONDS while it
-    -- lasts. The sender leads it, or is its contact.
+    -- lasts. The sender leads it, or is its contact. An add-on that doesn't
+    -- know `g` still takes it.
     TYPE_LISTING = "lfg-listing",
-    -- { v, t, lf = true when the sender left the party }: the sender's
+    -- { v, t, lf = true when the sender left the party, g = the sender's
+    -- guild? }: the sender's
     -- listing ended. One that ended by leaving can be handed on. It also
     -- ends the sender's party announcement (TYPE_PARTY).
     TYPE_END = "lfg-end",
@@ -160,9 +162,10 @@ local CHECKS = {
             and type(message.aj) == "boolean"
             and (message.ct == nil or message.ct == true)
             and (message.li == nil or isShortText(message.li))
+            and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_END] = function(message)
-        return message.lf == nil or message.lf == true
+        return (message.lf == nil or message.lf == true) and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_PARTY] = function(message)
         return isCount(message.s, 2, LfgProtocol.MOST_PLAYERS) and isMembers(message.mb, message.s)
@@ -306,6 +309,7 @@ function LfgProtocol.Problem(message)
         { "note", message.no == nil or isShortText(message.no) },
         { "asks", type(message.aj) == "boolean" },
         { "contact", message.ct == nil or message.ct == true },
+        { "guild", message.g == nil or isShortText(message.g) },
     }
     local index
     for index = 1, #checks do

@@ -656,6 +656,9 @@ function Button:newCard(parent)
     end)
     card.sub = ui:Text(card, "", "regular", "small", "muted")
     card.sub:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -2)
+    -- Linked guilds: the leader's guild tag, after the details.
+    card.guild = ui:GuildPill(card)
+    card.guild:SetPoint("LEFT", card.sub, "RIGHT", 4, 0)
     card.ask = ui:Button(card, "Ask to join", "primary", function(button)
         owner:askOrWhisper(button, button.listing)
     end)
@@ -938,6 +941,9 @@ function Button:refreshDrawer()
     local height = self:refreshSlot(top)
     local pad = Theme.SPACING.m
     local y = pad + 14 + Theme.SPACING.s + height + Theme.SPACING.m
+    -- Linked guilds: the groups' first section names itself (Fellowship).
+    local first = view.sections ~= nil and view.sections[1] or nil
+    drawer.groupsLabel:SetText(Theme.Label(first ~= nil and first.label or "Groups for you"))
     drawer.groupsLabel:ClearAllPoints()
     drawer.groupsLabel:SetPoint("TOPLEFT", drawer, "TOPLEFT", pad, -y)
     y = y + 14 + Theme.SPACING.xs
@@ -1085,6 +1091,7 @@ function Button:fillCard(card, entry)
     card.star.friends = entry.friends or {}
     setShown(card.star, card.star.friends[1] ~= nil)
     card.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing) }))
+    card.guild:SetTag(entry.guildTag)
     card.ask.listing = listing
     if listing.acceptsAsk then
         local label, active = addon.LfgBoard.AskButton(entry.request)

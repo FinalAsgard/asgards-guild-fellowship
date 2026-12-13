@@ -220,8 +220,10 @@ end
 
 -- Sends `message` to the channel in use at `priority` (BULK when nil),
 -- paced: one message every CHANNEL_GAP_SECONDS, the rest waiting in turn.
--- `unpaced` sends at once (the probe). Returns false without a channel or
--- when it couldn't be sent; true when it was sent, or is waiting its turn.
+-- One above BULK (an LFG listing) waits only behind others above BULK, not
+-- behind a card sync's backlog. `unpaced` sends at once (the probe).
+-- Returns false without a channel or when it couldn't be sent; true when it
+-- was sent, or is waiting its turn.
 function Endpoint:BroadcastChannel(message, priority, unpaced)
     if self.channelNumber == nil or self.endpoint == nil or type(message) ~= "table" then
         return false
@@ -230,7 +232,15 @@ function Endpoint:BroadcastChannel(message, priority, unpaced)
         return self:send(message, Comm.CHANNEL, self.channelNumber, priority or Comm.PRIORITY, false)
     end
     self.channelQueue = self.channelQueue or {}
-    table.insert(self.channelQueue, { message = message, priority = priority or Comm.PRIORITY })
+    priority = priority or Comm.PRIORITY
+    local position = #self.channelQueue + 1
+    if priority ~= Comm.PRIORITY then
+        position = 1
+        while self.channelQueue[position] ~= nil and self.channelQueue[position].priority ~= Comm.PRIORITY do
+            position = position + 1
+        end
+    end
+    table.insert(self.channelQueue, position, { message = message, priority = priority })
     if not self.pacing then
         return self:drainChannel() ~= false
     end

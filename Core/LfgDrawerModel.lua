@@ -176,6 +176,10 @@ end
 --   check     the keep-alive check while it waits for an answer ({ text }:
 --             "You're in Westfall, listed for Duskwood."), or nil
 --   nudge     the listing the player is being nudged about, or nil
+--   headings  whether the groups' sections carry headings (2+ guilds are
+--             linked); without it the drawer looks as it always has
+--   tagOf     function(guild) -> that linked guild's tag, for each card's
+--             `guildTag` (only with `headings`)
 -- The party's `members` ({ name, role?, classToken?, you?, key? }) give
 -- its tiles; `listed` marks a party on the board, and `canList` one the
 -- player may list (List your party).
@@ -183,8 +187,9 @@ end
 -- check waits (the icon flashes gold), fresh = the relevant
 -- listings new since the last Update that may pulse, top = { kind,
 -- party?, tiles?, player? }, cards = { { listing, tiles, friends,
--- request } } for the relevant groups, requests = the requests to the
--- player }.
+-- request, guildTag? } } for the relevant groups, in section order, sections = the
+-- same cards split by board section ({ scope, label?, cards }, see
+-- LfgReach.Sections), requests = the requests to the player }.
 function Model:Update(facts)
     local relevant = facts.groups and facts.groups.relevant or {}
     -- A solo lister isn't in a party: groups still glow and pulse for them.
@@ -253,15 +258,25 @@ function Model:Update(facts)
     if top.party ~= nil then
         top.tiles = LfgDrawerModel.Tiles(top.party)
     end
-    local cards = {}
-    for index = 1, #relevant do
-        local listing = relevant[index]
-        cards[index] = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
-            friends = friendsIn(listing, facts.isFriend),
-            request = facts.requestOf and facts.requestOf(listing.id) or nil }
+    local cards, sections = {}, {}
+    local split = addon.LfgReach.Sections(relevant, facts.headings)
+    for index = 1, #split do
+        local section = { scope = split[index].scope, label = split[index].label, cards = {} }
+        local position
+        for position = 1, #split[index].listings do
+            local listing = split[index].listings[position]
+            local card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
+                friends = friendsIn(listing, facts.isFriend),
+                request = facts.requestOf and facts.requestOf(listing.id) or nil,
+                guildTag = facts.headings and facts.tagOf ~= nil and listing.guild ~= nil
+                    and facts.tagOf(listing.guild) or nil }
+            table.insert(section.cards, card)
+            table.insert(cards, card)
+        end
+        table.insert(sections, section)
     end
     return { count = #relevant, glow = glow, flash = facts.check ~= nil or nil, fresh = fresh, top = top,
-        cards = cards,
+        cards = cards, sections = sections,
         requests = facts.requests or {} }
 end
 

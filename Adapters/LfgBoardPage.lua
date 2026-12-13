@@ -113,6 +113,10 @@ Page.__index = Page
 --                 player's zone in it), or nil for the player's zone alone
 --   groups        function() -> the board's listings sorted for the player
 --                 (LfgBoard:Groups: relevant, alts, other)
+--   headings      function() -> whether Relevant and Other Parties split
+--                 into sections with headings (2+ guilds are linked)
+--   guildTag      function(guild) -> that linked guild's tag, shown on each
+--                 card while there are headings
 --   nearby        function() -> { zone, people = { { name, whisper, level?,
 --                 classToken? } } } of guildmates in the player's zone, or
 --                 nil
@@ -835,6 +839,8 @@ function Page:buildList()
     self.emptyText = ui:Text(list, "", "regular", "body", "muted")
     self.altsLabel = ui:SectionLabel(list, "Your alts could join")
     self.playingLabel = ui:SectionLabel(list, LfgBoardPage.PLAYING)
+    -- The sections' headings (Fellowship), made on first use.
+    self.sectionLabels = {}
     self:buildNearby()
     self.largeCards, self.smallCards = {}, {}
     self.historyRows = {}
@@ -1096,6 +1102,9 @@ function Page:largeCard(index)
     card.purpose = ui:Text(card, "", "semibold", "title", "text")
     card.details = ui:Text(card, "", "regular", "small", "muted")
     card.details:SetPoint("TOPLEFT", card.purpose, "BOTTOMLEFT", 0, -2)
+    -- Linked guilds: the leader's guild tag, after the details.
+    card.guild = ui:GuildPill(card)
+    card.guild:SetPoint("LEFT", card.details, "RIGHT", 4, 0)
     local owner = self
     card.members = {}
     local row
@@ -1152,6 +1161,7 @@ function Page:showLarge(card, listing)
     -- A party led from outside the guild names its contact.
     card.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel),
         sizeText(listing), listing.contact and ("contact " .. listing.leader) or nil }))
+    card.guild:SetTag(self:guildTagOf(listing))
     local row
     for row = 1, #card.members do
         local line, member = card.members[row], listing.members[row]
@@ -1211,6 +1221,9 @@ function Page:smallCard(index)
     card.leader:SetWidth(LfgBoardPage.SMALL_LEADER_WIDTH)
     card.leader:SetPoint("LEFT", card.details, "RIGHT", 0, 0)
     Theme.Font(card.leader.name, "regular", "small", "text")
+    -- Linked guilds: the leader's guild tag, after their name.
+    card.guild = ui:GuildPill(card)
+    card.guild:SetPoint("LEFT", card.leader.name, "RIGHT", 4, 0)
     card.roleTiles = self:roleTiles(card, 12)
     card.roleTiles[1]:SetPoint("RIGHT", card, "RIGHT", -Theme.SPACING.m - 4 * 16, 0)
     card.anyTiles = {}
@@ -1239,6 +1252,7 @@ function Page:showSmall(card, listing, greyed)
     local leader = listing.members ~= nil and listing.members[1] or nil
     local color = not listing.contact and leader ~= nil and self.options.classColor(leader.classToken) or nil
     self:showName(card.leader, { text = colored(listing.leader, color), whisper = listing.sender })
+    card.guild:SetTag(self:guildTagOf(listing))
     showTiles(card, listing)
     card.greyed = greyed == true
     card.purpose:SetTextColor(Theme.Color(card.greyed and "muted" or "text"))
@@ -1257,6 +1271,7 @@ function Page:showPlaying(card, party)
     local leader = party.members ~= nil and party.members[1] or nil
     local color = leader ~= nil and self.options.classColor(leader.classToken) or nil
     self:showName(card.leader, { text = colored(party.leader, color), whisper = party.sender })
+    card.guild:SetTag(nil)
     local index
     for index = 1, #card.roleTiles do
         card.roleTiles[index]:Hide()
@@ -1319,16 +1334,45 @@ function Page:refreshTab()
         self.emptyText:Show()
         top = top + 24
     end
-    if self.tab == "relevant" then
-        local index
-        for index = 1, #groups.relevant do
-            local card = self:largeCard(index)
-            local row = math.floor((index - 1) / 2)
-            self:place(card, top + row * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s),
-                index % 2 == 1 and "left" or "right")
-            self:showLarge(card, groups.relevant[index])
+    local labels = 0
+    -- A section's heading, when it has one: its label across the list.
+    local function heading(section)
+        if section.label == nil then
+            return
         end
-        top = top + math.ceil(#groups.relevant / 2) * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s)
+        labels = labels + 1
+        local label = self.sectionLabels[labels]
+        if label == nil then
+            label = self.ui:SectionLabel(self.list, "")
+            self.sectionLabels[labels] = label
+        end
+        label:SetText(Theme.Label(section.label))
+        self:place(label, top + (top > 0 and Theme.SPACING.xs or 0))
+        label:Show()
+        top = top + (top > 0 and Theme.SPACING.xs or 0) + 24
+    end
+    local index
+    for index = 1, #self.sectionLabels do
+        self.sectionLabels[index]:Hide()
+    end
+    local headings = self.options.headings ~= nil and self.options.headings() == true
+    if self.tab == "relevant" then
+        local sections = addon.LfgReach.Sections(groups.relevant, headings)
+        local shown = 0
+        local section
+        for section = 1, #sections do
+            heading(sections[section])
+            local listings = sections[section].listings
+            for index = 1, #listings do
+                local card = self:largeCard(shown + index)
+                local row = math.floor((index - 1) / 2)
+                self:place(card, top + row * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s),
+                    index % 2 == 1 and "left" or "right")
+                self:showLarge(card, listings[index])
+            end
+            shown = shown + #listings
+            top = top + math.ceil(#listings / 2) * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s)
+        end
         if #groups.relevant == 0 and #groups.alts == 0 then
             empty(LfgBoardPage.EMPTY.relevant)
         end
@@ -1347,16 +1391,20 @@ function Page:refreshTab()
         if #groups.other == 0 and #playing == 0 then
             empty(LfgBoardPage.EMPTY.other)
         end
-        local entries = {}
-        local index
-        for index = 1, #groups.other do
-            entries[index] = { listing = groups.other[index] }
+        local sections = addon.LfgReach.Sections(groups.other, headings)
+        local section
+        for section = 1, #sections do
+            heading(sections[section])
+            local entries = {}
+            for index = 1, #sections[section].listings do
+                entries[index] = { listing = sections[section].listings[index] }
+            end
+            top = self:smallRows(entries, top, true, used)
         end
-        top = self:smallRows(entries, top, true, used)
         if #playing > 0 then
             self:place(self.playingLabel, top + Theme.SPACING.xs)
             self.playingLabel:Show()
-            entries = {}
+            local entries = {}
             for index = 1, #playing do
                 entries[index] = { party = playing[index] }
             end
@@ -1452,6 +1500,16 @@ function Page:historyList(top, empty)
         top = top + Widgets.BUTTON_HEIGHT + Theme.SPACING.s
     end
     return top
+end
+
+-- The tag of `listing`'s guild while the board has headings (2+ guilds
+-- linked), else nil.
+function Page:guildTagOf(listing)
+    local options = self.options
+    if listing.guild == nil or options.guildTag == nil or options.headings == nil or options.headings() ~= true then
+        return nil
+    end
+    return options.guildTag(listing.guild)
 end
 
 -- Shows tab `id` ("relevant", "other" or "history") from the top.

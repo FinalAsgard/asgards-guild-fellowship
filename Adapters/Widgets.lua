@@ -14,6 +14,9 @@ local Theme = addon.Theme
 
 local Widgets = {
     BUTTON_HEIGHT = 26,
+    -- A guild tag pill (GuildPill).
+    GUILD_PILL_HEIGHT = 14,
+    GUILD_PILL_PAD = 10,
     -- An open context menu's frame level (its catcher just under it).
     MENU_LEVEL = 100,
     TOGGLE_WIDTH = 34,
@@ -274,6 +277,30 @@ end
 -- A small uppercase grey section label.
 function UI:SectionLabel(parent, text)
     return self:Text(parent, Theme.Label(text), "semibold", "small", "label")
+end
+
+-- A linked guild's tag (AG, Hall) as a small outlined pill on `parent`,
+-- hidden until given one. pill:SetTag(tag) shows it sized to the tag, or
+-- hides it for nil; its owner places it.
+function UI:GuildPill(parent)
+    local pill = self:Panel(parent, { radius = Theme.RADIUS.small, fill = "background", border = true })
+    pill:SetHeight(Widgets.GUILD_PILL_HEIGHT)
+    pill.label = self:Text(pill, "", "semibold", "small", "muted")
+    pill.label:SetPoint("CENTER", pill, "CENTER", 0, 0)
+    function pill:SetTag(tag)
+        if type(tag) ~= "string" or tag == "" then
+            self.tag = nil
+            self:Hide()
+            return
+        end
+        self.tag = tag
+        self.label:SetText(tag)
+        local width = self.label:GetStringWidth()
+        self:SetWidth((type(width) == "number" and width > 0 and width or 24) + Widgets.GUILD_PILL_PAD)
+        self:Show()
+    end
+    pill:Hide()
+    return pill
 end
 
 -- Buttons -------------------------------------------------------------------

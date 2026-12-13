@@ -350,3 +350,30 @@ test.test("the Fellowship channel: joined hidden, sends there paced, and its mes
         comm:UseChannel(nil)
         test.assertFalse(comm:BroadcastChannel({ v = 2 }))
     end)
+
+test.test("the Fellowship channel: an LFG message waits only behind others above BULK, not a sync's backlog",
+    function()
+        local world, comm = build()
+        local client = comm.client
+        local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+        test.assertTrue(comm:Start(function() end, nil, nil, function() end))
+        comm:UseChannel(client:JoinHiddenChannel("AGFabc123", "secret"))
+
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = 1 }))
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = 2 }))
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = 3 }))
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = "lfg1" }, "NORMAL"))
+        test.assertTrue(comm:BroadcastChannel({ v = 2, n = "lfg2" }, "NORMAL"))
+        local index
+        for index = 1, 4 do
+            fixtures.runTimers(world, 0.25)
+        end
+        local order = {}
+        for index = 1, #world.sentMessages do
+            local _, message = serializer:Deserialize(world.sentMessages[index].text)
+            order[index] = tostring(message.n)
+        end
+        test.assertEqual("1,lfg1,lfg2,2,3", table.concat(order, ","))
+        test.assertEqual("NORMAL", world.sentMessages[2].priority)
+    end)
+

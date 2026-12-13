@@ -2,7 +2,7 @@ local test = require("tests.test_helper")
 
 local function load()
     return test.newAddon("Core/DungeonCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua",
-        "Core/ZoneLevels.lua", "Core/LfgRelevance.lua", "Core/LfgBoard.lua", "Core/LfgStandIns.lua")
+        "Core/ZoneLevels.lua", "Core/LfgRelevance.lua", "Core/LfgReach.lua", "Core/LfgBoard.lua", "Core/LfgStandIns.lua")
 end
 
 local NOW = 1790000000

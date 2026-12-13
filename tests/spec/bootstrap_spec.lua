@@ -92,6 +92,7 @@ local MANIFEST_FILES = {
     "Core/DungeonCatalog.lua",
     "Core/ZoneCatalog.lua",
     "Core/LfgProtocol.lua",
+    "Core/LfgReach.lua",
     "Core/LfgListing.lua",
     "Core/LfgRoleChange.lua",
     "Core/LfgQuickStart.lua",

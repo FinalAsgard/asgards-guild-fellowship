@@ -36,7 +36,9 @@ end
 
 -- Leader `leader` (their character key, named `sender`) announced listing
 -- `message` at `now`. A listing heard again keeps when it was first heard.
-function Board:OnListing(message, leader, sender, now)
+-- `scope` is the board section it shows in (LfgReach.Classify; the
+-- Fellowship when nil) and `guild` the guild it comes from, when known.
+function Board:OnListing(message, leader, sender, now, scope, guild)
     local known = self.listings[leader]
     local members = {}
     local index
@@ -70,6 +72,8 @@ function Board:OnListing(message, leader, sender, now)
         listedAt = known ~= nil and known.listedAt or now,
         -- Which of its lister's listings it is (a nudge's reply names it).
         instance = message.li,
+        scope = scope or addon.LfgReach.FELLOWSHIP,
+        guild = guild or message.g,
         heardAt = now,
     }
 end

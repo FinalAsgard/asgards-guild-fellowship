@@ -25,7 +25,7 @@ end)
 -- LfgBoard: outgoing requests ------------------------------------------------------
 
 local function newBoard()
-    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgRelevance.lua", "Core/LfgBoard.lua")
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgRelevance.lua", "Core/LfgReach.lua", "Core/LfgBoard.lua")
     return addon.LfgBoard.Create(), addon.LfgBoard
 end
 
@@ -117,7 +117,7 @@ end)
 
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
-        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua", "Core/LfgBoard.lua",
+        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua", "Core/LfgReach.lua", "Core/LfgBoard.lua",
         "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua")
     local environment = fakeFrames.install({})
     local state = { asked = {}, whispered = {}, invited = {}, declined = {}, roles = { "healer", "dps" } }
@@ -237,7 +237,7 @@ test.test("lfg button: requests stack under the open drawer with Invite and Decl
 end)
 
 test.test("lfg drawer model: passes the requests on, and each group's own request", function()
-    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua")
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua")
     local model = addon.LfgDrawerModel.Create()
     local listing = { id = "tool", listedAt = 0 }
     local requests = { { key = "hammer" } }

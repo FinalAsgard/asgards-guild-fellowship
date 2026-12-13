@@ -4,7 +4,7 @@ local fakeFrames = require("tests.fake_frames")
 
 local function load()
     return test.newAddon("Core/DungeonCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua",
-        "Core/ZoneLevels.lua", "Core/LfgRelevance.lua", "Core/LfgBoard.lua")
+        "Core/ZoneLevels.lua", "Core/LfgRelevance.lua", "Core/LfgReach.lua", "Core/LfgBoard.lua")
 end
 
 local STRAT = { id = "strat", name = "Stratholme", minLevel = 58, maxLevel = 60 }
@@ -46,6 +46,35 @@ test.test("lfg protocol: a listing and its end are understood", function()
     test.assertTrue(protocol.IsValid(listingMessage(addon, { k = "other", p = "Gold run", r = "nil", no = "nil" })))
     -- A full dungeon party has no open roles.
     test.assertTrue(protocol.IsValid(listingMessage(addon, { r = {} })))
+end)
+
+test.test("lfg protocol: a listing or end may name the sender's guild; older add-ons ignore it", function()
+    local addon = load()
+    local protocol = addon.LfgProtocol
+
+    test.assertTrue(protocol.IsValid(listingMessage(addon, { g = "Asgard Hall" })))
+    local ended = protocol.End(true)
+    ended.g = "Asgard Hall"
+    test.assertTrue(protocol.IsValid(ended))
+    test.assertFalse(protocol.IsValid(listingMessage(addon, { g = 7 })))
+    test.assertEqual("bad guild", protocol.Problem(listingMessage(addon, { g = "" })))
+end)
+
+test.test("lfg board: a listing keeps its section and its leader's guild", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+
+    board:OnListing(listingMessage(addon, { g = "Asgard Hall" }), "Tool-Camelot", "Tool-Camelot", 100, "fellowship",
+        "Asgard Hall")
+    board:OnListing(listingMessage(addon), "Bolt-Camelot", "Bolt-Camelot", 100)
+    test.assertEqual("fellowship", board:Get("Tool-Camelot", 100).scope)
+    test.assertEqual("Asgard Hall", board:Get("Tool-Camelot", 100).guild)
+    -- Heard with no section: the Fellowship's, guild unknown.
+    test.assertEqual("fellowship", board:Get("Bolt-Camelot", 100).scope)
+    test.assertEqual(nil, board:Get("Bolt-Camelot", 100).guild)
+    -- A linked guild's end removes it as our own guild's does.
+    board:OnEnd("Tool-Camelot", false)
+    test.assertEqual(nil, board:Get("Tool-Camelot", 100))
 end)
 
 test.test("lfg protocol: Problem names why a message is ignored, for the probe", function()
@@ -1101,7 +1130,7 @@ end)
 local function pageWith(groups, overrides)
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgBoardPage.lua",
         "Core/DungeonCatalog.lua", "Core/ZoneCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua",
-        "Core/LfgFillCandidates.lua",
+        "Core/LfgFillCandidates.lua", "Core/LfgReach.lua",
         "Core/GroupFriends.lua", "Core/LfgHistoryView.lua")
     local environment = fakeFrames.install({})
     local whispered = {}
@@ -2903,3 +2932,41 @@ test.test("greetings: a member who isn't an officer sees one line about the guil
     test.assertTrue(page.slowModeLine.shown)
     test.assertEqual(addon.GreetingsEditor.SlowModeLine(addon.settings:Get("greetSlowMode")), page.slowModeLine.text)
 end)
+
+test.test("lfg page: linked guilds' groups sit under a Fellowship heading, each with its guild tag", function()
+    local ours = listingOf("dungeon", { id = "Tool", purpose = "Stratholme", guild = "Asgard" })
+    local theirs = listingOf("questing", { id = "Bolt", purpose = "Duskwood", leader = "Bolt", guild = "Asgard Hall" })
+    local other = listingOf("questing", { id = "Zap", purpose = "Westfall", leader = "Zap", guild = "Asgard Hall" })
+    local linked = true
+    local page = pageWith({ relevant = { ours, theirs }, alts = {}, other = { other } }, {
+        headings = function() return linked end,
+        guildTag = function(guild) return ({ ["Asgard"] = "AG", ["Asgard Hall"] = "Hall" })[guild] end,
+    })
+
+    test.assertTrue(page.sectionLabels[1].shown)
+    test.assertEqual("FELLOWSHIP", page.sectionLabels[1].text)
+    test.assertTrue(page.largeCards[1].guild.shown)
+    test.assertEqual("AG", page.largeCards[1].guild.label.text)
+    test.assertEqual("Hall", page.largeCards[2].guild.label.text)
+    page:ShowTab("other")
+    test.assertTrue(page.sectionLabels[1].shown)
+    test.assertEqual("Hall", page.smallCards[1].guild.label.text)
+
+    -- A single guild: no heading, no tags, as it always was.
+    linked = false
+    page:ShowTab("relevant")
+    test.assertFalse(page.sectionLabels[1].shown)
+    test.assertFalse(page.largeCards[1].guild.shown)
+    test.assertFalse(page.largeCards[2].guild.shown)
+end)
+
+test.test("lfg page: no groups, no Fellowship heading", function()
+    local page = pageWith({ relevant = {}, alts = {}, other = {} }, {
+        headings = function() return true end,
+        guildTag = function() return "AG" end,
+    })
+
+    test.assertEqual(nil, page.sectionLabels[1])
+    test.assertTrue(page.emptyText.shown)
+end)
+
