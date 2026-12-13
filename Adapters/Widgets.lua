@@ -280,23 +280,28 @@ function UI:SectionLabel(parent, text)
 end
 
 -- A linked guild's tag (AG, Hall) as a small outlined pill on `parent`,
--- hidden until given one. pill:SetTag(tag) shows it sized to the tag, or
--- hides it for nil; its owner places it.
+-- hidden until given one. pill:SetTag(tag, plain) shows it sized to the
+-- tag, or hides it for nil; `plain` shows it as muted text after a dot
+-- with no outline (a partner guild's name); its owner places it.
 function UI:GuildPill(parent)
     local pill = self:Panel(parent, { radius = Theme.RADIUS.small, fill = "background", border = true })
     pill:SetHeight(Widgets.GUILD_PILL_HEIGHT)
     pill.label = self:Text(pill, "", "semibold", "small", "muted")
     pill.label:SetPoint("CENTER", pill, "CENTER", 0, 0)
-    function pill:SetTag(tag)
+    function pill:SetTag(tag, plain)
         if type(tag) ~= "string" or tag == "" then
             self.tag = nil
             self:Hide()
             return
         end
         self.tag = tag
-        self.label:SetText(tag)
+        plain = plain == true
+        self.fillShape:SetShown(not plain)
+        self.edgeShape:SetShown(not plain)
+        self.label:SetText(plain and ("\194\183 " .. tag) or tag)
         local width = self.label:GetStringWidth()
-        self:SetWidth((type(width) == "number" and width > 0 and width or 24) + Widgets.GUILD_PILL_PAD)
+        self:SetWidth((type(width) == "number" and width > 0 and width or 24)
+            + (plain and 0 or Widgets.GUILD_PILL_PAD))
         self:Show()
     end
     pill:Hide()

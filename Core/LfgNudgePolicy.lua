@@ -3,7 +3,8 @@ local _, addon = ...
 -- Whether a new group on the Guild LFG Board nudges the player (opens
 -- their LFG drawer on it): now, later, or never. It nudges once per
 -- listing, for a group that fits them (LfgRelevance) and isn't theirs,
--- while nudges are on and they haven't ignored it. Combat, an instance,
+-- while nudges are on and they haven't ignored it. A partner guild's group
+-- never nudges. Combat, an instance,
 -- being in a party, Do Not Disturb or a snooze hold it for later; it's
 -- decided again once that's over, if the group is still there. Snooze
 -- holds every nudge for SNOOZE_SECONDS; Ignore is one listing's. Kept for
@@ -37,7 +38,10 @@ end
 --   combat, instance, party, dnd   what holds a nudge
 -- Returns NOW, LATER or NEVER.
 function Policy:Decide(listing, facts)
-    if type(listing) ~= "table" or not facts.fits or facts.own or not facts.enabled then
+    -- "partner": LfgReach.PARTNER.
+    if type(listing) ~= "table" or listing.scope == "partner" or not facts.fits or facts.own
+        or not facts.enabled
+    then
         return LfgNudgePolicy.NEVER
     end
     local key = keyOf(listing)

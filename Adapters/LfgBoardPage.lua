@@ -92,6 +92,7 @@ local LfgBoardPage = {
     FILL_FULL = "Your party has no room",
     FILL_EMPTY = "No guildmates online could fill a slot right now.",
     CHANGE_ZONE = "Change",
+    SHARE_TEXT = "Share with partners",
     CHOOSE_ZONE = "Choose",
     CANCEL_ZONE = "Cancel",
     CANCEL_ZONE_WIDTH = 80,
@@ -148,7 +149,12 @@ Page.__index = Page
 --   onSetRole     function(member, role): sets a member's role in the party
 --   myRole        function() -> the player's role in the party they're a
 --                 member of, as { role, classToken }, or nil
---   onSave        function(purpose, note) -> true, or false and why not
+--   onSave        function(purpose, note, shared) -> true, or false and
+--                 why not; `shared` is the Share with partners tick (nil
+--                 when it isn't shown)
+--   sharing       function() -> { on (the tick's starting value), guilds
+--                 (how many partner guilds would see it) } while the
+--                 Fellowship has a connected partner, else nil
 --   onAskInGuild  function(line): types `line` into guild chat, unsent
 --   fillCandidates function() -> the Find guildmates rows
 --                 (LfgFillCandidates.List, each with classToken? too)
@@ -485,6 +491,18 @@ function Page:buildEditor(card)
         self.roleRows[row] = line
     end
 
+    -- Share with partners: shown only while the Fellowship has a connected
+    -- partner, starting from the listing's (or the player's setting).
+    self.shareBox = ui:CheckBox(editor, function(wanted)
+        owner.draft.shared = wanted
+        owner.shareBox:SetChecked(wanted)
+    end)
+    self.shareBox:SetPoint("BOTTOMLEFT", editor, "BOTTOMLEFT", pad, pad + 4)
+    editor.shareLabel = ui:Text(editor, LfgBoardPage.SHARE_TEXT, "regular", "body", "text")
+    editor.shareLabel:SetPoint("LEFT", self.shareBox, "RIGHT", Theme.SPACING.s, 0)
+    editor.shareCount = ui:Text(editor, "", "regular", "small", "muted")
+    editor.shareCount:SetPoint("LEFT", editor.shareLabel, "RIGHT", Theme.SPACING.s, 0)
+
     self.cancelButton = ui:Button(editor, "Cancel", "secondary", function()
         owner.editing = false
         owner:Refresh()
@@ -515,7 +533,16 @@ function Page:StartEditing(kind)
         note = listing:IsActive() and listing:Note() or "",
         search = "",
         offset = 0,
+        sharing = self.options.sharing and self.options.sharing() or nil,
     }
+    local shared
+    if listing:IsActive() then
+        shared = listing:Shared()
+    end
+    if shared == nil then
+        shared = self.draft.sharing ~= nil and self.draft.sharing.on == true
+    end
+    self.draft.shared = shared
     self.editing = true
     self.search:SetValue("")
     self.otherText:SetValue(self.draft.text)
@@ -569,7 +596,12 @@ end
 -- Saves the draft: the listing starts, or changes. A draft that can't be
 -- saved says why and stays open.
 function Page:Save()
-    local saved, reason = self.options.onSave(self:draftPurpose(), self.draft.note)
+    -- Shared or not, when the tick shows; else nil: the setting decides.
+    local shared
+    if self.draft.sharing ~= nil then
+        shared = self.draft.shared == true
+    end
+    local saved, reason = self.options.onSave(self:draftPurpose(), self.draft.note, shared)
     if not saved then
         self.errorText:SetText("Can't save: " .. tostring(reason) .. ".")
         return false
@@ -775,6 +807,14 @@ function Page:refreshEditor()
     self.changeZoneButton:SetLabel(zone ~= nil and LfgBoardPage.CHANGE_ZONE or LfgBoardPage.CHOOSE_ZONE)
     setShown(editor.raid, draft.kind == "raid")
     setShown(self.otherText, draft.kind == "other")
+    local sharing = draft.sharing
+    setShown(self.shareBox, sharing ~= nil)
+    setShown(editor.shareLabel, sharing ~= nil)
+    setShown(editor.shareCount, sharing ~= nil)
+    if sharing ~= nil then
+        self.shareBox:SetChecked(draft.shared)
+        editor.shareCount:SetText(addon.LfgButton.GuildCount(sharing.guilds))
+    end
     self:refreshRoles()
 end
 
@@ -1503,9 +1543,13 @@ function Page:historyList(top, empty)
 end
 
 -- The tag of `listing`'s (or a Playing party's) guild while the board has
--- headings (2+ guilds linked), else nil.
+-- headings (2+ guilds linked), else nil; a partner's group names its guild
+-- (and true: plain, not a pill).
 function Page:guildTagOf(listing)
     local options = self.options
+    if listing.guild ~= nil and listing.scope == addon.LfgReach.PARTNER then
+        return listing.guild, true
+    end
     if listing.guild == nil or options.guildTag == nil or options.headings == nil or options.headings() ~= true then
         return nil
     end

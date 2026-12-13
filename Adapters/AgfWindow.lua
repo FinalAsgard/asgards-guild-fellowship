@@ -75,7 +75,9 @@ Window.__index = Window
 --                 and a choice as a segmented control under its label.
 --                 label defaults to the entry's; info (text, or true for
 --                 the entry's own info) puts an info icon by the label,
---                 divider (true) draws a line above the row, and a
+--                 divider (true) draws a line above the row, visible
+--                 (function() -> whether it shows, read each time the
+--                 popup opens) hides it, and a
 --                 switch's description (text) is a muted line under its
 --                 semibold label,
 --                 headerSwitch (optional, { id, label, on, off }: a toggle
@@ -684,13 +686,18 @@ function Window:buildPopup(frame)
         local body = ui:frame("Frame", popup)
         body:SetPoint("TOPLEFT", popup, "TOPLEFT", Theme.SPACING.l, -40)
         body:SetPoint("BOTTOMRIGHT", popup, "BOTTOMRIGHT", -Theme.SPACING.l, Theme.SPACING.m)
+        -- Each row on its own holder, so one that isn't visible leaves no
+        -- gap (layoutPopupBody).
         local rows = module.settingsRows or {}
-        local top = 0
+        body.rows = {}
         local position
         for position = 1, #rows do
-            top = top + self:buildPopupRow(body, rows[position], top)
+            local holder = ui:frame("Frame", body)
+            local height = self:buildPopupRow(holder, rows[position], 0)
+            holder:SetHeight(height)
+            table.insert(body.rows, { holder = holder, row = rows[position], height = height })
         end
-        body.height = top
+        self:layoutPopupBody(body)
         body:Hide()
         popup.bodies[module.id] = body
     end
@@ -994,6 +1001,27 @@ end
 
 -- The gear popup -----------------------------------------------------------
 
+-- Stacks a popup body's rows top to bottom, leaving out each whose
+-- visible() says no, and keeps its height.
+function Window:layoutPopupBody(body)
+    local top = 0
+    local index
+    for index = 1, #(body.rows or {}) do
+        local entry = body.rows[index]
+        local holder = entry.holder
+        if entry.row.visible == nil or entry.row.visible() == true then
+            holder:ClearAllPoints()
+            holder:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
+            holder:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+            holder:Show()
+            top = top + entry.height
+        else
+            holder:Hide()
+        end
+    end
+    body.height = top
+end
+
 -- One row of a gear popup's `body` at `top`, for settingsRows entry `row`
 -- (see Create). Returns its height.
 function Window:buildPopupRow(body, row, top)
@@ -1118,6 +1146,7 @@ function Window:showPopupFor(id)
     local bodyId, body
     for bodyId, body in pairs(self.popup.bodies) do
         if bodyId == id then
+            self:layoutPopupBody(body)
             self.popup:SetHeight(40 + math.max(body.height or 0, AgfWindow.POPUP_ROW_HEIGHT) + Theme.SPACING.m)
             body:Show()
         else

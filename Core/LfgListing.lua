@@ -153,7 +153,26 @@ function Listing:Start(purpose, note, now, party, guessed)
     self.guessed = guessed == true
     self.held = nil
     self.openRole = nil
+    -- Shared with partners or not: set once it's listed (SetShared).
+    self.shared = nil
     return true
+end
+
+-- Shares the listing with partner guilds (`shared` true) or keeps it to
+-- the Fellowship.
+function Listing:SetShared(shared)
+    if self.active then
+        self.shared = shared == true
+    end
+end
+
+-- Whether the listing is shared with partners: true or false, or nil while
+-- it hasn't been set (or it isn't listed).
+function Listing:Shared()
+    if not self.active then
+        return nil
+    end
+    return self.shared
 end
 
 -- Whether the purpose is the add-on's guess, not the leader's choice.
@@ -261,6 +280,7 @@ function Listing:End()
     self.startedAt = nil
     self.held = nil
     self.openRole = nil
+    self.shared = nil
 end
 
 function Listing:IsActive()

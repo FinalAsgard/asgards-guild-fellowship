@@ -2,7 +2,8 @@ local _, addon = ...
 
 -- The listings guildmates' add-ons announce (LfgProtocol.TYPE_LISTING): one
 -- per leader, until it ends or nothing is heard of it for STALE_SECONDS (a
--- leader re-announces it every HEARTBEAT_SECONDS). It sorts them for the
+-- leader re-announces it every HEARTBEAT_SECONDS; a partner's listing
+-- lasts LfgReach.PARTNER_STALE_SECONDS, as partners hear it less often). It sorts them for the
 -- logged-in character into Relevant, alts and Other (see Groups), and keeps
 -- this player's Ask to join requests and how they stand. It also keeps the
 -- parties guildmates lead without listing them (LfgProtocol.TYPE_PARTY):
@@ -122,7 +123,9 @@ function Board:Ended(id)
 end
 
 local function isStale(listing, now)
-    return type(now) == "number" and now - listing.heardAt >= LfgBoard.STALE_SECONDS
+    local seconds = listing.scope == addon.LfgReach.PARTNER and addon.LfgReach.PARTNER_STALE_SECONDS
+        or LfgBoard.STALE_SECONDS
+    return type(now) == "number" and now - listing.heardAt >= seconds
 end
 
 -- Leader `id`'s listing, unless it's gone stale by `now`.

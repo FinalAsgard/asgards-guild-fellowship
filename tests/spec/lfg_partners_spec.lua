@@ -1,0 +1,242 @@
+local test = require("tests.test_helper")
+local fixtures = require("tests.client_fixtures")
+local fakeFrames = require("tests.fake_frames")
+
+-- Partner guilds on the Guild LFG Board: a shared group goes over the
+-- Greater Fellowship's public channel, and partners' groups show under
+-- Partners. The partner state and the channel are stood in for here; the
+-- handshake itself is greater_fellowship_spec's.
+
+local function guild()
+    return {
+        name = "Knights of Camelot",
+        realm = "Camelot",
+        members = {
+            { name = "Tool Box", class = "WARRIOR", level = 60, rank = 1, rankName = "Officer",
+                online = true, zone = "Ironforge" },
+            { name = "Hammer Smith", class = "PALADIN", level = 60, rank = 3, rankName = "Member",
+                online = true, zone = "Ironforge" },
+        },
+    }
+end
+
+-- Tool, joined to the Greater Fellowship with `state` (PartnerLinks') as
+-- its partners. What goes to the public channel lands in `world.greater`.
+local function login(state)
+    local channel = fixtures.newChannel()
+    local world = fixtures.newEnvironment("Forever", { guild = guild(), playerName = "Tool Box" })
+    world.playerLevel = 60
+    world.grouped = false
+    world.environment.IsInGroup = function() return world.grouped end
+    fixtures.joinChannel(channel, world)
+    local addon = fixtures.loadAddon(world)
+    fixtures.fire(world, "ADDON_LOADED", world.addonName)
+    world.loggedIn = true
+    fixtures.fire(world, "PLAYER_LOGIN")
+    fixtures.fire(world, "PLAYER_ENTERING_WORLD")
+    fixtures.fire(world, "GUILD_ROSTER_UPDATE")
+    fixtures.runTimers(world)
+    fakeFrames.install(world.environment)
+    world.state = state
+    addon.fellowship.greaterNetwork.Channel = function()
+        return addon.Identity.greaterChannel
+    end
+    addon.fellowship.partners = function()
+        return world.state
+    end
+    world.greater = {}
+    addon.comm.BroadcastGreater = function(_, message)
+        table.insert(world.greater, message)
+        return true
+    end
+    addon.lfgButton:Refresh()
+    return world, addon
+end
+
+local function connected()
+    return { on = true, connected = 1, listed = { "Bifrost Wardens" }, incoming = {}, ignored = {},
+        partners = { { name = "Bifrost Wardens", status = "connected", guilds = { "Bifrost Wardens", "Iron Reserve" } } } }
+end
+
+-- A partner's listing heard on the public channel, from `sender`.
+local function hearGreater(world, addon, message, sender)
+    local serializer = world.environment.LibStub.libs["AceSerializer-3.0"]
+    local prefix = addon.Identity.greaterCommPrefix
+    world.commHandlers[prefix](prefix, serializer:Serialize(message), "CHANNEL", sender)
+end
+
+local function partnerListing(addon, changes)
+    local message = addon.LfgProtocol.Listing({ k = "questing", p = "Dun Morogh", s = 3, x = 5, aj = true,
+        g = "Iron Reserve", mb = { { n = "Valindra", c = "MAGE", l = 60 }, { n = "Gorlak", c = "ROGUE", l = 60 },
+            { n = "Bree", c = "PRIEST", l = 60 } } })
+    local name, value
+    for name, value in pairs(changes or {}) do
+        message[name] = value
+    end
+    return message
+end
+
+test.test("Forever Start a group's Share with partners tick shares the group; unticked keeps it to the Fellowship",
+    function()
+    local world, addon = login(connected())
+    local button = addon.lfgButton
+    button:OpenDrawer()
+
+    button.startButton.scripts.OnClick(button.startButton)
+    local quick = button.quick
+    test.assertTrue(quick.share.shown)
+    test.assertTrue(quick.share:IsChecked(), "Share new groups with partners is on by default")
+    test.assertEqual("Share with partners", quick.shareLabel.text)
+    test.assertEqual("2 guilds", quick.shareCount.text)
+    quick.questing.scripts.OnClick(quick.questing)
+
+    test.assertTrue(addon.lfgListing:Shared())
+    test.assertEqual(1, #world.greater)
+    test.assertEqual("lfg-listing", world.greater[1].t)
+    test.assertEqual("Knights of Camelot", world.greater[1].g)
+
+    -- The board's editor: unticked, partners drop it.
+    addon.agfWindow:Open("lfg")
+    local page = addon.lfgPage
+    page:StartEditing()
+    test.assertTrue(page.shareBox.shown)
+    test.assertTrue(page.shareBox:IsChecked())
+    page.shareBox.scripts.OnClick(page.shareBox)
+    test.assertTrue(page:Save())
+    test.assertFalse(addon.lfgListing:Shared())
+    test.assertEqual(2, #world.greater)
+    test.assertEqual("lfg-end", world.greater[2].t)
+    test.assertEqual("Knights of Camelot", world.greater[2].g)
+
+    -- Ticked again: it's back; ended, partners hear that too.
+    page:StartEditing()
+    page.shareBox.scripts.OnClick(page.shareBox)
+    test.assertTrue(page:Save())
+    test.assertEqual("lfg-listing", world.greater[3].t)
+    button:OpenDrawer()
+    button.endListingButton.scripts.OnClick(button.endListingButton)
+    test.assertEqual("lfg-end", world.greater[4].t)
+end)
+
+test.test("Forever with no connected partner there's no tick, and nothing reaches the public channel", function()
+    local state = connected()
+    state.connected = 0
+    state.partners[1].status = "waiting"
+    local world, addon = login(state)
+    local button = addon.lfgButton
+    button:OpenDrawer()
+
+    button.startButton.scripts.OnClick(button.startButton)
+    test.assertFalse(button.quick.share.shown)
+    button.quick.questing.scripts.OnClick(button.quick.questing)
+    test.assertTrue(addon.lfgListing:IsActive())
+    test.assertEqual(0, #world.greater)
+    addon.agfWindow:Open("lfg")
+    addon.lfgPage:StartEditing()
+    test.assertFalse(addon.lfgPage.shareBox.shown)
+end)
+
+test.test("Forever a full party drops off partners' boards and comes back when a slot opens", function()
+    local world, addon = login(connected())
+    local button = addon.lfgButton
+    button:OpenDrawer()
+    button.startButton.scripts.OnClick(button.startButton)
+    button.quick.questing.scripts.OnClick(button.quick.questing)
+    test.assertEqual(1, #world.greater)
+
+    -- Unchanged on the guild's heartbeat: partners wait for the keep-alive.
+    fixtures.runTimers(world, addon.LfgProtocol.HEARTBEAT_SECONDS)
+    test.assertEqual(1, #world.greater)
+    fixtures.runTimers(world, addon.LfgReach.PARTNER_KEEPALIVE_SECONDS)
+    test.assertEqual(2, #world.greater)
+    test.assertEqual("lfg-listing", world.greater[2].t)
+
+    -- Say the party filled up.
+    local fields = addon.lfgListing.Announcement
+    addon.lfgListing.Announcement = function(self, members, accepts)
+        local announced = fields(self, members, accepts)
+        announced.s = announced.x
+        announced.mb = {}
+        local index
+        for index = 1, announced.x do
+            announced.mb[index] = { n = "Member" .. index }
+        end
+        return announced
+    end
+    fixtures.runTimers(world, addon.LfgProtocol.HEARTBEAT_SECONDS)
+    test.assertEqual("lfg-end", world.greater[#world.greater].t)
+    local count = #world.greater
+    fixtures.runTimers(world, addon.LfgProtocol.HEARTBEAT_SECONDS)
+    test.assertEqual(count, #world.greater, "full: nothing more")
+
+    -- A slot opens: it's back at once.
+    addon.lfgListing.Announcement = fields
+    fixtures.runTimers(world, addon.LfgProtocol.HEARTBEAT_SECONDS)
+    test.assertEqual("lfg-listing", world.greater[#world.greater].t)
+end)
+
+test.test("Forever a connected partner's open group shows under Partners, quietly; others are dropped", function()
+    local world, addon = login(connected())
+    local button = addon.lfgButton
+
+    hearGreater(world, addon, partnerListing(addon), "Valindra-Camelot")
+    local listing = addon.lfgBoard:Get("valindra-camelot", world.time)
+    test.assertEqual("partner", listing.scope)
+    test.assertEqual("Iron Reserve", listing.guild)
+    -- It counts, but never glows or nudges.
+    test.assertEqual(1, button.count.count)
+    test.assertFalse(button:DrawerOpen())
+    button:OpenDrawer()
+    test.assertEqual("PARTNERS", button.drawer.groupsLabel.text)
+    test.assertEqual("\194\183 Iron Reserve", button.drawer.cards[1].guild.label.text)
+
+    -- The board: under a Partners heading, naming the guild.
+    addon.agfWindow:Open("lfg")
+    local page = addon.lfgPage
+    test.assertEqual("PARTNERS", page.sectionLabels[1].text)
+    test.assertEqual("\194\183 Iron Reserve", page.largeCards[1].guild.label.text)
+
+    -- Dropped: full, from a guild we're not connected to, or a Playing
+    -- party.
+    hearGreater(world, addon, partnerListing(addon, { s = 5, mb = {
+        { n = "A" }, { n = "B" }, { n = "C" }, { n = "D" }, { n = "E" } } }), "Full-Camelot")
+    hearGreater(world, addon, partnerListing(addon, { g = "Strangers" }), "Stranger-Camelot")
+    hearGreater(world, addon, { v = 1, t = "lfg-party", s = 2, g = "Iron Reserve",
+        mb = { { n = "Gorlak" }, { n = "Bree" } } }, "Gorlak-Camelot")
+    test.assertEqual(nil, addon.lfgBoard:Get("full-camelot", world.time))
+    test.assertEqual(nil, addon.lfgBoard:Get("stranger-camelot", world.time))
+    test.assertEqual(nil, addon.lfgBoard:Get("gorlak-camelot", world.time))
+
+    -- Its end drops it.
+    hearGreater(world, addon, { v = 1, t = "lfg-end", g = "Iron Reserve" }, "Valindra-Camelot")
+    test.assertEqual(nil, addon.lfgBoard:Get("valindra-camelot", world.time))
+end)
+
+test.test("Forever Share new groups with partners shows in the LFG popup once the guild has a partner", function()
+    local state = connected()
+    state.partners = {}
+    local world, addon = login(state)
+    local window = addon.agfWindow
+    window:Open("lfg")
+
+    local function row()
+        local rows = window.popup.bodies.lfg.rows
+        local index
+        for index = 1, #rows do
+            if rows[index].row.id == "lfgSharePartners" then
+                return rows[index].holder
+            end
+        end
+    end
+    window:ToggleSettingsPopup()
+    test.assertFalse(row().shown)
+    window:CloseSettingsPopup()
+
+    world.state = connected()
+    window:ToggleSettingsPopup()
+    test.assertTrue(row().shown)
+    local switch = window:Switches("lfgSharePartners")[1]
+    switch.scripts.OnClick(switch)
+    test.assertFalse(addon.settings:Get("lfgSharePartners"))
+    test.assertEqual(false, world.database.lfgSharePartners)
+end)

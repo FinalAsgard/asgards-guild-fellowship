@@ -540,6 +540,24 @@ if clientProfile.supported then
             return true
         end,
     })
+    -- Account-wide: a new listing starts shared with partner guilds (the
+    -- Share with partners tick's starting value); on unless turned off.
+    settings:Add("general", {
+        id = "lfgSharePartners",
+        kind = "toggle",
+        label = "Share new groups with partners",
+        get = function()
+            local store = rosterController:Store()
+            return store == nil or store:LfgSharePartners()
+        end,
+        set = function(enabled)
+            local store = rosterController:Store()
+            if store == nil or not store:SetLfgSharePartners(enabled) then
+                return nil, "saved data is unavailable"
+            end
+            return true
+        end,
+    })
     settings:Add("general", {
         id = "lfgChatLine",
         kind = "toggle",
@@ -1438,6 +1456,13 @@ if clientProfile.supported then
                         description = "Off: new groups that fit you only glow on the button." },
                     { id = "lfgNudgeSound", label = "Sound for new groups",
                         description = "Off: the drawer still opens, quietly." },
+                    -- Only once the guild has a partner.
+                    { id = "lfgSharePartners", label = "Share new groups with partners",
+                        description = "The Share with partners tick's starting value.",
+                        visible = function()
+                            local state = lfgJoin.partnerState and lfgJoin.partnerState() or nil
+                            return state ~= nil and state.partners[1] ~= nil
+                        end },
                     { id = "lfgChatLine", label = "Chat line for new groups",
                         info = "A line in chat for each new group you could join." },
                     { id = "lfgAskSound", label = "Play a sound for Ask to join requests",
@@ -1997,8 +2022,11 @@ if clientProfile.supported then
         quickStart = function()
             return lfgJoin.quickStart()
         end,
-        onQuickList = function(purpose)
-            return lfgJoin.quickList(purpose)
+        onQuickList = function(purpose, shared)
+            return lfgJoin.quickList(purpose, shared)
+        end,
+        sharing = function()
+            return lfgJoin.sharing()
         end,
         canSetRole = function(member)
             return lfgJoin.canSetRole(member)
@@ -2149,6 +2177,83 @@ if clientProfile.supported then
         local roster = addon.fellowship.roster and addon.fellowship.roster() or nil
         return roster ~= nil and roster.tags[guild] or nil
     end
+    -- The Greater Fellowship as PartnerLinks resolves it, or nil while
+    -- we're not on its public channel (the Join switch is off: nothing is
+    -- shared, nothing heard, and a single guild's saved data isn't asked
+    -- for before a scan).
+    function lfgJoin.partnerState()
+        local network = addon.fellowship.greaterNetwork
+        if network == nil or network:Channel() == nil or addon.fellowship.partners == nil then
+            return nil
+        end
+        return addon.fellowship.partners()
+    end
+    -- The guilds of the connected partner Fellowships, as a set, and how
+    -- many.
+    function lfgJoin.partnerGuilds(state)
+        local set, count = {}, 0
+        local index
+        for index = 1, #((state or {}).partners or {}) do
+            local row = state.partners[index]
+            if row.status == addon.PartnerLinks.STATUS_CONNECTED then
+                local position
+                for position = 1, #(row.guilds or {}) do
+                    if not set[row.guilds[position]] then
+                        set[row.guilds[position]] = true
+                        count = count + 1
+                    end
+                end
+            end
+        end
+        return set, count
+    end
+    -- Share with partners' tick: { on (its starting value), guilds } while
+    -- we've joined and have a connected partner, else nil (no tick).
+    function lfgJoin.sharing()
+        local state = lfgJoin.partnerState()
+        if state == nil or not state.on or (state.connected or 0) < 1 then
+            return nil
+        end
+        local _, count = lfgJoin.partnerGuilds(state)
+        return { on = settings:Get("lfgSharePartners") ~= false, guilds = count }
+    end
+    -- What partners hear of an outgoing board message (LfgReach): the
+    -- listing while it's shared, open with room and we have a connected
+    -- partner, re-sent only when it changes or for the slow keep-alive;
+    -- its end once that stops. Playing parties never.
+    function lfgJoin.toPartners(message)
+        local sent = lfgJoin.partnersSent ~= nil
+        if not sent and not (message.t == addon.LfgProtocol.TYPE_LISTING and lfgListing:Shared() == true) then
+            return
+        end
+        local state = lfgJoin.partnerState()
+        local listing = message.t == addon.LfgProtocol.TYPE_LISTING
+        local action = addon.LfgReach.ToPartners(message.t, {
+            shared = lfgListing:Shared() == true,
+            on = state ~= nil and state.on,
+            connected = state ~= nil and state.connected or 0,
+            room = listing and type(message.s) == "number" and type(message.x) == "number" and message.s < message.x,
+        }, sent)
+        local now = client:Timestamp() or 0
+        if action == addon.LfgReach.SEND then
+            local fingerprint = addon.LfgProtocol.Fingerprint(message)
+            if addon.LfgReach.PartnersDue(fingerprint, lfgJoin.partnersSent, now)
+                and comm:BroadcastGreater(message)
+            then
+                lfgJoin.partnersSent = { fingerprint = fingerprint, at = now }
+            end
+        elseif action == addon.LfgReach.END then
+            local ended = message
+            if message.t ~= addon.LfgProtocol.TYPE_END then
+                ended = addon.LfgProtocol.End()
+                ended.g = message.g
+            end
+            comm:BroadcastGreater(ended)
+            -- Sent or not (we may have left the channel), partners drop it
+            -- once it goes quiet.
+            lfgJoin.partnersSent = nil
+        end
+    end
     local function flushLfg()
         lfgFlushing = false
         if lfgWaiting == nil and lfgEndFirst == nil then
@@ -2181,6 +2286,8 @@ if clientProfile.supported then
         if addon.LfgReach.Outgoing(message.t, lfgJoin.linked()).fellowship then
             comm:BroadcastChannel(message, addon.Comm.PRIORITY_NORMAL)
         end
+        -- Partners hear a shared listing over the Greater channel.
+        lfgJoin.toPartners(message)
         if lfgWaiting ~= nil and not lfgFlushing then
             flushLfg()
         end
@@ -2262,6 +2369,11 @@ if clientProfile.supported then
         end)
     end
     local function announceListing()
+        -- Shared with partners or not: the player's setting, unless they
+        -- chose with the tick.
+        if lfgListing:IsActive() and lfgListing:Shared() == nil then
+            lfgListing:SetShared(settings:Get("lfgSharePartners") ~= false)
+        end
         local fields = lfgListing:Announcement(lfgMembers(), settings:Get("lfgButton") == true)
         if fields ~= nil then
             sendLfg(addon.LfgProtocol.Listing(fields))
@@ -2975,7 +3087,7 @@ if clientProfile.supported then
     end
     -- Start a group (or Edit) saved: the listing starts or changes, and the
     -- guild hears it now. Questing is in the zone's level range.
-    local function saveListing(purpose, note)
+    local function saveListing(purpose, note, shared)
         -- The chosen zone's game range (`game`), else the party's levels.
         if type(purpose) == "table" and purpose.kind == "questing" then
             local levels = lfgZoneLevels(purpose.game or false)
@@ -3000,6 +3112,10 @@ if clientProfile.supported then
         end
         if not saved then
             return false, reason
+        end
+        -- The Share with partners tick, where it showed.
+        if shared ~= nil then
+            lfgListing:SetShared(shared)
         end
         -- The party as last seen keeps its members, with the roles as
         -- they're listed now (the game's may have changed since), for
@@ -3465,8 +3581,8 @@ if clientProfile.supported then
     end
     -- Lists the party for a quick start purpose, Open to guild at once,
     -- keeping a listing's note.
-    lfgJoin.quickList = function(purpose)
-        return saveListing(purpose, lfgListing:IsActive() and lfgListing:Note() or nil)
+    lfgJoin.quickList = function(purpose, shared)
+        return saveListing(purpose, lfgListing:IsActive() and lfgListing:Note() or nil, shared)
     end
     -- Whether the player may change party member `member`'s role: the
     -- lister anyone's, a member only their own.
@@ -3701,6 +3817,9 @@ if clientProfile.supported then
                 return { role = lfgJoin.myRole or listed, classToken = client:GetPlayerClass() }
             end,
             onSave = saveListing,
+            sharing = function()
+                return lfgJoin.sharing()
+            end,
             onAskInGuild = function(line)
                 client:OpenGuildChat(line)
             end,
@@ -3750,14 +3869,16 @@ if clientProfile.supported then
         stats.heard = stats.heard + 1
         stats.heardFrom, stats.heardAt, stats.heardType = sender, client:Timestamp(), message and message.t
         local view = addon.fellowship.links()
+        local greater = route == addon.LfgReach.ROUTE_GREATER
         local scope, guild = addon.LfgReach.Classify(message, route, {
             ours = view ~= nil and view.ours or nil,
-            linked = view ~= nil and view.linkedCount >= 2 and view.linked or nil,
+            linked = view ~= nil and (greater or view.linkedCount >= 2) and view.linked or nil,
+            partners = greater and (lfgJoin.partnerGuilds(lfgJoin.partnerState())) or nil,
         })
         local problem = addon.LfgProtocol.Problem(message)
             or senderKey == nil and "no guild or sender name"
             or senderKey == rosterController:SelfKey() and "your own"
-            or scope == nil and "not a linked guild"
+            or scope == nil and (greater and "not a partner, or full" or "not a linked guild")
             or nil
         if problem ~= nil then
             stats.ignored[problem] = (stats.ignored[problem] or 0) + 1
@@ -8545,10 +8666,15 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
             addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
         end
-    end, function(message)
-        -- The Greater Fellowship's public channel: other Fellowships'
-        -- presences, and our own.
-        addon.fellowship.greaterNetwork:Heard(message)
+    end, function(message, sender)
+        -- The Greater Fellowship's public channel: partners' shared
+        -- listings and their ends, and other Fellowships' presences (and
+        -- our own).
+        if addon.LfgReach.IsGreater(message.t) then
+            onLfgMessage(message, sender, addon.LfgReach.ROUTE_GREATER)
+        else
+            addon.fellowship.greaterNetwork:Heard(message)
+        end
     end) then
         cardSync:Start()
         startLocations()

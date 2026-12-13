@@ -3,22 +3,36 @@ local _, addon = ...
 -- Who hears the Guild LFG Board's messages, and what a heard one is.
 -- Outgoing, a message always goes to the guild; listings, their ends and
 -- Playing parties also go over the Fellowship's channel while 2+ guilds are
--- linked, so every linked guild's board shows them. Incoming, a message is classed by where
--- it came from and the guild it names: the Fellowship (our guild or a linked
--- one), or dropped. The same message often arrives more than once (under
--- the board's prefix, again under the sync prefix for older add-ons, and
--- over the Fellowship's channel): Copies keeps one. Pure: it never touches
--- the game.
+-- linked, so every linked guild's board shows them. A listing its leader
+-- shares with partners also goes over the Greater Fellowship's public
+-- channel, but only while it's open with room and we have a connected
+-- partner (see Shared, ToPartners); Playing parties never do. Incoming, a
+-- message is classed by where it came from and the guild it names: the
+-- Fellowship (our guild or a linked one), a partner, or dropped. The same
+-- message often arrives more than once (under the board's prefix, again
+-- under the sync prefix for older add-ons, and over the Fellowship's
+-- channel): Copies keeps one. Pure: it never touches the game.
 local LfgReach = {
-    -- Where a message came from: the guild (under any prefix), or the
-    -- Fellowship's channel.
+    -- Where a message came from: the guild (under any prefix), the
+    -- Fellowship's channel, or the Greater Fellowship's public channel.
     ROUTE_CHANNEL = "channel",
-    -- A heard listing's scope: the board's Fellowship section.
+    ROUTE_GREATER = "greater",
+    -- A heard listing's scope: the board's Fellowship or Partners section.
     FELLOWSHIP = "fellowship",
+    PARTNER = "partner",
     -- The board's sections in order, each { scope, label }.
     SECTIONS = {
         { scope = "fellowship", label = "Fellowship" },
+        { scope = "partner", label = "Partners" },
     },
+    -- What ToPartners sends: the listing itself, or its end.
+    SEND = "send",
+    END = "end",
+    -- A shared listing goes to partners again this often with nothing
+    -- changed (a best guess, see /agf probe greater); a partner listing
+    -- unheard this long is dropped.
+    PARTNER_KEEPALIVE_SECONDS = 5 * 60,
+    PARTNER_STALE_SECONDS = 12 * 60,
 }
 addon.LfgReach = LfgReach
 
@@ -29,11 +43,53 @@ local FELLOWSHIP_TYPES = {
     ["lfg-party"] = true,
 }
 
+-- The types partners hear: listings and their ends, never Playing parties.
+local GREATER_TYPES = {
+    ["lfg-listing"] = true,
+    ["lfg-end"] = true,
+}
+
 -- Where a message of type `messageType` goes: { guild = true, fellowship =
 -- whether it goes over the Fellowship's channel too }. `linked` is whether
 -- 2+ guilds are linked.
 function LfgReach.Outgoing(messageType, linked)
     return { guild = true, fellowship = linked == true and FELLOWSHIP_TYPES[messageType] == true }
+end
+
+-- Whether the player's listing reaches partners now. facts:
+--   shared     its leader shares it with partners
+--   on         we've joined the Greater Fellowship (the Join switch)
+--   connected  how many partner Fellowships are connected
+--   room       the party has room (fewer members than it holds)
+function LfgReach.Shared(facts)
+    facts = facts or {}
+    return facts.shared == true and facts.on == true and type(facts.connected) == "number"
+        and facts.connected >= 1 and facts.room == true
+end
+
+-- What goes to partners for an outgoing message of `messageType`, given
+-- `facts` (as for Shared) and whether partners hold our listing now
+-- (`sent`): SEND (the listing itself), END (they drop it: it's full, no
+-- longer shared, ended or Playing), or nil.
+function LfgReach.ToPartners(messageType, facts, sent)
+    if messageType == "lfg-listing" and LfgReach.Shared(facts) then
+        return LfgReach.SEND
+    end
+    if sent == true and FELLOWSHIP_TYPES[messageType] == true then
+        return LfgReach.END
+    end
+    return nil
+end
+
+-- Whether a shared listing with contents `fingerprint` goes to partners at
+-- `now`, given the last one sent to them (`last`, { fingerprint, at }, or
+-- nil): when it's new or changed, else once PARTNER_KEEPALIVE_SECONDS have
+-- passed.
+function LfgReach.PartnersDue(fingerprint, last, now)
+    if type(last) ~= "table" or last.fingerprint ~= fingerprint or type(now) ~= "number" then
+        return true
+    end
+    return now - (last.at or 0) >= LfgReach.PARTNER_KEEPALIVE_SECONDS
 end
 
 -- Whether a message of type `messageType` carries the sender's guild (the
@@ -42,19 +98,45 @@ function LfgReach.CarriesGuild(messageType)
     return FELLOWSHIP_TYPES[messageType] == true
 end
 
+-- Whether a message of type `messageType` heard on the Greater
+-- Fellowship's public channel is the board's (not a presence).
+function LfgReach.IsGreater(messageType)
+    return GREATER_TYPES[messageType] == true
+end
+
 -- What heard `message` is, and the guild it comes from: (scope, guild), or
--- nil when it's dropped. `route` is where it came from (ROUTE_CHANNEL, or
--- anything else for the guild); facts: { ours = our guild's name, linked =
--- set of the linked guilds' names, ours included, or nil }.
+-- nil when it's dropped. `route` is where it came from (ROUTE_CHANNEL,
+-- ROUTE_GREATER, or anything else for the guild); facts: { ours = our
+-- guild's name, linked = set of the linked guilds' names, ours included,
+-- or nil, partners = set of the connected partner Fellowships' guilds'
+-- names, or nil }.
 --   * From the guild, it's ours: the Fellowship, whatever it names.
 --   * Over the Fellowship's channel, it must name another linked guild. One
 --     naming ours is dropped: our guildmates' messages are heard over the
 --     guild, in order, while the channel's copy may come late. One naming
 --     no guild, or a guild no longer linked, is dropped too.
+--   * Over the Greater channel, it's a partner's: a listing or its end,
+--     naming a guild of a connected partner Fellowship (never ours, nor a
+--     linked one). A listing that's full is dropped.
 function LfgReach.Classify(message, route, facts)
     facts = facts or {}
     if type(message) ~= "table" then
         return nil
+    end
+    if route == LfgReach.ROUTE_GREATER then
+        local guild = message.g
+        if GREATER_TYPES[message.t] ~= true or type(guild) ~= "string" or guild == facts.ours
+            or (facts.linked ~= nil and facts.linked[guild] == true)
+            or facts.partners == nil or facts.partners[guild] ~= true
+        then
+            return nil
+        end
+        if message.t == "lfg-listing" and (type(message.s) ~= "number" or type(message.x) ~= "number"
+            or message.s >= message.x)
+        then
+            return nil
+        end
+        return LfgReach.PARTNER, guild
     end
     if route ~= LfgReach.ROUTE_CHANNEL then
         return LfgReach.FELLOWSHIP, facts.ours
@@ -72,7 +154,8 @@ end
 -- `listings` (each with a `scope`) split into the board's sections, in
 -- SECTIONS order, empty ones left out: a list of { scope, label?, listings }.
 -- `headings` gives each its label; without it, none has one (a single
--- guild's board looks as it always has).
+-- guild's board looks as it always has) unless partners' groups show, when
+-- each section is named.
 function LfgReach.Sections(listings, headings)
     local byScope = {}
     local index
@@ -82,11 +165,12 @@ function LfgReach.Sections(listings, headings)
         byScope[scope] = byScope[scope] or {}
         table.insert(byScope[scope], listing)
     end
+    local named = headings or byScope[LfgReach.PARTNER] ~= nil
     local sections = {}
     for index = 1, #LfgReach.SECTIONS do
         local section = LfgReach.SECTIONS[index]
         if byScope[section.scope] ~= nil then
-            table.insert(sections, { scope = section.scope, label = headings and section.label or nil,
+            table.insert(sections, { scope = section.scope, label = named and section.label or nil,
                 listings = byScope[section.scope] })
         end
     end

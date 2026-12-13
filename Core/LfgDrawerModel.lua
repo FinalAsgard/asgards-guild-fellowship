@@ -179,7 +179,8 @@ end
 --   headings  whether the groups' sections carry headings (2+ guilds are
 --             linked); without it the drawer looks as it always has
 --   tagOf     function(guild) -> that linked guild's tag, for each card's
---             `guildTag` (only with `headings`)
+--             `guildTag` (only with `headings`); a partner's card names its
+--             guild instead (`guildTag`, with `plainTag`)
 -- The party's `members` ({ name, role?, classToken?, you?, key? }) give
 -- its tiles; `listed` marks a party on the board, and `canList` one the
 -- player may list (List your party).
@@ -187,9 +188,21 @@ end
 -- check waits (the icon flashes gold), fresh = the relevant
 -- listings new since the last Update that may pulse, top = { kind,
 -- party?, tiles?, player? }, cards = { { listing, tiles, friends,
--- request, guildTag? } } for the relevant groups, in section order, sections = the
+-- request, guildTag?, plainTag? } } for the relevant groups, in section order, sections = the
 -- same cards split by board section ({ scope, label?, cards }, see
 -- LfgReach.Sections), requests = the requests to the player }.
+-- A card's guild: a linked guild's tag while there are headings, or a
+-- partner's guild by name (plain, not a pill).
+local function guildTagOf(listing, facts)
+    if listing.guild == nil then
+        return nil, nil
+    end
+    if listing.scope == addon.LfgReach.PARTNER then
+        return listing.guild, true
+    end
+    return facts.headings and facts.tagOf ~= nil and facts.tagOf(listing.guild) or nil, nil
+end
+
 function Model:Update(facts)
     local relevant = facts.groups and facts.groups.relevant or {}
     -- A solo lister isn't in a party: groups still glow and pulse for them.
@@ -203,9 +216,11 @@ function Model:Update(facts)
     for index = 1, #relevant do
         local key = keyOf(relevant[index])
         current[key] = true
+        -- A partner guild's group never glows or pulses: it's just there.
+        local quiet = relevant[index].scope == addon.LfgReach.PARTNER
         if not self.known[key] then
             self.known[key] = true
-            if not ignored then
+            if not ignored and not quiet then
                 self.unseen[key] = true
                 if hidden then
                     -- Held back in combat or an instance: its pulse (and
@@ -268,8 +283,8 @@ function Model:Update(facts)
             local card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
                 friends = friendsIn(listing, facts.isFriend),
                 request = facts.requestOf and facts.requestOf(listing.id) or nil,
-                guildTag = facts.headings and facts.tagOf ~= nil and listing.guild ~= nil
-                    and facts.tagOf(listing.guild) or nil }
+                guildTag = guildTagOf(listing, facts),
+                plainTag = select(2, guildTagOf(listing, facts)) }
             table.insert(section.cards, card)
             table.insert(cards, card)
         end

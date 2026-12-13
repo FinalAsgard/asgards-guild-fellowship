@@ -1405,3 +1405,67 @@ test.test("lfg drawer model: a linked guild's fitting group counts, glows and pu
     test.assertEqual(2, #view.fresh)
     test.assertEqual("b", view.fresh[2].id)
 end)
+
+test.test("lfg nudges: a partner guild's group never nudges", function()
+    local addon = test.newAddon("Core/LfgReach.lua", "Core/LfgNudgePolicy.lua")
+    local policy = addon.LfgNudgePolicy.Create()
+    local partner = { id = "valindra", listedAt = 100, scope = addon.LfgReach.PARTNER, guild = "Bifrost Wardens" }
+
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(partner, { fits = true, enabled = true, now = 1000 }))
+end)
+
+test.test("lfg drawer model: a partner's group counts, under Partners with its guild, but never glows or pulses",
+    function()
+    local model = newModel().Create()
+    model:Update({ groups = groups() })
+    local ours = listing("a")
+    ours.guild = "Knights of Camelot"
+    local partner = listing("p", 2)
+    partner.scope = "partner"
+    partner.guild = "Bifrost Wardens"
+
+    local view = model:Update({ groups = groups(partner) })
+    test.assertEqual(1, view.count)
+    test.assertEqual(nil, view.glow)
+    test.assertEqual(0, #view.fresh)
+    test.assertEqual("Partners", view.sections[1].label)
+    test.assertEqual("Bifrost Wardens", view.cards[1].guildTag)
+    test.assertTrue(view.cards[1].plainTag)
+
+    -- Our own group after it still glows; ours comes first, under Fellowship.
+    view = model:Update({ groups = groups(partner, ours) })
+    test.assertEqual(2, view.count)
+    test.assertEqual("gold", view.glow)
+    test.assertEqual(1, #view.fresh)
+    test.assertEqual("a", view.fresh[1].id)
+    test.assertEqual("Fellowship", view.sections[1].label)
+    test.assertEqual(nil, view.sections[1].cards[1].guildTag, "a single guild: no tag")
+    test.assertEqual("Partners", view.sections[2].label)
+end)
+
+test.test("lfg button: partners' groups sit under their own heading, each naming its guild", function()
+    local button, _, addon = newButton()
+    button:OpenDrawer()
+    local drawer = button.drawer
+    local ours = { listing = STRAT, tiles = addon.LfgDrawerModel.Tiles(STRAT) }
+    local theirs = { listing = STRAT, tiles = addon.LfgDrawerModel.Tiles(STRAT), guildTag = "Bifrost Wardens",
+        plainTag = true }
+    local view = startView({ ours, theirs })
+    view.sections = { { scope = "fellowship", label = "Fellowship", cards = { ours } },
+        { scope = "partner", label = "Partners", cards = { theirs } } }
+
+    button:Update(view)
+    test.assertEqual("FELLOWSHIP", drawer.groupsLabel.text)
+    test.assertFalse(drawer.cards[1].guild.shown)
+    test.assertTrue(button.sectionLabels[1].shown)
+    test.assertEqual("PARTNERS", button.sectionLabels[1].text)
+    test.assertTrue(drawer.cards[2].guild.shown)
+    test.assertEqual("\194\183 Bifrost Wardens", drawer.cards[2].guild.label.text)
+
+    -- Only our own again: the Partners heading goes.
+    view = startView({ ours })
+    view.sections = { { scope = "fellowship", label = "Fellowship", cards = { ours } } }
+    button:Update(view)
+    test.assertFalse(button.sectionLabels[1].shown)
+    test.assertFalse(drawer.cards[2].shown)
+end)

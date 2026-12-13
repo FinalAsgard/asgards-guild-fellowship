@@ -31,6 +31,65 @@ test.test("lfg reach: a message always goes to the guild; listings and ends reac
     test.assertFalse(reach.CarriesGuild("lfg-ask"))
 end)
 
+-- Partners --------------------------------------------------------------------------
+
+local SHARED = { shared = true, on = true, connected = 1, room = true }
+
+local function with(changes)
+    local facts = {}
+    local key, value
+    for key, value in pairs(SHARED) do
+        facts[key] = value
+    end
+    for key, value in pairs(changes) do
+        facts[key] = value
+    end
+    return facts
+end
+
+test.test("lfg reach: a listing reaches partners only shared, joined, with a connected partner and room", function()
+    local reach = load().LfgReach
+
+    test.assertTrue(reach.Shared(SHARED))
+    test.assertFalse(reach.Shared(with({ shared = false })), "Fellowship only")
+    test.assertFalse(reach.Shared(with({ on = false })), "the Join switch is off")
+    test.assertFalse(reach.Shared(with({ connected = 0 })), "no connected partner")
+    test.assertFalse(reach.Shared(with({ room = false })), "the party is full")
+    test.assertFalse(reach.Shared(nil))
+end)
+
+test.test("lfg reach: partners get the listing, then its end once it's full, ended or Playing; never a party",
+    function()
+    local reach = load().LfgReach
+
+    test.assertEqual(reach.SEND, reach.ToPartners("lfg-listing", SHARED, false))
+    test.assertEqual(reach.SEND, reach.ToPartners("lfg-listing", SHARED, true))
+    -- Full, or no longer shared, while partners hold it: they drop it.
+    test.assertEqual(reach.END, reach.ToPartners("lfg-listing", with({ room = false }), true))
+    test.assertEqual(reach.END, reach.ToPartners("lfg-listing", with({ shared = false }), true))
+    test.assertEqual(reach.END, reach.ToPartners("lfg-end", SHARED, true))
+    test.assertEqual(reach.END, reach.ToPartners("lfg-party", SHARED, true))
+    -- Nothing held: nothing to drop, and a Playing party never goes.
+    test.assertEqual(nil, reach.ToPartners("lfg-listing", with({ room = false }), false))
+    test.assertEqual(nil, reach.ToPartners("lfg-end", SHARED, false))
+    test.assertEqual(nil, reach.ToPartners("lfg-party", SHARED, false))
+    -- The party's own messages never.
+    test.assertEqual(nil, reach.ToPartners("lfg-contact", SHARED, true))
+end)
+
+test.test("lfg reach: a shared listing goes to partners when it changes, else on the slow keep-alive", function()
+    local reach = load().LfgReach
+    local keepAlive = reach.PARTNER_KEEPALIVE_SECONDS
+
+    test.assertTrue(reach.PartnersDue("a", nil, 100), "new")
+    local last = { fingerprint = "a", at = 100 }
+    test.assertFalse(reach.PartnersDue("a", last, 160), "the guild's heartbeat, unchanged")
+    test.assertTrue(reach.PartnersDue("b", last, 160), "changed")
+    test.assertTrue(reach.PartnersDue("a", last, 100 + keepAlive), "the keep-alive")
+    -- A partner's listing outlasts a few missed keep-alives.
+    test.assertTrue(reach.PARTNER_STALE_SECONDS > 2 * keepAlive)
+end)
+
 -- Classify --------------------------------------------------------------------------
 
 test.test("lfg reach: a message from the guild is the Fellowship's, from our guild", function()
@@ -66,6 +125,31 @@ test.test("lfg reach: over the channel, only a linked guild's listing or end is 
     test.assertEqual(nil, (reach.Classify({ t = "lfg-listing", g = "Asgard Hall" }, channel, { ours = "Asgard" })))
     test.assertEqual(nil, (reach.Classify({ t = "lfg-ask", g = "Asgard Hall" }, channel, facts)))
     test.assertEqual(nil, (reach.Classify(nil, channel, facts)))
+end)
+
+test.test("lfg reach: over the Greater channel, a connected partner's open listing or its end is a partner's",
+    function()
+    local reach = load().LfgReach
+    local facts = { ours = "Asgard", linked = LINKED, partners = { ["Bifrost Wardens"] = true, ["Iron Reserve"] = true } }
+    local greater = reach.ROUTE_GREATER
+    local open = { t = "lfg-listing", g = "Iron Reserve", s = 3, x = 5 }
+
+    local scope, guild = reach.Classify(open, greater, facts)
+    test.assertEqual("partner", scope)
+    test.assertEqual("Iron Reserve", guild)
+    test.assertEqual("partner", (reach.Classify({ t = "lfg-end", g = "Bifrost Wardens" }, greater, facts)))
+    test.assertTrue(reach.IsGreater("lfg-listing"))
+    test.assertFalse(reach.IsGreater("gf-presence"))
+
+    -- Dropped: a full listing, a Playing party, a guild not connected, our
+    -- own or a linked guild, no guild, and no connected partner at all.
+    test.assertEqual(nil, (reach.Classify({ t = "lfg-listing", g = "Iron Reserve", s = 5, x = 5 }, greater, facts)))
+    test.assertEqual(nil, (reach.Classify({ t = "lfg-party", g = "Iron Reserve", s = 2 }, greater, facts)))
+    test.assertEqual(nil, (reach.Classify({ t = "lfg-listing", g = "Strangers", s = 1, x = 5 }, greater, facts)))
+    test.assertEqual(nil, (reach.Classify({ t = "lfg-listing", g = "Asgard", s = 1, x = 5 }, greater, facts)))
+    test.assertEqual(nil, (reach.Classify({ t = "lfg-listing", g = "Asgard Hall", s = 1, x = 5 }, greater, facts)))
+    test.assertEqual(nil, (reach.Classify({ t = "lfg-listing", s = 1, x = 5 }, greater, facts)))
+    test.assertEqual(nil, (reach.Classify(open, greater, { ours = "Asgard", linked = LINKED })))
 end)
 
 -- Copies ----------------------------------------------------------------------------
@@ -104,4 +188,21 @@ test.test("lfg reach: listings split into sections, named only with headings", f
     sections = reach.Sections(listings, false)
     test.assertEqual(1, #sections)
     test.assertEqual(nil, sections[1].label)
+end)
+
+test.test("lfg reach: partners' groups come after the Fellowship's, and both sections are named", function()
+    local reach = load().LfgReach
+    local listings = { { id = "p", scope = "partner" }, { id = "a", scope = "fellowship" } }
+
+    -- A single guild with partners' groups: both headings.
+    local sections = reach.Sections(listings, false)
+    test.assertEqual(2, #sections)
+    test.assertEqual("Fellowship", sections[1].label)
+    test.assertEqual("a", sections[1].listings[1].id)
+    test.assertEqual("Partners", sections[2].label)
+    test.assertEqual("p", sections[2].listings[1].id)
+    -- Only partners' groups: only their heading.
+    sections = reach.Sections({ { id = "p", scope = "partner" } }, false)
+    test.assertEqual(1, #sections)
+    test.assertEqual("Partners", sections[1].label)
 end)

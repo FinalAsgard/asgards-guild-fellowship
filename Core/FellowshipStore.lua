@@ -795,6 +795,25 @@ function Store:SetLfgNudgeSound(enabled)
     return true
 end
 
+-- Whether a new listing starts shared with partner guilds (Share new
+-- groups with partners); on unless turned off. Account-wide.
+function Store:LfgSharePartners()
+    return type(self.database) ~= "table" or self.database.lfgSharePartners ~= false
+end
+
+-- Turns sharing new listings with partners on or off. An unusable existing
+-- value is left alone.
+function Store:SetLfgSharePartners(enabled)
+    if type(self.database) ~= "table" or type(enabled) ~= "boolean" then
+        return false
+    end
+    if self.database.lfgSharePartners ~= nil and type(self.database.lfgSharePartners) ~= "boolean" then
+        return false
+    end
+    self.database.lfgSharePartners = enabled
+    return true
+end
+
 -- Whether a chat line announces each new Guild LFG Board group the
 -- character could join; off unless turned on. Account-wide.
 function Store:LfgChatLine()
