@@ -823,6 +823,8 @@ Each guild keeps its own **Recruitment** (ad, settings, ad counts), **Guild Log*
 
 A guild that already had add-on data when it linked is merged in on the next login of an account holding both: the guild whose official roster was published first keeps its Fellowship-wide settings, players and characters are joined without doubles, and the other guild's own saved data is kept exactly as it was, as an archive. Nothing is pruned.
 
+A guild that unlinks gets its own saved data back on its next login: its archive, or a fresh store, plus what it built while linked. That's its Recruitment, Guild Log, Welcome mail and other per-guild settings, the parties with its members, and the Friends pinned on its characters. The guilds it left stop showing its Friends but keep them, so linking again brings them back.
+
 The channel's pacing is a best guess for now; `/agf probe channel` measures it.
 
 ### The Greater Fellowship

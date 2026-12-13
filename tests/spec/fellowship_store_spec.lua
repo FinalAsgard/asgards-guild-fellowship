@@ -837,6 +837,38 @@ test.test("a guild only listed one way keeps its own partition; one with data of
         "Knights' own data is kept")
 end)
 
+test.test("a guild that unlinks goes back to its own partition, with its Friends, parties and settings", function()
+    local store, database, addon = linkedStore(mutual)
+    local hall = store:Partition(HALL)
+    hall:RecordCharacter("forge-area52", { name = "Forge-Area52", level = 80 })
+    test.assertTrue(hall:AddFriend("toolbox-area52"))
+    test.assertTrue(hall:AddFriend("forge-area52"))
+    test.assertTrue(hall:AddGroupHistory({ at = 100, characters = { "forge-area52" } }))
+    test.assertTrue(hall:AddGroupHistory({ at = 101, characters = { "toolbox-area52" } }))
+    hall:GetRecruitConfig().ad = "Join the Hall"
+
+    -- Iron Vanguard stops listing Knights of Camelot; the next session
+    -- splits it off.
+    addon.CardStore.Create(hall:GetCards()):Merge(addon.FellowshipLinks.ListCard(HALL.name, GUILD.name, false,
+        "forge-area52", 30))
+    store = addon.FellowshipStore.Create(database)
+    hall = store:Partition(HALL)
+    test.assertEqual("Iron Vanguard-Area52", hall.key)
+    test.assertEqual(nil, database.sharedWith["Iron Vanguard-Area52"])
+    test.assertEqual("forge-area52", table.concat(hall:GetFriends(), ","), "only its own guild's Friends")
+    test.assertEqual(1, #hall:GetGroupHistory(), "its own parties")
+    test.assertEqual("Join the Hall", hall:GetRecruitConfig().ad)
+
+    -- Knights of Camelot no longer shows Iron Vanguard's Friends, but keeps
+    -- them, so linking again brings them back.
+    local camelot = store:Partition(GUILD)
+    test.assertEqual("toolbox-area52", table.concat(camelot:GetFriends(), ","))
+    test.assertTrue(camelot:AddFriend("valindra-area52"))
+    test.assertEqual("forge-area52,toolbox-area52,valindra-area52",
+        table.concat(database.guilds["Knights of Camelot-Area52"].friends, ","))
+    test.assertEqual(2, #database.guilds["Knights of Camelot-Area52"].groupHistory, "nothing deleted")
+end)
+
 test.test("each guild keeps its own recruiting, Guild Log, requirements, checks and placement rules", function()
     local store, database = linkedStore(mutual)
     local camelot, hall = store:Partition(GUILD), store:Partition(HALL)

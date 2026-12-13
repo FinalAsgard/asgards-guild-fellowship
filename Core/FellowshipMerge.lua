@@ -243,3 +243,92 @@ function FellowshipMerge.Merge(into, from, options)
         players = summary.players, reissued = summary.reissued }
     return summary
 end
+
+-- The other way: guild `guild` left the Fellowship whose partition `from`
+-- it shared, and goes back to its own, `into` (its archive from when it
+-- linked, or a new one). It takes what it built while linked:
+--   * its per-guild containers and guild-only cards, newer than the
+--     archive's;
+--   * the parties with any of its characters since the archive's last;
+--   * the Friends pinned on its characters, into free slots;
+--   * its characters' entries in BY_CHARACTER, where it has none.
+-- Its roster and Fellowship cards come again from its guildmates. Nothing
+-- is deleted from `from`; its note that `fromKey` (the guild's partition
+-- key) was merged goes, so linking again folds the guild in again.
+-- `slots` is how many Friends a partition holds.
+function FellowshipMerge.Split(from, into, options)
+    local guild, slots = options.guild, options.slots
+    local characters = type(from.characters) == "table" and from.characters or {}
+    local function ours(key)
+        local character = characters[key]
+        return type(character) == "table" and character.guild == guild
+    end
+    local own = type(from.perGuild) == "table" and type(from.perGuild[guild]) == "table" and from.perGuild[guild]
+        or {}
+    local index
+    for index = 1, #FellowshipMerge.PER_GUILD do
+        local name = FellowshipMerge.PER_GUILD[index]
+        if own[name] ~= nil then
+            into[name] = copy(own[name])
+        end
+    end
+    if type(own.cards) == "table" then
+        into.cards = type(into.cards) == "table" and into.cards or {}
+        mergeCards(into.cards, own.cards)
+    end
+
+    into.groupHistory = type(into.groupHistory) == "table" and into.groupHistory or {}
+    local last
+    for index = 1, #into.groupHistory do
+        local at = type(into.groupHistory[index]) == "table" and into.groupHistory[index].at or nil
+        if type(at) == "number" and (last == nil or at > last) then
+            last = at
+        end
+    end
+    local parties = type(from.groupHistory) == "table" and from.groupHistory or {}
+    for index = 1, #parties do
+        local party = parties[index]
+        if type(party) == "table" and type(party.at) == "number" and (last == nil or party.at > last)
+            and type(party.characters) == "table"
+        then
+            local position
+            for position = 1, #party.characters do
+                if ours(party.characters[position]) then
+                    table.insert(into.groupHistory, copy(party))
+                    break
+                end
+            end
+        end
+    end
+
+    into.friends = type(into.friends) == "table" and into.friends or {}
+    local pinned = {}
+    for index = 1, #into.friends do
+        pinned[into.friends[index]] = true
+    end
+    local friends = type(from.friends) == "table" and from.friends or {}
+    for index = 1, #friends do
+        local key = friends[index]
+        if ours(key) and not pinned[key] and (slots == nil or #into.friends < slots) then
+            table.insert(into.friends, key)
+            pinned[key] = true
+        end
+    end
+
+    for index = 1, #FellowshipMerge.BY_CHARACTER do
+        local name = FellowshipMerge.BY_CHARACTER[index]
+        if type(from[name]) == "table" then
+            into[name] = type(into[name]) == "table" and into[name] or {}
+            local key, value
+            for key, value in pairs(from[name]) do
+                if ours(key) and into[name][key] == nil then
+                    into[name][key] = copy(value)
+                end
+            end
+        end
+    end
+
+    if type(from.merged) == "table" then
+        from.merged[options.fromKey] = nil
+    end
+end

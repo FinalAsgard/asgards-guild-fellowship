@@ -417,6 +417,46 @@ function Store:fellowshipRootsFor(guild, key, except)
     return roots
 end
 
+-- The names of the guilds `guild` is linked with now, itself included,
+-- as a set (FellowshipLinks, by the fellowship cards saved on this realm),
+-- or nil when there are no such cards to tell.
+function Store:linkedNames(guild)
+    local links = addon.FellowshipLinks
+    if links == nil or type(self.database) ~= "table" or type(self.database.guilds) ~= "table" then
+        return nil
+    end
+    local cards = {}
+    self:EachRealmCard(guild, links.KIND, function(card)
+        table.insert(cards, card)
+    end)
+    if cards[1] == nil then
+        return nil
+    end
+    return links.Resolve(guild.name, cards).linked
+end
+
+-- Guild `guild` (partition key `key`) no longer links with the guild whose
+-- partition (`shared`) it shares: it goes back to its own, its archive or
+-- a new one, taking what it built while linked (FellowshipMerge.Split).
+-- False, sharing on, when its archive can't be read.
+function Store:split(guild, key, shared)
+    local guilds = self.database.guilds
+    local own = guilds[key]
+    if own ~= nil and not validatePartition(own) then
+        return false
+    end
+    if own == nil then
+        own = {}
+        guilds[key] = own
+    end
+    if addon.FellowshipMerge ~= nil and validatePartition(guilds[shared]) then
+        addon.FellowshipMerge.Split(guilds[shared], own, { guild = guild.name, fromKey = key,
+            slots = FellowshipStore.FRIEND_SLOTS })
+    end
+    self.database.sharedWith[key] = nil
+    return true
+end
+
 -- Makes partition key `key` share partition `dataKey`, and any guild
 -- that shared `key`'s share `dataKey` too.
 function Store:share(key, dataKey)
@@ -507,6 +547,13 @@ function Store:Partition(guild)
     end
 
     local shared = self:sharedKey(key)
+    local linked = self:linkedNames(guild)
+    if shared ~= nil and linked ~= nil
+        and not linked[string.sub(shared, 1, #shared - (#key - #guild.name))]
+        and self:split(guild, key, shared)
+    then
+        shared = nil
+    end
     local own = shared or (self.database.guilds[key] ~= nil and key or nil)
     local dataKey = own
     if own == nil or validatePartition(self.database.guilds[own]) then
@@ -528,8 +575,10 @@ function Store:Partition(guild)
     -- `guild`: the guild it's used for; `owner`: the guild whose own
     -- partition it is.
     local owner = string.sub(dataKey, 1, #dataKey - (#key - #guild.name))
+    -- `linked`: the guilds linked now (nil when that can't be told), so
+    -- Friends of guilds no longer linked stay out of sight.
     local partition = setmetatable({ data = data, key = dataKey, guild = guild.name, owner = owner,
-        guest = dataKey ~= key }, Partition)
+        guest = dataKey ~= key, linked = linked }, Partition)
     partition:RepairAliasStamps()
     self.partitions[key] = partition
     return partition
@@ -2219,10 +2268,19 @@ function Partition:friendOwner(key)
     return key
 end
 
+-- Whether pinned Friend `key` is out of sight: last seen in a guild that
+-- was linked and no longer is. It's kept, and shows again if they link
+-- again.
+function Partition:friendAway(key)
+    local character = self.data.characters[key]
+    local guild = type(character) == "table" and character.guild or nil
+    return self.linked ~= nil and guild ~= nil and not self.linked[guild]
+end
+
 -- The character keys pinned in the Friend slots, in the order they were
 -- pinned: local only, never synced or pruned. Each is read as its player
 -- (two keys of one player are one Friend). Unusable saved data reads as
--- none.
+-- none, and Friends from guilds no longer linked are left out (friendAway).
 function Partition:GetFriends()
     local stored = self.data.friends
     local keys = {}
@@ -2231,7 +2289,7 @@ function Partition:GetFriends()
     end
     local index
     for index = 1, #stored do
-        if isText(stored[index]) then
+        if isText(stored[index]) and not self:friendAway(stored[index]) then
             table.insert(keys, stored[index])
         end
     end
@@ -2283,7 +2341,18 @@ function Partition:AddFriend(key)
         return false, "all " .. FellowshipStore.FRIEND_SLOTS .. " friend slots are taken"
     end
     table.insert(kept, key)
-    self.data.friends = kept
+    -- Friends out of sight keep their place.
+    local stored = type(self.data.friends) == "table" and self.data.friends or {}
+    local all = {}
+    for index = 1, #stored do
+        if isText(stored[index]) and self:friendAway(stored[index]) then
+            table.insert(all, stored[index])
+        end
+    end
+    for index = 1, #kept do
+        table.insert(all, kept[index])
+    end
+    self.data.friends = all
     return true
 end
 
