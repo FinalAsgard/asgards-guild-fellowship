@@ -184,7 +184,8 @@ end
 -- The party's `members` ({ name, role?, classToken?, you?, key? }) give
 -- its tiles; `listed` marks a party on the board, and `canList` one the
 -- player may list (List your party).
--- Returns { count, glow = nil | "gold" | "orange", flash = true while the
+-- Returns { count, countMuted = true in a full party (the count shows
+-- gray), glow = nil | "gold" | "orange", flash = true while the
 -- check waits (the icon flashes gold), fresh = the relevant
 -- listings new since the last Update that may pulse, top = { kind,
 -- party?, tiles?, player? }, cards = { { listing, tiles, friends,
@@ -297,8 +298,12 @@ function Model:Update(facts)
         end
         table.insert(sections, section)
     end
-    return { count = #relevant, glow = glow, flash = facts.check ~= nil or nil, fresh = fresh, top = top,
-        cards = cards, sections = sections,
+    -- In a full party (a dungeon underway) the count stays, but gray.
+    local party = facts.party
+    local full = party ~= nil and party.solo ~= true and type(party.size) == "number"
+        and type(party.maxSize) == "number" and party.size >= party.maxSize
+    return { count = #relevant, countMuted = full or nil, glow = glow, flash = facts.check ~= nil or nil,
+        fresh = fresh, top = top, cards = cards, sections = sections,
         requests = facts.requests or {} }
 end
 

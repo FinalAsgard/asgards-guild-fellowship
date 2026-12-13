@@ -9,7 +9,7 @@ local _, addon = ...
 -- "not participating right now", and it never comes back by itself.
 --
 -- A gold count in its lower corner says how many listed groups the
--- character could join, and a strong glow says something's new (see
+-- character could join (gray in a full party), and a strong glow says something's new (see
 -- LfgDrawerModel, whose view Update draws). Left-click slides the drawer
 -- out to its left. Its top is the player's slot: Start a group when
 -- they're alone, else their party with its role tiles (theirs glowing
@@ -2011,6 +2011,7 @@ function Button:Update(view)
         return
     end
     self.count:SetCount(view.count)
+    self.count:SetMuted(view.countMuted == true)
     self.glow:SetGlow(view.glow)
     -- The keep-alive check flashes the icon until it's answered.
     if (view.flash == true) ~= (self.glow.flashing == true) then

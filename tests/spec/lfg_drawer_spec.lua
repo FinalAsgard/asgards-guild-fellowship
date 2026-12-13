@@ -24,6 +24,18 @@ test.test("lfg drawer model: the count is the relevant groups, in a party too", 
     test.assertEqual(2, model:Update({ groups = groups(listing("a"), listing("b")), party = { size = 2 } }).count)
 end)
 
+test.test("lfg drawer model: in a full party the count stays, muted", function()
+    local model = newModel().Create()
+    local two = groups(listing("a"), listing("b"))
+
+    test.assertEqual(nil, model:Update({ groups = two }).countMuted)
+    test.assertEqual(nil, model:Update({ groups = two, party = { size = 3, maxSize = 5 } }).countMuted)
+    test.assertEqual(nil, model:Update({ groups = two, party = { size = 1, maxSize = 1, solo = true } }).countMuted)
+    local view = model:Update({ groups = two, party = { size = 5, maxSize = 5 } })
+    test.assertEqual(2, view.count)
+    test.assertTrue(view.countMuted)
+end)
+
 test.test("lfg drawer model: linked, the groups sit under a Fellowship heading with their guild tags", function()
     local model = newModel().Create()
     local ours = listing("a")
@@ -310,8 +322,14 @@ test.test("lfg button: shows the count and a strong glow, pulsing for each new g
 
     test.assertEqual(2, button.count.count)
     test.assertTrue(button.count.shown)
+    test.assertFalse(button.count.muted)
     test.assertEqual("gold", button.glow.color)
     test.assertEqual(2, pulses)
+    -- In a full party, the count goes gray.
+    view.countMuted = true
+    button:Update(view)
+    test.assertTrue(button.count.muted)
+    test.assertEqual(2, button.count.count)
     -- About 3x today's glow: three layers.
     test.assertEqual(3, #button.glow.layers)
     test.assertTrue(button.glow.layers[3].texture.shown)

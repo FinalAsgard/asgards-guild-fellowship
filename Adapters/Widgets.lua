@@ -1772,6 +1772,11 @@ function UI:CountBadge(parent)
     badge:SetSize(18, 14)
     badge.text = self:Text(badge, "", "semibold", "small", "gold")
     badge.text:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    -- Gray instead of gold, for a count that shouldn't draw the eye.
+    function badge.SetMuted(_, muted)
+        badge.muted = muted == true
+        badge.text:SetTextColor(Theme.Color(badge.muted and "muted" or "gold"))
+    end
     function badge.SetCount(_, count)
         badge.count = type(count) == "number" and count or 0
         badge.text:SetText(tostring(badge.count))

@@ -609,7 +609,7 @@ Only guildmates with the add-on see the board. To reach the others, use [Ask in 
 
 A small rounded button with a tree sits wherever you drag it (saved per character). It's separate from the minimap button, which stays as it is.
 
-- A **gold count** in its corner shows how many listed groups the character you're on could join.
+- A **gold count** in its corner shows how many listed groups the character you're on could join. In a full party it turns gray, so it doesn't pull your eye mid-dungeon.
 - A strong **gold glow** means a group you could join appeared since you last opened the drawer, with one pulse per new group. There's no glow while you're in a party, in combat, in an instance or in [Do Not Disturb](#do-not-disturb). For a chat line too, turn on the new-groups chat line in the LFG settings.
 - A **flashing gold glow** means the add-on is asking whether you're still looking (see [Keep-alive](#keep-alive)). It flashes until you answer.
 - An **orange glow** means someone left your full party (see [Someone leaves](#someone-leaves)).
