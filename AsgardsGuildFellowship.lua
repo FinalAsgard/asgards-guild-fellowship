@@ -4828,24 +4828,54 @@ if clientProfile.supported then
             and requirements:SnoozeDays(character.rank) or nil
         return { online = online, main = mainCharacter and mainCharacter.name or nil, snoozeDays = days }
     end
+    -- Officers' promotion checks (the Ready and Promote-to-match sets, the
+    -- Due list) are worked out once per change to what they read, under
+    -- `what` (the check and its arguments): saved data and the roster's
+    -- notes, ranks and levels (AuditStamp), the requirements, ticks and
+    -- dates, the guild worked on and its rank names, and the minute, as
+    -- time requirements count days. Logins and logouts change none of it.
+    -- Each linked guild Rank management works on keeps its own.
+    promotions.cache = {}
+    promotions.cached = function(inputs, what, compute)
+        local _, partition, normalizer = rosterController:QuietContext()
+        -- Read first, so a roster update that changed notes, ranks or
+        -- levels is counted (see AuditStamp).
+        rosterController:LiveMembers(normalizer)
+        local stamp = table.concat({ rosterController:AuditStamp(partition), inputs.requirements:Revision(),
+            inputs.checks:Revision(), inputs.dates:Revision(), table.concat(inputs.rankNames, "\31"),
+            math.floor((inputs.now or 0) / 60) }, "#")
+        local held = promotions.cache[inputs.guild]
+        if held == nil or held.stamp ~= stamp then
+            held = { stamp = stamp }
+            promotions.cache[inputs.guild] = held
+        end
+        if held[what] == nil then
+            held[what] = compute()
+        end
+        return held[what]
+    end
     -- The Rank management page's Due list (RankUpViewModel.Due) for what's
     -- typed in its search, the rank picked to promote to (nil for any) and
     -- the Missing choice picked (nil for none), or nil for a member or
-    -- without a guild.
+    -- without a guild. Callers mustn't change it (see promotions.cached).
     promotions.due = function(search, rank, missing, sortBy, sortAscending)
         local inputs = promotionInputs(true)
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        local _, _, normalizer = rosterController:QuietContext()
-        inputs.normalizer = normalizer
-        inputs.members = promotions.membersOf(inputs, normalizer)
-        inputs.search = search
-        inputs.rank = rank
-        inputs.missing = missing
-        inputs.sortBy = sortBy
-        inputs.sortAscending = sortAscending
-        return addon.RankUpViewModel.Due(inputs)
+        local what = table.concat({ "due", tostring(search), tostring(rank), tostring(missing), tostring(sortBy),
+            tostring(sortAscending) }, "\31")
+        return promotions.cached(inputs, what, function()
+            local _, _, normalizer = rosterController:QuietContext()
+            inputs.normalizer = normalizer
+            inputs.members = promotions.membersOf(inputs, normalizer)
+            inputs.search = search
+            inputs.rank = rank
+            inputs.missing = missing
+            inputs.sortBy = sortBy
+            inputs.sortAscending = sortAscending
+            return addon.RankUpViewModel.Due(inputs)
+        end)
     end
     -- The Rank management page's All players list (RankUpViewModel.All) for
     -- what's typed in its search and the status filter, or nil for a member
@@ -4866,22 +4896,27 @@ if clientProfile.supported then
         return addon.RankUpViewModel.All(inputs)
     end
     -- The characters ready for promotion, as a set, for the Ready arrow on
-    -- the game's guild roster: officers only.
+    -- the game's guild roster: officers only. Read-only (see
+    -- promotions.cached).
     promotions.readyKeys = function()
         local inputs = promotionInputs()
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        return addon.PromotionPolicy.ReadySet(inputs)
+        return promotions.cached(inputs, "ready", function()
+            return addon.PromotionPolicy.ReadySet(inputs)
+        end)
     end
     -- The characters to promote to match their player, as key -> target
-    -- rank, for the roster's marker: officers only.
+    -- rank, for the roster's marker: officers only. Read-only.
     promotions.matchKeys = function()
         local inputs = promotionInputs()
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        return addon.PromotionPolicy.MatchSet(inputs)
+        return promotions.cached(inputs, "match", function()
+            return addon.PromotionPolicy.MatchSet(inputs)
+        end)
     end
     -- Why the character named `name` (in the game's guild roster) should be
     -- promoted to match its player: { rankName, highestName,

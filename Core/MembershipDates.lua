@@ -102,6 +102,21 @@ local RANK_SOURCES = {
 local Dates = {}
 Dates.__index = Dates
 
+-- How often each saved table's dates changed this session, keyed by the
+-- table itself (see Revision). A Dates object is made fresh per call over
+-- the same table, so the count can't live on it.
+local revisions = setmetatable({}, { __mode = "k" })
+
+local function changed(saved)
+    revisions[saved] = (revisions[saved] or 0) + 1
+end
+
+-- A number that changes whenever these dates do, for caches worked out
+-- from them.
+function Dates:Revision()
+    return revisions[self.saved] or 0
+end
+
 local function isTime(value)
     return type(value) == "number" and value == value and value >= 0 and value == math.floor(value)
 end
@@ -288,6 +303,7 @@ function Dates:Offer(key, kind, record)
         return false
     end
     self:entry(key, true)[kind] = record
+    changed(self.saved)
     return true
 end
 
@@ -325,11 +341,13 @@ function Dates:ObserveScan(present, now)
     local marking = self.saved.tracking == nil
     if marking then
         self.saved.tracking = { time = now }
+        changed(self.saved)
     end
     local key, entry
     for key, entry in pairs(self.saved.characters) do
         if type(entry) == "table" and present[key] == nil and entry.left == nil then
             entry.left = now
+            changed(self.saved)
         end
     end
     local rank
@@ -351,8 +369,9 @@ function Dates:ObserveScan(present, now)
             end
         end
         held = self:entry(key)
-        if held ~= nil then
+        if held ~= nil and held.left ~= nil then
             held.left = nil
+            changed(self.saved)
         end
     end
     return marking
@@ -390,6 +409,7 @@ function Dates:stamp(key, kind, author, at)
     local record = self:held(key, kind)
     record.at = math.max(at, (record.at or 0) + 1)
     record.by = author
+    changed(self.saved)
     return self:FactOf(key, kind)
 end
 
@@ -480,6 +500,7 @@ function Dates:Heard(key, now)
         return false
     end
     entry.heard = now
+    changed(self.saved)
     return true
 end
 
@@ -501,6 +522,7 @@ function Dates:ShareHeard(key, author, now)
         at = math.max(now, held and held.at and held.at + 1 or 0),
         by = author,
     }
+    changed(self.saved)
     return self:FactOf(key, MembershipDates.KIND_ADDON_SEEN)
 end
 
@@ -533,6 +555,7 @@ function Dates:StampTracking(author, now)
         return nil
     end
     tracking.at, tracking.by = now, author
+    changed(self.saved)
     return self:FactOf(nil, MembershipDates.KIND_TRACKING)
 end
 
@@ -574,6 +597,7 @@ end
 
 -- Applies a received fact that Wins.
 function Dates:Apply(fact)
+    changed(self.saved)
     if fact.kind == MembershipDates.KIND_TRACKING then
         self.saved.tracking = { time = fact.time, at = fact.at, by = fact.by }
         return
