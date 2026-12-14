@@ -60,3 +60,49 @@ test.test("same-character checks ignore case and an omitted home realm", functio
     test.assertFalse(names:IsSameCharacter("Tool Box", "Tool Box-Other"))
     test.assertFalse(names:IsSameCharacter(nil, nil))
 end)
+
+test.test("remembered keys equal freshly worked-out ones, asked once or many times", function()
+    local names = {
+        "Tool Box-Camelot", "tool box", "  TOOL   Box ", "Zélie Rune", "ZÉLIE RUNE", "Toolbox-Area52", "toolbox",
+        "Visitor-Stormrage", "Tool box", "Visitor-Area 52", "", "   -Camelot", "-", "Bolt-",
+    }
+    local rules
+    for _, rules in ipairs({ FOREVER, RETAIL }) do
+        local remembering = normalizer(rules)
+        local index, round
+        for round = 1, 3 do
+            for index = 1, #names do
+                -- A new normalizer has nothing remembered.
+                local fresh = normalizer(rules):Key(names[index])
+                test.assertEqual(fresh, remembering:Key(names[index]), names[index] .. ", round " .. round)
+            end
+        end
+        test.assertEqual(nil, remembering:Key(nil))
+        test.assertEqual(nil, remembering:Key(42))
+    end
+end)
+
+test.test("a name that can't be remembered is still turned into its key", function()
+    local names = normalizer(FOREVER)
+    -- As when the client hides a name and it can't be a table key.
+    names.keys = nil
+    test.assertEqual("tool box-camelot", names:Key("Tool Box"))
+    test.assertEqual(nil, names:Key(""))
+end)
+
+test.test("each name is turned into its key once per normalizer", function()
+    local names = normalizer(RETAIL)
+    local split = names.Split
+    local worked = 0
+    names.Split = function(...)
+        worked = worked + 1
+        return split(...)
+    end
+    local round
+    for round = 1, 5 do
+        names:Key("Toolbox-Area52")
+        names:Key("Visitor-Stormrage")
+        names:Key("")
+    end
+    test.assertEqual(3, worked)
+end)

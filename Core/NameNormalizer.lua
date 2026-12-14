@@ -45,6 +45,9 @@ function NameNormalizer.Create(rules)
         homeRealm = homeRealm,
         homeRealmKey = fold(homeRealm),
         twoPartNames = rules.twoPartNames == true,
+        -- Each raw name's key (false for none), worked out once: a key
+        -- depends only on the name and these fixed rules.
+        keys = {},
     }, Normalizer)
 end
 
@@ -76,13 +79,30 @@ function Normalizer:Split(rawName)
     return name, realm
 end
 
--- The canonical key for a raw name, or nil.
-function Normalizer:Key(rawName)
+local function keyOf(self, rawName)
     local name, realm = self:Split(rawName)
     if name == nil then
         return nil
     end
     return fold(name) .. "-" .. fold(realm)
+end
+
+-- The canonical key for a raw name, or nil. Remembered per name; a name
+-- that can't be a table key (a value the client hides) is worked out each
+-- time, as before.
+function Normalizer:Key(rawName)
+    if type(rawName) ~= "string" then
+        return nil
+    end
+    local ok, known = pcall(rawget, self.keys, rawName)
+    if not ok then
+        return keyOf(self, rawName)
+    end
+    if known == nil then
+        known = keyOf(self, rawName) or false
+        self.keys[rawName] = known
+    end
+    return known or nil
 end
 
 -- How a name is shown: the name as the game spells it, with the realm only
