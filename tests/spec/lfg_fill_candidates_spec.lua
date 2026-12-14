@@ -211,6 +211,54 @@ local function whoGuild()
     end
 end
 
+-- whoGuild's guild linked with Asgard Hall: Anvil (Hall, a paladin, 23,
+-- online in Duskwood), Forge (Hall, a warrior, 22, online in Stormwind
+-- City), Sleepy's alt Sleepiest in the Hall (24, offline), and Stranger, a
+-- partner guild's player (online in Duskwood) the partition happens to know.
+local function linkedWhoGuild()
+    local addon = test.newAddon("Core/FellowshipStore.lua", "Core/GroupFriends.lua", "Core/LfgRelevance.lua",
+        "Core/LfgFillCandidates.lua", "Core/MajorCities.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua",
+        "Core/LfgWhoMightJoin.lua")
+    local partition = addon.FellowshipStore.Create({ schemaVersion = 3, guilds = {} }):Partition(GUILD)
+    local function add(key, class, level, guild)
+        partition:RecordCharacter(key, { name = key:gsub("^%l", string.upper) .. "-Camelot", classToken = class,
+            level = level, guild = guild })
+    end
+    add("bolt", "SHAMAN", 22)
+    add("sleepy", "ROGUE", 22)
+    add("me", "WARRIOR", 24)
+    add("anvil", "PALADIN", 23, "Asgard Hall")
+    add("forge", "WARRIOR", 22, "Asgard Hall")
+    add("sleepiest", "MAGE", 24, "Asgard Hall")
+    partition:JoinPlayerOf("sleepiest", "sleepy", "manual")
+    add("stranger", "ROGUE", 24, "Strangers")
+    partition:SetLinkedGuilds({ ["Knights of Camelot"] = true, ["Asgard Hall"] = true })
+    local members = {
+        bolt = { online = true, level = 22, name = "Bolt", zone = "Duskwood" },
+        sleepy = { online = true, level = 22, name = "Sleepy", zone = "Westfall" },
+        me = { online = true, level = 24, name = "Me", zone = "Duskwood" },
+        anvil = { online = true, level = 23, name = "Anvil", zone = "Duskwood" },
+        forge = { online = true, level = 22, name = "Forge", zone = "Stormwind City" },
+        sleepiest = { online = false, level = 24, name = "Sleepiest" },
+        stranger = { online = true, level = 24, name = "Stranger", zone = "Duskwood" },
+    }
+    return function(listing, asked)
+        return addon.LfgWhoMightJoin.Sections({
+            partition = partition,
+            members = members,
+            rolesOf = function()
+                return { "dps" }
+            end,
+            listing = listing,
+            selfKey = "me",
+            partyKeys = {},
+            grouped = {},
+            clientId = "forever",
+            asked = asked,
+        })
+    end
+end
+
 -- Sections as "Title: A, B | Title: C".
 local function sectionText(sections)
     local parts = {}
@@ -272,3 +320,23 @@ test.test("who might join: the whisper asks about the group, or to log over to a
     test.assertContains(WhoMightJoin.Whisper({ kind = "dungeon", purpose = "Shadowfang Keep" },
         { kind = "alt", name = "Hammer" }), "log over to Hammer")
 end)
+
+test.test("who might join: linked guilds' members are nearby, in a city, or could switch; partners never",
+    function()
+        local who = linkedWhoGuild()
+
+        local questing = who({ kind = "questing", purpose = "Duskwood", minLevel = 20, maxLevel = 30, size = 1,
+            maxSize = 5, label = "Questing in Duskwood" })
+        test.assertEqual("In Duskwood: Anvil, Bolt | In a city, level 20\226\128\14730: Forge", sectionText(questing))
+        -- Whispered by their saved name, and greyed out once asked.
+        test.assertEqual("Anvil-Camelot", questing[1].rows[1].whisper)
+        test.assertTrue(who({ kind = "questing", purpose = "Duskwood", minLevel = 20, maxLevel = 30, size = 1,
+            maxSize = 5 }, { anvil = true })[1].rows[1].asked)
+
+        -- Sleepy, online in our guild, could switch to Sleepiest in the Hall.
+        local dungeon = who({ kind = "dungeon", purpose = "Shadowfang Keep", minLevel = 18, maxLevel = 26, size = 2,
+            maxSize = 5, openRoles = { "dps" }, label = "Shadowfang Keep" })
+        test.assertEqual("Online now: Anvil, Bolt, Forge, Sleepy | Online on an alt: Sleepiest (alt)",
+            sectionText(dungeon))
+        test.assertEqual("Sleepy-Camelot", dungeon[2].rows[1].whisper)
+    end)

@@ -24,6 +24,7 @@ Adapters/Theme.lua
 Adapters/Widgets.lua
 Adapters/AgfWindow.lua
 Adapters/FellowshipSettings.lua
+Adapters/GreaterFellowshipPage.lua
 Adapters/PlayerCards.lua
 Adapters/PlayerDetailPanel.lua
 Adapters/FriendsPage.lua
@@ -74,6 +75,9 @@ Core/FellowshipLinks.lua
 Core/FellowshipMerge.lua
 Core/MembershipCards.lua
 Core/FellowshipNetwork.lua
+Core/PartnerLinks.lua
+Core/GreaterFellowshipNetwork.lua
+Core/GreaterFellowshipViewModel.lua
 Core/RosterProjection.lua
 Core/RequestEngine.lua
 Core/Requests.lua
@@ -106,6 +110,8 @@ Core/GuildRecruit.lua
 Core/DungeonCatalog.lua
 Core/ZoneCatalog.lua
 Core/LfgProtocol.lua
+Core/LfgReach.lua
+Core/LfgHandoff.lua
 Core/LfgListing.lua
 Core/LfgRoleChange.lua
 Core/LfgQuickStart.lua

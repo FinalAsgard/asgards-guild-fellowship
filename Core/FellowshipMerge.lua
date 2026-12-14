@@ -34,6 +34,33 @@ local FellowshipMerge = {
 }
 addon.FellowshipMerge = FellowshipMerge
 
+-- The records by character key in container `name` of partition `data`
+-- (membershipDates keeps them under `characters`), created when `create`;
+-- nil when there are none.
+local function byCharacter(data, name, create)
+    local container = data[name]
+    if type(container) ~= "table" then
+        if not create then
+            return nil
+        end
+        container = {}
+        data[name] = container
+    end
+    if name ~= "membershipDates" then
+        return container
+    end
+    if type(container.characters) ~= "table" then
+        if not create then
+            return nil
+        end
+        container.characters = {}
+    end
+    return container.characters
+end
+
+-- The membership dates' record kinds (MembershipDates.Replaces).
+local DATE_KINDS = { joined = true, rankSince = true, addonSeen = true, lastPromotion = true }
+
 local function copy(value)
     if type(value) ~= "table" then
         return value
@@ -192,13 +219,23 @@ function FellowshipMerge.Merge(into, from, options)
 
     for index = 1, #FellowshipMerge.BY_CHARACTER do
         local name = FellowshipMerge.BY_CHARACTER[index]
-        if type(from[name]) == "table" then
-            into[name] = type(into[name]) == "table" and into[name] or {}
-            for key, character in pairs(from[name]) do
-                if into[name][key] == nil then
-                    into[name][key] = copy(character)
+        local theirs = byCharacter(from, name, false)
+        if theirs ~= nil then
+            local held = byCharacter(into, name, true)
+            for key, character in pairs(theirs) do
+                if held[key] == nil then
+                    held[key] = copy(character)
                 end
             end
+        end
+    end
+    -- When tracking started: the earliest mark (MembershipDates.Settle).
+    local tracking = type(from.membershipDates) == "table" and from.membershipDates.tracking or nil
+    if type(tracking) == "table" and type(tracking.time) == "number" then
+        byCharacter(into, "membershipDates", true)
+        local mark = into.membershipDates.tracking
+        if type(mark) ~= "table" or type(mark.time) ~= "number" or tracking.time < mark.time then
+            into.membershipDates.tracking = copy(tracking)
         end
     end
 
@@ -218,22 +255,41 @@ function FellowshipMerge.Merge(into, from, options)
 
     -- Per-guild containers: the joiner's own under its guild, and those
     -- of guilds it shared with likewise, where the Fellowship has none.
+    -- A guild returning after it split off brings its own, newer ones.
     local own = guildData(into, fromOwner)
+    local returning = type(into.splitOff) == "table" and into.splitOff[fromOwner] == true
     for index = 1, #FellowshipMerge.PER_GUILD do
         local name = FellowshipMerge.PER_GUILD[index]
-        if own[name] == nil and from[name] ~= nil then
+        if (own[name] == nil or returning) and from[name] ~= nil then
             own[name] = copy(from[name])
         end
     end
+    if returning then
+        into.splitOff[fromOwner] = nil
+    end
     local guild, data
+    local fromSplit = type(from.splitOff) == "table" and from.splitOff or {}
     for guild, data in pairs(type(from.perGuild) == "table" and from.perGuild or {}) do
         if guild ~= intoOwner and type(data) == "table" then
+            -- A guild's split mark goes with the copy it describes: one kept
+            -- from before that guild last split off (see Split and
+            -- Store:split).
+            local held = type(into.perGuild) == "table" and into.perGuild[guild] or nil
+            local none = type(held) ~= "table" or next(held) == nil
+            local stale = not none and type(into.splitOff) == "table" and into.splitOff[guild] == true
+                and not fromSplit[guild]
             local theirs = guildData(into, guild)
             local name, value
             for name, value in pairs(data) do
-                if theirs[name] == nil then
+                if theirs[name] == nil or stale then
                     theirs[name] = copy(value)
                 end
+            end
+            if stale then
+                into.splitOff[guild] = nil
+            elseif none and fromSplit[guild] then
+                into.splitOff = type(into.splitOff) == "table" and into.splitOff or {}
+                into.splitOff[guild] = true
             end
         end
     end
@@ -242,4 +298,151 @@ function FellowshipMerge.Merge(into, from, options)
     into.merged[fromKey] = { at = options.now, guild = fromOwner, characters = summary.characters,
         players = summary.players, reissued = summary.reissued }
     return summary
+end
+
+-- The other way: guild `guild` left the Fellowship whose partition `from`
+-- it shared, and goes back to its own, `into` (its archive from when it
+-- linked, or a new one). It takes what it built while linked:
+--   * its per-guild containers and guild-only cards, newer than the
+--     archive's;
+--   * the parties with any of its characters since the archive's last;
+--   * the Friends pinned on its characters, into free slots;
+--   * its characters' entries in BY_CHARACTER, where it has none.
+-- Its roster and Fellowship cards come again from its guildmates. Nothing
+-- is deleted from `from`; its note that `fromKey` (the guild's partition
+-- key) was merged goes, so linking again folds the guild in again.
+-- `slots` is how many Friends a partition holds.
+function FellowshipMerge.Split(from, into, options)
+    local guild, slots = options.guild, options.slots
+    local characters = type(from.characters) == "table" and from.characters or {}
+    local function ours(key)
+        local character = characters[key]
+        return type(character) == "table" and character.guild == guild
+    end
+    local own = type(from.perGuild) == "table" and type(from.perGuild[guild]) == "table" and from.perGuild[guild]
+        or {}
+    local index
+    for index = 1, #FellowshipMerge.PER_GUILD do
+        local name = FellowshipMerge.PER_GUILD[index]
+        if own[name] ~= nil then
+            into[name] = copy(own[name])
+        end
+    end
+    if type(own.cards) == "table" then
+        into.cards = type(into.cards) == "table" and into.cards or {}
+        mergeCards(into.cards, own.cards)
+    end
+
+    -- Parties: one the archive already holds (by its time) takes the
+    -- shared copy's members and dungeon too, as either may have gained
+    -- some since; the others are added, in time order (a shared party may
+    -- have gained one of its characters long after it began).
+    into.groupHistory = type(into.groupHistory) == "table" and into.groupHistory or {}
+    local held = {}
+    local added = false
+    for index = 1, #into.groupHistory do
+        local at = type(into.groupHistory[index]) == "table" and into.groupHistory[index].at or nil
+        if type(at) == "number" then
+            held[at] = index
+        end
+    end
+    local parties = type(from.groupHistory) == "table" and from.groupHistory or {}
+    for index = 1, #parties do
+        local party = parties[index]
+        if type(party) == "table" and type(party.at) == "number" and type(party.characters) == "table" then
+            local mine = false
+            local position
+            for position = 1, #party.characters do
+                mine = mine or ours(party.characters[position])
+            end
+            local kept = held[party.at] ~= nil and into.groupHistory[held[party.at]] or nil
+            if mine and kept ~= nil then
+                local members = {}
+                local each
+                for each = 1, #(type(kept.characters) == "table" and kept.characters or {}) do
+                    members[kept.characters[each]] = true
+                end
+                for each = 1, #party.characters do
+                    if not members[party.characters[each]] then
+                        members[party.characters[each]] = true
+                        kept.characters = type(kept.characters) == "table" and kept.characters or {}
+                        table.insert(kept.characters, party.characters[each])
+                    end
+                end
+                table.sort(kept.characters)
+                if kept.dungeon == nil then
+                    kept.dungeon = party.dungeon
+                end
+            elseif mine then
+                table.insert(into.groupHistory, copy(party))
+                added = true
+            end
+        end
+    end
+    if added then
+        table.sort(into.groupHistory, function(a, b)
+            local first = type(a) == "table" and type(a.at) == "number" and a.at or 0
+            local second = type(b) == "table" and type(b.at) == "number" and b.at or 0
+            return first < second
+        end)
+    end
+
+    into.friends = type(into.friends) == "table" and into.friends or {}
+    local pinned = {}
+    for index = 1, #into.friends do
+        pinned[into.friends[index]] = true
+    end
+    local friends = type(from.friends) == "table" and from.friends or {}
+    for index = 1, #friends do
+        local key = friends[index]
+        if ours(key) and not pinned[key] and (slots == nil or #into.friends < slots) then
+            table.insert(into.friends, key)
+            pinned[key] = true
+        end
+    end
+
+    local dates = addon.MembershipDates
+    for index = 1, #FellowshipMerge.BY_CHARACTER do
+        local name = FellowshipMerge.BY_CHARACTER[index]
+        local shared = byCharacter(from, name, false)
+        if shared ~= nil then
+            local kept = byCharacter(into, name, true)
+            local key, value
+            for key, value in pairs(shared) do
+                if ours(key) and kept[key] == nil then
+                    kept[key] = copy(value)
+                elseif ours(key) and name == "membershipDates" and dates ~= nil and type(value) == "table"
+                    and type(kept[key]) == "table"
+                then
+                    -- Each date the newer by the dates' own rules; the last
+                    -- time heard, the later; other notes where it has none.
+                    local kind, record
+                    for kind, record in pairs(value) do
+                        local mine = kept[key][kind]
+                        if DATE_KINDS[kind] then
+                            if type(record) == "table" and (mine == nil or type(mine) == "table")
+                                and dates.Replaces(kind, mine, record)
+                            then
+                                kept[key][kind] = copy(record)
+                            end
+                        elseif kind == "heard" then
+                            if type(record) == "number" and (type(mine) ~= "number" or record > mine) then
+                                kept[key][kind] = record
+                            end
+                        elseif mine == nil then
+                            kept[key][kind] = copy(record)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if type(from.merged) == "table" then
+        from.merged[options.fromKey] = nil
+    end
+    -- Its containers kept here are now older than its own: linking again
+    -- takes its own (Merge).
+    from.splitOff = type(from.splitOff) == "table" and from.splitOff or {}
+    from.splitOff[guild] = true
 end

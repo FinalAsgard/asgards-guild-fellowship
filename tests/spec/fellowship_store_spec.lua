@@ -735,6 +735,25 @@ test.test("the Ask to join sound is on by default, saved account-wide, and an un
     test.assertEqual("corrupt", database.lfgAskSound)
 end)
 
+test.test("hidden partner guilds and Share new groups with partners are kept account-wide", function()
+    local database = foundationRoot()
+    local store = newStore(database)
+
+    test.assertEqual(nil, next(store:HiddenGuilds()))
+    test.assertTrue(store:SetGuildHidden("Iron Reserve", true, 500))
+    test.assertEqual(500, newStore(database):HiddenGuilds()["Iron Reserve"], "kept across a reload")
+    test.assertTrue(store:SetGuildHidden("Iron Reserve", false))
+    test.assertEqual(nil, store:HiddenGuilds()["Iron Reserve"])
+    test.assertFalse(store:SetGuildHidden("", true, 1))
+    database.lfgHiddenGuilds = { Good = 5, Bad = "x" }
+    test.assertEqual(5, store:HiddenGuilds().Good)
+    test.assertEqual(nil, store:HiddenGuilds().Bad, "an unusable entry is skipped")
+
+    test.assertTrue(store:LfgSharePartners())
+    test.assertTrue(store:SetLfgSharePartners(false))
+    test.assertFalse(newStore(database):LfgSharePartners())
+end)
+
 test.test("the nudge switches are on by default, saved account-wide, and an unusable value is kept", function()
     local database = foundationRoot()
     local store = newStore(database)
@@ -816,6 +835,130 @@ test.test("a guild only listed one way keeps its own partition; one with data of
     test.assertEqual("Iron Vanguard-Area52", database.sharedWith["Knights of Camelot-Area52"])
     test.assertTrue(database.guilds["Knights of Camelot-Area52"].characters["toolbox-area52"] ~= nil,
         "Knights' own data is kept")
+end)
+
+test.test("a guild that unlinks goes back to its own partition, with its Friends, parties and settings", function()
+    local store, database, addon = linkedStore(mutual)
+    local hall = store:Partition(HALL)
+    hall:RecordCharacter("forge-area52", { name = "Forge-Area52", level = 80 })
+    test.assertTrue(hall:AddFriend("toolbox-area52"))
+    test.assertTrue(hall:AddFriend("forge-area52"))
+    test.assertTrue(hall:AddGroupHistory({ at = 100, characters = { "forge-area52" } }))
+    test.assertTrue(hall:AddGroupHistory({ at = 101, characters = { "toolbox-area52" } }))
+    hall:GetRecruitConfig().ad = "Join the Hall"
+
+    -- Iron Vanguard stops listing Knights of Camelot; the next session
+    -- splits it off.
+    addon.CardStore.Create(hall:GetCards()):Merge(addon.FellowshipLinks.ListCard(HALL.name, GUILD.name, false,
+        "forge-area52", 30))
+    store = addon.FellowshipStore.Create(database)
+    hall = store:Partition(HALL)
+    test.assertEqual("Iron Vanguard-Area52", hall.key)
+    test.assertEqual(nil, database.sharedWith["Iron Vanguard-Area52"])
+    test.assertEqual("forge-area52", table.concat(hall:GetFriends(), ","), "only its own guild's Friends")
+    test.assertEqual(1, #hall:GetGroupHistory(), "its own parties")
+    test.assertEqual("Join the Hall", hall:GetRecruitConfig().ad)
+
+    -- Knights of Camelot no longer shows Iron Vanguard's Friends, but keeps
+    -- them, so linking again brings them back.
+    local camelot = store:Partition(GUILD)
+    test.assertEqual("toolbox-area52", table.concat(camelot:GetFriends(), ","))
+    test.assertTrue(camelot:AddFriend("valindra-area52"))
+    test.assertEqual("forge-area52,toolbox-area52,valindra-area52",
+        table.concat(database.guilds["Knights of Camelot-Area52"].friends, ","))
+    test.assertEqual(2, #database.guilds["Knights of Camelot-Area52"].groupHistory, "nothing deleted")
+end)
+
+test.test("in a chain whose first guild left, the guild still sharing its partition splits off with its settings",
+    function()
+    local SILVER = { name = "Silver Hand", realm = "Area 52" }
+    local store, database, addon = linkedStore(function(Links)
+        return { Links.ListCard(GUILD.name, HALL.name, true, "toolbox-area52", 10),
+            Links.ListCard(HALL.name, GUILD.name, true, "forge-area52", 20),
+            Links.ListCard(HALL.name, SILVER.name, true, "forge-area52", 30),
+            Links.ListCard(SILVER.name, HALL.name, true, "ember-area52", 40) }
+    end)
+    store:Partition(HALL)
+    store:Partition(SILVER)
+    local root = "Knights of Camelot-Area52"
+    test.assertEqual(root, database.sharedWith["Silver Hand-Area52"], "all three share the first's partition")
+    database.guilds[root].perGuild = database.guilds[root].perGuild or {}
+    database.guilds[root].perGuild[SILVER.name] = { recruitStats = { total = 9 } }
+    -- Silver Hand's own partition from before it linked, kept as its archive.
+    database.guilds["Silver Hand-Area52"] = { characters = {}, players = {}, recruitStats = { total = 1 } }
+
+    -- Knights of Camelot leaves; Iron Vanguard and Silver Hand stay linked.
+    local cards = addon.CardStore.Create(database.guilds[root].cards)
+    cards:Merge(addon.FellowshipLinks.ListCard(GUILD.name, HALL.name, false, "toolbox-area52", 50))
+    cards:Merge(addon.FellowshipLinks.ListCard(HALL.name, GUILD.name, false, "forge-area52", 60))
+
+    -- Iron Vanguard logs in first and wins the fold (the lesser key): Silver
+    -- Hand splits off before folding in, bringing its total.
+    store = addon.FellowshipStore.Create(database)
+    local hall = store:Partition(HALL)
+    test.assertTrue(hall.key ~= root, "no longer the departed guild's")
+    local again = addon.FellowshipStore.Create(database)
+    hall = again:Partition(HALL)
+    local silver = again:Partition(SILVER)
+    test.assertEqual(hall.key, silver.key, "the two still share one")
+    test.assertEqual(9, silver:GetRecruitStats().total, "Silver Hand's settings from the shared time")
+end)
+
+test.test("a split makes another partition's note of folding that guild in stale", function()
+    local store, database = linkedStore(mutual)
+    store:Partition(HALL)
+    database.guilds["Ashen Hand-Area52"] = { characters = {}, players = {},
+        merged = { ["Iron Vanguard-Area52"] = { at = 1 } } }
+
+    test.assertTrue(store:split(HALL, "Iron Vanguard-Area52", "Knights of Camelot-Area52"))
+    local other = database.guilds["Ashen Hand-Area52"]
+    test.assertEqual(nil, other.merged["Iron Vanguard-Area52"], "folds it in again")
+    test.assertTrue(other.splitOff["Iron Vanguard"], "taking its own settings")
+end)
+
+test.test("a split marks every other partition holding the guild's settings", function()
+    local store, database = linkedStore(mutual)
+    store:Partition(HALL)
+    database.guilds["Ashen Hand-Area52"] = { characters = {}, players = {},
+        perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 2 } } } }
+
+    test.assertTrue(store:split(HALL, "Iron Vanguard-Area52", "Knights of Camelot-Area52"))
+    test.assertTrue(database.guilds["Ashen Hand-Area52"].splitOff["Iron Vanguard"])
+    test.assertEqual(nil, database.guilds["Iron Vanguard-Area52"].splitOff, "never its own")
+end)
+
+test.test("a split leaves a same-named guild's settings on another realm alone", function()
+    local store, database = linkedStore(mutual)
+    store:Partition(HALL)
+    database.guilds["Ashen Hand-Stormrage"] = { characters = {}, players = {},
+        perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 2 } } } }
+
+    test.assertTrue(store:split(HALL, "Iron Vanguard-Area52", "Knights of Camelot-Area52"))
+    test.assertEqual(nil, database.guilds["Ashen Hand-Stormrage"].splitOff, "another realm's Iron Vanguard")
+end)
+
+test.test("an unlinked guild keeps sharing while the shared partition can't be read", function()
+    local store, database, addon = linkedStore(mutual)
+    local hall = store:Partition(HALL)
+    addon.CardStore.Create(hall:GetCards()):Merge(addon.FellowshipLinks.ListCard(HALL.name, GUILD.name, false,
+        "forge-area52", 30))
+    database.guilds["Knights of Camelot-Area52"].groupHistory = "bad"
+
+    local again = addon.FellowshipStore.Create(database)
+    test.assertEqual(nil, (again:Partition(HALL)))
+    test.assertEqual("Knights of Camelot-Area52", database.sharedWith["Iron Vanguard-Area52"], "nothing changed")
+    test.assertEqual(nil, database.guilds["Iron Vanguard-Area52"], "no store made for it")
+end)
+
+test.test("Friends show at most the slots' worth of players; the rest wait for a free slot", function()
+    local store = newStore(foundationRoot())
+    local partition = store:Partition(GUILD)
+    partition.data.friends = { "a-area52", "b-area52", "c-area52", "d-area52", "e-area52", "f-area52" }
+    test.assertEqual("a-area52,b-area52,c-area52,d-area52,e-area52", table.concat(partition:GetFriends(), ","))
+    local ok = partition:AddFriend("g-area52")
+    test.assertFalse(ok)
+    test.assertTrue(partition:RemoveFriend("a-area52"))
+    test.assertEqual("b-area52,c-area52,d-area52,e-area52,f-area52", table.concat(partition:GetFriends(), ","))
 end)
 
 test.test("each guild keeps its own recruiting, Guild Log, requirements, checks and placement rules", function()

@@ -14,6 +14,9 @@ local Theme = addon.Theme
 
 local Widgets = {
     BUTTON_HEIGHT = 26,
+    -- A guild tag pill (GuildPill).
+    GUILD_PILL_HEIGHT = 14,
+    GUILD_PILL_PAD = 10,
     -- An open context menu's frame level (its catcher just under it).
     MENU_LEVEL = 100,
     TOGGLE_WIDTH = 34,
@@ -274,6 +277,68 @@ end
 -- A small uppercase grey section label.
 function UI:SectionLabel(parent, text)
     return self:Text(parent, Theme.Label(text), "semibold", "small", "label")
+end
+
+-- A linked guild's tag (AG, Hall) as a small outlined pill on `parent`,
+-- hidden until given one. pill:SetTag(tag, plain) shows it sized to the
+-- tag, or hides it for nil; `plain` shows it as muted text after a dot
+-- with no outline (a partner guild's name); its owner places it.
+function UI:GuildPill(parent)
+    local pill = self:Panel(parent, { radius = Theme.RADIUS.small, fill = "background", border = true })
+    pill:SetHeight(Widgets.GUILD_PILL_HEIGHT)
+    pill.label = self:Text(pill, "", "semibold", "small", "muted")
+    pill.label:SetPoint("CENTER", pill, "CENTER", 0, 0)
+    function pill:SetTag(tag, plain)
+        if type(tag) ~= "string" or tag == "" then
+            self.tag = nil
+            self:Hide()
+            return
+        end
+        self.tag = tag
+        plain = plain == true
+        self.fillShape:SetShown(not plain)
+        self.edgeShape:SetShown(not plain)
+        self.label:SetText(plain and ("\194\183 " .. tag) or tag)
+        local width = self.label:GetStringWidth()
+        self:SetWidth((type(width) == "number" and width > 0 and width or 24)
+            + (plain and 0 or Widgets.GUILD_PILL_PAD))
+        self:Show()
+    end
+    pill:Hide()
+    return pill
+end
+
+-- Sharing with partners ----------------------------------------------------
+
+-- The shared icon's hint for `state` ({ shared, guilds = names }).
+function Widgets.ShareHint(state)
+    local guilds = table.concat(state.guilds or {}, ", ")
+    if state.shared then
+        return "Shared with partners: " .. guilds .. ".\nClick to keep it to the Fellowship."
+    end
+    return "Fellowship only.\nClick to share it with partners: " .. guilds .. "."
+end
+
+-- Shows the shared icon `button` for `state` (the listing's sharing, {
+-- shared, guilds }), or hides it for nil: lit while shared, muted while
+-- it's kept to the Fellowship.
+function Widgets.ShowShare(button, state)
+    if state == nil then
+        button:Hide()
+        return
+    end
+    button.hint = Widgets.ShareHint(state)
+    button:SetSelected(state.shared == true)
+    button.icon:SetVertexColor(Theme.Color(state.shared == true and "text" or "muted"))
+    button:Show()
+end
+
+-- How many partner guilds see a shared group: "1 guild", "2 guilds".
+function Widgets.GuildCount(count)
+    if type(count) ~= "number" or count < 1 then
+        return ""
+    end
+    return count .. (count == 1 and " guild" or " guilds")
 end
 
 -- Buttons -------------------------------------------------------------------
@@ -1707,6 +1772,11 @@ function UI:CountBadge(parent)
     badge:SetSize(18, 14)
     badge.text = self:Text(badge, "", "semibold", "small", "gold")
     badge.text:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    -- Gray instead of gold, for a count that shouldn't draw the eye.
+    function badge.SetMuted(_, muted)
+        badge.muted = muted == true
+        badge.text:SetTextColor(Theme.Color(badge.muted and "muted" or "gold"))
+    end
     function badge.SetCount(_, count)
         badge.count = type(count) == "number" and count or 0
         badge.text:SetText(tostring(badge.count))

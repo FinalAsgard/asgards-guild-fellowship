@@ -4,7 +4,7 @@ local fakeFrames = require("tests.fake_frames")
 
 local function load()
     return test.newAddon("Core/DungeonCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua",
-        "Core/ZoneLevels.lua", "Core/LfgRelevance.lua", "Core/LfgBoard.lua")
+        "Core/ZoneLevels.lua", "Core/LfgRelevance.lua", "Core/LfgReach.lua", "Core/LfgBoard.lua")
 end
 
 local STRAT = { id = "strat", name = "Stratholme", minLevel = 58, maxLevel = 60 }
@@ -46,6 +46,40 @@ test.test("lfg protocol: a listing and its end are understood", function()
     test.assertTrue(protocol.IsValid(listingMessage(addon, { k = "other", p = "Gold run", r = "nil", no = "nil" })))
     -- A full dungeon party has no open roles.
     test.assertTrue(protocol.IsValid(listingMessage(addon, { r = {} })))
+end)
+
+test.test("lfg protocol: a listing or end may name the sender's guild; older add-ons ignore it", function()
+    local addon = load()
+    local protocol = addon.LfgProtocol
+
+    test.assertTrue(protocol.IsValid(listingMessage(addon, { g = "Asgard Hall" })))
+    local ended = protocol.End(true)
+    ended.g = "Asgard Hall"
+    test.assertTrue(protocol.IsValid(ended))
+    test.assertFalse(protocol.IsValid(listingMessage(addon, { g = 7 })))
+    test.assertEqual("bad guild", protocol.Problem(listingMessage(addon, { g = "" })))
+end)
+
+test.test("lfg board: a listing keeps its section and its leader's guild", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+
+    board:OnListing(listingMessage(addon, { g = "Asgard Hall" }), "Tool-Camelot", "Tool-Camelot", 100, "fellowship",
+        "Asgard Hall")
+    board:OnListing(listingMessage(addon), "Bolt-Camelot", "Bolt-Camelot", 100)
+    test.assertEqual("fellowship", board:Get("Tool-Camelot", 100).scope)
+    test.assertEqual("Asgard Hall", board:Get("Tool-Camelot", 100).guild)
+    -- Heard with no section: the Fellowship's, guild unknown.
+    test.assertEqual("fellowship", board:Get("Bolt-Camelot", 100).scope)
+    test.assertEqual(nil, board:Get("Bolt-Camelot", 100).guild)
+    -- A linked guild's end removes it as our own guild's does.
+    board:OnEnd("Tool-Camelot", false)
+    test.assertEqual(nil, board:Get("Tool-Camelot", 100))
+    -- A linked guild's Playing party keeps its guild too.
+    board:OnParty(addon.LfgProtocol.Party({ { name = "Tool" }, { name = "Zap" } }, "Duskwood"), "Tool-Camelot",
+        "Tool-Camelot", 100, "fellowship", "Asgard Hall")
+    test.assertEqual("Asgard Hall", board:Parties(100)[1].guild)
+    test.assertEqual("fellowship", board:Parties(100)[1].scope)
 end)
 
 test.test("lfg protocol: Problem names why a message is ignored, for the probe", function()
@@ -269,6 +303,41 @@ test.test("lfg board: an end message drops the listing", function()
 
     test.assertEqual(0, #board:Listings(100))
     test.assertEqual(nil, board:Get("tool-camelot", 100))
+end)
+
+test.test("lfg board: a partner's listing lasts longer unheard than a guildmate's", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    board:OnListing(listingMessage(addon), "tool-camelot", "Tool-Camelot", 100)
+    board:OnListing(listingMessage(addon, { g = "Bifrost Wardens" }), "valindra-camelot", "Valindra-Camelot", 100,
+        addon.LfgReach.PARTNER, "Bifrost Wardens")
+
+    local later = 100 + addon.LfgBoard.STALE_SECONDS
+    test.assertEqual(nil, board:Get("tool-camelot", later))
+    local partner = board:Get("valindra-camelot", later)
+    test.assertEqual("partner", partner.scope)
+    test.assertEqual("Bifrost Wardens", partner.guild)
+    test.assertEqual(nil, board:Get("valindra-camelot", 100 + addon.LfgReach.PARTNER_STALE_SECONDS))
+end)
+
+test.test("lfg listing: shared with partners is set once listed, and goes with the listing", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    listing:SetShared(true)
+    test.assertEqual(nil, listing:Shared(), "nothing listed")
+
+    listing:Start({ kind = "dungeon", dungeon = STRAT }, nil, 100)
+    test.assertEqual(nil, listing:Shared(), "not chosen yet")
+    listing:SetShared(true)
+    test.assertTrue(listing:Shared())
+    listing:Update({ kind = "dungeon", dungeon = STRAT }, "Live side")
+    test.assertTrue(listing:Shared(), "editing keeps it")
+    listing:SetShared(false)
+    test.assertFalse(listing:Shared())
+    listing:End()
+    test.assertEqual(nil, listing:Shared())
+    listing:Start({ kind = "dungeon", dungeon = STRAT }, nil, 200)
+    test.assertEqual(nil, listing:Shared(), "a new listing chooses again")
 end)
 
 test.test("lfg board: a listing not heard from for 5 minutes is dropped", function()
@@ -1101,7 +1170,7 @@ end)
 local function pageWith(groups, overrides)
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgBoardPage.lua",
         "Core/DungeonCatalog.lua", "Core/ZoneCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua",
-        "Core/LfgFillCandidates.lua",
+        "Core/LfgFillCandidates.lua", "Core/LfgReach.lua",
         "Core/GroupFriends.lua", "Core/LfgHistoryView.lua")
     local environment = fakeFrames.install({})
     local whispered = {}
@@ -1601,7 +1670,8 @@ test.test("greetings: the module sits after LFG, with the Greet prompts switch a
     for index = 1, #window.moduleButtons do
         order[index] = window.moduleButtons[index].id
     end
-    test.assertEqual("roster,friends,lfg,greetings,recruitment,notes,rank,guildlog,settings", table.concat(order, ","))
+    test.assertEqual("roster,friends,lfg,greater,greetings,recruitment,notes,rank,guildlog,settings",
+        table.concat(order, ","))
     test.assertEqual("Greetings", window.pages.greetings.title.text)
     test.assertTrue(window.gear.shown)
 
@@ -2903,3 +2973,50 @@ test.test("greetings: a member who isn't an officer sees one line about the guil
     test.assertTrue(page.slowModeLine.shown)
     test.assertEqual(addon.GreetingsEditor.SlowModeLine(addon.settings:Get("greetSlowMode")), page.slowModeLine.text)
 end)
+
+test.test("lfg page: linked guilds' groups sit under a Fellowship heading, each with its guild tag", function()
+    local ours = listingOf("dungeon", { id = "Tool", purpose = "Stratholme", guild = "Asgard" })
+    local theirs = listingOf("questing", { id = "Bolt", purpose = "Duskwood", leader = "Bolt", guild = "Asgard Hall" })
+    local other = listingOf("questing", { id = "Zap", purpose = "Westfall", leader = "Zap", guild = "Asgard Hall" })
+    local linked = true
+    local page = pageWith({ relevant = { ours, theirs }, alts = {}, other = { other } }, {
+        headings = function() return linked end,
+        guildTag = function(guild) return ({ ["Asgard"] = "AG", ["Asgard Hall"] = "Hall" })[guild] end,
+    })
+
+    test.assertTrue(page.sectionLabels[1].shown)
+    test.assertEqual("FELLOWSHIP", page.sectionLabels[1].text)
+    test.assertTrue(page.largeCards[1].guild.shown)
+    test.assertEqual("AG", page.largeCards[1].guild.label.text)
+    test.assertEqual("Hall", page.largeCards[2].guild.label.text)
+    page:ShowTab("other")
+    test.assertTrue(page.sectionLabels[1].shown)
+    test.assertEqual("Hall", page.smallCards[1].guild.label.text)
+    -- A linked guild's Playing party under Other Parties, with its tag.
+    page.groups.playing = { { id = "Kettle", leader = "Kettle", sender = "Kettle-Camelot", size = 2,
+        members = { { name = "Kettle" }, { name = "Brew" } }, place = "Duskwood", guild = "Asgard Hall" } }
+    local groupsNow = page.groups
+    page.options.groups = function() return groupsNow end
+    page:Refresh()
+    test.assertTrue(page.playingLabel.shown)
+    test.assertEqual("Duskwood", page.smallCards[2].purpose.text)
+    test.assertEqual("Hall", page.smallCards[2].guild.label.text)
+
+    -- A single guild: no heading, no tags, as it always was.
+    linked = false
+    page:ShowTab("relevant")
+    test.assertFalse(page.sectionLabels[1].shown)
+    test.assertFalse(page.largeCards[1].guild.shown)
+    test.assertFalse(page.largeCards[2].guild.shown)
+end)
+
+test.test("lfg page: no groups, no Fellowship heading", function()
+    local page = pageWith({ relevant = {}, alts = {}, other = {} }, {
+        headings = function() return true end,
+        guildTag = function() return "AG" end,
+    })
+
+    test.assertEqual(nil, page.sectionLabels[1])
+    test.assertTrue(page.emptyText.shown)
+end)
+

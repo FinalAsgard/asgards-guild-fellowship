@@ -9,7 +9,7 @@ local _, addon = ...
 -- "not participating right now", and it never comes back by itself.
 --
 -- A gold count in its lower corner says how many listed groups the
--- character could join, and a strong glow says something's new (see
+-- character could join (gray in a full party), and a strong glow says something's new (see
 -- LfgDrawerModel, whose view Update draws). Left-click slides the drawer
 -- out to its left. Its top is the player's slot: Start a group when
 -- they're alone, else their party with its role tiles (theirs glowing
@@ -49,6 +49,8 @@ local LfgButton = {
     CARD_TILE = 20,
     CARD_GAP = 6,
     LIST_HEIGHT = 100,
+    -- A section's heading inside the list (Partners).
+    SECTION_LABEL_HEIGHT = 22,
     FADE_HEIGHT = 24,
     ASK_WIDTH = 78,
     STAR_SIZE = 11,
@@ -75,6 +77,7 @@ local LfgButton = {
     QUICK_ROWS = 10,
     QUICK_ROW_HEIGHT = 26,
     OTHER_DUNGEON_TEXT = "Other\226\128\166",
+    SHARE_TEXT = "Share with partners",
     OTHER_DUNGEON_HINT = "Search all dungeons on the LFG Board",
     -- Who might join: its width, each row's height, and the rows it lists
     -- (more are counted).
@@ -144,11 +147,20 @@ end
 --   onFillSlot      function(yes): the answer to "Someone left — fill the
 --                   empty slot?"
 --   quickStart      function() -> LfgQuickStart.Choices for the player
---   onQuickList     function(purpose) -> true, or false and why: lists the
---                   party for a quick start purpose
---   onOpenEditor    function(kind): opens the full board's editor: on the
---                   player's listing (nil, the pencil), the dungeon search
---                   ("dungeon", Other…) or Other ("other")
+--   onQuickList     function(purpose, shared) -> true, or false and why:
+--                   lists the party for a quick start purpose; `shared` is
+--                   the Share with partners tick (nil when it wasn't shown)
+--   shareState      function() -> the player's listing's sharing, {
+--                   shared, guilds (the connected partner guilds' names) },
+--                   while it could be shared, else nil (no shared icon)
+--   onToggleShare   function(): the shared icon's click
+--   sharing         function() -> { on (the tick's starting value), guilds
+--                   (how many partner guilds would see it) } while the
+--                   Fellowship has a connected partner, else nil
+--   onOpenEditor    function(kind, shared): opens the full board's editor:
+--                   on the player's listing (nil, the pencil), the dungeon
+--                   search ("dungeon", Other…) or Other ("other"), with the
+--                   quick start's Share with partners tick
 --   whoMightJoin    function() -> { title, details, sections } for the
 --                   player's listing (LfgWhoMightJoin.Sections), or nil
 --   onWhoWhisper    function(row): whispers `row`'s guildmate, pre-filled
@@ -170,6 +182,8 @@ end
 --                   character can ask to join a dungeon listing as
 --   onAsk           function(listing, role?): Ask to join
 --   onWhisper       function(name): whispers someone
+--   onHideGuild     function(guild): hides a partner guild's groups (a
+--                   partner group's right-click menu)
 --   onEndListing    function(): Stop looking on the player's own listing
 --   onAskInGuild    function(line): types `line` into guild chat, unsent;
 --                   the drawer's Ask in guild for the player's listed
@@ -383,6 +397,16 @@ function Button:buildDrawer()
     end)
     self.editListingButton:SetPoint("TOPRIGHT", slot, "TOPRIGHT", -Theme.SPACING.xs, -Theme.SPACING.xs)
     ui:Hint(self.editListingButton, "Edit on the LFG Board")
+    -- Shared with partners (two rings): its hint names the guilds that see
+    -- it, a click switches between shared and Fellowship only.
+    self.shareButton = ui:IconButton(slot, Theme.TEXTURES.shared, 22, function()
+        if owner.options.onToggleShare ~= nil then
+            owner.options.onToggleShare()
+        end
+    end)
+    self.shareButton:SetPoint("RIGHT", self.editListingButton, "LEFT", -Theme.SPACING.xs, 0)
+    ui:Hint(self.shareButton, "")
+    self.shareButton:Hide()
     -- "Your role: Healer" over a dungeon party's tiles: a click changes it,
     -- as a click on the player's own tile does.
     self.myRoleButton = ui:TextButton(slot, "", LfgButton.MY_ROLE_WIDTH, function()
@@ -656,6 +680,9 @@ function Button:newCard(parent)
     end)
     card.sub = ui:Text(card, "", "regular", "small", "muted")
     card.sub:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -2)
+    -- Linked guilds: the leader's guild tag, after the details.
+    card.guild = ui:GuildPill(card)
+    card.guild:SetPoint("LEFT", card.sub, "RIGHT", 4, 0)
     card.ask = ui:Button(card, "Ask to join", "primary", function(button)
         owner:askOrWhisper(button, button.listing)
     end)
@@ -672,6 +699,15 @@ function Button:newCard(parent)
         end
     end
     card:Hide()
+    -- A right-click on a partner's group: Whisper, or hide its guild.
+    card:EnableMouse(true)
+    card:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" and owner:groupMenu(self, self.listing) then
+            return
+        end
+        -- Any other click on a card, as on the drawer: the board.
+        owner.options.onOpenBoard()
+    end)
     return card
 end
 
@@ -717,12 +753,22 @@ end
 
 -- "Healer, 24" for a request with a role; "Level 24, wants to join"
 -- without one.
-local function requestDetails(request)
+-- A request's line under the asker's name: "Healer, 60", or "Level 60,
+-- wants to join", then their guild when it isn't one of ours (a partner's:
+-- "Healer, 60 · Bifrost Wardens").
+function LfgButton.RequestDetails(request)
+    local text
     if request.role ~= nil then
-        return (addon.Widgets.ROLE_LABELS[request.role] or request.role) .. ", " .. tostring(request.level)
+        text = (addon.Widgets.ROLE_LABELS[request.role] or request.role) .. ", " .. tostring(request.level)
+    else
+        text = "Level " .. tostring(request.level) .. ", wants to join"
     end
-    return "Level " .. tostring(request.level) .. ", wants to join"
+    if type(request.guild) == "string" and request.guild ~= "" then
+        text = text .. " \194\183 " .. request.guild
+    end
+    return text
 end
+local requestDetails = LfgButton.RequestDetails
 
 -- The requests stacked under the open drawer.
 function Button:refreshToasts()
@@ -938,10 +984,13 @@ function Button:refreshDrawer()
     local height = self:refreshSlot(top)
     local pad = Theme.SPACING.m
     local y = pad + 14 + Theme.SPACING.s + height + Theme.SPACING.m
+    -- Linked guilds: the groups' first section names itself (Fellowship).
+    local first = view.sections ~= nil and view.sections[1] or nil
+    drawer.groupsLabel:SetText(Theme.Label(first ~= nil and first.label or "Groups for you"))
     drawer.groupsLabel:ClearAllPoints()
     drawer.groupsLabel:SetPoint("TOPLEFT", drawer, "TOPLEFT", pad, -y)
     y = y + 14 + Theme.SPACING.xs
-    local listed = self:refreshCards(view.cards or {})
+    local listed = self:refreshCards(view.cards or {}, view.sections)
     drawer.groupsArea:ClearAllPoints()
     drawer.groupsArea:SetPoint("TOPLEFT", drawer, "TOPLEFT", pad, -y)
     drawer.empty:ClearAllPoints()
@@ -1004,6 +1053,7 @@ function Button:refreshSlot(top)
     local listed = party ~= nil and party.listed == true
     setShown(self.editListingButton, own)
     local actions = own and listed
+    addon.Widgets.ShowShare(self.shareButton, actions and self.options.shareState and self.options.shareState() or nil)
     setShown(self.whoButton, actions)
     setShown(self.endListingButton, actions)
     local guildLine = actions and party.guildLine or nil
@@ -1085,7 +1135,9 @@ function Button:fillCard(card, entry)
     card.star.friends = entry.friends or {}
     setShown(card.star, card.star.friends[1] ~= nil)
     card.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing) }))
+    card.guild:SetTag(entry.guildTag, entry.plainTag)
     card.ask.listing = listing
+    card.listing = listing
     if listing.acceptsAsk then
         local label, active = addon.LfgBoard.AskButton(entry.request)
         card.ask:SetLabel(label)
@@ -1098,30 +1150,82 @@ function Button:fillCard(card, entry)
     card:Show()
 end
 
+-- The menu a partner's group opens on a right-click: its leader and guild,
+-- Whisper, and Hide groups from <Guild>. True when it opened.
+function Button:groupMenu(anchor, listing)
+    if type(listing) ~= "table" or listing.scope ~= addon.LfgReach.PARTNER or type(listing.guild) ~= "string" then
+        return false
+    end
+    local options, guild = self.options, listing.guild
+    self.nameMenu:Open(anchor, {
+        { label = "Whisper", onClick = function()
+            if options.onWhisper ~= nil then
+                options.onWhisper(listing.sender)
+            end
+        end },
+        { label = "Hide groups from " .. guild, onClick = function()
+            if options.onHideGuild ~= nil then
+                options.onHideGuild(guild)
+            end
+        end },
+    }, tostring(listing.leader) .. " \194\183 " .. guild)
+    return true
+end
+
 -- Groups for you: a card per group that fits the player. Returns the
 -- list's height: every card while one fits, else one card and a peek of
 -- the next, faded at the bottom.
-function Button:refreshCards(cards)
+function Button:refreshCards(cards, sections)
     local drawer = self.drawer
+    -- The cards by section (LfgDrawerModel's): the first one's heading is
+    -- the drawer's own label; each after it (Partners) heads its cards.
+    if sections == nil then
+        sections = { { cards = cards } }
+    end
+    local list = drawer.groupsList
+    self.sectionLabels = self.sectionLabels or {}
+    local y, labels, position = 0, 0, 0
     local index
-    for index = 1, math.max(#cards, #drawer.cards) do
-        local entry = cards[index]
-        if entry == nil then
-            if drawer.cards[index] ~= nil then
-                drawer.cards[index].ask.listing = false
-                drawer.cards[index]:Hide()
+    for index = 1, #sections do
+        local section = sections[index]
+        if index > 1 and section.label ~= nil and section.cards[1] ~= nil then
+            labels = labels + 1
+            local label = self.sectionLabels[labels]
+            if label == nil then
+                label = self.ui:SectionLabel(list, "")
+                self.sectionLabels[labels] = label
             end
-        else
-            self:fillCard(self:card(index), entry)
+            label:SetText(Theme.Label(section.label))
+            label:ClearAllPoints()
+            label:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(y + Theme.SPACING.xs))
+            label:Show()
+            y = y + LfgButton.SECTION_LABEL_HEIGHT
+        end
+        local card
+        for card = 1, #section.cards do
+            position = position + 1
+            local frame = self:card(position)
+            frame:ClearAllPoints()
+            frame:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
+            frame:SetPoint("RIGHT", list, "RIGHT", 0, 0)
+            self:fillCard(frame, section.cards[card])
+            y = y + LfgButton.CARD_HEIGHT + LfgButton.CARD_GAP
         end
     end
-    setShown(drawer.empty, #cards == 0)
-    setShown(drawer.fade, #cards > 1)
-    if #cards == 0 then
+    for index = labels + 1, #self.sectionLabels do
+        self.sectionLabels[index]:Hide()
+    end
+    for index = position + 1, #drawer.cards do
+        drawer.cards[index].ask.listing = false
+        drawer.cards[index]:Hide()
+    end
+    setShown(drawer.empty, position == 0)
+    setShown(drawer.fade, position > 1)
+    if position == 0 then
         return 0
     end
-    local all = #cards * LfgButton.CARD_HEIGHT + (#cards - 1) * LfgButton.CARD_GAP
-    drawer.groupsList:SetHeight(all)
+    local all = y - LfgButton.CARD_GAP
+    list:SetHeight(all)
     return math.min(all, LfgButton.LIST_HEIGHT)
 end
 
@@ -1507,7 +1611,7 @@ function Button:quickStartPanel()
         owner:CloseQuickStart()
         owner:CloseDrawer()
         if owner.options.onOpenEditor ~= nil then
-            owner.options.onOpenEditor("other")
+            owner.options.onOpenEditor("other", owner:quickShareChoice())
         end
     end)
     quick.other:SetPoint("TOPLEFT", quick.dungeon, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
@@ -1546,17 +1650,37 @@ function Button:quickStartPanel()
         owner:CloseQuickStart()
         owner:CloseDrawer()
         if owner.options.onOpenEditor ~= nil then
-            owner.options.onOpenEditor("dungeon")
+            owner.options.onOpenEditor("dungeon", owner:quickShareChoice())
         end
     end)
     quick.otherDungeon:SetWidth(inner)
     ui:Hint(quick.otherDungeon, LfgButton.OTHER_DUNGEON_HINT)
+    -- Share with partners: shown only while the Fellowship has a connected
+    -- partner, starting from the player's setting.
+    quick.share = ui:CheckBox(quick, function(wanted)
+        owner.quickShared = wanted
+        quick.share:SetChecked(wanted)
+    end)
+    quick.share:SetPoint("TOPLEFT", quick.other, "BOTTOMLEFT", 0, -Theme.SPACING.m)
+    quick.shareLabel = ui:Text(quick, LfgButton.SHARE_TEXT, "regular", "body", "text")
+    quick.shareLabel:SetPoint("LEFT", quick.share, "RIGHT", Theme.SPACING.s, 0)
+    quick.shareCount = ui:Text(quick, "", "regular", "small", "muted")
+    quick.shareCount:SetPoint("TOPRIGHT", quick.other, "BOTTOMRIGHT", 0, -Theme.SPACING.m - 1)
     -- Why a choice couldn't list.
     quick.error = ui:Text(quick, "", "regular", "small", "red")
     wrapAtWords(quick.error, inner)
     quick:Hide()
     self.quick = quick
     return quick
+end
+
+-- The quick start's Share with partners choice: true or false when its
+-- tick showed, else nil (the setting decides).
+function Button:quickShareChoice()
+    if self.quickSharing == nil then
+        return nil
+    end
+    return self.quickShared == true
 end
 
 -- Opens the quick start beside the drawer, on its first page.
@@ -1566,6 +1690,8 @@ function Button:OpenQuickStart()
     end
     local quick = self:quickStartPanel()
     self.quickChoices = self.options.quickStart and self.options.quickStart() or {}
+    self.quickSharing = self.options.sharing and self.options.sharing() or nil
+    self.quickShared = self.quickSharing ~= nil and self.quickSharing.on == true
     quick:ClearAllPoints()
     if self:DrawerOpen() then
         quick:SetPoint("TOPRIGHT", self.drawer, "TOPLEFT", -LfgButton.DRAWER_GAP, 0)
@@ -1624,6 +1750,10 @@ function Button:showQuickPage(page)
     setShown(quick.other, main)
     setShown(quick.fits, not main)
     setShown(quick.otherDungeon, not main)
+    local sharingShown = main and self.quickSharing ~= nil
+    setShown(quick.share, sharingShown)
+    setShown(quick.shareLabel, sharingShown)
+    setShown(quick.shareCount, sharingShown)
     local pad = Theme.SPACING.m
     local height
     local last
@@ -1640,6 +1770,13 @@ function Button:showQuickPage(page)
         last = quick.other
         height = pad + 14 + Theme.SPACING.s + 20 + Theme.SPACING.s + 3 * LfgButton.CHOICE_HEIGHT
             + 2 * Theme.SPACING.xs
+        local sharing = self.quickSharing
+        if sharing ~= nil then
+            quick.share:SetChecked(self.quickShared)
+            quick.shareCount:SetText(addon.Widgets.GuildCount(sharing.guilds))
+            last = quick.share
+            height = height + Theme.SPACING.m + addon.Widgets.CHECK_SIZE
+        end
     else
         quick.fits:SetText(Theme.Label(choices.level and ("Fits level " .. choices.level) or "Dungeons"))
         local dungeons = choices.dungeons or {}
@@ -1678,7 +1815,9 @@ end
 function Button:quickList(purpose, reason)
     local listed = false
     if purpose ~= nil and self.options.onQuickList ~= nil then
-        listed, reason = self.options.onQuickList(purpose)
+        -- Shared or not, when the tick was shown; else nil: the setting
+        -- decides.
+        listed, reason = self.options.onQuickList(purpose, self:quickShareChoice())
     end
     if listed then
         self:CloseQuickStart()
@@ -1877,6 +2016,7 @@ function Button:Update(view)
         return
     end
     self.count:SetCount(view.count)
+    self.count:SetMuted(view.countMuted == true)
     self.glow:SetGlow(view.glow)
     -- The keep-alive check flashes the icon until it's answered.
     if (view.flash == true) ~= (self.glow.flashing == true) then

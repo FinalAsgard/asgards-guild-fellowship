@@ -114,6 +114,8 @@ local Theme = {
         chevron = MEDIA .. "Textures\\Chevron",
         -- A player breaking a placement rule (tinted red).
         flag = MEDIA .. "Textures\\Flag",
+        -- Two rings: a listing shared with partner guilds.
+        shared = MEDIA .. "Textures\\Shared",
         -- A plain white square for flat, tinted fills; on every client.
         white = "Interface\\Buttons\\WHITE8X8",
     },

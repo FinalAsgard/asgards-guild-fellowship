@@ -15,16 +15,19 @@ local LfgProtocol = {
     -- mb = the members, each { n = name, c = class token?, l = level?,
     -- r = role? }, aj = accepts Ask to join, ct = true when the sender is
     -- the contact for a party whose leader isn't in the guild, li = which
-    -- of the sender's listings it is? }: the
+    -- of the sender's listings it is?, g = the sender's guild? }: the
     -- sender's party listing, re-sent every HEARTBEAT_SECONDS while it
-    -- lasts. The sender leads it, or is its contact.
+    -- lasts. The sender leads it, or is its contact. An add-on that doesn't
+    -- know `g` still takes it.
     TYPE_LISTING = "lfg-listing",
-    -- { v, t, lf = true when the sender left the party }: the sender's
+    -- { v, t, lf = true when the sender left the party, g = the sender's
+    -- guild? }: the sender's
     -- listing ended. One that ended by leaving can be handed on. It also
     -- ends the sender's party announcement (TYPE_PARTY).
     TYPE_END = "lfg-end",
     -- { v, t, s = size, mb = the members, each { n = name, c = class
-    -- token?, l = level? }, w = where it is (a dungeon or zone)? }: the
+    -- token?, l = level? }, w = where it is (a dungeon or zone)?, g = the
+    -- sender's guild? }: the
     -- party the sender leads, unlisted, with a guildmate in it: Playing on
     -- guildmates' boards, with nothing to join. Re-sent every
     -- HEARTBEAT_SECONDS while it lasts; a listing of the party replaces it.
@@ -35,8 +38,9 @@ local LfgProtocol = {
     -- guildmates stop being asked about it.
     TYPE_CONTACT = "lfg-contact",
     -- { v, t, r = the role asked for (dungeon only)?, l = level, c = class
-    -- token? }: whispered to a listing's leader, asking to join it as the
-    -- sender's current character.
+    -- token?, g = the sender's guild? }: whispered to a listing's leader,
+    -- asking to join it as the sender's current character. The guild lets
+    -- a linked or partner guild's player ask.
     TYPE_ASK = "lfg-ask",
     -- { v, t, a = one of ANSWERS }: whispered back to whoever asked.
     TYPE_ANSWER = "lfg-answer",
@@ -56,6 +60,18 @@ local LfgProtocol = {
     -- for Who might join. An add-on that doesn't know it ignores it.
     TYPE_REPLY = "lfg-reply",
     REPLIES = { busy = true, ignored = true },
+    -- The login hand-off (LfgHandoff). { v, t, q = the request's id }: the
+    -- sender just logged in and asks the guild (and the Fellowship's
+    -- channel) for the partner groups they hold.
+    TYPE_PARTNERS_ASK = "lfg-partners-ask",
+    -- { v, t, q }: the sender answers request q; the others stay quiet.
+    TYPE_PARTNERS_TAKEN = "lfg-partners-taken",
+    -- { v, t, q, ls = the partner listings, each { m = its TYPE_LISTING
+    -- message, sd = its sender, ag = how many seconds ago it was heard },
+    -- pr = the other Fellowships' presences heard, each { g = their guilds,
+    -- p = their partners, ag }? }: whispered to whoever asked. The
+    -- presences come too, so the partners show as connected at once.
+    TYPE_PARTNERS = "lfg-partners",
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -135,6 +151,20 @@ local function isRange(message)
     return isLevel(message.lo) and isLevel(message.hi) and message.lo <= message.hi
 end
 
+-- A list of short texts (a presence's guild names).
+local function isNames(list)
+    if type(list) ~= "table" then
+        return false
+    end
+    local index
+    for index = 1, #list do
+        if not isShortText(list[index]) then
+            return false
+        end
+    end
+    return true
+end
+
 local CHECKS = {
     [LfgProtocol.TYPE_LISTING] = function(message)
         if not LfgProtocol.KINDS[message.k] or not isRange(message) then
@@ -160,13 +190,15 @@ local CHECKS = {
             and type(message.aj) == "boolean"
             and (message.ct == nil or message.ct == true)
             and (message.li == nil or isShortText(message.li))
+            and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_END] = function(message)
-        return message.lf == nil or message.lf == true
+        return (message.lf == nil or message.lf == true) and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_PARTY] = function(message)
         return isCount(message.s, 2, LfgProtocol.MOST_PLAYERS) and isMembers(message.mb, message.s)
             and (message.w == nil or isShortText(message.w))
+            and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_CONTACT] = function(message)
         return isShortText(message.ld)
@@ -174,6 +206,7 @@ local CHECKS = {
     [LfgProtocol.TYPE_ASK] = function(message)
         return (message.r == nil or ROLES[message.r] == true) and isLevel(message.l)
             and (message.c == nil or isShortText(message.c))
+            and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_ANSWER] = function(message)
         return LfgProtocol.ANSWERS[message.a] == true
@@ -187,6 +220,42 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_REPLY] = function(message)
         return LfgProtocol.REPLIES[message.a] == true and (message.li == nil or isShortText(message.li))
+    end,
+    [LfgProtocol.TYPE_PARTNERS_ASK] = function(message)
+        return isShortText(message.q)
+    end,
+    [LfgProtocol.TYPE_PARTNERS_TAKEN] = function(message)
+        return isShortText(message.q)
+    end,
+    [LfgProtocol.TYPE_PARTNERS] = function(message)
+        if not isShortText(message.q) or type(message.ls) ~= "table" then
+            return false
+        end
+        local index
+        for index = 1, #message.ls do
+            local entry = message.ls[index]
+            if type(entry) ~= "table" or not isShortText(entry.sd) or not isCount(entry.ag, 0, math.huge)
+                or type(entry.m) ~= "table" or entry.m.t ~= LfgProtocol.TYPE_LISTING
+                or not LfgProtocol.IsValid(entry.m)
+            then
+                return false
+            end
+        end
+        if message.pr == nil then
+            return true
+        end
+        if type(message.pr) ~= "table" then
+            return false
+        end
+        for index = 1, #message.pr do
+            local presence = message.pr[index]
+            if type(presence) ~= "table" or not isCount(presence.ag, 0, math.huge)
+                or not isNames(presence.g) or not isNames(presence.p)
+            then
+                return false
+            end
+        end
+        return true
     end,
 }
 
@@ -232,9 +301,9 @@ function LfgProtocol.Contact(leaderName)
 end
 
 -- Asking to join as `role` (a dungeon's; nil otherwise), at `level`, as a
--- `classToken`.
-function LfgProtocol.Ask(role, level, classToken)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken }
+-- `classToken`, from `guild` (the asker's guild's name, or nil).
+function LfgProtocol.Ask(role, level, classToken, guild)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken, g = guild }
 end
 
 -- The answer `answer` (invited, declined, expired or roleFilled) to an ask.
@@ -306,6 +375,7 @@ function LfgProtocol.Problem(message)
         { "note", message.no == nil or isShortText(message.no) },
         { "asks", type(message.aj) == "boolean" },
         { "contact", message.ct == nil or message.ct == true },
+        { "guild", message.g == nil or isShortText(message.g) },
     }
     local index
     for index = 1, #checks do
@@ -328,6 +398,22 @@ end
 -- announcement's `li`).
 function LfgProtocol.Reply(reply, instance)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_REPLY, a = reply, li = instance }
+end
+
+-- The login hand-off's request `request` (its id).
+function LfgProtocol.PartnersAsk(request)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS_ASK, q = request }
+end
+
+-- The claim on request `request`: the sender answers it.
+function LfgProtocol.PartnersTaken(request)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS_TAKEN, q = request }
+end
+
+-- The answer to request `request`: `entries` (LfgHandoff.Pack) and
+-- `presences` (LfgHandoff.PackPresences), or nil.
+function LfgProtocol.Partners(request, entries, presences)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS, q = request, ls = entries, pr = presences }
 end
 
 -- Whether `message` is a Guild LFG Board message this version understands.

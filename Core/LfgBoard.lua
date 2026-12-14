@@ -2,7 +2,8 @@ local _, addon = ...
 
 -- The listings guildmates' add-ons announce (LfgProtocol.TYPE_LISTING): one
 -- per leader, until it ends or nothing is heard of it for STALE_SECONDS (a
--- leader re-announces it every HEARTBEAT_SECONDS). It sorts them for the
+-- leader re-announces it every HEARTBEAT_SECONDS; a partner's listing
+-- lasts LfgReach.PARTNER_STALE_SECONDS, as partners hear it less often). It sorts them for the
 -- logged-in character into Relevant, alts and Other (see Groups), and keeps
 -- this player's Ask to join requests and how they stand. It also keeps the
 -- parties guildmates lead without listing them (LfgProtocol.TYPE_PARTY):
@@ -27,7 +28,9 @@ local Board = {}
 Board.__index = Board
 
 function LfgBoard.Create()
-    return setmetatable({ listings = {}, ended = {}, requests = {}, parties = {} }, Board)
+    -- `gone`: leaders whose listing ended (or turned into a Playing party)
+    -- since they last listed, so a login hand-off can't bring it back.
+    return setmetatable({ listings = {}, ended = {}, requests = {}, parties = {}, gone = {} }, Board)
 end
 
 local function bareName(name)
@@ -36,7 +39,9 @@ end
 
 -- Leader `leader` (their character key, named `sender`) announced listing
 -- `message` at `now`. A listing heard again keeps when it was first heard.
-function Board:OnListing(message, leader, sender, now)
+-- `scope` is the board section it shows in (LfgReach.Classify; the
+-- Fellowship when nil) and `guild` the guild it comes from, when known.
+function Board:OnListing(message, leader, sender, now, scope, guild)
     local known = self.listings[leader]
     local members = {}
     local index
@@ -49,6 +54,7 @@ function Board:OnListing(message, leader, sender, now)
         openRoles[index] = message.r[index]
     end
     self.ended[leader] = nil
+    self.gone[leader] = nil
     -- Listed now: it's Open, no longer Playing.
     self.parties[leader] = nil
     self.listings[leader] = {
@@ -70,6 +76,8 @@ function Board:OnListing(message, leader, sender, now)
         listedAt = known ~= nil and known.listedAt or now,
         -- Which of its lister's listings it is (a nudge's reply names it).
         instance = message.li,
+        scope = scope or addon.LfgReach.FELLOWSHIP,
+        guild = guild or message.g,
         heardAt = now,
     }
 end
@@ -85,12 +93,13 @@ function Board:OnEnd(leader, left)
     self.listings[leader] = nil
     self.requests[leader] = nil
     self.parties[leader] = nil
+    self.gone[leader] = true
 end
 
 -- Leader `leader` (named `sender`) announced their unlisted party
 -- (`message`, an LfgProtocol.TYPE_PARTY) at `now`. It replaces a listing of
--- theirs: they stopped looking.
-function Board:OnParty(message, leader, sender, now)
+-- theirs: they stopped looking. `scope` and `guild` as for OnListing.
+function Board:OnParty(message, leader, sender, now, scope, guild)
     local members = {}
     local index
     for index = 1, #message.mb do
@@ -99,6 +108,7 @@ function Board:OnParty(message, leader, sender, now)
     end
     self.listings[leader] = nil
     self.requests[leader] = nil
+    self.gone[leader] = true
     self.parties[leader] = {
         id = leader,
         leader = bareName(sender) or leader,
@@ -106,8 +116,42 @@ function Board:OnParty(message, leader, sender, now)
         size = message.s,
         members = members,
         place = message.w,
+        scope = scope or addon.LfgReach.FELLOWSHIP,
+        guild = guild or message.g,
         heardAt = now,
     }
+end
+
+-- Drops every partner listing from `guild` (the player hid it).
+function Board:DropPartnerGuild(guild)
+    local id, listing
+    for id, listing in pairs(self.listings) do
+        if listing.scope == addon.LfgReach.PARTNER and listing.guild == guild then
+            self.listings[id] = nil
+            self.requests[id] = nil
+        end
+    end
+end
+
+-- Drops every partner listing whose guild isn't in `guilds` (a set of
+-- names, or nil for none): partners no longer connected, or the Join
+-- switch turned off. True when any went.
+function Board:KeepPartners(guilds)
+    local dropped = false
+    local id, listing
+    for id, listing in pairs(self.listings) do
+        if listing.scope == addon.LfgReach.PARTNER and not (guilds ~= nil and guilds[listing.guild] == true) then
+            self.listings[id] = nil
+            self.requests[id] = nil
+            dropped = true
+        end
+    end
+    return dropped
+end
+
+-- True when leader `id`'s listing ended since they last listed.
+function Board:Gone(id)
+    return id ~= nil and self.gone[id] == true
 end
 
 -- The listing leader `id` had when they left their party, or nil.
@@ -116,7 +160,9 @@ function Board:Ended(id)
 end
 
 local function isStale(listing, now)
-    return type(now) == "number" and now - listing.heardAt >= LfgBoard.STALE_SECONDS
+    local seconds = listing.scope == addon.LfgReach.PARTNER and addon.LfgReach.PARTNER_STALE_SECONDS
+        or LfgBoard.STALE_SECONDS
+    return type(now) == "number" and now - listing.heardAt >= seconds
 end
 
 -- Leader `id`'s listing, unless it's gone stale by `now`.
@@ -149,7 +195,7 @@ function Board:Listings(now)
 end
 
 -- The Playing parties at `now` (stale ones are dropped), by leader:
--- { id, leader, sender, size, members, place, heardAt }.
+-- { id, leader, sender, size, members, place, scope, guild?, heardAt }.
 function Board:Parties(now)
     local list = {}
     local id, party

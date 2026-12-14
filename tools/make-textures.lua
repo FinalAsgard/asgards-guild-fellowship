@@ -334,3 +334,13 @@ write("Flag.tga", 32, 32, function(x, y)
     local point = (x - 16) * (x - 16) + (y - 22) * (y - 22) <= 1.8 * 1.8
     return 1, 1, 1, inside(ring or stroke or point)
 end)
+
+-- Two white rings side by side, for a listing shared with partner guilds.
+write("Shared.tga", 32, 32, function(x, y)
+    local function ring(cx)
+        local dx, dy = x - cx, y - 16
+        local distance = math.sqrt(dx * dx + dy * dy)
+        return distance <= 8.1 and distance >= 5.9
+    end
+    return 1, 1, 1, inside(ring(11.5) or ring(20.5))
+end)

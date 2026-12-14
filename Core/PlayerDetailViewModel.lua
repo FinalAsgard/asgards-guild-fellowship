@@ -28,6 +28,8 @@ local PlayerDetailViewModel = {
 function PlayerDetailViewModel.NeverGrouped(name)
     return "You haven't grouped with " .. tostring(name) .. " yet"
 end
+-- Your own player's Grouped tab with no parties.
+PlayerDetailViewModel.NEVER_GROUPED_SELF = "You haven't grouped with anyone yet"
 addon.PlayerDetailViewModel = PlayerDetailViewModel
 
 local DAY = 24 * 60 * 60
@@ -575,7 +577,8 @@ function PlayerDetailViewModel.Build(inputs)
     end
 
     -- The Grouped tab: the parties holding any of this player's
-    -- characters, newest first, a page at a time.
+    -- characters, newest first, a page at a time. Your own player has
+    -- every party: the history leaves your characters out (GroupHistory).
     local own = {}
     for index = 1, #keys do
         own[keys[index]] = true
@@ -585,7 +588,10 @@ function PlayerDetailViewModel.Build(inputs)
     for index = 1, type(entries) == "table" and #entries or 0 do
         local entry = entries[index]
         local characterIndex
-        for characterIndex = 1, #(entry.characters or {}) do
+        if panel.isSelf and type(entry) == "table" then
+            table.insert(together, entry)
+        end
+        for characterIndex = 1, panel.isSelf and 0 or #(entry.characters or {}) do
             if own[entry.characters[characterIndex]] then
                 table.insert(together, entry)
                 break
@@ -608,7 +614,8 @@ function PlayerDetailViewModel.Build(inputs)
             partyMembers[memberIndex].theirs = own[partyMembers[memberIndex].key] == true
         end
     end
-    grouped.empty = PlayerDetailViewModel.NeverGrouped(alias or panel.mainName)
+    grouped.empty = panel.isSelf and PlayerDetailViewModel.NEVER_GROUPED_SELF
+        or PlayerDetailViewModel.NeverGrouped(alias or panel.mainName)
 
     return {
         playerId = playerId,

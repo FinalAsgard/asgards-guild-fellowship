@@ -412,6 +412,30 @@ test.test("player detail view model: Grouped is paged as the LFG History is, and
     test.assertEqual("You haven't grouped with TheTool yet", none.empty)
 end)
 
+test.test("player detail view model: your own player's Grouped tab lists every party you were in", function()
+    local world = setup()
+    local entries = {
+        { at = 100, characters = { world.keys.Bolt } },
+        { at = 300, characters = { world.keys.Nail }, dungeon = "Deadmines" },
+    }
+    local grouped = world.build("Toolbox", {
+        selfKey = world.keys.Hammer,
+        history = function()
+            return entries
+        end,
+        historyMember = function(key)
+            return { name = key, whisper = key }
+        end,
+    }).grouped
+    test.assertEqual(2, grouped.total)
+    test.assertEqual(300, grouped.parties[1].at)
+    test.assertEqual(100, grouped.parties[2].at)
+
+    local none = world.build("Toolbox", { selfKey = world.keys.Hammer }).grouped
+    test.assertEqual(0, none.total)
+    test.assertEqual("You haven't grouped with anyone yet", none.empty)
+end)
+
 test.test("player detail view model: Bio and Log are the old player panel's rows, unchanged", function()
     local world = setup()
     world.partition:SetProfileText(world.keys.Bolt, "bio", "Likes boats", 1790000000, world.keys.Bolt)

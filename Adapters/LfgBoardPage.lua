@@ -92,6 +92,7 @@ local LfgBoardPage = {
     FILL_FULL = "Your party has no room",
     FILL_EMPTY = "No guildmates online could fill a slot right now.",
     CHANGE_ZONE = "Change",
+    SHARE_TEXT = "Share with partners",
     CHOOSE_ZONE = "Choose",
     CANCEL_ZONE = "Cancel",
     CANCEL_ZONE_WIDTH = 80,
@@ -113,6 +114,10 @@ Page.__index = Page
 --                 player's zone in it), or nil for the player's zone alone
 --   groups        function() -> the board's listings sorted for the player
 --                 (LfgBoard:Groups: relevant, alts, other)
+--   headings      function() -> whether Relevant and Other Parties split
+--                 into sections with headings (2+ guilds are linked)
+--   guildTag      function(guild) -> that linked guild's tag, shown on each
+--                 card while there are headings
 --   nearby        function() -> { zone, people = { { name, whisper, level?,
 --                 classToken? } } } of guildmates in the player's zone, or
 --                 nil
@@ -127,6 +132,8 @@ Page.__index = Page
 --   formatDate    function(at) -> the date it shows for a party
 --   dungeonIcon   function(name) -> the game's icon for the dungeon, or nil
 --   onWhisper     function(name): whispers someone
+--   onHideGuild   function(guild): hides a partner guild's groups (a
+--                 partner group's right-click menu)
 --   requestOf     function(id) -> the player's request to join leader
 --                 `id`'s listing (LfgBoard:Request), or nil
 --   askRoles      function(listing) -> the open roles the current
@@ -144,7 +151,15 @@ Page.__index = Page
 --   onSetRole     function(member, role): sets a member's role in the party
 --   myRole        function() -> the player's role in the party they're a
 --                 member of, as { role, classToken }, or nil
---   onSave        function(purpose, note) -> true, or false and why not
+--   onSave        function(purpose, note, shared) -> true, or false and
+--                 why not; `shared` is the Share with partners tick (nil
+--                 when it isn't shown)
+--   shareState    function() -> the listing's sharing, { shared, guilds },
+--                 while it could be shared, else nil (no shared icon)
+--   onToggleShare function(): the shared icon's click
+--   sharing       function() -> { on (the tick's starting value), guilds
+--                 (how many partner guilds would see it) } while the
+--                 Fellowship has a connected partner, else nil
 --   onAskInGuild  function(line): types `line` into guild chat, unsent
 --   fillCandidates function() -> the Find guildmates rows
 --                 (LfgFillCandidates.List, each with classToken? too)
@@ -284,6 +299,15 @@ function Page:buildView(card)
     view.note = ui:Text(view, "", "italic", "small", "muted")
     view.note:SetPoint("TOPLEFT", view.details, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
     local owner = self
+    -- Shared with partners (two rings) beside what it's for.
+    self.shareButton = ui:IconButton(view, Theme.TEXTURES.shared, 22, function()
+        if owner.options.onToggleShare ~= nil then
+            owner.options.onToggleShare()
+        end
+    end)
+    self.shareButton:SetPoint("LEFT", view.purpose, "RIGHT", Theme.SPACING.s, 0)
+    ui:Hint(self.shareButton, "")
+    self.shareButton:Hide()
     self.notLookingButton = ui:Button(view, LfgBoardPage.STOP_LOOKING, "secondary", function()
         owner.options.onNotLooking()
         owner:Refresh()
@@ -481,6 +505,18 @@ function Page:buildEditor(card)
         self.roleRows[row] = line
     end
 
+    -- Share with partners: shown only while the Fellowship has a connected
+    -- partner, starting from the listing's (or the player's setting).
+    self.shareBox = ui:CheckBox(editor, function(wanted)
+        owner.draft.shared = wanted
+        owner.shareBox:SetChecked(wanted)
+    end)
+    self.shareBox:SetPoint("BOTTOMLEFT", editor, "BOTTOMLEFT", pad, pad + 4)
+    editor.shareLabel = ui:Text(editor, LfgBoardPage.SHARE_TEXT, "regular", "body", "text")
+    editor.shareLabel:SetPoint("LEFT", self.shareBox, "RIGHT", Theme.SPACING.s, 0)
+    editor.shareCount = ui:Text(editor, "", "regular", "small", "muted")
+    editor.shareCount:SetPoint("LEFT", editor.shareLabel, "RIGHT", Theme.SPACING.s, 0)
+
     self.cancelButton = ui:Button(editor, "Cancel", "secondary", function()
         owner.editing = false
         owner:Refresh()
@@ -499,8 +535,9 @@ end
 
 -- Opens the inline editor, filled from the listing when there is one, on
 -- `kind` when given (the drawer's quick start: "dungeon" for its search,
--- "other" for Other).
-function Page:StartEditing(kind)
+-- "other" for Other). `wanted`, when given, is the quick start's Share
+-- with partners tick.
+function Page:StartEditing(kind, wanted)
     local listing = self.options.listing
     local purpose = listing:IsActive() and listing:Purpose() or nil
     self.draft = {
@@ -511,7 +548,19 @@ function Page:StartEditing(kind)
         note = listing:IsActive() and listing:Note() or "",
         search = "",
         offset = 0,
+        sharing = self.options.sharing and self.options.sharing() or nil,
     }
+    local shared
+    if listing:IsActive() then
+        shared = listing:Shared()
+    end
+    if shared == nil and wanted ~= nil then
+        shared = wanted == true
+    end
+    if shared == nil then
+        shared = self.draft.sharing ~= nil and self.draft.sharing.on == true
+    end
+    self.draft.shared = shared
     self.editing = true
     self.search:SetValue("")
     self.otherText:SetValue(self.draft.text)
@@ -565,7 +614,12 @@ end
 -- Saves the draft: the listing starts, or changes. A draft that can't be
 -- saved says why and stays open.
 function Page:Save()
-    local saved, reason = self.options.onSave(self:draftPurpose(), self.draft.note)
+    -- Shared or not, when the tick shows; else nil: the setting decides.
+    local shared
+    if self.draft.sharing ~= nil then
+        shared = self.draft.shared == true
+    end
+    local saved, reason = self.options.onSave(self:draftPurpose(), self.draft.note, shared)
     if not saved then
         self.errorText:SetText("Can't save: " .. tostring(reason) .. ".")
         return false
@@ -638,6 +692,7 @@ function Page:refreshView()
     view.details:SetText(join({ addon.LfgListing.KindLabel(fields.k), range(fields.lo, fields.hi),
         fields.k == "raid" and (fields.s .. " players") or (fields.s .. "/" .. fields.x) }))
     view.note:SetText(listing:Note() or "")
+    addon.Widgets.ShowShare(self.shareButton, self.options.shareState and self.options.shareState() or nil)
     if purpose.kind == "dungeon" then
         -- As the guild sees it: the roster announced (the party as it was,
         -- until an open slot's posted) and the roles asked for.
@@ -771,6 +826,14 @@ function Page:refreshEditor()
     self.changeZoneButton:SetLabel(zone ~= nil and LfgBoardPage.CHANGE_ZONE or LfgBoardPage.CHOOSE_ZONE)
     setShown(editor.raid, draft.kind == "raid")
     setShown(self.otherText, draft.kind == "other")
+    local sharing = draft.sharing
+    setShown(self.shareBox, sharing ~= nil)
+    setShown(editor.shareLabel, sharing ~= nil)
+    setShown(editor.shareCount, sharing ~= nil)
+    if sharing ~= nil then
+        self.shareBox:SetChecked(draft.shared)
+        editor.shareCount:SetText(addon.Widgets.GuildCount(sharing.guilds))
+    end
     self:refreshRoles()
 end
 
@@ -835,6 +898,8 @@ function Page:buildList()
     self.emptyText = ui:Text(list, "", "regular", "body", "muted")
     self.altsLabel = ui:SectionLabel(list, "Your alts could join")
     self.playingLabel = ui:SectionLabel(list, LfgBoardPage.PLAYING)
+    -- The sections' headings (Fellowship), made on first use.
+    self.sectionLabels = {}
     self:buildNearby()
     self.largeCards, self.smallCards = {}, {}
     self.historyRows = {}
@@ -1019,6 +1084,32 @@ function Page:nameMenu(anchor)
     })
 end
 
+-- The menu a partner's group opens on a right-click: its leader and guild,
+-- Whisper, and Hide groups from <Guild>. True when it opened.
+function Page:groupMenu(anchor, listing)
+    if type(listing) ~= "table" or listing.scope ~= addon.LfgReach.PARTNER or type(listing.guild) ~= "string" then
+        return false
+    end
+    local owner, guild, whisper = self, listing.guild, listing.sender
+    -- The title only: a card's `whisper` is its Whisper button.
+    anchor.title = tostring(listing.leader) .. " \194\183 " .. guild
+    self:openNameMenu(anchor, {
+        { label = "Whisper", disabled = not whisper, onClick = function()
+            owner.nameMenuFor = nil
+            if whisper then
+                owner.options.onWhisper(whisper)
+            end
+        end },
+        { label = "Hide groups from " .. guild, onClick = function()
+            owner.nameMenuFor = nil
+            if owner.options.onHideGuild ~= nil then
+                owner.options.onHideGuild(guild)
+            end
+        end },
+    })
+    return true
+end
+
 -- Shows `tiles` (5 person tiles) with the first `size` filled.
 local function showSize(tiles, size)
     local index
@@ -1096,6 +1187,9 @@ function Page:largeCard(index)
     card.purpose = ui:Text(card, "", "semibold", "title", "text")
     card.details = ui:Text(card, "", "regular", "small", "muted")
     card.details:SetPoint("TOPLEFT", card.purpose, "BOTTOMLEFT", 0, -2)
+    -- Linked guilds: the leader's guild tag, after the details.
+    card.guild = ui:GuildPill(card)
+    card.guild:SetPoint("LEFT", card.details, "RIGHT", 4, 0)
     local owner = self
     card.members = {}
     local row
@@ -1130,6 +1224,13 @@ function Page:largeCard(index)
         owner.options.onWhisper(button.target)
     end)
     self.largeCards[index] = card
+    -- A right-click on a partner's group: Whisper, or hide its guild.
+    card:EnableMouse(true)
+    card:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" then
+            owner:groupMenu(self, self.listing)
+        end
+    end)
     return card
 end
 
@@ -1152,6 +1253,7 @@ function Page:showLarge(card, listing)
     -- A party led from outside the guild names its contact.
     card.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel),
         sizeText(listing), listing.contact and ("contact " .. listing.leader) or nil }))
+    card.guild:SetTag(self:guildTagOf(listing))
     local row
     for row = 1, #card.members do
         local line, member = card.members[row], listing.members[row]
@@ -1199,7 +1301,7 @@ function Page:smallCard(index)
     if card ~= nil then
         return card
     end
-    local ui = self.ui
+    local ui, owner = self.ui, self
     card = ui:Panel(self.list)
     card:SetHeight(LfgBoardPage.SMALL_CARD_HEIGHT)
     card.purpose = ui:Text(card, "", "semibold", "body", "text")
@@ -1211,6 +1313,9 @@ function Page:smallCard(index)
     card.leader:SetWidth(LfgBoardPage.SMALL_LEADER_WIDTH)
     card.leader:SetPoint("LEFT", card.details, "RIGHT", 0, 0)
     Theme.Font(card.leader.name, "regular", "small", "text")
+    -- Linked guilds: the leader's guild tag, after their name.
+    card.guild = ui:GuildPill(card)
+    card.guild:SetPoint("LEFT", card.leader.name, "RIGHT", 4, 0)
     card.roleTiles = self:roleTiles(card, 12)
     card.roleTiles[1]:SetPoint("RIGHT", card, "RIGHT", -Theme.SPACING.m - 4 * 16, 0)
     card.anyTiles = {}
@@ -1224,6 +1329,13 @@ function Page:smallCard(index)
     card.count = ui:Text(card, "", "regular", "small", "label")
     card.count:SetPoint("RIGHT", card.raidTile, "LEFT", -Theme.SPACING.xs, 0)
     self.smallCards[index] = card
+    -- A right-click on a partner's group: Whisper, or hide its guild.
+    card:EnableMouse(true)
+    card:SetScript("OnMouseUp", function(self, button)
+        if button == "RightButton" then
+            owner:groupMenu(self, self.listing)
+        end
+    end)
     return card
 end
 
@@ -1239,6 +1351,7 @@ function Page:showSmall(card, listing, greyed)
     local leader = listing.members ~= nil and listing.members[1] or nil
     local color = not listing.contact and leader ~= nil and self.options.classColor(leader.classToken) or nil
     self:showName(card.leader, { text = colored(listing.leader, color), whisper = listing.sender })
+    card.guild:SetTag(self:guildTagOf(listing))
     showTiles(card, listing)
     card.greyed = greyed == true
     card.purpose:SetTextColor(Theme.Color(card.greyed and "muted" or "text"))
@@ -1257,6 +1370,7 @@ function Page:showPlaying(card, party)
     local leader = party.members ~= nil and party.members[1] or nil
     local color = leader ~= nil and self.options.classColor(leader.classToken) or nil
     self:showName(card.leader, { text = colored(party.leader, color), whisper = party.sender })
+    card.guild:SetTag(self:guildTagOf(party))
     local index
     for index = 1, #card.roleTiles do
         card.roleTiles[index]:Hide()
@@ -1319,16 +1433,45 @@ function Page:refreshTab()
         self.emptyText:Show()
         top = top + 24
     end
-    if self.tab == "relevant" then
-        local index
-        for index = 1, #groups.relevant do
-            local card = self:largeCard(index)
-            local row = math.floor((index - 1) / 2)
-            self:place(card, top + row * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s),
-                index % 2 == 1 and "left" or "right")
-            self:showLarge(card, groups.relevant[index])
+    local labels = 0
+    -- A section's heading, when it has one: its label across the list.
+    local function heading(section)
+        if section.label == nil then
+            return
         end
-        top = top + math.ceil(#groups.relevant / 2) * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s)
+        labels = labels + 1
+        local label = self.sectionLabels[labels]
+        if label == nil then
+            label = self.ui:SectionLabel(self.list, "")
+            self.sectionLabels[labels] = label
+        end
+        label:SetText(Theme.Label(section.label))
+        self:place(label, top + (top > 0 and Theme.SPACING.xs or 0))
+        label:Show()
+        top = top + (top > 0 and Theme.SPACING.xs or 0) + 24
+    end
+    local index
+    for index = 1, #self.sectionLabels do
+        self.sectionLabels[index]:Hide()
+    end
+    local headings = self.options.headings ~= nil and self.options.headings() == true
+    if self.tab == "relevant" then
+        local sections = addon.LfgReach.Sections(groups.relevant, headings)
+        local shown = 0
+        local section
+        for section = 1, #sections do
+            heading(sections[section])
+            local listings = sections[section].listings
+            for index = 1, #listings do
+                local card = self:largeCard(shown + index)
+                local row = math.floor((index - 1) / 2)
+                self:place(card, top + row * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s),
+                    index % 2 == 1 and "left" or "right")
+                self:showLarge(card, listings[index])
+            end
+            shown = shown + #listings
+            top = top + math.ceil(#listings / 2) * (LfgBoardPage.LARGE_CARD_HEIGHT + Theme.SPACING.s)
+        end
         if #groups.relevant == 0 and #groups.alts == 0 then
             empty(LfgBoardPage.EMPTY.relevant)
         end
@@ -1347,16 +1490,20 @@ function Page:refreshTab()
         if #groups.other == 0 and #playing == 0 then
             empty(LfgBoardPage.EMPTY.other)
         end
-        local entries = {}
-        local index
-        for index = 1, #groups.other do
-            entries[index] = { listing = groups.other[index] }
+        local sections = addon.LfgReach.Sections(groups.other, headings)
+        local section
+        for section = 1, #sections do
+            heading(sections[section])
+            local entries = {}
+            for index = 1, #sections[section].listings do
+                entries[index] = { listing = sections[section].listings[index] }
+            end
+            top = self:smallRows(entries, top, true, used)
         end
-        top = self:smallRows(entries, top, true, used)
         if #playing > 0 then
             self:place(self.playingLabel, top + Theme.SPACING.xs)
             self.playingLabel:Show()
-            entries = {}
+            local entries = {}
             for index = 1, #playing do
                 entries[index] = { party = playing[index] }
             end
@@ -1452,6 +1599,20 @@ function Page:historyList(top, empty)
         top = top + Widgets.BUTTON_HEIGHT + Theme.SPACING.s
     end
     return top
+end
+
+-- The tag of `listing`'s (or a Playing party's) guild while the board has
+-- headings (2+ guilds linked), else nil; a partner's group names its guild
+-- (and true: plain, not a pill).
+function Page:guildTagOf(listing)
+    local options = self.options
+    if listing.guild ~= nil and listing.scope == addon.LfgReach.PARTNER then
+        return listing.guild, true
+    end
+    if listing.guild == nil or options.guildTag == nil or options.headings == nil or options.headings() ~= true then
+        return nil
+    end
+    return options.guildTag(listing.guild)
 end
 
 -- Shows tab `id` ("relevant", "other" or "history") from the top.

@@ -28,6 +28,15 @@ test.test("location messages carry the character, zone, rounded position, class 
     test.assertTrue(protocol.TYPES["gm-loc"] and protocol.TYPES["gm-near"] and protocol.TYPES["gm-hide"])
 end)
 
+test.test("where a guildmate is, and that they're off the map, also go to linked guilds; a whisper never does",
+    function()
+        local protocol = load().LocationProtocol
+
+        test.assertTrue(protocol.FELLOWSHIP_TYPES[protocol.Location("hammer-area52", SPOT).t])
+        test.assertTrue(protocol.FELLOWSHIP_TYPES[protocol.Hide("hammer-area52").t])
+        test.assertEqual(nil, protocol.FELLOWSHIP_TYPES[protocol.Near("hammer-area52", SPOT).t])
+    end)
+
 test.test("malformed location messages and other versions are ignored", function()
     local protocol = load().LocationProtocol
     local function with(field, value)

@@ -7,7 +7,7 @@ local fakeFrames = require("tests.fake_frames")
 -- An LFG button over fake frames whose shown setting is `state.shown`,
 -- with `extra` options on top of the usual.
 local function newButton(extra)
-    local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Core/LfgDrawerModel.lua",
+    local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua",
         "Adapters/LfgButton.lua")
     local environment = fakeFrames.install({})
     local state = { shown = true, opened = 0, hidden = 0, pages = {} }

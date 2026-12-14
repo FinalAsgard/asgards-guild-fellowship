@@ -176,15 +176,34 @@ end
 --   check     the keep-alive check while it waits for an answer ({ text }:
 --             "You're in Westfall, listed for Duskwood."), or nil
 --   nudge     the listing the player is being nudged about, or nil
+--   headings  whether the groups' sections carry headings (2+ guilds are
+--             linked); without it the drawer looks as it always has
+--   tagOf     function(guild) -> that linked guild's tag, for each card's
+--             `guildTag` (only with `headings`); a partner's card names its
+--             guild instead (`guildTag`, with `plainTag`)
 -- The party's `members` ({ name, role?, classToken?, you?, key? }) give
 -- its tiles; `listed` marks a party on the board, and `canList` one the
 -- player may list (List your party).
--- Returns { count, glow = nil | "gold" | "orange", flash = true while the
+-- Returns { count, countMuted = true in a full party (the count shows
+-- gray), glow = nil | "gold" | "orange", flash = true while the
 -- check waits (the icon flashes gold), fresh = the relevant
 -- listings new since the last Update that may pulse, top = { kind,
 -- party?, tiles?, player? }, cards = { { listing, tiles, friends,
--- request } } for the relevant groups, requests = the requests to the
--- player }.
+-- request, guildTag?, plainTag? } } for the relevant groups, in section order, sections = the
+-- same cards split by board section ({ scope, label?, cards }, see
+-- LfgReach.Sections), requests = the requests to the player }.
+-- A card's guild: a linked guild's tag while there are headings, or a
+-- partner's guild by name (plain, not a pill).
+local function guildTagOf(listing, facts)
+    if listing.guild == nil then
+        return nil, nil
+    end
+    if listing.scope == addon.LfgReach.PARTNER then
+        return listing.guild, true
+    end
+    return facts.headings and facts.tagOf ~= nil and facts.tagOf(listing.guild) or nil, nil
+end
+
 function Model:Update(facts)
     local relevant = facts.groups and facts.groups.relevant or {}
     -- A solo lister isn't in a party: groups still glow and pulse for them.
@@ -198,9 +217,16 @@ function Model:Update(facts)
     for index = 1, #relevant do
         local key = keyOf(relevant[index])
         current[key] = true
+        -- A partner guild's group never glows or pulses: it's just there.
+        local quiet = relevant[index].scope == addon.LfgReach.PARTNER
+        if quiet then
+            -- Nor does one that was the Fellowship's when first heard.
+            self.unseen[key] = nil
+            self.deferred[key] = nil
+        end
         if not self.known[key] then
             self.known[key] = true
-            if not ignored then
+            if not ignored and not quiet then
                 self.unseen[key] = true
                 if hidden then
                     -- Held back in combat or an instance: its pulse (and
@@ -244,7 +270,9 @@ function Model:Update(facts)
         local listing = facts.nudge
         top = { kind = LfgDrawerModel.NUDGE, card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
             friends = friendsIn(listing, facts.isFriend),
-            request = facts.requestOf and facts.requestOf(listing.id) or nil } }
+            request = facts.requestOf and facts.requestOf(listing.id) or nil,
+            guildTag = guildTagOf(listing, facts),
+            plainTag = select(2, guildTagOf(listing, facts)) } }
     elseif facts.party ~= nil then
         top = { kind = LfgDrawerModel.PARTY, party = facts.party }
     else
@@ -253,15 +281,29 @@ function Model:Update(facts)
     if top.party ~= nil then
         top.tiles = LfgDrawerModel.Tiles(top.party)
     end
-    local cards = {}
-    for index = 1, #relevant do
-        local listing = relevant[index]
-        cards[index] = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
-            friends = friendsIn(listing, facts.isFriend),
-            request = facts.requestOf and facts.requestOf(listing.id) or nil }
+    local cards, sections = {}, {}
+    local split = addon.LfgReach.Sections(relevant, facts.headings)
+    for index = 1, #split do
+        local section = { scope = split[index].scope, label = split[index].label, cards = {} }
+        local position
+        for position = 1, #split[index].listings do
+            local listing = split[index].listings[position]
+            local card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
+                friends = friendsIn(listing, facts.isFriend),
+                request = facts.requestOf and facts.requestOf(listing.id) or nil,
+                guildTag = guildTagOf(listing, facts),
+                plainTag = select(2, guildTagOf(listing, facts)) }
+            table.insert(section.cards, card)
+            table.insert(cards, card)
+        end
+        table.insert(sections, section)
     end
-    return { count = #relevant, glow = glow, flash = facts.check ~= nil or nil, fresh = fresh, top = top,
-        cards = cards,
+    -- In a full party (a dungeon underway) the count stays, but gray.
+    local party = facts.party
+    local full = party ~= nil and party.solo ~= true and type(party.size) == "number"
+        and type(party.maxSize) == "number" and party.size >= party.maxSize
+    return { count = #relevant, countMuted = full or nil, glow = glow, flash = facts.check ~= nil or nil,
+        fresh = fresh, top = top, cards = cards, sections = sections,
         requests = facts.requests or {} }
 end
 

@@ -5,7 +5,7 @@ local fakeFrames = require("tests.fake_frames")
 -- LfgDrawerModel ---------------------------------------------------------------------
 
 local function newModel()
-    return test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua").LfgDrawerModel
+    return test.newAddon("Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua").LfgDrawerModel
 end
 
 local function listing(id, listedAt)
@@ -22,6 +22,43 @@ test.test("lfg drawer model: the count is the relevant groups, in a party too", 
     test.assertEqual(0, model:Update({ groups = groups() }).count)
     test.assertEqual(2, model:Update({ groups = groups(listing("a"), listing("b")) }).count)
     test.assertEqual(2, model:Update({ groups = groups(listing("a"), listing("b")), party = { size = 2 } }).count)
+end)
+
+test.test("lfg drawer model: in a full party the count stays, muted", function()
+    local model = newModel().Create()
+    local two = groups(listing("a"), listing("b"))
+
+    test.assertEqual(nil, model:Update({ groups = two }).countMuted)
+    test.assertEqual(nil, model:Update({ groups = two, party = { size = 3, maxSize = 5 } }).countMuted)
+    test.assertEqual(nil, model:Update({ groups = two, party = { size = 1, maxSize = 1, solo = true } }).countMuted)
+    local view = model:Update({ groups = two, party = { size = 5, maxSize = 5 } })
+    test.assertEqual(2, view.count)
+    test.assertTrue(view.countMuted)
+end)
+
+test.test("lfg drawer model: linked, the groups sit under a Fellowship heading with their guild tags", function()
+    local model = newModel().Create()
+    local ours = listing("a")
+    ours.guild = "Asgard"
+    local theirs = listing("b")
+    theirs.guild = "Asgard Hall"
+    local tags = { ["Asgard"] = "AG", ["Asgard Hall"] = "Hall" }
+    local tagOf = function(guild) return tags[guild] end
+
+    local view = model:Update({ groups = groups(ours, theirs), headings = true, tagOf = tagOf })
+    test.assertEqual(2, view.count)
+    test.assertEqual(1, #view.sections)
+    test.assertEqual("Fellowship", view.sections[1].label)
+    test.assertEqual(2, #view.sections[1].cards)
+    test.assertEqual("AG", view.cards[1].guildTag)
+    test.assertEqual("Hall", view.cards[2].guildTag)
+
+    -- A single guild: the same cards, no heading and no tags.
+    view = model:Update({ groups = groups(ours, theirs), tagOf = tagOf })
+    test.assertEqual(nil, view.sections[1].label)
+    test.assertEqual(nil, view.cards[1].guildTag)
+    -- No groups, no section.
+    test.assertEqual(0, #model:Update({ groups = groups(), headings = true }).sections)
 end)
 
 test.test("lfg drawer model: a new relevant group glows gold and pulses once, until the drawer opens", function()
@@ -202,7 +239,7 @@ end
 
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
-        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
+        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
         "Core/LfgFillCandidates.lua", "Core/LfgWhoMightJoin.lua",
         "Core/LfgBoard.lua")
     local environment = fakeFrames.install({})
@@ -285,8 +322,14 @@ test.test("lfg button: shows the count and a strong glow, pulsing for each new g
 
     test.assertEqual(2, button.count.count)
     test.assertTrue(button.count.shown)
+    test.assertFalse(button.count.muted)
     test.assertEqual("gold", button.glow.color)
     test.assertEqual(2, pulses)
+    -- In a full party, the count goes gray.
+    view.countMuted = true
+    button:Update(view)
+    test.assertTrue(button.count.muted)
+    test.assertEqual(2, button.count.count)
     -- About 3x today's glow: three layers.
     test.assertEqual(3, #button.glow.layers)
     test.assertTrue(button.glow.layers[3].texture.shown)
@@ -400,6 +443,27 @@ test.test("lfg button: a group card shows what it is, its leader, size and range
         test.assertEqual(addon.LfgButton.CARD_HEIGHT, drawer.groupsArea.height)
         test.assertFalse(drawer.cards[2].shown)
     end)
+
+test.test("lfg button: linked guilds' groups sit under Fellowship, each with its leader's guild tag", function()
+    local button, _, addon = newButton()
+    button:OpenDrawer()
+    local drawer = button.drawer
+    local card = { listing = STRAT, tiles = addon.LfgDrawerModel.Tiles(STRAT), guildTag = "Hall" }
+    local view = startView({ card })
+    view.sections = { { scope = "fellowship", label = "Fellowship", cards = { card } } }
+
+    button:Update(view)
+    test.assertEqual("FELLOWSHIP", drawer.groupsLabel.text)
+    test.assertTrue(drawer.cards[1].guild.shown)
+    test.assertEqual("Hall", drawer.cards[1].guild.label.text)
+
+    -- A single guild: Groups for you, no tag.
+    card.guildTag = nil
+    view.sections[1].label = nil
+    button:Update(view)
+    test.assertEqual("GROUPS FOR YOU", drawer.groupsLabel.text)
+    test.assertFalse(drawer.cards[1].guild.shown)
+end)
 
 test.test("lfg button: your listed party shows its tiles, yours glowing, and Edit, Who might join, Ask in guild and" ..
     " Stop looking", function()
@@ -1331,3 +1395,115 @@ test.test("Forever the quick start's dungeons fit my level; picking one lists it
         test.assertEqual("other", addon.lfgPage.draft.kind)
         test.assertEqual(nil, hammer.messages[1])
     end)
+
+test.test("lfg nudges: a linked guild's fitting group nudges like our own guild's", function()
+    local addon = test.newAddon("Core/LfgReach.lua", "Core/LfgNudgePolicy.lua")
+    local policy = addon.LfgNudgePolicy.Create()
+    local theirs = { id = "bolt", listedAt = 100, scope = addon.LfgReach.FELLOWSHIP, guild = "Asgard Hall" }
+
+    test.assertEqual(addon.LfgNudgePolicy.NOW, policy:Decide(theirs, { fits = true, enabled = true, now = 1000 }))
+    test.assertEqual(addon.LfgNudgePolicy.LATER, policy:Decide(theirs, { fits = true, enabled = true, now = 1000,
+        combat = true }))
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(theirs, { fits = true, enabled = false, now = 1000 }))
+    policy:Nudged(theirs)
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(theirs, { fits = true, enabled = true, now = 1000 }))
+end)
+
+test.test("lfg drawer model: a linked guild's fitting group counts, glows and pulses like our own", function()
+    local model = newModel().Create()
+    model:Update({ groups = groups(), headings = true })
+    local ours = listing("a")
+    ours.guild = "Asgard"
+    local theirs = listing("b", 2)
+    theirs.guild = "Asgard Hall"
+
+    local view = model:Update({ groups = groups(ours, theirs), headings = true })
+    test.assertEqual(2, view.count)
+    test.assertEqual("gold", view.glow)
+    test.assertEqual(2, #view.fresh)
+    test.assertEqual("b", view.fresh[2].id)
+end)
+
+test.test("lfg nudges: a partner guild's group never nudges", function()
+    local addon = test.newAddon("Core/LfgReach.lua", "Core/LfgNudgePolicy.lua")
+    local policy = addon.LfgNudgePolicy.Create()
+    local partner = { id = "valindra", listedAt = 100, scope = addon.LfgReach.PARTNER, guild = "Bifrost Wardens" }
+
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(partner, { fits = true, enabled = true, now = 1000 }))
+end)
+
+test.test("lfg drawer model: a partner's group counts, under Partners with its guild, but never glows or pulses",
+    function()
+    local model = newModel().Create()
+    model:Update({ groups = groups() })
+    local ours = listing("a")
+    ours.guild = "Knights of Camelot"
+    local partner = listing("p", 2)
+    partner.scope = "partner"
+    partner.guild = "Bifrost Wardens"
+
+    local view = model:Update({ groups = groups(partner) })
+    test.assertEqual(1, view.count)
+    test.assertEqual(nil, view.glow)
+    test.assertEqual(0, #view.fresh)
+    test.assertEqual("Partners", view.sections[1].label)
+    test.assertEqual("Bifrost Wardens", view.cards[1].guildTag)
+    test.assertTrue(view.cards[1].plainTag)
+
+    -- Our own group after it still glows; ours comes first, under Fellowship.
+    view = model:Update({ groups = groups(partner, ours) })
+    test.assertEqual(2, view.count)
+    test.assertEqual("gold", view.glow)
+    test.assertEqual(1, #view.fresh)
+    test.assertEqual("a", view.fresh[1].id)
+    test.assertEqual("Fellowship", view.sections[1].label)
+    test.assertEqual(nil, view.sections[1].cards[1].guildTag, "a single guild: no tag")
+    test.assertEqual("Partners", view.sections[2].label)
+end)
+
+test.test("lfg button: partners' groups sit under their own heading, each naming its guild", function()
+    local button, _, addon = newButton()
+    button:OpenDrawer()
+    local drawer = button.drawer
+    local ours = { listing = STRAT, tiles = addon.LfgDrawerModel.Tiles(STRAT) }
+    local theirs = { listing = STRAT, tiles = addon.LfgDrawerModel.Tiles(STRAT), guildTag = "Bifrost Wardens",
+        plainTag = true }
+    local view = startView({ ours, theirs })
+    view.sections = { { scope = "fellowship", label = "Fellowship", cards = { ours } },
+        { scope = "partner", label = "Partners", cards = { theirs } } }
+
+    button:Update(view)
+    test.assertEqual("FELLOWSHIP", drawer.groupsLabel.text)
+    test.assertFalse(drawer.cards[1].guild.shown)
+    test.assertTrue(button.sectionLabels[1].shown)
+    test.assertEqual("PARTNERS", button.sectionLabels[1].text)
+    test.assertTrue(drawer.cards[2].guild.shown)
+    test.assertEqual("\194\183 Bifrost Wardens", drawer.cards[2].guild.label.text)
+
+    -- Only our own again: the Partners heading goes.
+    view = startView({ ours })
+    view.sections = { { scope = "fellowship", label = "Fellowship", cards = { ours } } }
+    button:Update(view)
+    test.assertFalse(button.sectionLabels[1].shown)
+    test.assertFalse(drawer.cards[2].shown)
+end)
+
+test.test("lfg button: a request's line names a partner's guild; the shared icon's hint names who sees it",
+    function()
+    local _, _, addon = newButton()
+
+    test.assertEqual("Healer, 60", addon.LfgButton.RequestDetails({ role = "healer", level = 60 }))
+    test.assertEqual("Healer, 60 \194\183 Iron Reserve",
+        addon.LfgButton.RequestDetails({ role = "healer", level = 60, guild = "Iron Reserve" }))
+    test.assertEqual("Level 24, wants to join \194\183 Iron Reserve",
+        addon.LfgButton.RequestDetails({ level = 24, guild = "Iron Reserve" }))
+
+    local guilds = { "Bifrost Wardens", "Iron Reserve" }
+    test.assertEqual("Shared with partners: Bifrost Wardens, Iron Reserve.\nClick to keep it to the Fellowship.",
+        addon.Widgets.ShareHint({ shared = true, guilds = guilds }))
+    test.assertEqual("Fellowship only.\nClick to share it with partners: Bifrost Wardens, Iron Reserve.",
+        addon.Widgets.ShareHint({ shared = false, guilds = guilds }))
+    test.assertEqual("1 guild", addon.Widgets.GuildCount(1))
+    test.assertEqual("2 guilds", addon.Widgets.GuildCount(2))
+end)
+
