@@ -168,26 +168,31 @@ addon.CardRules = CardRules
 -- (`fellowship`): the same for every linked guild, so it also syncs over
 -- the Fellowship's channel (see FellowshipNetwork). The others (the
 -- origin, requests and receipts, and officers' bookkeeping) are each
--- guild's own and sync over guild chat alone.
+-- guild's own and sync over guild chat alone. `roster`: the roster
+-- projection reads it (requests and receipts through its overlay), so
+-- merging one rebuilds the roster.
 CardRules.KINDS = {
-    [CardRules.KIND_BELONGS] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
-    [CardRules.KIND_MAIN] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
-    [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
-    [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true },
-    [CardRules.KIND_ORIGIN] = { writer = CardRules.WRITER_OFFICER, tier = 1 },
-    [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2, fellowship = true },
-    [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_OFFICER, tier = 2, fellowship = true },
-    [CardRules.KIND_DISCORD_ALIAS] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2, fellowship = true },
+    [CardRules.KIND_BELONGS] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true, roster = true },
+    [CardRules.KIND_MAIN] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true, roster = true },
+    [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true, roster = true },
+    [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true, roster = true },
+    [CardRules.KIND_ORIGIN] = { writer = CardRules.WRITER_OFFICER, tier = 1, roster = true },
+    [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2, fellowship = true, roster = true },
+    [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_OFFICER, tier = 2, fellowship = true, roster = true },
+    [CardRules.KIND_DISCORD_ALIAS] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2, fellowship = true,
+        roster = true },
     [CardRules.KIND_DISCORD_MEMBER] = { writer = CardRules.WRITER_OFFICER, tier = 2, fellowship = true },
     [CardRules.KIND_DISCORD_FIRST] = { writer = CardRules.WRITER_ANYONE, tier = 3, fellowship = true },
     [CardRules.KIND_DISCORD_SEEN] = { writer = CardRules.WRITER_ANYONE, tier = 3, fellowship = true },
     [CardRules.KIND_DISCORD_RESET] = { writer = CardRules.WRITER_OFFICER, tier = 3, fellowship = true },
     [CardRules.KIND_DISCORD_OFFER] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
     [CardRules.KIND_DISCORD_SPLIT] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
-    [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3, fellowship = true },
-    [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3, fellowship = true },
+    [CardRules.KIND_LOCATION] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3, fellowship = true,
+        roster = true },
+    [CardRules.KIND_BIO] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 3, fellowship = true,
+        roster = true },
     [CardRules.KIND_MATES] = { writer = CardRules.WRITER_SELF, tier = 2, fellowship = true },
-    [CardRules.KIND_REQUEST] = { writer = CardRules.WRITER_REQUESTER, tier = 2 },
+    [CardRules.KIND_REQUEST] = { writer = CardRules.WRITER_REQUESTER, tier = 2, roster = true },
     -- Officers' bookkeeping (tier 4): promotion requirements and rank
     -- settings (RankRequirements). Each guild has its own: only those
     -- that name their guild cross the Fellowship (CrossesFellowship).
@@ -202,7 +207,7 @@ CardRules.KINDS = {
     [CardRules.KIND_FELLOWSHIP] = { writer = CardRules.WRITER_OFFICER, tier = 4, fellowship = true },
     [CardRules.KIND_LOG_ENTRY] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
     [CardRules.KIND_TICK] = { writer = CardRules.WRITER_OFFICER, tier = 5, officerOnly = true },
-    [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2 },
+    [CardRules.KIND_RECEIPT] = { writer = CardRules.WRITER_OFFICER, tier = 2, roster = true },
     -- Linked guilds' membership (tier 3, with the other cards anyone
     -- writes): any add-on user's word on their own guild, the newest scan
     -- winning.
@@ -256,6 +261,12 @@ end
 function CardRules.IsFellowshipWide(kind)
     local rule = CardRules.KINDS[kind]
     return rule ~= nil and rule.fellowship == true
+end
+
+-- Whether `kind`'s cards can change the roster projection.
+function CardRules.AffectsRoster(kind)
+    local rule = CardRules.KINDS[kind]
+    return rule ~= nil and rule.roster == true
 end
 
 -- Whether `card` crosses the Fellowship's channel: a Fellowship-wide

@@ -2066,3 +2066,31 @@ test.test("perf counts an announcement's checksums: one per tier announced", fun
 
     test.assertEqual(before + 1, addon.PerfCounters.Get("checksums"))
 end)
+
+test.test("exactly the kinds the roster projection reads affect the roster; every known kind is judged", function()
+    local addon = load()
+    local rules = addon.CardRules
+    local affects = {
+        belongs = true, main = true, alias = true, declared = true, origin = true, roles = true, discord = true,
+        discordAlias = true, location = true, bio = true, request = true, receipt = true,
+    }
+    local others = {
+        "date", "logentry", "tick", "setting", "welcomed", "rankreq", "mates", "dmember", "dfirst", "dseen",
+        "dreset", "doffer", "dsplit", "fellowship", "member", "ranks",
+    }
+    local judged = {}
+    local kind
+    for kind in pairs(affects) do
+        test.assertTrue(rules.AffectsRoster(kind), kind .. " affects the roster")
+        judged[kind] = true
+    end
+    local index
+    for index = 1, #others do
+        test.assertFalse(rules.AffectsRoster(others[index]), others[index] .. " doesn't")
+        judged[others[index]] = true
+    end
+    for kind in pairs(rules.KINDS) do
+        test.assertTrue(judged[kind], kind .. " is judged here")
+    end
+    test.assertFalse(rules.AffectsRoster("unknown"))
+end)

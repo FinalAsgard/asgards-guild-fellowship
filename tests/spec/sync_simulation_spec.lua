@@ -583,6 +583,46 @@ test.test("an officer's requirement edit goes out as a card, and the old ask and
     test.assertEqual("Raid twice", requirements:Items(3)[1].label)
 end)
 
+test.test("a batch with no roster cards refreshes the views without rebuilding; a roster card rebuilds", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Hammer-Area52")
+    local round
+    for round = 1, 10 do
+        fixtures.runTimers(officer, 30)
+        fixtures.runTimers(member, 30)
+        fixtures.deliver(channel)
+    end
+    local counters, controller = member.addon.PerfCounters, member.addon.rosterController
+    test.assertTrue(member.addon.RosterCards.Create(partitionOf(member), member.addon.CardStore.Create(
+        partitionOf(member):GetCards())):Active(), "the member's roster is built from cards")
+    local rebuilds, skipped = counters.Get("rosterRebuilds"), counters.Get("rebuildsSkipped")
+    local revision = controller.dataRevision
+
+    -- A requirement card can't change the roster.
+    test.assertTrue(officer.addon.promotions.add(3, "Raid twice", false))
+    fixtures.deliver(channel)
+
+    local requirements = member.addon.RankRequirements.Create(partitionOf(member):GetRankRequirements())
+    test.assertEqual("Raid twice", requirements:Items(3)[1].label, "stored")
+    test.assertEqual(rebuilds, counters.Get("rosterRebuilds"), "no rebuild")
+    test.assertEqual(skipped + 1, counters.Get("rebuildsSkipped"))
+    test.assertTrue(controller.dataRevision > revision, "the views refresh")
+
+    -- A roster card rebuilds, and the Log credits its author and relay.
+    linkAlt(officer, "wrench-area52", "toolbox-area52")
+    fixtures.deliver(channel)
+
+    test.assertEqual(rebuilds + 1, counters.Get("rosterRebuilds"))
+    test.assertEqual("toolbox-area52", mainOf(member, "wrench-area52"))
+    local changes = partitionOf(member):GetChanges(playerIdOf(member, "wrench-area52"))
+    local entry = changes[#changes]
+    test.assertTrue(entry ~= nil, "logged")
+    test.assertEqual("toolbox-area52", entry.by)
+    test.assertEqual("sync", entry.via)
+    test.assertEqual("Toolbox-Area52", entry.relay)
+end)
+
 test.test("the Welcome mail and who was welcomed travel as officer cards, with no old config or welcomed sent", function()
     local channel = fixtures.newChannel()
     local leader = login(channel, "Grandmaster-Area52")

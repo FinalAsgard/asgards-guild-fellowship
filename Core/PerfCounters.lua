@@ -20,6 +20,7 @@ local PerfCounters = {
         { name = "greetChecksSkipped", label = "Guild chat greet checks skipped (no prompt open)" },
         { name = "cardBatches", label = "Card batches merged (guild sync and Fellowship channel)" },
         { name = "rosterRebuilds", label = "Roster rebuilds from cards" },
+        { name = "rebuildsSkipped", label = "Roster rebuilds skipped (no roster cards)" },
         { name = "checksums", label = "Sync checksums computed" },
         { name = "dateMessagesSent", label = "Date messages sent" },
         { name = "dateMessagesHeard", label = "Date messages heard" },

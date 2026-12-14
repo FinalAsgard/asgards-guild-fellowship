@@ -6468,6 +6468,7 @@ if clientProfile.supported then
     end
     -- Fellowship cards heard from guildmates: the tab shows them, and the
     -- channel follows. Membership cards: the other guilds' members change.
+    -- Returns how many characters the membership apply added or changed.
     addon.fellowship.cards = function(cards)
         local index
         for index = 1, #cards do
@@ -6475,26 +6476,26 @@ if clientProfile.supported then
                 if addon.fellowship.tab ~= nil then
                     addon.fellowship.tab:Refresh()
                 end
-                addon.fellowship.refresh()
-                return
+                return addon.fellowship.refresh()
             end
         end
         local watched = false
         for index = 1, #cards do
             if cards[index].k == addon.MembershipCards.KIND then
-                addon.fellowship.network:Apply()
+                local changed = addon.fellowship.network:Apply()
                 -- A `Confirm:` in another guild's note may complete a
                 -- request here.
                 handleNotes()
-                return
+                return changed
             end
             watched = watched or cards[index].k == addon.MembershipCards.KIND_RANKS
         end
         -- A rank list alone: someone's watching that guild again, so its
         -- members show online once more.
         if watched then
-            addon.fellowship.network:Apply()
+            return addon.fellowship.network:Apply()
         end
+        return 0
     end
     -- Merges `cards` this add-on wrote and sends them: a handful live, many
     -- (a guild's membership) in chunks.
@@ -6535,11 +6536,12 @@ if clientProfile.supported then
                 cardSync:Send(absorbed)
             end
         end
-        addon.fellowship.network:Refresh()
+        local changed = addon.fellowship.network:Refresh()
         addon.fellowship.greaterNetwork:Refresh()
         if addon.fellowship.greaterPage ~= nil then
             addon.fellowship.greaterPage:Refresh()
         end
+        return changed
     end
     -- The guild ad and Welcome mail settings, and who was welcomed, that
     -- this add-on held before guild sync v2, as its own copy of their
@@ -6676,7 +6678,9 @@ if clientProfile.supported then
             end
             promotions.requirementCards(cards)
             settingCards(cards)
-            addon.fellowship.cards(cards)
+            -- Characters the linked guilds' membership added or changed
+            -- need placing on their players.
+            local rebuild = (addon.fellowship.cards(cards) or 0) > 0
             dateCards(cards)
             officerCards(cards)
             local index
@@ -6689,10 +6693,19 @@ if clientProfile.supported then
                     break
                 end
             end
-            if roster:Active() then
-                roster:Rebuild(nil, client:Timestamp(), "sync", sender)
-                rosterController:Invalidate()
+            for index = 1, #cards do
+                rebuild = rebuild or addon.CardRules.AffectsRoster(cards[index].k)
             end
+            -- At once, per batch: a scan, a local edit or an officer
+            -- handling requests next must see the cards applied.
+            if roster:Active() then
+                if rebuild then
+                    roster:Rebuild(nil, client:Timestamp(), "sync", sender)
+                else
+                    addon.PerfCounters.Bump("rebuildsSkipped")
+                end
+            end
+            rosterController:Invalidate()
             for index = 1, #cards do
                 if cards[index].k == addon.CardRules.KIND_REQUEST then
                     handleRequests(roster)

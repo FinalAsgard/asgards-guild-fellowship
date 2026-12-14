@@ -91,12 +91,12 @@ end
 -- Brings the channel in line with the Fellowship: makes one when 2+ guilds
 -- are linked and none was made yet (an officer's add-on only), joins it,
 -- or leaves it once the guild isn't linked any more. Then applies the
--- other guilds' members.
+-- other guilds' members. Returns what that apply returned (see Apply).
 function Network:Refresh()
     local options = self.options
     local view = self:view()
     if view == nil then
-        return
+        return 0
     end
     local linked = view.linkedCount >= 2
     if not linked then
@@ -115,10 +115,10 @@ function Network:Refresh()
         -- What's still going out (an unlink, say) goes first: the channel
         -- is left once it's sent, or after LEAVE_TRIES waits at most.
         if self:waitToLeave() then
-            self:Apply()
+            local changed = self:Apply()
             -- Unlinked already, so linking again while it waits publishes.
             self.wasLinked = linked
-            return
+            return changed
         end
         options.leave(self.joined)
         options.comm:UseChannel(nil)
@@ -128,7 +128,7 @@ function Network:Refresh()
     if channel ~= nil and self.joined == nil then
         self:join(channel)
     end
-    self:Apply()
+    local changed = self:Apply()
     -- Newly linked (a link card, after this guild was scanned): its
     -- membership goes out now. Before the first scan there's no roster
     -- yet, and the scan publishes it.
@@ -144,6 +144,7 @@ function Network:Refresh()
         end
         self:watch()
     end
+    return changed
 end
 
 -- Whether leaving the channel waits for messages still to go out over
@@ -199,11 +200,13 @@ end
 
 -- Records the other guilds' members, as the cards held now say, and which
 -- guilds are linked, and tells whoever shows them when anything changed.
+-- Returns how many characters it added or changed (being online or not
+-- isn't a change), with 1 more when the linked guilds changed.
 function Network:Apply()
     local options = self.options
     local view, store, partition = self:view(), options.store(), options.partition()
     if view == nil or store == nil or partition == nil then
-        return
+        return 0
     end
     if addon.PerfCounters ~= nil then
         addon.PerfCounters.Bump("membershipApplies")
@@ -235,6 +238,7 @@ function Network:Apply()
     if changed > 0 or stamp ~= before then
         options.onChanged()
     end
+    return changed
 end
 
 -- Marks offline, in `others` (as Others gives them), whoever can't be

@@ -321,6 +321,28 @@ test.test("fellowship network: each membership apply counts once for /agf perf",
     test.assertEqual(before + 2, counters.Get("membershipApplies"))
 end)
 
+test.test("fellowship network: an apply counts the characters it added or changed, never just who's online", function()
+    local world = setup()
+    world.link()
+    test.assertEqual(1, world.network:Refresh(), "linking changes which guilds count")
+    test.assertEqual(0, world.network:Apply(), "nothing new")
+
+    reportedOnline(world, "anvil-area52", "Anvil")
+    test.assertEqual(1, world.network:Apply(), "a new character")
+
+    local Cards = world.addon.MembershipCards
+    world.now = world.now + 1
+    world.store:Merge(Cards.MemberCard("anvil-area52", { guild = IV, rank = 1, rankName = "Member", level = 60,
+        online = false, note = "", name = "Anvil" }, "forge-area52", world.now))
+    local changed = world.changed
+    test.assertEqual(0, world.network:Apply(), "logging off isn't a change")
+    test.assertEqual((changed or 0) + 1, world.changed, "though it's still shown")
+
+    world.store:Merge(Cards.MemberCard("anvil-area52", { guild = IV, rank = 0, rankName = "Leader", level = 60,
+        online = false, note = "", name = "Anvil" }, "forge-area52", world.now + 1))
+    test.assertEqual(1, world.network:Apply(), "a promotion is")
+end)
+
 test.test("fellowship network: our guild's rank list goes out at once and every few minutes, as word we're watching",
     function()
         local world = setup()
