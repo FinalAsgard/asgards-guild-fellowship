@@ -345,6 +345,51 @@ test.test("fellowship merge: a guild's kept settings give way to its newer ones 
     test.assertEqual(nil, older.splitOff["Iron Vanguard"], "now current")
 end)
 
+test.test("fellowship split: a character's last-heard time takes the later, beside its dates", function()
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua",
+        "Core/FellowshipMerge.lua", "Core/MembershipDates.lua")
+    local shared = fellowship()
+    shared.characters["forge-area52"] = { player = 3, name = "Forge-Area52", guild = "Iron Vanguard" }
+    shared.membershipDates = { characters = { ["forge-area52"] = { heard = 900, left = 950 } } }
+    local archive = { membershipDates = { characters = { ["forge-area52"] = { heard = 300 } } } }
+
+    addon.FellowshipMerge.Split(shared, archive, { guild = "Iron Vanguard", fromKey = "Iron Vanguard-Area52",
+        slots = 5 })
+    test.assertEqual(900, archive.membershipDates.characters["forge-area52"].heard)
+    test.assertEqual(950, archive.membershipDates.characters["forge-area52"].left, "where it had none")
+end)
+
+test.test("fellowship merge: the earliest tracking mark is kept", function()
+    local Merge = load().FellowshipMerge
+    local into = fellowship()
+    local joiner = { characters = {}, players = {}, membershipDates = { characters = {}, tracking = { time = 50 } } }
+    Merge.Merge(into, joiner, OPTIONS)
+    test.assertEqual(50, into.membershipDates.tracking.time, "taken where there was none")
+
+    into = fellowship()
+    into.membershipDates = { characters = {}, tracking = { time = 40 } }
+    Merge.Merge(into, joiner, OPTIONS)
+    test.assertEqual(40, into.membershipDates.tracking.time, "the earlier stays")
+end)
+
+test.test("fellowship merge: a split mark stays with the older copy, never on current settings", function()
+    local Merge = load().FellowshipMerge
+    local current = fellowship()
+    current.perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 3 } } }
+    local left = { characters = {}, players = {}, perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 2 } } },
+        splitOff = { ["Iron Vanguard"] = true } }
+
+    Merge.Merge(current, left, { fromKey = "Ashen Hand-Area52", fromOwner = "Ashen Hand",
+        intoOwner = "Knights of Camelot" })
+    test.assertEqual(3, current.perGuild["Iron Vanguard"].recruitStats.total)
+    test.assertEqual(nil, (current.splitOff or {})["Iron Vanguard"], "its current copy isn't marked")
+
+    local empty = fellowship()
+    Merge.Merge(empty, left, { fromKey = "Ashen Hand-Area52", fromOwner = "Ashen Hand",
+        intoOwner = "Knights of Camelot" })
+    test.assertTrue(empty.splitOff["Iron Vanguard"], "the older copy it took is marked")
+end)
+
 test.test("fellowship split: a guild that relinks brings its newer per-guild settings back", function()
     local Merge = load().FellowshipMerge
     local shared = fellowship()

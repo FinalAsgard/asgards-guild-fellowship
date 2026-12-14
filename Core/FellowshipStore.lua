@@ -461,14 +461,21 @@ function Store:split(guild, key, shared)
     addon.FellowshipMerge.Split(guilds[shared], own, { guild = guild.name, fromKey = key,
         slots = FellowshipStore.FRIEND_SLOTS })
     self.database.sharedWith[key] = nil
-    -- A partition that folded this one in before holds older copies of
-    -- what it now has: folding it in again takes its own (FellowshipMerge).
+    -- Every other partition holding the guild's containers, or that folded
+    -- its partition in before, holds older copies of what it now has:
+    -- folding it in again takes its own (FellowshipMerge).
     local other, data
     for other, data in pairs(guilds) do
-        if other ~= shared and type(data) == "table" and type(data.merged) == "table" and data.merged[key] ~= nil then
-            data.merged[key] = nil
-            data.splitOff = type(data.splitOff) == "table" and data.splitOff or {}
-            data.splitOff[guild.name] = true
+        if other ~= shared and other ~= key and type(data) == "table" then
+            local held = type(data.perGuild) == "table" and data.perGuild[guild.name] or nil
+            local folded = type(data.merged) == "table" and data.merged[key] ~= nil
+            if folded or (type(held) == "table" and next(held) ~= nil) then
+                if folded then
+                    data.merged[key] = nil
+                end
+                data.splitOff = type(data.splitOff) == "table" and data.splitOff or {}
+                data.splitOff[guild.name] = true
+            end
         end
     end
     return true

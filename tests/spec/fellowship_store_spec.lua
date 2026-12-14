@@ -916,6 +916,17 @@ test.test("a split makes another partition's note of folding that guild in stale
     test.assertTrue(other.splitOff["Iron Vanguard"], "taking its own settings")
 end)
 
+test.test("a split marks every other partition holding the guild's settings", function()
+    local store, database = linkedStore(mutual)
+    store:Partition(HALL)
+    database.guilds["Ashen Hand-Area52"] = { characters = {}, players = {},
+        perGuild = { ["Iron Vanguard"] = { recruitStats = { total = 2 } } } }
+
+    test.assertTrue(store:split(HALL, "Iron Vanguard-Area52", "Knights of Camelot-Area52"))
+    test.assertTrue(database.guilds["Ashen Hand-Area52"].splitOff["Iron Vanguard"])
+    test.assertEqual(nil, database.guilds["Iron Vanguard-Area52"].splitOff, "never its own")
+end)
+
 test.test("an unlinked guild keeps sharing while the shared partition can't be read", function()
     local store, database, addon = linkedStore(mutual)
     local hall = store:Partition(HALL)

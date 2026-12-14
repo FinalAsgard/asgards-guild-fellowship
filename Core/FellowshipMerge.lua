@@ -58,6 +58,9 @@ local function byCharacter(data, name, create)
     return container.characters
 end
 
+-- The membership dates' record kinds (MembershipDates.Replaces).
+local DATE_KINDS = { joined = true, rankSince = true, addonSeen = true, lastPromotion = true }
+
 local function copy(value)
     if type(value) ~= "table" then
         return value
@@ -226,6 +229,15 @@ function FellowshipMerge.Merge(into, from, options)
             end
         end
     end
+    -- When tracking started: the earliest mark (MembershipDates.Settle).
+    local tracking = type(from.membershipDates) == "table" and from.membershipDates.tracking or nil
+    if type(tracking) == "table" and type(tracking.time) == "number" then
+        byCharacter(into, "membershipDates", true)
+        local mark = into.membershipDates.tracking
+        if type(mark) ~= "table" or type(mark.time) ~= "number" or tracking.time < mark.time then
+            into.membershipDates.tracking = copy(tracking)
+        end
+    end
 
     -- Cards: the Fellowship's kinds into the Fellowship's; the joiner's
     -- guild-only kinds under its guild.
@@ -259,10 +271,14 @@ function FellowshipMerge.Merge(into, from, options)
     local fromSplit = type(from.splitOff) == "table" and from.splitOff or {}
     for guild, data in pairs(type(from.perGuild) == "table" and from.perGuild or {}) do
         if guild ~= intoOwner and type(data) == "table" then
+            -- A guild's split mark goes with the copy it describes: one kept
+            -- from before that guild last split off (see Split and
+            -- Store:split).
+            local held = type(into.perGuild) == "table" and into.perGuild[guild] or nil
+            local none = type(held) ~= "table" or next(held) == nil
+            local stale = not none and type(into.splitOff) == "table" and into.splitOff[guild] == true
+                and not fromSplit[guild]
             local theirs = guildData(into, guild)
-            -- Ours kept from before that guild split off, theirs not: theirs
-            -- are newer.
-            local stale = type(into.splitOff) == "table" and into.splitOff[guild] == true and not fromSplit[guild]
             local name, value
             for name, value in pairs(data) do
                 if theirs[name] == nil or stale then
@@ -271,16 +287,10 @@ function FellowshipMerge.Merge(into, from, options)
             end
             if stale then
                 into.splitOff[guild] = nil
+            elseif none and fromSplit[guild] then
+                into.splitOff = type(into.splitOff) == "table" and into.splitOff or {}
+                into.splitOff[guild] = true
             end
-        end
-    end
-
-    -- Guilds that split off from the joiner: their containers it kept, now
-    -- kept here, are older than their own likewise.
-    for guild in pairs(type(from.splitOff) == "table" and from.splitOff or {}) do
-        if guild ~= intoOwner then
-            into.splitOff = type(into.splitOff) == "table" and into.splitOff or {}
-            into.splitOff[guild] = true
         end
     end
 
@@ -404,10 +414,22 @@ function FellowshipMerge.Split(from, into, options)
                 elseif ours(key) and name == "membershipDates" and dates ~= nil and type(value) == "table"
                     and type(kept[key]) == "table"
                 then
-                    -- Each date the newer by the dates' own rules.
+                    -- Each date the newer by the dates' own rules; the last
+                    -- time heard, the later; other notes where it has none.
                     local kind, record
                     for kind, record in pairs(value) do
-                        if dates.Replaces(kind, kept[key][kind], record) then
+                        local mine = kept[key][kind]
+                        if DATE_KINDS[kind] then
+                            if type(record) == "table" and (mine == nil or type(mine) == "table")
+                                and dates.Replaces(kind, mine, record)
+                            then
+                                kept[key][kind] = copy(record)
+                            end
+                        elseif kind == "heard" then
+                            if type(record) == "number" and (type(mine) ~= "number" or record > mine) then
+                                kept[key][kind] = record
+                            end
+                        elseif mine == nil then
                             kept[key][kind] = copy(record)
                         end
                     end
