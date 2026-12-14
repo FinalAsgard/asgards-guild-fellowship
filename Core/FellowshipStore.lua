@@ -463,10 +463,14 @@ function Store:split(guild, key, shared)
     self.database.sharedWith[key] = nil
     -- Every other partition holding the guild's containers, or that folded
     -- its partition in before, holds older copies of what it now has:
-    -- folding it in again takes its own (FellowshipMerge).
+    -- folding it in again takes its own (FellowshipMerge). Only on its
+    -- realm: a same-named guild elsewhere is another guild.
+    local suffix = string.sub(key, #guild.name + 1)
     local other, data
     for other, data in pairs(guilds) do
-        if other ~= shared and other ~= key and type(data) == "table" then
+        if other ~= shared and other ~= key and type(data) == "table"
+            and type(other) == "string" and string.sub(other, -#suffix) == suffix
+        then
             local held = type(data.perGuild) == "table" and data.perGuild[guild.name] or nil
             local folded = type(data.merged) == "table" and data.merged[key] ~= nil
             if folded or (type(held) == "table" and next(held) ~= nil) then
