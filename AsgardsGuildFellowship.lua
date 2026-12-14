@@ -6273,33 +6273,15 @@ if clientProfile.supported then
     -- those of any other guild on this realm the account has saved. Its
     -- settings (channel, home, tags) are only those our Fellowship's
     -- guilds hold, never another Fellowship's on the same account.
+    -- Worked out again only when a fellowship card changed: the Greater
+    -- Fellowship asks for every message heard. Read-only for callers.
     addon.fellowship.links = function()
         local guild = rosterController:QuietContext()
         local store = rosterController:Store()
         if guild == nil or store == nil then
             return nil
         end
-        local cards = {}
-        store:EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card, from)
-            table.insert(cards, { card = card, from = from })
-        end)
-        local all = {}
-        local index
-        for index = 1, #cards do
-            all[index] = cards[index].card
-        end
-        local linked = addon.FellowshipLinks.Resolve(guild.name, all).linked
-        local ours = {}
-        for index = 1, #cards do
-            local card = cards[index].card
-            if string.sub(card.s, 1, 5) == "list:" or cards[index].from == guild.name or linked[cards[index].from] then
-                table.insert(ours, card)
-            end
-        end
-        local view = addon.FellowshipLinks.Resolve(guild.name, ours)
-        -- The cards it came from, for PartnerLinks.
-        view.cards = ours
-        return view
+        return addon.FellowshipLinks.RealmView(store, guild)
     end
     -- The Greater Fellowship (PartnerLinks): the Join switch, our partners
     -- and their state, from our Fellowship's cards and the presences heard
@@ -6478,9 +6460,15 @@ if clientProfile.supported then
     -- ... and for the Settings tab, who may edit it and how many players
     -- this guild has.
     addon.fellowship.view = function()
-        local view = addon.fellowship.links()
-        if view == nil then
+        local links = addon.fellowship.links()
+        if links == nil then
             return nil
+        end
+        -- A copy: the links view is shared.
+        local view = {}
+        local name, value
+        for name, value in pairs(links) do
+            view[name] = value
         end
         local _, partition = rosterController:QuietContext()
         view.canEdit = selfIsOfficer()

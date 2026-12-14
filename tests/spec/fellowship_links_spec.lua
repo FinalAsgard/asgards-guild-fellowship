@@ -224,3 +224,87 @@ test.test("fellowship links: another guild's officer's card is taken on its word
         accepted = rules:Judge(Links.HomeCard(HALL, "member", 900))
         test.assertFalse(accepted, "our members still can't")
     end)
+
+-- A view as text, keys sorted, its cards left out: two views alike say
+-- the same.
+local function serialized(value, skip)
+    if type(value) ~= "table" then
+        return tostring(value)
+    end
+    local keys = {}
+    local key
+    for key in pairs(value) do
+        if key ~= skip then
+            table.insert(keys, tostring(key))
+        end
+    end
+    table.sort(keys)
+    local parts = {}
+    local index
+    for index = 1, #keys do
+        local raw = value[keys[index]]
+        if raw == nil then
+            raw = value[tonumber(keys[index])]
+        end
+        table.insert(parts, keys[index] .. "=" .. serialized(raw))
+    end
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+test.test("fellowship links: the realm's view is kept until a fellowship card changes, and matches a fresh one", function()
+    local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/FellowshipStore.lua")
+    local Links = addon.FellowshipLinks
+    local database = { schemaVersion = 1, guilds = {} }
+    local store = addon.FellowshipStore.Create(database)
+    local guild = { name = AG, realm = "Area 52" }
+    local ours = addon.CardStore.Create(store:Partition(guild):GetCards())
+    local theirs = addon.CardStore.Create(store:Partition({ name = HALL, realm = "Area 52" }):GetCards())
+
+    local function same(step)
+        local cached = Links.RealmView(store, guild)
+        local fresh = Links.RealmView(store, guild, true)
+        test.assertEqual(serialized(fresh, "cards"), serialized(cached, "cards"), step)
+        test.assertEqual(#fresh.cards, #cached.cards, step .. ": its cards")
+        return cached
+    end
+
+    local alone = same("alone")
+    test.assertTrue(alone == Links.RealmView(store, guild), "nothing changed: the same view")
+
+    ours:Merge(Links.ListCard(AG, HALL, true, "me", 10))
+    theirs:Merge(Links.ListCard(HALL, AG, true, "them", 11))
+    local linked = same("linked")
+    test.assertEqual(2, linked.linkedCount)
+
+    ours:Merge(Links.TagCard(HALL, "AH", "me", 12))
+    local tagged = same("tagged")
+    local tag
+    local index
+    for index = 1, #tagged.guilds do
+        if tagged.guilds[index].name == HALL then
+            tag = tagged.guilds[index].tag
+        end
+    end
+    test.assertEqual("AH", tag)
+    -- Another officer's tag at the same moment wins on its author: as many
+    -- cards, at the same times, yet a change.
+    ours:Merge(Links.TagCard(HALL, "HL", "zz", 12))
+    tagged = same("tagged at the same moment")
+    for index = 1, #tagged.guilds do
+        if tagged.guilds[index].name == HALL then
+            tag = tagged.guilds[index].tag
+        end
+    end
+    test.assertEqual("HL", tag)
+
+    theirs:Merge(Links.HomeCard(HALL, "them", 13))
+    test.assertEqual(HALL, same("a home").home)
+
+    ours:Merge(Links.ListCard(AG, HALL, false, "me", 14))
+    test.assertEqual(1, same("unlinked").linkedCount)
+
+    -- Another guild's view on the same account is its own.
+    local hall = Links.RealmView(store, { name = HALL, realm = "Area 52" })
+    test.assertEqual(serialized(Links.RealmView(store, { name = HALL, realm = "Area 52" }, true), "cards"),
+        serialized(hall, "cards"))
+end)

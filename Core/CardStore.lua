@@ -182,7 +182,23 @@ function Store:GroupKeys(kind, keyOf)
     return keys
 end
 
+-- How many times a card of each kind was stored or dropped, in any store:
+-- kind -> count. See KindRevision.
+local kindRevisions = {}
+
+local function touched(kind)
+    kindRevisions[kind] = (kindRevisions[kind] or 0) + 1
+end
+
+-- Goes up whenever any store holds a new card of `kind` or drops one, so
+-- what's worked out from that kind's cards (in whichever partition) can be
+-- kept until it changes.
+function CardStore.KindRevision(kind)
+    return kindRevisions[kind] or 0
+end
+
 function Store:put(card)
+    touched(card.k)
     self.data[card.k] = self.data[card.k] or {}
     self.data[card.k][card.s] = { v = card.v, t = card.t, a = card.a, g = card.g, d = card.d }
     local grouping = self:grouping(card.k)
@@ -225,6 +241,7 @@ end
 -- converted cards of an origin that lost, and GuildLog's compaction, for
 -- copies another card holds everything of.
 function Store:Remove(kind, subject)
+    touched(kind)
     if self.data[kind] ~= nil then
         self.data[kind][subject] = nil
     end
