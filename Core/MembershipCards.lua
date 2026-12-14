@@ -215,16 +215,47 @@ function MembershipCards.RanksCard(guild, names, author, now)
         a = author, g = now }
 end
 
+-- Held cards' facts, as decoded once, per store's saved table: subject
+-- -> { t, a, v, facts }. A card replaced by a newer one has another
+-- time, author or value, so it's decoded afresh.
+local decoded = setmetatable({}, { __mode = "k" })
+
+-- Held member card `card`'s facts, or nil: a fresh copy each time, since
+-- callers change them.
+local function factsOfHeld(store, card)
+    local byData = store.data ~= nil and decoded[store.data] or nil
+    if byData == nil then
+        byData = {}
+        if store.data ~= nil then
+            decoded[store.data] = byData
+        end
+    end
+    local known = byData[card.s]
+    if known == nil or known.t ~= card.t or known.a ~= card.a or known.v ~= card.v then
+        known = { t = card.t, a = card.a, v = card.v, facts = MembershipCards.Decode(card.v) or false }
+        byData[card.s] = known
+    end
+    if not known.facts then
+        return nil
+    end
+    local copy = {}
+    local name, value
+    for name, value in pairs(known.facts) do
+        copy[name] = value
+    end
+    return copy
+end
+
 -- The facts `store` holds for character `key`, or nil: its guild's
 -- latest report, or that guild's newer word that it left.
 function MembershipCards.Held(store, key)
     local card = store:Get(MembershipCards.KIND, key)
-    local facts = card and MembershipCards.Decode(card.v) or nil
+    local facts = card and factsOfHeld(store, card) or nil
     if facts == nil then
         return nil
     end
     local left = store:Get(MembershipCards.KIND, MembershipCards.LeftSubject(key, facts.guild))
-    local gone = left and MembershipCards.Decode(left.v) or nil
+    local gone = left and factsOfHeld(store, left) or nil
     if gone ~= nil and gone.left ~= nil and gone.guild == facts.guild and addon.CardStore.IsNewer(left, card) then
         return gone
     end
@@ -312,8 +343,12 @@ function MembershipCards.Publish(inputs)
     end
     if inputs.full and keys[1] ~= nil then
         local left = {}
+        -- A value starts with its guild: other guilds' cards are passed
+        -- over without decoding them.
+        local ours = clean(guild) .. MembershipCards.SEPARATOR
         store:Each(MembershipCards.KIND, function(card)
-            local held = not isLeftSubject(card.s) and MembershipCards.Held(store, card.s) or nil
+            local held = not isLeftSubject(card.s) and type(card.v) == "string"
+                and string.sub(card.v, 1, #ours) == ours and MembershipCards.Held(store, card.s) or nil
             if held ~= nil and held.guild == guild and held.left == nil and inputs.members[card.s] == nil then
                 held.left, held.online = now, false
                 table.insert(left, MembershipCards.LeftCard(card.s, held, author, now))
