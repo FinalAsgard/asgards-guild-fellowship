@@ -2290,3 +2290,105 @@ test.test("an add-on refusing Guild Log copies an older one keeps sending stops 
     run(net, 1800)
     test.assertEqual(sentBefore, #newer.sent + #older.sent)
 end)
+
+-- Checksums from remembered hashes ----------------------------------------------------
+
+test.test("checksums from the store's remembered hashes equal those of its cards, however they change", function()
+    local addon = load()
+    local digests = addon.CardDigest
+    local store = addon.CardStore.Create({})
+    local kinds = { "alias", "date", "logentry" }
+    local function same(what)
+        local expected = digests.Of(store:List(kinds))
+        local remembered = digests.OfStore(store, kinds)
+        test.assertEqual(table.concat(expected.piles, ","), table.concat(remembered.piles, ","), what)
+        local sub
+        for sub = 1, digests.PILES * digests.SUB_PILES do
+            test.assertEqual(expected.subs[sub], remembered.subs[sub], what .. " sub " .. sub)
+        end
+    end
+    same("an empty store")
+    local index
+    for index = 1, 60 do
+        store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+    end
+    store:Merge(dateCard(addon, "joined", WRENCH, { time = NOW - 86400, source = "log" }))
+    same("after writes")
+    -- Merges that replace held cards, and an adopted one.
+    for index = 1, 20 do
+        test.assertTrue(store:Merge({ k = "alias", s = "player" .. index, v = "New " .. index, t = NOW + 500,
+            a = GM, g = NOW + 500 }))
+    end
+    test.assertTrue(store:Merge({ k = "alias", s = "player30", v = "Alias 30", t = NOW + 30, a = GM, g = NOW + 600,
+        d = OFFICER }))
+    same("after replacing merges")
+    for index = 40, 50 do
+        store:Remove("alias", "player" .. index)
+    end
+    same("after removals")
+    -- A card the other kinds hold isn't counted.
+    store:Write("bio", WRENCH, "Hi", WRENCH, NOW)
+    same("with other kinds held")
+end)
+
+test.test("a second checksum of an unchanged tier reuses every card's hash", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local index
+    for index = 1, 40 do
+        store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+    end
+    local hits = addon.PerfCounters.Get("checksumHits")
+    addon.CardDigest.OfStore(store, { "alias" })
+    test.assertEqual(hits, addon.PerfCounters.Get("checksumHits"), "the first pass hashes every card")
+    addon.CardDigest.OfStore(store, { "alias" })
+    test.assertEqual(hits + 40, addon.PerfCounters.Get("checksumHits"))
+    -- One changed card is hashed again; the rest are reused.
+    store:Write("alias", "player1", "Changed", OFFICER, NOW + 100)
+    local yielded = 0
+    addon.CardDigest.OfStore(store, { "alias" }, function()
+        yielded = yielded + 1
+    end)
+    test.assertEqual(hits + 79, addon.PerfCounters.Get("checksumHits"))
+    test.assertEqual(1, yielded, "yields for each card hashed")
+end)
+
+test.test("a conversation that picks cards one by one keeps checksumming the cards it carries", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    store:Write("alias", "player1", "Carried", OFFICER, NOW)
+    store:Write("alias", "player2", "Left out", OFFICER, NOW)
+    local announced
+    local sync = addon.CardSync.Create({
+        comm = {
+            Broadcast = function(_, message)
+                announced = announced or message
+                return true
+            end,
+        },
+        context = function()
+            return store, addon.CardRules.Create({ isOfficer = function()
+                return true
+            end, now = function()
+                return NOW
+            end })
+        end,
+        selfKey = function()
+            return OFFICER
+        end,
+        carriesCard = function(card)
+            return card.s == "player1"
+        end,
+        now = function()
+            return NOW
+        end,
+        after = function()
+            return false
+        end,
+    })
+    local hits = addon.PerfCounters.Get("checksumHits")
+    local digest = sync:TierDigest(store, 1)
+    local expected = addon.CardDigest.Of({ store:Get("alias", "player1") })
+    test.assertEqual(table.concat(expected.piles, ","), table.concat(digest.piles, ","))
+    test.assertEqual(hits, addon.PerfCounters.Get("checksumHits"), "not from remembered hashes")
+end)

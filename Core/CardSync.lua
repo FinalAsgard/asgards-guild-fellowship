@@ -502,6 +502,16 @@ function Sync:Publish(cards)
     end
 end
 
+-- The digest of tier `tier`'s cards this add-on holds and this
+-- conversation carries: from the store's remembered hashes, unless the
+-- conversation picks cards one by one (the Fellowship's channel).
+function Sync:TierDigest(store, tier)
+    if self.carriesCard == nil then
+        return addon.CardDigest.OfStore(store, self:TierKinds(tier), self:checkpointer())
+    end
+    return addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
+end
+
 -- The cards of tier `tier` this add-on holds and this conversation
 -- carries.
 function Sync:TierCards(store, tier)
@@ -592,7 +602,7 @@ function Sync:SendDigest(index, round)
     if index == 1 and round == 1 then
         self.prepare()
     end
-    local digest = addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
+    local digest = self:TierDigest(store, tier)
     local token = {}
     -- Each announcement is its own exchange, so a late part of an earlier
     -- one never counts toward this one.
@@ -644,7 +654,7 @@ function Sync:OnSubs(message, senderKey, store)
     if state == nil or state.phase ~= "announced" or message.tier ~= tier or message.x ~= state.x then
         return
     end
-    local digest = addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
+    local digest = self:TierDigest(store, tier)
     local wanted = addon.CardDigest.DifferingSubs(digest, message.s)
     if wanted == nil then
         return
@@ -706,7 +716,7 @@ function Sync:OnDigest(message, announcer, store)
     if not self:isTier(message.tier) or not digests.IsPiles(message.p) or self.replies[slot] ~= nil then
         return
     end
-    local digest = digests.Of(self:TierCards(store, message.tier), self:checkpointer())
+    local digest = self:TierDigest(store, message.tier)
     local piles = digests.DifferingPiles(digest.piles, message.p)
     if piles[1] == nil then
         return
@@ -732,7 +742,7 @@ function Sync:OnDigest(message, announcer, store)
             if current == nil then
                 return
             end
-            local now = digests.Of(self:TierCards(current, message.tier), self:checkpointer())
+            local now = self:TierDigest(current, message.tier)
             local differing = digests.DifferingPiles(now.piles, message.p)
             if differing[1] ~= nil then
                 self:Broadcast({ t = CardSync.TYPE_SUBS, re = announcer, tier = message.tier,

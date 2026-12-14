@@ -258,6 +258,15 @@ function Store:Each(kind, callback)
     end
 end
 
+-- Calls `callback(subject, held)` for every held card of `kind`, with its
+-- stored entry ({ v, t, a, g, d }) itself, never copied: for reading only.
+function Store:EachHeld(kind, callback)
+    local subject, held
+    for subject, held in pairs(self.data[kind] or {}) do
+        callback(subject, held)
+    end
+end
+
 -- Every held card of the given kinds (a list), sorted by kind and subject.
 function Store:List(kinds)
     local cards = {}

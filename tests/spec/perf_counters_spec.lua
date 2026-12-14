@@ -47,6 +47,7 @@ test.test("perf lines list guild sync's work since login, after the roster's", f
         "Card batches merged (guild sync and Fellowship channel): 4",
         "Roster rebuilds from cards: 0",
         "Sync checksums computed: 0",
+        "Sync checksum cache hits (card hashes reused): 0",
         "Date messages sent: 0",
         "Date messages heard: 2",
         "Linked-guild membership applies: 0",

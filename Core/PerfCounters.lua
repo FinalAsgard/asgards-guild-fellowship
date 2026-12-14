@@ -22,6 +22,7 @@ local PerfCounters = {
         { name = "rosterRebuilds", label = "Roster rebuilds from cards" },
         { name = "rebuildsSkipped", label = "Roster rebuilds skipped (no roster cards)" },
         { name = "checksums", label = "Sync checksums computed" },
+        { name = "checksumHits", label = "Sync checksum cache hits (card hashes reused)" },
         { name = "dateMessagesSent", label = "Date messages sent" },
         { name = "dateMessagesHeard", label = "Date messages heard" },
         { name = "membershipApplies", label = "Linked-guild membership applies" },
