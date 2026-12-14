@@ -38,6 +38,7 @@ local function load()
         "Core/RosterCards.lua",
         "Core/CardSync.lua",
         "Core/Migration.lua",
+        "Core/GuildLog.lua",
         "Core/PerfCounters.lua"
     )
 end
@@ -277,9 +278,9 @@ local function deliver(net)
     for index = 1, #order do
         local item = order[index]
         if item.to.online and math.random() >= net.drop then
-            item.to.sync:Receive(copy(item.message), item.from)
+            item.to.sync:Receive(copy(item.message), item.from, item.officer)
             if math.random() < net.repeats then
-                item.to.sync:Receive(copy(item.message), item.from)
+                item.to.sync:Receive(copy(item.message), item.from, item.officer)
             end
         end
     end
@@ -2213,3 +2214,79 @@ test.test("dates shared together go out as one batch, chunked when large, and se
         run(net, 2)
         test.assertEqual(#many, #hammer.store:List({ "date" }) - #cards, "every one heard")
     end)
+
+-- Guild Log compaction -------------------------------------------------------------
+
+-- `node` is an officer's add-on, reached on the officer channel too.
+local function officerChannel(net, node)
+    node.sync.selfIsOfficer = function()
+        return true
+    end
+    node.sync.sendOfficers = function(message, live)
+        local sent = copy(message)
+        table.insert(node.sent, { message = sent, at = net.time, officer = true })
+        local other
+        for other = 1, #net.nodes do
+            if net.nodes[other] ~= node then
+                table.insert(net.flight, { to = net.nodes[other], from = node.key, message = sent, live = live,
+                    officer = true })
+            end
+        end
+        return true
+    end
+end
+
+test.test("an add-on refusing Guild Log copies an older one keeps sending stops after its rounds", function()
+    local addon = load()
+    local net = newNet()
+    local newer = join(net, addon, OFFICER)
+    local older = join(net, addon, GM)
+    officerChannel(net, newer)
+    officerChannel(net, older)
+    -- The newer add-on drops copies and refuses them; the older one doesn't.
+    newer.rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return RANKS[key] ~= nil and RANKS[key] <= 1
+        end,
+        now = function()
+            return net.time
+        end,
+        compacted = function(card)
+            return addon.GuildLog.Compacted(newer.store, card)
+        end,
+    })
+    local q = math.floor(NOW / 3600) * 3600 - 86400
+    local entry = { type = "promote", character = WRENCH, actor = OFFICER, toRank = 2, at = q,
+        tolerance = 7200, source = "log" }
+    local kept = addon.GuildLog.CardFor(entry, OFFICER, NOW - 100)
+    entry.at = q + 3600
+    local copied = addon.GuildLog.CardFor(entry, GM, NOW - 50)
+    newer.store:Merge(copy(kept))
+    older.store:Merge(copy(kept))
+    older.store:Merge(copy(copied))
+
+    local function officerDigests(node)
+        local count = 0
+        local index
+        for index = 1, #node.sent do
+            local message = node.sent[index].message
+            if message.t == addon.CardSync.TYPE_DIGEST and message.tier == addon.CardRules.OFFICER_TIER then
+                count = count + 1
+            end
+        end
+        return count
+    end
+    newer.sync:Start()
+    older.sync:Start()
+    run(net, 1800)
+    test.assertEqual(nil, newer.store:Get("logentry", copied.s), "never kept")
+    test.assertTrue(newer.sync.caughtUp, "the newer add-on finished")
+    test.assertTrue(older.sync.caughtUp, "and so did the older one")
+    test.assertTrue(officerDigests(newer) > 1, "the copy kept the officers' tier differing")
+    test.assertTrue(officerDigests(newer) <= addon.CardSync.MAX_ROUNDS, "rounds: " .. officerDigests(newer))
+    test.assertTrue(officerDigests(older) <= addon.CardSync.MAX_ROUNDS, "rounds: " .. officerDigests(older))
+    -- And then quiet.
+    local sentBefore = #newer.sent + #older.sent
+    run(net, 1800)
+    test.assertEqual(sentBefore, #newer.sent + #older.sent)
+end)

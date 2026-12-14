@@ -156,6 +156,7 @@ local CardRules = {
     REFUSED_NO_CLOCK = "the server time isn't known yet",
     REFUSED_VALUE = "its value is invalid",
     REFUSED_NOT_ORIGIN = "it was converted by an officer whose official roster lost",
+    REFUSED_COMPACTED = "another card already holds everything this Guild Log copy does",
     -- The origin's subject: there's one per guild.
     ORIGIN_SUBJECT = "guild",
     -- The value time of every card converted from v1 data: older than any
@@ -346,6 +347,11 @@ function CardRules.Create(options)
         ourGuild = options.ourGuild or function()
             return nil
         end,
+        -- Whether a Guild Log entry card is a copy compaction drops
+        -- (GuildLog.Compacted).
+        compacted = options.compacted or function()
+            return false
+        end,
     }, Rules)
 end
 
@@ -470,6 +476,9 @@ function Rules:Judge(card)
         if origin ~= nil and addon.CardStore.FirstAuthor(origin) ~= addon.CardStore.FirstAuthor(card) then
             return false, CardRules.REFUSED_NOT_ORIGIN
         end
+    end
+    if card.k == CardRules.KIND_LOG_ENTRY and self.compacted(card) then
+        return false, CardRules.REFUSED_COMPACTED
     end
     if writer == CardRules.WRITER_SELF and card.a ~= card.s then
         return false, CardRules.REFUSED_NOT_SELF

@@ -133,12 +133,53 @@ function Store:grouping(kind)
     return kinds and kinds[kind]
 end
 
-local function addToGroup(grouping, subject)
-    local key = grouping.keyOf(subject)
+-- Takes `subject` out of the group it was in.
+local function leaveGroup(grouping, subject)
+    local key = grouping.keys[subject]
+    if key ~= nil then
+        grouping.groups[key][subject] = nil
+        grouping.keys[subject] = nil
+    end
+end
+
+-- Puts `subject`, held as `held`, in its group.
+local function addToGroup(grouping, subject, held)
+    leaveGroup(grouping, subject)
+    local key = grouping.keyOf(subject, held)
     if key ~= nil then
         grouping.groups[key] = grouping.groups[key] or {}
         grouping.groups[key][subject] = true
+        grouping.keys[subject] = key
     end
+end
+
+-- `kind`'s grouping by `keyOf`, made on first use.
+function Store:grouped(kind, keyOf)
+    local grouping = self:grouping(kind)
+    if grouping == nil then
+        groupings[self.data] = groupings[self.data] or {}
+        grouping = { keyOf = keyOf, groups = {}, keys = {} }
+        groupings[self.data][kind] = grouping
+        local subject, held
+        for subject, held in pairs(self.data[kind] or {}) do
+            addToGroup(grouping, subject, held)
+        end
+    end
+    return grouping
+end
+
+-- Every key that some held card of `kind` is grouped under (see Group),
+-- sorted.
+function Store:GroupKeys(kind, keyOf)
+    local keys = {}
+    local key, members
+    for key, members in pairs(self:grouped(kind, keyOf).groups) do
+        if next(members) ~= nil then
+            table.insert(keys, key)
+        end
+    end
+    table.sort(keys)
+    return keys
 end
 
 function Store:put(card)
@@ -146,7 +187,7 @@ function Store:put(card)
     self.data[card.k][card.s] = { v = card.v, t = card.t, a = card.a, g = card.g, d = card.d }
     local grouping = self:grouping(card.k)
     if grouping ~= nil then
-        addToGroup(grouping, card.s)
+        addToGroup(grouping, card.s, self.data[card.k][card.s])
     end
 end
 
@@ -181,33 +222,25 @@ function Store:Merge(card)
 end
 
 -- Drops the card held for (kind, subject): only Migration does, for the
--- converted cards of an origin that lost.
+-- converted cards of an origin that lost, and GuildLog's compaction, for
+-- copies another card holds everything of.
 function Store:Remove(kind, subject)
     if self.data[kind] ~= nil then
         self.data[kind][subject] = nil
     end
     local grouping = self:grouping(kind)
-    local key = grouping and grouping.keyOf(subject)
-    if key ~= nil and grouping.groups[key] ~= nil then
-        grouping.groups[key][subject] = nil
+    if grouping ~= nil then
+        leaveGroup(grouping, subject)
     end
 end
 
--- Calls `callback(card)` for every held card of `kind` whose subject
--- `keyOf(subject)` maps to `key`, without walking the kind's other cards.
--- `keyOf` must depend on the subject alone, and be the same function on
--- every call for a kind: the first call groups the kind's cards with it.
+-- Calls `callback(card)` for every held card of `kind` that
+-- `keyOf(subject, held)` (`held` the stored { v, t, a, g, d }) maps to
+-- `key`, without walking the kind's other cards. `keyOf` must be the same
+-- function on every call for a kind: the first call groups the kind's
+-- cards with it, and each card is grouped again when it's replaced.
 function Store:Group(kind, keyOf, key, callback)
-    local grouping = self:grouping(kind)
-    if grouping == nil then
-        groupings[self.data] = groupings[self.data] or {}
-        grouping = { keyOf = keyOf, groups = {} }
-        groupings[self.data][kind] = grouping
-        local subject
-        for subject in pairs(self.data[kind] or {}) do
-            addToGroup(grouping, subject)
-        end
-    end
+    local grouping = self:grouped(kind, keyOf)
     local subject
     for subject in pairs(grouping.groups[key] or {}) do
         local card = self:Get(kind, subject)

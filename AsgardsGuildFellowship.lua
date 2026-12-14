@@ -5438,8 +5438,9 @@ if clientProfile.supported then
         local index
         for index = 1, #entries do
             local card = addon.GuildLog.CardFor(entries[index], author, now)
-            if roster.store:Merge(card) then
+            if not addon.GuildLog.Compacted(roster.store, card) and roster.store:Merge(card) then
                 table.insert(cards, card)
+                addon.GuildLog.Compact(roster.store, entries[index].character)
             end
         end
         cardSync:Send(cards)
@@ -5463,6 +5464,18 @@ if clientProfile.supported then
             end
         end
         local log = guildLogOf()
+        local roster = entries[1] ~= nil and rosterCardsOf() or nil
+        if roster ~= nil then
+            -- A better card heard may hold everything an older one does.
+            local compacted = {}
+            for index = 1, #entries do
+                local character = entries[index] and entries[index].character
+                if character ~= nil and not compacted[character] then
+                    compacted[character] = true
+                    addon.GuildLog.Compact(roster.store, character)
+                end
+            end
+        end
         if entries[1] ~= nil and log ~= nil then
             local _, changed = log:Merge(entries)
             if changed ~= nil and changed[1] ~= nil then
@@ -5487,10 +5500,13 @@ if clientProfile.supported then
         local index
         for index = 1, #entries do
             local card = addon.GuildLog.CardFor(entries[index], author, now)
-            if roster.store:Get(card.k, card.s) == nil then
+            if roster.store:Get(card.k, card.s) == nil and not addon.GuildLog.Compacted(roster.store, card) then
                 roster.store:Merge(card)
             end
         end
+        -- Copies held from before v1.3.1; heard cards are compacted as they
+        -- arrive.
+        addon.GuildLog.CompactOnce(roster.store)
         local checks = promotions.checks()
         local records = checks and checks:Snapshot() or {}
         for index = 1, #records do
@@ -5815,6 +5831,10 @@ if clientProfile.supported then
         ourGuild = function()
             local guild = rosterController:QuietContext()
             return guild and guild.name or nil
+        end,
+        compacted = function(card)
+            local roster = rosterCardsOf()
+            return roster ~= nil and addon.GuildLog.Compacted(roster.store, card)
         end,
     })
     -- Every member's guild note, from the live roster: key -> text.

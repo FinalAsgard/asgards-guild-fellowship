@@ -501,6 +501,174 @@ function GuildLog.EntryOf(card)
     return entry
 end
 
+-- Compaction ------------------------------------------------------------------------
+
+-- Add-ons before v1.3.1 shared an event again each time a read of the game
+-- log moved its time, so one event can be held as several cards. A copy is
+-- dropped when another card held about the same event holds everything it
+-- does, at a time no worse (Covers): compaction, never pruning. Every
+-- officer's add-on runs the same rule on the cards it holds (Compact), and
+-- refuses a copy it would drop when it's sent again (Compacted).
+
+-- The facts besides the time a copy must not hold more of.
+local FACTS = { "name", "actor", "actorName", "fromRank", "toRank", "rankName", "from", "to" }
+
+-- The character a log entry card is about: compaction's group.
+local function characterOf(subject, held)
+    local entry = held ~= nil and GuildLog.EntryOf({ s = subject, v = held.v }) or nil
+    return entry and entry.character
+end
+
+-- Log:separated, among `entries`.
+local function separatedIn(entries, a, b)
+    if a.source ~= GuildLog.SOURCE_LIVE or b.source ~= GuildLog.SOURCE_LIVE then
+        return false
+    end
+    local low, high = math.min(a.at, b.at), math.max(a.at, b.at)
+    local index
+    for index = 1, #entries do
+        local other = entries[index]
+        if (other.type ~= a.type or other.to ~= a.to) and other.at > low and other.at < high then
+            return true
+        end
+    end
+    return false
+end
+
+-- Whether entry `kept` holds everything entry `copy` does about one event:
+-- the same type, character and change, every fact `copy` has the same,
+-- within either's tolerance, at a time no worse (betterTime), and not two
+-- live sightings with another event between them (`entries`: every entry
+-- held about the character).
+function GuildLog.Covers(kept, copy, entries)
+    if kept.type ~= copy.type or kept.character ~= copy.character or kept.to ~= copy.to
+        or kept.from ~= copy.from
+    then
+        return false
+    end
+    local index
+    for index = 1, #FACTS do
+        local fact = FACTS[index]
+        if copy[fact] ~= nil and kept[fact] ~= copy[fact] then
+            return false
+        end
+    end
+    local tolerance = math.max(kept.tolerance or GuildLog.LIVE_TOLERANCE, copy.tolerance or GuildLog.LIVE_TOLERANCE)
+    if math.abs(kept.at - copy.at) > tolerance or betterTime(copy, kept) then
+        return false
+    end
+    return not separatedIn(entries or {}, kept, copy)
+end
+
+-- The log entry cards `store` holds about `character`: { card, entry }.
+local function heldAbout(store, character)
+    local held = {}
+    store:Group(GuildLog.CARD_KIND, characterOf, character, function(card)
+        local entry = GuildLog.EntryOf(card)
+        if entry ~= nil then
+            table.insert(held, { card = card, entry = entry })
+        end
+    end)
+    return held
+end
+
+local function entriesOf(held)
+    local entries = {}
+    local index
+    for index = 1, #held do
+        entries[index] = held[index].entry
+    end
+    return entries
+end
+
+-- The better time first, then the lesser subject: the same order on every
+-- add-on.
+local function bestFirst(a, b)
+    if betterTime(a.entry, b.entry) then
+        return true
+    end
+    if betterTime(b.entry, a.entry) then
+        return false
+    end
+    return a.card.s < b.card.s
+end
+
+-- Drops from card store `store` every log entry card about `character`
+-- that a card it keeps Covers, best first. Returns how many it dropped.
+function GuildLog.Compact(store, character)
+    local held = heldAbout(store, character)
+    table.sort(held, bestFirst)
+    local entries = entriesOf(held)
+    local kept = {}
+    local dropped = 0
+    local index, keptIndex
+    for index = 1, #held do
+        local covered = false
+        for keptIndex = 1, #kept do
+            if GuildLog.Covers(kept[keptIndex].entry, held[index].entry, entries) then
+                covered = true
+                break
+            end
+        end
+        if covered then
+            store:Remove(GuildLog.CARD_KIND, held[index].card.s)
+            dropped = dropped + 1
+        else
+            table.insert(kept, held[index])
+        end
+    end
+    if dropped > 0 and addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump("logCompacted", dropped)
+    end
+    return dropped
+end
+
+-- Compacts every character's log entry cards in `store`. `checkpoint`,
+-- when given, is called after each character. Returns how many it dropped.
+function GuildLog.CompactAll(store, checkpoint)
+    local characters = store:GroupKeys(GuildLog.CARD_KIND, characterOf)
+    local dropped = 0
+    local index
+    for index = 1, #characters do
+        dropped = dropped + GuildLog.Compact(store, characters[index])
+        if checkpoint ~= nil then
+            checkpoint()
+        end
+    end
+    return dropped
+end
+
+-- The saved card tables CompactOnce compacted this session.
+local compactedOnce = setmetatable({}, { __mode = "k" })
+
+-- CompactAll, the first time this session for `store`'s saved cards.
+-- Returns how many it dropped.
+function GuildLog.CompactOnce(store, checkpoint)
+    if compactedOnce[store.data] then
+        return 0
+    end
+    compactedOnce[store.data] = true
+    return GuildLog.CompactAll(store, checkpoint)
+end
+
+-- Whether log entry card `card` is a copy Compact drops: another card held
+-- in `store` about its event Covers it.
+function GuildLog.Compacted(store, card)
+    local entry = GuildLog.EntryOf(card)
+    if entry == nil then
+        return false
+    end
+    local held = heldAbout(store, entry.character)
+    local entries = entriesOf(held)
+    local index
+    for index = 1, #held do
+        if held[index].card.s ~= card.s and GuildLog.Covers(held[index].entry, entry, entries) then
+            return true
+        end
+    end
+    return false
+end
+
 -- What happened, in words: "Joined", "Invited", "Left", "Kicked",
 -- "Promoted to Officer", "Demoted to Member". `rankName(index)` names a
 -- rank by its index (nil when unknown); the name the game gave is used

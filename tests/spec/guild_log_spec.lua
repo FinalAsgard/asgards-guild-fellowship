@@ -1357,3 +1357,173 @@ test.test("an alt the Discord bridge linked reads as a sentence", function()
     end
     test.assertEqual("Bridge: Zelbank linked to Zel (same Battle.net as Zelwindran)", table.concat(words))
 end)
+
+-- Compaction ----------------------------------------------------------------------
+
+local function compactLoad()
+    return test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/CardStore.lua", "Core/CardRules.lua",
+        "Core/PerfCounters.lua")
+end
+
+-- One event's records, as add-ons before v1.3.1 shared them: the first
+-- read's card, copies from later reads, one copy holding a fact the first
+-- lacks, and a live sighting without the actor.
+local function promotionCards(GuildLog)
+    local q = math.floor(NOW / HOUR) * HOUR - 3 * DAY
+    local function entry(fields)
+        local record = { type = "promote", character = "bolt", actor = "toolbox", toRank = 2, fromRank = 3,
+            rankName = "Veteran", name = "Bolt", tolerance = 2 * HOUR, source = "log", at = q }
+        local field, value
+        -- `false` leaves the field out.
+        for field, value in pairs(fields) do
+            if value == false then
+                record[field] = nil
+            else
+                record[field] = value
+            end
+        end
+        return record
+    end
+    local function card(fields, author)
+        return GuildLog.CardFor(entry(fields), author or "toolbox", NOW)
+    end
+    return {
+        kept = card({}),
+        copy = card({ at = q + HOUR }, "boss"),
+        lesser = card({ at = q + 2 * HOUR, rankName = false, name = false }),
+        richer = card({ at = q + 1800, actorName = "Toolbox" }, "boss"),
+        live = card({ at = q + 600, source = "live", actor = false, fromRank = false, toRank = false,
+            rankName = false }),
+        other = GuildLog.CardFor({ type = "join", character = "nail", at = q, tolerance = 2 * HOUR, source = "log" },
+            "toolbox", NOW),
+        later = card({ at = q + 2 * DAY }),
+    }
+end
+
+-- Every entry `log` holds, field by field.
+local function logText(log)
+    local lines = {}
+    local entries = log:Entries()
+    local index
+    for index = 1, #entries do
+        local fields = {}
+        local field, value
+        for field, value in pairs(entries[index]) do
+            table.insert(fields, field .. "=" .. tostring(value))
+        end
+        table.sort(fields)
+        table.insert(lines, table.concat(fields, ","))
+    end
+    table.sort(lines)
+    return table.concat(lines, "\n")
+end
+
+-- The log an officer's add-on builds from `cards`, one heard at a time.
+local function logFrom(GuildLog, cards)
+    local log = GuildLog.Create({})
+    local index
+    for index = 1, #cards do
+        log:Merge({ GuildLog.EntryOf(cards[index]) })
+    end
+    return log
+end
+
+local function heldSubjects(store)
+    local subjects = {}
+    store:Each("logentry", function(card)
+        table.insert(subjects, card.s)
+    end)
+    table.sort(subjects)
+    return table.concat(subjects, " ")
+end
+
+test.test("compaction keeps the better-time card and every card holding a fact, and drops only bare copies", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local cards = promotionCards(GuildLog)
+    local order = { cards.kept, cards.copy, cards.lesser, cards.richer, cards.live, cards.other, cards.later }
+    local store = addon.CardStore.Create({})
+    local index
+    for index = 1, #order do
+        test.assertTrue(store:Merge(order[index]))
+    end
+    local before = logText(logFrom(GuildLog, order))
+
+    test.assertEqual(2, GuildLog.CompactAll(store))
+    test.assertEqual(nil, store:Get("logentry", cards.copy.s), "a copy at a worse time")
+    test.assertEqual(nil, store:Get("logentry", cards.lesser.s), "one holding less")
+    test.assertTrue(store:Get("logentry", cards.kept.s) ~= nil, "the better time")
+    test.assertTrue(store:Get("logentry", cards.richer.s) ~= nil, "a copy holding a fact the better one lacks")
+    test.assertTrue(store:Get("logentry", cards.live.s) ~= nil, "the live sighting, without the actor")
+    test.assertTrue(store:Get("logentry", cards.other.s) ~= nil, "another character's")
+    test.assertTrue(store:Get("logentry", cards.later.s) ~= nil, "another promotion, days apart")
+    test.assertEqual(2, addon.PerfCounters.Get("logCompacted"))
+
+    -- The Guild Log built from what's left reads the same, field for field.
+    local left = {}
+    store:Each("logentry", function(card)
+        table.insert(left, card)
+    end)
+    table.sort(left, function(a, b)
+        return a.s < b.s
+    end)
+    test.assertEqual(before, logText(logFrom(GuildLog, left)))
+    -- Compacting again drops nothing.
+    test.assertEqual(0, GuildLog.CompactAll(store))
+end)
+
+test.test("every add-on compacts the same cards the same way, in whatever order they arrived", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local cards = promotionCards(GuildLog)
+    local all = { cards.kept, cards.copy, cards.lesser, cards.richer, cards.live, cards.other, cards.later }
+    local expected
+    local seedNumber
+    for seedNumber = 1, 20 do
+        math.randomseed(seedNumber)
+        local store = addon.CardStore.Create({})
+        local order = {}
+        local index
+        for index = 1, #all do
+            table.insert(order, math.random(#order + 1), all[index])
+        end
+        -- Compacted as each arrives, as an officer's add-on does.
+        for index = 1, #order do
+            if not GuildLog.Compacted(store, order[index]) then
+                store:Merge(order[index])
+                GuildLog.Compact(store, GuildLog.EntryOf(order[index]).character)
+            end
+        end
+        local result = heldSubjects(store)
+        expected = expected or result
+        test.assertEqual(expected, result, "seed " .. seedNumber)
+    end
+end)
+
+test.test("a dropped copy sent again is refused, and a card holding something new isn't", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local cards = promotionCards(GuildLog)
+    local store = addon.CardStore.Create({})
+    store:Merge(cards.kept)
+    store:Merge(cards.copy)
+    GuildLog.CompactAll(store)
+    local rules = addon.CardRules.Create({
+        isOfficer = function()
+            return true
+        end,
+        now = function()
+            return NOW
+        end,
+        compacted = function(card)
+            return GuildLog.Compacted(store, card)
+        end,
+    })
+
+    local ok, why = rules:Judge(cards.copy)
+    test.assertFalse(ok)
+    test.assertEqual(addon.CardRules.REFUSED_COMPACTED, why)
+    test.assertTrue(rules:Judge(cards.richer), "holds the actor's name")
+    test.assertTrue(rules:Judge(cards.later), "another event")
+    test.assertTrue(rules:Judge(cards.kept), "the kept card itself")
+end)

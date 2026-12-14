@@ -1146,3 +1146,72 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel, en
             end
         end
     end)
+
+-- Guild Log compaction ------------------------------------------------------------
+
+test.test("two officers' add-ons compact Guild Log copies and end with the same officers' checksums", function()
+    local channel = fixtures.newChannel()
+    local gm = login(channel, "Grandmaster-Area52")
+    local tool = login(channel, "Toolbox-Area52")
+    local hammer = login(channel, "Hammer-Area52")
+    settle(channel, { gm, tool, hammer }, 20, 30)
+
+    -- Copies of one promotion, as add-ons before v1.3.1 shared them: each
+    -- officer holds some.
+    local GuildLog = gm.addon.GuildLog
+    local _, _, normalizer = gm.addon.rosterController:QuietContext()
+    local wrench, gmKey, toolKey = normalizer:Key("Wrench-Area52"), normalizer:Key("Grandmaster-Area52"),
+        normalizer:Key("Toolbox-Area52")
+    local q = math.floor(gm.time / 3600) * 3600 - 3 * 86400
+    local function card(at, author, extra)
+        local entry = { type = "promote", character = wrench, actor = toolKey, toRank = 2, fromRank = 3,
+            rankName = "Veteran", at = at, tolerance = 7200, source = "log" }
+        local field, value
+        for field, value in pairs(extra or {}) do
+            entry[field] = value
+        end
+        return GuildLog.CardFor(entry, author, q + 3 * 3600)
+    end
+    local kept = card(q, toolKey)
+    local copied = card(q + 3600, gmKey)
+    local lesser = GuildLog.CardFor({ type = "promote", character = wrench, actor = toolKey, toRank = 2,
+        at = q + 7200, tolerance = 7200, source = "log" }, toolKey, q + 3 * 3600)
+    local richer = card(q + 1800, gmKey, { actorName = "Toolbox-Area52" })
+    local function hold(world, cards)
+        local store = world.addon.CardStore.Create(partitionOf(world):GetCards())
+        local index
+        for index = 1, #cards do
+            test.assertTrue(store:Merge(cards[index]))
+        end
+    end
+    hold(gm, { kept, copied, richer })
+    hold(tool, { copied, lesser })
+
+    -- Both reload, compact what they hold, and catch up with each other.
+    logOff(channel, gm)
+    logOff(channel, tool)
+    gm = login(channel, "Grandmaster-Area52", { database = gm.database })
+    tool = login(channel, "Toolbox-Area52", { database = tool.database })
+    -- A second at a time, so each answer is heard within its window.
+    settle(channel, { gm, tool, hammer }, 400, 1)
+
+    local function officersDigest(world)
+        local store = world.addon.CardStore.Create(partitionOf(world):GetCards())
+        local digest = world.addon.CardDigest.Of(store:List({ "logentry", "tick" }))
+        return table.concat(digest.piles, ",")
+    end
+    local function holds(world, held)
+        return world.addon.CardStore.Create(partitionOf(world):GetCards()):Get("logentry", held.s) ~= nil
+    end
+    test.assertEqual(officersDigest(gm), officersDigest(tool))
+    local _, world
+    for _, world in ipairs({ gm, tool }) do
+        test.assertTrue(holds(world, kept), "the better time")
+        test.assertTrue(holds(world, richer), "the copy with the actor's name")
+        test.assertFalse(holds(world, copied), "a bare copy")
+        test.assertFalse(holds(world, lesser), "a copy holding less")
+    end
+    test.assertTrue(gm.addon.PerfCounters.Get("logCompacted") >= 1)
+    -- A member's add-on never holds the officers' cards.
+    test.assertEqual(nil, next(partitionOf(hammer):GetCards().logentry or {}))
+end)

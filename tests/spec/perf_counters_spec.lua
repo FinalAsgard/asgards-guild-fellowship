@@ -50,6 +50,7 @@ test.test("perf lines list guild sync's work since login, after the roster's", f
         "Date messages sent: 0",
         "Date messages heard: 2",
         "Linked-guild membership applies: 0",
+        "Guild Log cards compacted: 0",
     }
     local last
     local index

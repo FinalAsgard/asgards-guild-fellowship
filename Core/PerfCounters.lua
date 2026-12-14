@@ -25,6 +25,7 @@ local PerfCounters = {
         { name = "dateMessagesSent", label = "Date messages sent" },
         { name = "dateMessagesHeard", label = "Date messages heard" },
         { name = "membershipApplies", label = "Linked-guild membership applies" },
+        { name = "logCompacted", label = "Guild Log cards compacted" },
     },
 }
 addon.PerfCounters = PerfCounters
