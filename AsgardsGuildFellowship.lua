@@ -108,6 +108,36 @@ local promotions = {
         return nil
     end,
 }
+-- Catch-up's conversions of older officer data to cards (requirements,
+-- settings, dates, the Guild Log and ticks): each step's source on its last
+-- run this session, per saved card table.
+promotions.converted = setmetatable({}, { __mode = "k" })
+-- Whether catch-up's conversion `step` into `store` has its source changed
+-- since its last run, the source being every value after `step` (saved
+-- tables and their revisions). Unchanged, every card it would merge is
+-- already held, or was replaced by a newer one.
+promotions.sourceChanged = function(store, step, ...)
+    local runs = promotions.converted[store.data]
+    if runs == nil then
+        runs = {}
+        promotions.converted[store.data] = runs
+    end
+    local count, last = select("#", ...), runs[step]
+    if last ~= nil and last.n == count then
+        local index
+        for index = 1, count do
+            if last[index] ~= select(index, ...) then
+                last = nil
+                break
+            end
+        end
+        if last ~= nil then
+            return false
+        end
+    end
+    runs[step] = { n = count, ... }
+    return true
+end
 local guildGreet, greetPrompts, guildRecruit, recruitPrompts, officerAuthority, slowModeConfig
 -- The releases guildmates' add-ons run, from their messages. Kept on the
 -- add-on, since this file is at Lua's limit of top-level locals.
@@ -4367,12 +4397,20 @@ if clientProfile.supported then
     -- The officers' dates this add-on held before guild sync v2, as its own
     -- copy of their cards, so catching up compares and carries them.
     datesToCards = function()
-        local guild, partition = rosterController:QuietContext()
+        local guild, partition, normalizer = rosterController:QuietContext()
         local roster = rosterCardsOf()
         if guild == nil or roster == nil then
             return
         end
-        local facts = datesOf(partition):Facts()
+        local dates = datesOf(partition)
+        -- Only officers' dates go: a rank change can change whose those are.
+        rosterController:LiveMembers(normalizer)
+        if not promotions.sourceChanged(roster.store, "dates", dates.saved, dates:Revision(),
+            rosterController:RosterVersion())
+        then
+            return
+        end
+        local facts = dates:Facts()
         local index
         for index = 1, #facts do
             roster.store:Merge(addon.MembershipDates.CardFor(facts[index]))
@@ -4713,6 +4751,11 @@ if clientProfile.supported then
         -- ours, with the same IDs and stamps, so the other guilds see them.
         local guild = rosterController:QuietContext()
         local _, _, linked = promotions.guildOf(false)
+        if not promotions.sourceChanged(roster.store, "requirements", requirements.saved, requirements:Revision(),
+            guild and guild.name, linked)
+        then
+            return
+        end
         local records = requirements:Snapshot()
         local index
         for index = 1, #records do
@@ -5531,19 +5574,37 @@ if clientProfile.supported then
         if roster == nil or log == nil or author == nil or now == nil then
             return
         end
-        local entries = log:Entries()
         local index
-        for index = 1, #entries do
-            local card = addon.GuildLog.CardFor(entries[index], author, now)
-            if roster.store:Get(card.k, card.s) == nil and not addon.GuildLog.Compacted(roster.store, card) then
-                roster.store:Merge(card)
+        if promotions.sourceChanged(roster.store, "log", log.entries, log:Revision(), author) then
+            local entries = log:Entries()
+            for index = 1, #entries do
+                -- Only an entry no card holds yet is made one.
+                if roster.store:Value(addon.GuildLog.CARD_KIND, addon.GuildLog.SubjectFor(entries[index])) == nil
+                then
+                    local card = addon.GuildLog.CardFor(entries[index], author, now)
+                    if not addon.GuildLog.Compacted(roster.store, card) then
+                        roster.store:Merge(card)
+                    end
+                end
             end
         end
         -- Copies held from before v1.3.1; heard cards are compacted as they
         -- arrive.
         addon.GuildLog.CompactOnce(roster.store)
         local checks = promotions.checks()
-        local records = checks and checks:Snapshot() or {}
+        if checks == nil then
+            return
+        end
+        -- Only current ticks go: a rank change, or a date that starts a new
+        -- stint at a rank, can change which those are.
+        local _, partition, normalizer = rosterController:QuietContext()
+        rosterController:LiveMembers(normalizer)
+        if not promotions.sourceChanged(roster.store, "ticks", checks.saved, checks:Revision(),
+            datesOf(partition):Revision(), rosterController:RosterVersion())
+        then
+            return
+        end
+        local records = checks:Snapshot()
         for index = 1, #records do
             roster.store:Merge(addon.PromotionChecks.CardFor(records[index]))
         end
@@ -6606,6 +6667,14 @@ if clientProfile.supported then
         end
         local scopes = { recruit = guildRecruit:Config(), welcome = guildWelcome:Config(),
             [addon.SlowModeConfig.SCOPE] = slowModeConfig:Config() }
+        local welcomed = partition:GetWelcomeLedger().welcomed
+        local recruit, welcome, slow = scopes.recruit, scopes.welcome, scopes[addon.SlowModeConfig.SCOPE]
+        if not promotions.sourceChanged(roster.store, "settings", recruit and recruit.settings,
+            recruit and recruit:Revision(), welcome and welcome.settings, welcome and welcome:Revision(),
+            slow and slow.settings, slow and slow:Revision(), welcomed, addon.GuildWelcome.WelcomedRevision(welcomed))
+        then
+            return
+        end
         local scope, config, name, entry
         for scope, config in pairs(scopes) do
             for name, entry in pairs(config and config:Changes() or {}) do
@@ -6613,7 +6682,7 @@ if clientProfile.supported then
             end
         end
         local key, record
-        for key, record in pairs(partition:GetWelcomeLedger().welcomed) do
+        for key, record in pairs(welcomed) do
             if type(record) == "table" and type(record.at) == "number" and type(record.by) == "string"
                 and type(record.main) == "string"
             then

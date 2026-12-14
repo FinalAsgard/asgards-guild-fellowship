@@ -263,6 +263,13 @@ function Controller:AuditStamp(partition)
     return partition.key .. "#" .. tostring(self.dataRevision or 0) .. "#" .. tostring(self.rosterVersion or 0)
 end
 
+-- Changes whenever what the roster says about anyone (notes, ranks,
+-- levels) changes, as part of AuditStamp. Read the roster (LiveMembers)
+-- first, so a new update is counted.
+function Controller:RosterVersion()
+    return self.rosterVersion or 0
+end
+
 -- `/agf rescan` and the Guild Roster's Rescan.
 function Controller:Rescan()
     if self.scheduler:IsRunning() then

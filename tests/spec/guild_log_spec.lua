@@ -1527,3 +1527,120 @@ test.test("a dropped copy sent again is refused, and a card holding something ne
     test.assertTrue(rules:Judge(cards.later), "another event")
     test.assertTrue(rules:Judge(cards.kept), "the kept card itself")
 end)
+
+-- Catch-up's conversions -------------------------------------------------------
+
+-- The kinds catch-up's conversions make cards of.
+local CONVERTED_KINDS = { "logentry", "date", "rankreq", "tick", "setting", "welcomed" }
+
+-- Every converted kind's cards in `cards` (a partition's saved cards), as
+-- subject -> value per kind, packed to compare.
+local function convertedValues(addon, cards)
+    local values = {}
+    local index
+    for index = 1, #CONVERTED_KINDS do
+        local kind = CONVERTED_KINDS[index]
+        values[kind] = {}
+        local subject, held
+        for subject, held in pairs(cards[kind] or {}) do
+            values[kind][subject] = held.v
+        end
+    end
+    return addon.SettingCards.Pack(values)
+end
+
+-- How many cards catch-up's conversions make while `run` runs.
+local function cardsMade(addon, run)
+    local made = 0
+    local modules = { addon.GuildLog, addon.MembershipDates, addon.RankRequirements, addon.PromotionChecks,
+        addon.RecruitConfig, addon.GuildWelcome }
+    local originals = {}
+    local index
+    for index = 1, #modules do
+        originals[index] = modules[index].CardFor
+        modules[index].CardFor = function(...)
+            made = made + 1
+            return originals[index](...)
+        end
+    end
+    run()
+    for index = 1, #modules do
+        modules[index].CardFor = originals[index]
+    end
+    return made
+end
+
+for profileIndex = 1, #fixtures.PROFILES do
+    local profile = fixtures.PROFILES[profileIndex]
+
+    test.test(profile .. " catch-up converts an officer's older data once, and again only what changed", function()
+        local world, addon = loggedIn(profile, { setup = function(world)
+            world.guildEvents = {
+                { "promote", "Boss", "Bolt", "Member", 0, 0, 2, 3 },
+                { "join", "Bolt", nil, nil, 0, 0, 3, 3 },
+            }
+        end })
+        fixtures.fire(world, "GUILD_EVENT_LOG_UPDATE")
+        fixtures.runTimers(world)
+        local guild, partition = addon.rosterController:QuietContext()
+        local selfKey = addon.rosterController:SelfKey()
+        local cards = partition:GetCards()
+        local prepare = addon.cardSync.prepare
+        prepare()
+        local held = convertedValues(addon, cards)
+        test.assertTrue(next(cards.logentry or {}) ~= nil, "the log is held as cards")
+        test.assertTrue(next(cards.date or {}) ~= nil, "so are its dates")
+
+        -- Nothing changed: nothing is made, and nothing changes.
+        test.assertEqual(0, cardsMade(addon, prepare))
+        test.assertEqual(0, cardsMade(addon, addon.cardSync.onCaughtUp))
+        test.assertEqual(held, convertedValues(addon, cards))
+
+        -- Each source changed (as older data would be, with no card of its
+        -- own): converted on the next run.
+        local function isOfficer()
+            return true
+        end
+        local entry = { type = "join", character = "anvil-area52", name = "Anvil", at = world.time,
+            tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE }
+        addon.GuildLog.Create(storedLog(addon)):Merge({ entry })
+        addon.RankRequirements.Create(partition:GetRankRequirements(guild.name), { isOfficer = isOfficer })
+            :Add(3, "Read the rules", "check", "Veteran", selfKey, world.time)
+        addon.RecruitConfig.Create(partition:GetRecruitConfig(), { isOfficer = isOfficer })
+            :Set("guildAd", "Knights of Camelot are recruiting", world.time, selfKey)
+        local dates = addon.MembershipDates.Create(partition:GetMembershipDates(), { isOfficer = isOfficer })
+        local fact = dates:Facts()[1]
+        local moved = {}
+        local field, value
+        for field, value in pairs(fact) do
+            moved[field] = value
+        end
+        moved.character = "anvil-area52"
+        dates:Apply(moved)
+        test.assertTrue(cardsMade(addon, prepare) > 0)
+        test.assertTrue(cards.logentry[addon.GuildLog.SubjectFor(entry)] ~= nil, "the new log entry")
+        test.assertTrue(next(cards.rankreq or {}) ~= nil, "the requirement")
+        test.assertTrue((cards.setting or {})["recruit:guildAd"] ~= nil, "the setting")
+        test.assertTrue(cards.date[addon.MembershipDates.CardFor(moved).s] ~= nil, "the date")
+        test.assertEqual(0, cardsMade(addon, prepare), "and only once")
+        -- A welcome alone, too.
+        local member
+        partition:EachCharacter(function(key)
+            member = member or key
+        end)
+        test.assertTrue(addon.guildWelcome:MarkWelcomed(member, world.time, selfKey))
+        prepare()
+        test.assertTrue((cards.welcomed or {})[member] ~= nil, "the welcome")
+
+        -- In a new session, with none of those cards held, the same cards
+        -- are made again.
+        held = convertedValues(addon, cards)
+        local index
+        for index = 1, #CONVERTED_KINDS do
+            cards[CONVERTED_KINDS[index]] = nil
+        end
+        addon.promotions.converted = setmetatable({}, { __mode = "k" })
+        prepare()
+        test.assertEqual(held, convertedValues(addon, cards))
+    end)
+end

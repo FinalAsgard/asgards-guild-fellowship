@@ -64,6 +64,16 @@ local GAME_TYPES = {
 local Log = {}
 Log.__index = Log
 
+-- How often each saved log's entries changed this session, keyed by its
+-- entries table (see Revision).
+local revisions = setmetatable({}, { __mode = "k" })
+
+-- A number that changes whenever this log's entries do, for work done
+-- from them.
+function Log:Revision()
+    return revisions[self.entries] or 0
+end
+
 local function isTime(value)
     return type(value) == "number" and value == value
 end
@@ -319,6 +329,9 @@ function Log:record(events, checkpoint, keepLogTimes)
             checkpoint()
         end
     end
+    if changed[1] ~= nil then
+        revisions[self.entries] = (revisions[self.entries] or 0) + 1
+    end
     return added, changed
 end
 
@@ -474,6 +487,11 @@ end
 -- at slightly different times makes two cards; Merge settles them into one
 -- entry, so every officer's log comes out the same.
 GuildLog.CARD_KIND = "logentry"
+
+-- The subject of `entry`'s card, without making the card.
+function GuildLog.SubjectFor(entry)
+    return "e" .. GuildLog.HashOf(entry)
+end
 
 -- The card for `entry`, signed by `author` at `now`.
 function GuildLog.CardFor(entry, author, now)
