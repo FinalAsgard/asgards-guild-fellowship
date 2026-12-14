@@ -110,8 +110,9 @@ local function setup(options)
                 world.store:Merge(cards[index])
             end
         end,
-        onChanged = function()
+        onChanged = function(saved)
             world.changed = (world.changed or 0) + 1
+            world.saved = saved
         end,
     })
     function world.link()
@@ -561,4 +562,219 @@ test.test("fellowship network: our word we're watching isn't said while a guildm
     test.assertEqual("ranks", world.written[#world.written].k)
     test.assertEqual("toolbox-area52", world.store:Get("ranks", AG).a)
     test.assertEqual(world.now, world.store:Get("ranks", AG).t)
+end)
+
+-- Two add-ons hearing the same membership batches: `incremental` applies
+-- each batch on its own, `full` applies everything held each time.
+local function twoAppliers()
+    local incremental, full = setup(), setup()
+    local each = { incremental, full }
+    local index
+    for index = 1, 2 do
+        each[index].link()
+        each[index].store:Merge(each[index].addon.MembershipCards.RanksCard(IV, { "Leader", "Member" },
+            "forge-area52", each[index].now))
+        each[index].network:Refresh()
+    end
+    local pair = { incremental = incremental, full = full }
+    -- Both hear `cards`; each applies them its way.
+    function pair.hear(cards)
+        local world
+        for index = 1, 2 do
+            world = each[index]
+            local card
+            for _, card in ipairs(cards) do
+                world.store:Merge(card)
+            end
+        end
+        return incremental.network:ApplyCards(cards), full.network:Apply()
+    end
+    function pair.at(now)
+        incremental.now, full.now = now, now
+    end
+    return pair
+end
+
+-- What a world shows of `keys`: their characters, live members and
+-- online, one line each.
+local function shown(world, keys)
+    local lines = {}
+    local index
+    for index = 1, #keys do
+        local key = keys[index]
+        local character = world.partition:GetCharacter(key)
+        local member = world.network:Members()[key]
+        local facts = world.network:FactsOf(key)
+        table.insert(lines, table.concat({ key,
+            character and table.concat({ tostring(character.guild), tostring(character.rank),
+                tostring(character.level), tostring(character.departed), tostring(character.name) }, ",") or "-",
+            member and table.concat({ tostring(member.guild), tostring(member.rankIndex), tostring(member.level),
+                tostring(member.online), tostring(member.note) }, ",") or "-",
+            facts and tostring(facts.online) or "-" }, " "))
+    end
+    return table.concat(lines, "\n")
+end
+
+local memberCards
+-- Iron Vanguard's add-on's member card for `key` at `now`.
+local function member(key, facts, now)
+    memberCards = memberCards or test.newAddon("Core/FellowshipLinks.lua", "Core/MembershipCards.lua").MembershipCards
+    local Cards = memberCards
+    facts.rankName = facts.rankName or "Member"
+    facts.note = facts.note or ""
+    return Cards.MemberCard(key, facts, "forge-area52", now)
+end
+
+test.test("fellowship network: applying each batch on its own shows the same as applying everything held", function()
+    local pair = twoAppliers()
+    local keys = { "anvil-area52", "bolt-area52", "cog-area52" }
+    local now = pair.incremental.now
+    local function same(step)
+        test.assertEqual(shown(pair.full, keys), shown(pair.incremental, keys), step)
+    end
+
+    local a, b = pair.hear({ member("anvil-area52", { guild = IV, rank = 1, level = 60, online = true, name = "Anvil" },
+        now + 1), member("bolt-area52", { guild = IV, rank = 1, level = 58, online = true, name = "Bolt" }, now + 1) })
+    test.assertEqual(b, a, "new characters")
+    test.assertEqual(2, a)
+    same("new characters")
+
+    a, b = pair.hear({ member("anvil-area52", { guild = IV, rank = 1, level = 60, online = false, name = "Anvil" },
+        now + 2), member("bolt-area52", { guild = IV, rank = 0, rankName = "Leader", level = 59, online = true,
+        name = "Bolt" }, now + 2) })
+    test.assertEqual(b, a, "a log-off and a promotion")
+    test.assertEqual(1, a)
+    same("a log-off and a promotion")
+
+    -- Iron Vanguard says Bolt left.
+    local Cards = pair.incremental.addon.MembershipCards
+    a, b = pair.hear({ Cards.LeftCard("bolt-area52", { guild = IV, rank = 0, rankName = "Leader", level = 59,
+        online = false, note = "", name = "Bolt", left = now + 3 }, "forge-area52", now + 3) })
+    test.assertEqual(b, a, "leaving")
+    test.assertEqual(1, a)
+    same("leaving")
+    test.assertEqual(nil, pair.incremental.network:Members()["bolt-area52"])
+
+    -- Anvil joined our guild: our own add-on reports them now.
+    a, b = pair.hear({ member("anvil-area52", { guild = AG, rank = 1, level = 60, online = true, name = "Anvil" },
+        now + 4) })
+    test.assertEqual(b, a, "moving into ours")
+    same("moving into ours")
+    test.assertEqual(nil, pair.incremental.network:Members()["anvil-area52"])
+
+    -- Nobody's watched Iron Vanguard for a while: a new report of Cog
+    -- online still shows them offline.
+    pair.at(now + pair.incremental.addon.FellowshipNetwork.WATCH_STALE_SECONDS + 10)
+    a, b = pair.hear({ member("cog-area52", { guild = IV, rank = 1, level = 20, online = true, name = "Cog" },
+        now + 5) })
+    test.assertEqual(b, a, "an unwatched guild")
+    same("an unwatched guild")
+    test.assertFalse(pair.incremental.network:Members()["cog-area52"].online)
+end)
+
+test.test("fellowship network: a batch of only our guild's members skips the apply, unless one was another guild's",
+    function()
+        local world = setup()
+        world.link()
+        reportedOnline(world, "anvil-area52", "Anvil")
+        world.network:Refresh()
+        local counters = world.addon.PerfCounters
+        local skipped, batches = counters.Get("membershipAppliesSkipped"), counters.Get("membershipAppliesBatch")
+        local members, changed = world.network:Members(), world.changed
+
+        local ours = { member("toolbox-area52", { guild = AG, rank = 0, level = 60, online = true, name = "Toolbox" },
+            world.now + 1) }
+        world.store:Merge(ours[1])
+        test.assertEqual(0, world.network:ApplyCards(ours))
+        test.assertEqual(skipped + 1, counters.Get("membershipAppliesSkipped"))
+        test.assertEqual(batches, counters.Get("membershipAppliesBatch"))
+        test.assertEqual(changed, world.changed, "nothing shown changes")
+        test.assertTrue(members == world.network:Members(), "the same members table")
+
+        -- Anvil, known in Iron Vanguard, joined ours.
+        local moved = { member("anvil-area52", { guild = AG, rank = 1, level = 60, online = true, name = "Anvil" },
+            world.now + 2) }
+        world.store:Merge(moved[1])
+        world.network:ApplyCards(moved)
+        test.assertEqual(skipped + 1, counters.Get("membershipAppliesSkipped"), "not skipped")
+        test.assertEqual(batches + 1, counters.Get("membershipAppliesBatch"))
+        test.assertEqual(nil, world.network:Members()["anvil-area52"])
+        test.assertEqual(nil, world.network:FactsOf("anvil-area52"))
+    end)
+
+test.test("fellowship network: online and level changes redraw without counting as saved-data changes", function()
+    local world = setup()
+    world.link()
+    -- Someone's watching Iron Vanguard, so its members' online counts.
+    world.store:Merge(world.addon.MembershipCards.RanksCard(IV, { "Leader", "Member" }, "forge-area52", world.now))
+    world.network:Refresh()
+
+    local now = world.now
+    local batch = { member("anvil-area52", { guild = IV, rank = 1, level = 60, online = true, name = "Anvil" },
+        now + 1) }
+    world.store:Merge(batch[1])
+    test.assertEqual(1, world.network:ApplyCards(batch), "a new character still calls for a rebuild")
+    test.assertTrue(world.saved, "and is saved data")
+
+    local members, changed = world.network:Members(), world.changed
+    batch = { member("anvil-area52", { guild = IV, rank = 1, level = 60, online = false, name = "Anvil" }, now + 2) }
+    world.store:Merge(batch[1])
+    test.assertEqual(0, world.network:ApplyCards(batch), "logging off")
+    test.assertEqual(changed + 1, world.changed, "shown")
+    test.assertFalse(world.saved, "not saved data")
+    test.assertFalse(members == world.network:Members(), "a new members table, so the roster draws it")
+    test.assertFalse(world.network:Members()["anvil-area52"].online)
+
+    batch = { member("anvil-area52", { guild = IV, rank = 1, level = 61, online = false, name = "Anvil" }, now + 3) }
+    world.store:Merge(batch[1])
+    test.assertEqual(0, world.network:ApplyCards(batch), "a level")
+    test.assertFalse(world.saved, "not saved data either")
+    test.assertEqual(61, world.partition:GetCharacter("anvil-area52").level, "though it's recorded")
+    test.assertEqual(61, world.network:Members()["anvil-area52"].level)
+
+    -- The same facts again, reported later: nothing to show.
+    members, changed = world.network:Members(), world.changed
+    batch = { member("anvil-area52", { guild = IV, rank = 1, level = 61, online = false, name = "Anvil" }, now + 4) }
+    world.store:Merge(batch[1])
+    test.assertEqual(0, world.network:ApplyCards(batch))
+    test.assertEqual(changed, world.changed)
+    test.assertTrue(members == world.network:Members(), "the same members table")
+end)
+
+test.test("fellowship network: another guild's notes count as read again only when one changes", function()
+    local world = setup()
+    world.link()
+    world.network:Refresh()
+    local now = world.now
+    local function hear(facts, at)
+        local batch = { member("anvil-area52", facts, at) }
+        world.store:Merge(batch[1])
+        world.network:ApplyCards(batch)
+    end
+
+    hear({ guild = IV, rank = 1, level = 60, online = true, name = "Anvil", note = "Main" }, now + 1)
+    local revision = world.network:NotesRevision()
+    hear({ guild = IV, rank = 1, level = 60, online = false, name = "Anvil", note = "Main" }, now + 2)
+    test.assertEqual(revision, world.network:NotesRevision(), "logging off")
+    hear({ guild = IV, rank = 1, level = 60, online = false, name = "Anvil", note = "Confirm: Kitt" }, now + 3)
+    test.assertTrue(world.network:NotesRevision() > revision, "a new note")
+end)
+
+test.test("fellowship network: a batch after the linked guilds changed applies everything again", function()
+    local world = setup()
+    world.link()
+    reportedOnline(world, "anvil-area52", "Anvil")
+    world.network:Refresh()
+    local counters = world.addon.PerfCounters
+    local full = counters.Get("membershipApplies")
+
+    -- Unlinked, and nothing refreshed since.
+    table.insert(world.cards, world.addon.FellowshipLinks.ListCard(AG, IV, false, "toolbox-area52", 40))
+    local batch = { member("bolt-area52", { guild = IV, rank = 1, level = 50, online = true, name = "Bolt" },
+        world.now + 1) }
+    world.store:Merge(batch[1])
+    world.network:ApplyCards(batch)
+
+    test.assertEqual(full + 1, counters.Get("membershipApplies"))
+    test.assertEqual(nil, world.network:Members()["anvil-area52"], "nobody's in a linked guild now")
 end)

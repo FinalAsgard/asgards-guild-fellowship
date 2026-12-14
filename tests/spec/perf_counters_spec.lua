@@ -50,7 +50,9 @@ test.test("perf lines list guild sync's work since login, after the roster's", f
         "Sync checksum cache hits (card hashes reused): 0",
         "Date messages sent: 0",
         "Date messages heard: 2",
-        "Linked-guild membership applies: 0",
+        "Linked-guild membership applies (full): 0",
+        "Linked-guild membership applies (batch only): 0",
+        "Linked-guild membership batches skipped (our guild only): 0",
         "Guild Log cards compacted: 0",
     }
     local last

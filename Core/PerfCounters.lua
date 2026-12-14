@@ -25,7 +25,9 @@ local PerfCounters = {
         { name = "checksumHits", label = "Sync checksum cache hits (card hashes reused)" },
         { name = "dateMessagesSent", label = "Date messages sent" },
         { name = "dateMessagesHeard", label = "Date messages heard" },
-        { name = "membershipApplies", label = "Linked-guild membership applies" },
+        { name = "membershipApplies", label = "Linked-guild membership applies (full)" },
+        { name = "membershipAppliesBatch", label = "Linked-guild membership applies (batch only)" },
+        { name = "membershipAppliesSkipped", label = "Linked-guild membership batches skipped (our guild only)" },
         { name = "logCompacted", label = "Guild Log cards compacted" },
     },
 }

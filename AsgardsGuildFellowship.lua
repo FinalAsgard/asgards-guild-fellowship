@@ -6595,7 +6595,7 @@ if clientProfile.supported then
         local watched = false
         for index = 1, #cards do
             if cards[index].k == addon.MembershipCards.KIND then
-                local changed = addon.fellowship.network:Apply()
+                local changed = addon.fellowship.network:ApplyCards(cards)
                 -- A `Confirm:` in another guild's note may complete a
                 -- request here.
                 handleNotes()
@@ -6792,19 +6792,33 @@ if clientProfile.supported then
             return roster.store, cardRules
         end,
         onMerged = function(cards, sender)
-            noteVersion = noteVersion + 1
             local roster = rosterCardsOf()
             if roster == nil then
+                noteVersion = noteVersion + 1
                 return
+            end
+            -- Linked guilds' membership alone: saved data changed only
+            -- if the apply added or changed characters.
+            local membershipOnly = true
+            local index
+            for index = 1, #cards do
+                local kind = cards[index].k
+                if kind ~= addon.MembershipCards.KIND and kind ~= addon.MembershipCards.KIND_RANKS then
+                    membershipOnly = false
+                    break
+                end
+            end
+            if not membershipOnly then
+                noteVersion = noteVersion + 1
             end
             promotions.requirementCards(cards)
             settingCards(cards)
             -- Characters the linked guilds' membership added or changed
             -- need placing on their players.
-            local rebuild = (addon.fellowship.cards(cards) or 0) > 0
+            local changed = addon.fellowship.cards(cards) or 0
+            local rebuild = changed > 0
             dateCards(cards)
             officerCards(cards)
-            local index
             for index = 1, #cards do
                 -- A (better) official roster: only its own converted cards
                 -- count, and the guild is asked for them.
@@ -6826,7 +6840,7 @@ if clientProfile.supported then
                     addon.PerfCounters.Bump("rebuildsSkipped")
                 end
             end
-            rosterController:Invalidate()
+            rosterController:Invalidate(membershipOnly and changed == 0)
             for index = 1, #cards do
                 if cards[index].k == addon.CardRules.KIND_REQUEST then
                     handleRequests(roster)
@@ -7004,8 +7018,10 @@ if clientProfile.supported then
         write = function(cards)
             addon.fellowship.writeCards(cards)
         end,
-        onChanged = function()
-            rosterController:Invalidate()
+        -- Only who's online, or a level: the views redraw, but nothing
+        -- worked out from saved data (chat tags, notes) is redone.
+        onChanged = function(saved)
+            rosterController:Invalidate(not saved)
         end,
     })
     rosterController.fellowshipMembers = function()
@@ -8488,7 +8504,9 @@ if clientProfile.supported then
         then
             return nil
         end
-        local stamp = rosterController:AuditStamp(partition)
+        -- Another guild's notes count too (their `Confirm:`s).
+        local stamp = rosterController:AuditStamp(partition) .. "#"
+            .. (addon.fellowship.network and addon.fellowship.network:NotesRevision() or 0)
         if noteCache == nil or noteCache.stamp ~= stamp or noteCache.version ~= noteVersion then
             local read = noteInboxOf(roster):Read(liveNotes(), addon.fellowship.notes())
             local function name(key)

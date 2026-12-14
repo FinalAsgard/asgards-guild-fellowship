@@ -188,6 +188,19 @@ local function isLeftSubject(subject)
     return string.sub(subject, 1, 5) == "left|"
 end
 
+-- The character a member card's subject is about: the key itself, or the
+-- key in a left card's subject. Nil for anything else.
+function MembershipCards.KeyOf(subject)
+    if type(subject) ~= "string" or subject == "" then
+        return nil
+    end
+    if isLeftSubject(subject) then
+        local key = string.match(subject, "^left|.*|([^|]+)$")
+        return key
+    end
+    return subject
+end
+
 -- `facts` (with `left` set) as guild `facts.guild`'s word that character
 -- `key` left it.
 function MembershipCards.LeftCard(key, facts, author, now)
@@ -356,6 +369,20 @@ function MembershipCards.Others(store, linked, ours)
     return others
 end
 
+-- Others, for only the characters `keys` (a set of keys) names: what
+-- Others would give for each of them, leaving out the same ones.
+function MembershipCards.OthersOf(store, keys, linked, ours)
+    local others = {}
+    local key
+    for key in pairs(keys) do
+        local facts = MembershipCards.Held(store, key)
+        if facts ~= nil and facts.guild ~= ours and linked[facts.guild] then
+            others[key] = facts
+        end
+    end
+    return others
+end
+
 -- The other guilds' members (`others`, as Others gives them) as live
 -- roster members: key -> { name, guild, rankIndex, rankName, level,
 -- classToken, online, note }, without those that left.
@@ -382,19 +409,20 @@ end
 -- Records the other guilds' members (`others`) in `partition`: each
 -- character's name, class, level, rank and guild, and whether it left.
 -- Characters in our own roster (`here`, a set of keys) are the game's to
--- report, so they're skipped. Returns how many characters changed.
+-- report, so they're skipped. Returns how many characters were added or
+-- changed; a new level alone isn't counted, since nothing worked out
+-- from saved data shows levels.
 function MembershipCards.Apply(partition, others, here)
     local changed = 0
     local key, facts
+    local function snapshotOf(character)
+        return table.concat({ tostring(character.guild), tostring(character.rank),
+            tostring(character.departed), tostring(character.name), tostring(character.class) }, "|")
+    end
     for key, facts in pairs(others) do
         -- A report that one we don't hold left never adds it: one an
         -- officer removed stays removed until it's seen in a guild again.
         if not (here and here[key]) and not (facts.left ~= nil and partition:GetCharacter(key) == nil) then
-            local function snapshotOf(character)
-                return table.concat({ tostring(character.guild), tostring(character.rank),
-                    tostring(character.level), tostring(character.departed), tostring(character.name),
-                    tostring(character.class) }, "|")
-            end
             local before = partition:GetCharacter(key)
             local snapshot = before and snapshotOf(before) or nil
             partition:RecordCharacter(key, {
