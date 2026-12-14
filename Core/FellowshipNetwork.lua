@@ -42,9 +42,12 @@ local FellowshipNetwork = {
     -- this often, at most this many times.
     LEAVE_WAIT_SECONDS = 5,
     LEAVE_TRIES = 12,
-    -- Roster updates come in bursts: membership goes out at most this
-    -- often from them.
-    PUBLISH_GAP_SECONDS = 15,
+    -- After a roster update, membership goes out after a random wait in
+    -- this range (a burst of updates waits once), then only what the store
+    -- doesn't hold yet: every add-on user sees the same update, and the
+    -- first to publish makes the others' cards unnecessary.
+    PUBLISH_DELAY_MIN_SECONDS = 5,
+    PUBLISH_DELAY_MAX_SECONDS = 30,
     -- While linked, our guild's rank list card goes out again this often:
     -- word that someone's watching our roster. Another guild's online
     -- counts only while its word is newer than WATCH_STALE_SECONDS; after
@@ -290,13 +293,18 @@ function Network:watch()
 end
 
 -- Sends our guild's rank list card anew: someone's watching its roster.
--- True when it went out.
+-- Skipped while the one held is younger than half WATCH_SECONDS: a
+-- guildmate's add-on just said so. True when it went out or was skipped.
 function Network:Watch()
     local options = self.options
     local view, store = self:view(), options.store()
     local selfKey, now = options.selfKey(), options.now()
     if view == nil or view.linkedCount < 2 or store == nil or selfKey == nil or now == nil then
         return false
+    end
+    local at = addon.MembershipCards.WatchedAt(store, view.ours)
+    if at ~= nil and now - at < FellowshipNetwork.WATCH_SECONDS / 2 then
+        return true
     end
     local card = addon.MembershipCards.WatchCard(store, view.ours, options.rankNames and options.rankNames() or nil,
         selfKey, now)
@@ -328,28 +336,32 @@ function Network:IsOfficerElsewhere(key)
 end
 
 -- Reports our guild's membership, when 2+ guilds are linked: `full` after
--- a full scan (anyone our guild's cards hold that's missing has left).
--- Without `full` (a roster update), at most once per PUBLISH_GAP_SECONDS.
+-- a full scan (anyone our guild's cards hold that's missing has left), at
+-- once. Without `full` (a roster update), after a random wait (see
+-- PUBLISH_DELAY_MIN_SECONDS), comparing against the store as it is then.
 function Network:Publish(full)
     local options = self.options
     if not full then
-        if self.publishWaiting then
+        if self.publishWaiting or not self:Linked() then
             return
         end
-        if self.publishedAt ~= nil and options.now() ~= nil
-            and options.now() - self.publishedAt < FellowshipNetwork.PUBLISH_GAP_SECONDS
-        then
-            self.publishWaiting = true
-            if options.after(FellowshipNetwork.PUBLISH_GAP_SECONDS, function()
-                self.publishWaiting = false
-                self:Publish(false)
-            end) then
-                return
-            end
-            -- No timer: published now rather than not at all.
+        local low, high = FellowshipNetwork.PUBLISH_DELAY_MIN_SECONDS, FellowshipNetwork.PUBLISH_DELAY_MAX_SECONDS
+        local wait = options.random and options.random(low, high) or high
+        self.publishWaiting = true
+        if options.after(wait, function()
             self.publishWaiting = false
+            self:publish(false)
+        end) then
+            return
         end
+        -- No timer: published now rather than not at all.
+        self.publishWaiting = false
     end
+    self:publish(full)
+end
+
+function Network:publish(full)
+    local options = self.options
     local view, store = self:view(), options.store()
     local selfKey, now = options.selfKey(), options.now()
     if view == nil or view.linkedCount < 2 or store == nil or selfKey == nil or now == nil then
@@ -359,7 +371,6 @@ function Network:Publish(full)
     if next(members) == nil then
         return
     end
-    self.publishedAt = now
     local cards = addon.MembershipCards.Publish({
         store = store,
         guild = view.ours,

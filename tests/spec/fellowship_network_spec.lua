@@ -83,7 +83,8 @@ local function setup(options)
         now = function()
             return world.now
         end,
-        random = function(low)
+        random = function(low, high)
+            world.randomRange = { low, high }
             return low
         end,
         preciseMs = function()
@@ -192,7 +193,7 @@ test.test("fellowship network: a member's add-on waits for the channel, retries 
         test.assertEqual(nil, world.network:Channel())
     end)
 
-test.test("fellowship network: our guild's membership goes out when linked, and online changes at most so often",
+test.test("fellowship network: our guild's membership goes out when linked, and online changes after a short wait",
     function()
         local world = setup()
         world.link()
@@ -208,7 +209,7 @@ test.test("fellowship network: our guild's membership goes out when linked, and 
         world.members["toolbox-area52"].online = false
         world.now = world.now + 1
         world.network:Publish(false)
-        test.assertEqual(3, #world.written, "too soon after the last")
+        test.assertEqual(3, #world.written, "not at once")
         world.now = world.now + 20
         world.fire()
         test.assertEqual(4, #world.written)
@@ -274,7 +275,7 @@ test.test("fellowship network: linking again while an unlink waits to go out pub
     world.network:Refresh()
     test.assertEqual(joined, world.network:Channel(), "never left")
     test.assertEqual("member", world.written[written + 1].k, "membership goes out again")
-    test.assertEqual("ranks", world.written[written + 2].k, "and word we're watching")
+    test.assertEqual(written + 1, #world.written, "our word we're watching is still fresh: not said again")
 end)
 
 -- Iron Vanguard's add-on reported `key` online at the world's time, and
@@ -473,4 +474,91 @@ test.test("fellowship network: the probe sends at once, counts its own messages 
     test.assertContains(report[1], "sent " .. count .. " probe messages")
     test.assertContains(report[2], "Heard back 30 of them")
     test.assertContains(report[3], "after 3.0 seconds: about 10.0 messages a second")
+end)
+
+-- Publishing after roster updates ------------------------------------------------
+
+local ANVIL = "anvil-area52"
+
+-- `world` linked, with Toolbox and Anvil in our guild's roster and its
+-- membership published.
+local function publishedGuild(world)
+    world.link()
+    world.network:Refresh()
+    world.members = {
+        ["toolbox-area52"] = { name = "Toolbox-Area52", rankIndex = 1, rankName = "Officer", level = 80,
+            online = true, note = "" },
+        [ANVIL] = { name = "Anvil-Area52", rankIndex = 2, rankName = "Member", level = 70, online = false,
+            note = "" },
+    }
+    world.network:Publish(true)
+end
+
+test.test("fellowship network: after a roster update, membership goes out within the wait, from one add-on only",
+    function()
+        local first, second = setup(), setup()
+        publishedGuild(first)
+        publishedGuild(second)
+        local written = { #first.written, #second.written }
+
+        -- Anvil logs in: both add-ons see the same roster update.
+        first.members[ANVIL].online = true
+        second.members[ANVIL].online = true
+        first.now, second.now = first.now + 60, second.now + 60
+        first.network:Publish(false)
+        second.network:Publish(false)
+        test.assertEqual(written[1], #first.written, "nothing at once")
+        test.assertEqual(1, #first.timers)
+        test.assertEqual(first.randomRange[1], first.timers[1].seconds)
+        test.assertEqual(5, first.randomRange[1])
+        test.assertEqual(30, first.randomRange[2])
+        -- More updates in the wait don't wait again.
+        first.network:Publish(false)
+        test.assertEqual(1, #first.timers)
+
+        -- The first add-on's wait ends first; its cards reach the second.
+        first.fire()
+        test.assertEqual(written[1] + 1, #first.written, "Anvil's card")
+        local index
+        for index = written[1] + 1, #first.written do
+            second.store:Merge(first.written[index])
+        end
+        second.fire()
+        test.assertEqual(written[2], #second.written, "already held: nothing new")
+        test.assertTrue(second.addon.MembershipCards.Held(second.store, ANVIL).online)
+    end)
+
+test.test("fellowship network: an unlinked guild publishes nothing and waits for nothing on roster updates",
+    function()
+        local world = setup()
+        world.network:Refresh()
+        world.members = {
+            ["toolbox-area52"] = { name = "Toolbox-Area52", rankIndex = 1, rankName = "Officer", level = 80,
+                online = true, note = "" },
+        }
+        world.network:Publish(false)
+        test.assertEqual(0, #world.timers)
+        test.assertEqual(0, #world.written)
+    end)
+
+test.test("fellowship network: our word we're watching isn't said while a guildmate's is fresh", function()
+    local world = setup()
+    world.link()
+    world.network:Refresh()
+    local Cards = world.addon.MembershipCards
+    local watch = world.addon.FellowshipNetwork.WATCH_SECONDS
+
+    -- A guildmate's add-on said it a minute before our tick.
+    world.store:Merge(Cards.RanksCard(AG, { "Leader", "Officer" }, "forge-area52", world.now + watch - 60))
+    local written = #world.written
+    world.watch()
+    test.assertEqual(written, #world.written, "not said again")
+    test.assertEqual("forge-area52", world.store:Get("ranks", AG).a)
+    test.assertTrue(world.watchTick ~= nil, "the tick goes on")
+
+    -- Nobody's said it since: the next tick does.
+    world.watch()
+    test.assertEqual("ranks", world.written[#world.written].k)
+    test.assertEqual("toolbox-area52", world.store:Get("ranks", AG).a)
+    test.assertEqual(world.now, world.store:Get("ranks", AG).t)
 end)
