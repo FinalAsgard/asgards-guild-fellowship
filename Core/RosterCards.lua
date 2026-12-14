@@ -204,6 +204,9 @@ end
 -- heard from a guildmate). Returns the changes (see
 -- RosterProjection.Changes).
 function Roster:Rebuild(by, at, via, relay)
+    if addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump("rosterRebuilds")
+    end
     local before = self:CurrentProjection()
     local textsBefore = self:ProfileTexts(before)
     local after = self:Project()

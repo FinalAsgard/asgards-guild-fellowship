@@ -50,6 +50,9 @@ end
 -- given, is called after each card so a scheduler can spread the work
 -- across frames.
 function CardDigest.Of(cards, checkpoint)
+    if addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump("checksums")
+    end
     local piles, subs = {}, {}
     local index
     for index = 1, CardDigest.PILES do

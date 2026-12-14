@@ -205,6 +205,9 @@ function Network:Apply()
     if view == nil or store == nil or partition == nil then
         return
     end
+    if addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump("membershipApplies")
+    end
     local others = {}
     if view.linkedCount >= 2 then
         others = addon.MembershipCards.Others(store, view.linked, view.ours)

@@ -143,6 +143,24 @@ local function never()
     return false
 end
 
+-- Counts sync work for `/agf perf`.
+local function bump(name)
+    if addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump(name)
+    end
+end
+
+-- Whether `cards` hold a membership date card.
+local function holdsDate(cards)
+    local index
+    for index = 1, #cards do
+        if type(cards[index]) == "table" and cards[index].k == addon.CardRules.KIND_DATE then
+            return true
+        end
+    end
+    return false
+end
+
 function CardSync.Create(options)
     return setmetatable({
         comm = options.comm,
@@ -417,6 +435,9 @@ function Sync:Send(cards)
     for index = 1, #lists do
         if lists[index][1] ~= nil then
             local message = { v = CardSync.PROTOCOL, t = CardSync.TYPE_CARDS, c = lists[index] }
+            if holdsDate(lists[index]) then
+                bump("dateMessagesSent")
+            end
             if self.busy() then
                 self:Queue(function()
                     self:deliver(message, CardSync.LIVE_PRIORITY)
@@ -770,6 +791,7 @@ function Sync:Merge(cards, sender, officerChannel)
         self:Checkpoint()
     end
     if accepted[1] ~= nil then
+        bump("cardBatches")
         self.onMerged(accepted, sender)
     end
     return accepted
@@ -790,6 +812,9 @@ function Sync:Process(message, sender, officerChannel)
     if message.t == CardSync.TYPE_CARDS then
         if type(message.c) ~= "table" then
             return
+        end
+        if holdsDate(message.c) then
+            bump("dateMessagesHeard")
         end
         self:Merge(message.c, sender, officerChannel)
         self.onSynced()

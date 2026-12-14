@@ -8,7 +8,7 @@ local function setup(options)
     options = options or {}
     local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/CardRules.lua",
         "Core/CardDigest.lua", "Core/CardSync.lua", "Core/FellowshipStore.lua", "Core/MembershipCards.lua",
-        "Adapters/Comm.lua", "Core/FellowshipNetwork.lua")
+        "Adapters/Comm.lua", "Core/FellowshipNetwork.lua", "Core/PerfCounters.lua")
     local Links = addon.FellowshipLinks
     local world = {
         addon = addon,
@@ -307,6 +307,18 @@ test.test("fellowship network: a guild nobody's watched for a while shows everyo
     world.store:Merge(world.addon.MembershipCards.RanksCard(IV, { "Leader", "Member" }, "forge-area52", world.now))
     world.network:Apply()
     test.assertTrue(world.network:Members()["anvil-area52"].online)
+end)
+
+test.test("fellowship network: each membership apply counts once for /agf perf", function()
+    local world = setup()
+    world.link()
+    local counters = world.addon.PerfCounters
+    local before = counters.Get("membershipApplies")
+
+    world.network:Apply()
+    world.network:Apply()
+
+    test.assertEqual(before + 2, counters.Get("membershipApplies"))
 end)
 
 test.test("fellowship network: our guild's rank list goes out at once and every few minutes, as word we're watching",

@@ -37,7 +37,8 @@ local function load()
         "Core/NoteInbox.lua",
         "Core/RosterCards.lua",
         "Core/CardSync.lua",
-        "Core/Migration.lua"
+        "Core/Migration.lua",
+        "Core/PerfCounters.lua"
     )
 end
 
@@ -2011,4 +2012,57 @@ test.test("the Fellowship's channel carries only requirements that name their gu
     test.assertEqual(nil, store:Get("rankreq", unnamed.s))
     store:Merge(unnamed)
     test.assertEqual(1, #sync:TierCards(store, 4), "nor is it caught up on")
+end)
+
+-- `/agf perf` ---------------------------------------------------------------------------
+
+test.test("perf counts each date message sent and heard, each merged batch, rebuild and checksum once", function()
+    local addon = load()
+    local counters = addon.PerfCounters
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local hammer = join(net, addon, HAMMER)
+    local function counts()
+        return { sent = counters.Get("dateMessagesSent"), heard = counters.Get("dateMessagesHeard"),
+            batches = counters.Get("cardBatches"), rebuilds = counters.Get("rosterRebuilds"),
+            checksums = counters.Get("checksums") }
+    end
+
+    -- Two dates in one message.
+    local before = counts()
+    local joined = dateCard(addon, "joined", HAMMER, { time = NOW - 86400, source = "log", at = net.time })
+    local seen = dateCard(addon, "addonSeen", HAMMER, { time = NOW - 3600, source = "heard", at = net.time })
+    officer.store:Merge(joined)
+    officer.store:Merge(seen)
+    officer.sync:Send({ joined, seen })
+    run(net, 1)
+    local after = counts()
+    test.assertEqual(before.sent + 1, after.sent)
+    test.assertEqual(before.heard + 1, after.heard)
+    test.assertEqual(before.batches + 1, after.batches)
+    test.assertEqual(before.rebuilds + 1, after.rebuilds)
+
+    -- A message without dates counts as neither.
+    officer.sync:Send({ officer.store:Write("alias", HAMMER, "Hammer", OFFICER, net.time) })
+    run(net, 1)
+    local alias = counts()
+    test.assertEqual(after.sent, alias.sent)
+    test.assertEqual(after.heard, alias.heard)
+    test.assertEqual(after.batches + 1, alias.batches)
+
+    -- Each checksum computed counts once.
+    addon.CardDigest.Of(hammer.store:List({ "date" }))
+    addon.CardDigest.Of({})
+    test.assertEqual(alias.checksums + 2, counts().checksums)
+end)
+
+test.test("perf counts an announcement's checksums: one per tier announced", function()
+    local addon = load()
+    local net = newNet()
+    local hammer = join(net, addon, HAMMER)
+    local before = addon.PerfCounters.Get("checksums")
+
+    hammer.sync:Announce(1)
+
+    test.assertEqual(before + 1, addon.PerfCounters.Get("checksums"))
 end)
