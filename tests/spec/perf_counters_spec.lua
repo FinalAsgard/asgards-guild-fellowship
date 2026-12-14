@@ -171,11 +171,17 @@ for index = 1, #PROFILES do
         local counted = countRosterCalls(world)
         local size = #world.guild.members
 
-        -- Everything the update refreshes, and the scan's own read.
+        -- Everything the update refreshes, and the scan's incremental check,
+        -- which reuses the shared copy.
+        local reads = addon.PerfCounters.Get("rosterReads")
+        local planned = addon.PerfCounters.Get("scansPlanned") + addon.PerfCounters.Get("scansSkipped")
         fixtures.fire(world, "GUILD_ROSTER_UPDATE")
         fixtures.runTimers(world, 5)
         local afterUpdate = counted.calls
-        test.assertTrue(afterUpdate <= 2 * size, "the shared copy and the scan's read: " .. afterUpdate)
+        test.assertEqual(size, afterUpdate, "one read of the roster")
+        test.assertEqual(reads + 1, addon.PerfCounters.Get("rosterReads"))
+        test.assertEqual(planned + 1, addon.PerfCounters.Get("scansPlanned") + addon.PerfCounters.Get("scansSkipped"),
+            "the scan's check ran")
         -- More callers read nothing more.
         local guild, _, normalizer = controller:QuietContext()
         test.assertTrue(guild ~= nil)

@@ -37,7 +37,11 @@ local function build(options)
         onFinished = function(result, summary)
             table.insert(setup.finished, summary)
         end,
+        sharedRoster = options.sharedRoster and function(names)
+            return options.sharedRoster(setup, names)
+        end,
     })
+    setup.client = client
     function setup.partition()
         return store:Partition(guild)
     end
@@ -513,4 +517,167 @@ test.test("nothing scans before saved data is ready", function()
     fixtures.runTimers(setup.world, 5)
 
     test.assertEqual(0, #setup.finished)
+end)
+
+-- The shared roster read ---------------------------------------------------------
+
+-- A shared read as the roster controller makes it: the whole roster in one
+-- go, complete when every row has a key and no name repeats. Counted in
+-- `setup.sharedReads`; `setup.hidden` leaves that row's member out.
+local function sharedRead(setup, names)
+    setup.sharedReads = (setup.sharedReads or 0) + 1
+    local members = {}
+    local count = setup.client:GetGuildRosterCount() or 0
+    local complete = count > 0
+    local index
+    for index = 1, count do
+        local member = index ~= setup.hidden and setup.client:GetGuildMember(index) or nil
+        local key = member and names:Key(member.name)
+        if key == nil or members[key] ~= nil then
+            complete = false
+        end
+        if key ~= nil then
+            members[key] = member
+        end
+    end
+    return members, complete
+end
+
+-- Counts the scheduler's own roster reads from now on.
+local function countOwnReads(setup)
+    local counted = { reads = 0 }
+    local read = setup.scheduler.ReadRoster
+    setup.scheduler.ReadRoster = function(...)
+        counted.reads = counted.reads + 1
+        return read(...)
+    end
+    return counted
+end
+
+-- What `setup`'s store says about every character, in one line.
+local function stored(setup)
+    local lines = {}
+    setup.partition():EachCharacter(function(key, character)
+        table.insert(lines, key .. ":" .. tostring(character.rank) .. ":" .. tostring(character.level) .. ":"
+            .. tostring(setup.partition():IsInGuild(key)) .. ":" .. tostring(character.main))
+    end)
+    table.sort(lines)
+    return table.concat(lines, ",")
+end
+
+local function scanned(summary)
+    return table.concat({ tostring(summary.mode), tostring(summary.newCharacters), tostring(summary.departed),
+        tostring(summary.rejoined), tostring(summary.promoted), tostring(summary.notesChanged),
+        tostring(summary.linked) }, ":")
+end
+
+test.test("with a complete shared read, an incremental check reads nothing itself and decides as it would alone",
+    function()
+        local changes = {
+            function() end,
+            function(guild)
+                guild.members[2].note = "Tank >Toolbox"
+            end,
+            function(guild)
+                guild.members[3].rank = 2
+            end,
+            function(guild)
+                guild.members[3].level = 81
+            end,
+            function(guild)
+                table.insert(guild.members, { name = "Newbie-Area52", class = "ROGUE", level = 10, rank = 4,
+                    rankName = "Initiate", online = true, zone = "Dornogal" })
+            end,
+            function(guild)
+                table.remove(guild.members, 3)
+            end,
+        }
+        local index
+        for index = 1, #changes do
+            local alone, sharing = build(), build({ sharedRoster = sharedRead })
+            local results = {}
+            local setup
+            for _, setup in ipairs({ alone, sharing }) do
+                setup.login()
+                update(setup)
+                local plans, reads = countPlans(setup), countOwnReads(setup)
+                changes[index](setup.world.guild)
+                update(setup)
+                -- Nothing new: quiet again.
+                update(setup)
+                local summaries = {}
+                local summaryIndex
+                for summaryIndex = 1, #setup.finished do
+                    table.insert(summaries, scanned(setup.finished[summaryIndex]))
+                end
+                table.insert(results, { plans = plans.plans, reads = reads.reads, stored = stored(setup),
+                    finished = table.concat(summaries, ",") })
+            end
+            test.assertEqual(results[1].plans, results[2].plans, "change " .. index .. " planned alike")
+            test.assertEqual(results[1].finished, results[2].finished, "change " .. index .. " finished alike")
+            test.assertEqual(results[1].stored, results[2].stored, "change " .. index .. " stored alike")
+            test.assertEqual(2, results[1].reads, "alone, each check reads the roster")
+            test.assertEqual(0, results[2].reads, "sharing, no check reads it again")
+            test.assertTrue(sharing.sharedReads > 0)
+        end
+    end)
+
+test.test("an incomplete shared read falls back to the scheduler's own read, and nobody is marked departed",
+    function()
+        local setup = build({ sharedRoster = sharedRead })
+        setup.login()
+        local reads = countOwnReads(setup)
+        -- The shared read is missing a row that hasn't loaded yet.
+        setup.hidden = 3
+        setup.world.guild.members[2].level = 81
+
+        update(setup)
+
+        test.assertEqual(1, reads.reads, "its own read")
+        local partition = setup.partition()
+        for _, key in ipairs({ "toolbox-area52", "hammer-area52", "visitor-stormrage" }) do
+            test.assertTrue(partition:IsInGuild(key), key .. " stays in the guild")
+        end
+        test.assertEqual(81, partition:GetCharacter("hammer-area52").level, "and the check still ran")
+    end)
+
+test.test("full scans always read the roster themselves", function()
+    local setup = build({ sharedRoster = sharedRead })
+    setup.login()
+    local reads = countOwnReads(setup)
+    setup.sharedReads = 0
+
+    setup.scheduler:RequestFull(true)
+    fixtures.runTimers(setup.world, 5)
+
+    test.assertEqual(1, reads.reads)
+    test.assertEqual(0, setup.sharedReads)
+    test.assertEqual(2, #setup.finished)
+end)
+
+test.test("a roster update that arrives while a scan runs is checked once the scan ends", function()
+    local setup = build()
+    setup.login()
+    local key = setup.normalizer:Key(setup.world.guild.members[3].name)
+    local rank = setup.partition():GetCharacter(key).rank
+    -- While the scan plans from the roster it read, Visitor is promoted.
+    local plan = setup.addon.ReconcileEngine.Plan
+    local promoted = false
+    setup.addon.ReconcileEngine.Plan = function(inputs)
+        if not promoted then
+            promoted = true
+            setup.world.guild.members[3].rank = 1
+            setup.scheduler:OnRosterUpdate()
+        end
+        return plan(inputs)
+    end
+
+    setup.scheduler:RequestFull(true)
+    fixtures.runTimers(setup.world, 5)
+    test.assertTrue(rank ~= 1)
+    -- No further roster update arrives.
+    fixtures.runTimers(setup.world, 5)
+
+    test.assertEqual(1, setup.partition():GetCharacter(key).rank, "the promotion is recorded")
+    test.assertFalse(setup.scheduler:IsRunning())
 end)

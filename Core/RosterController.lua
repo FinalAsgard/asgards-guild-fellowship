@@ -103,6 +103,9 @@ function RosterController.Create(options)
         onFinished = function(result, summary)
             controller:OnScanFinished(result, summary)
         end,
+        sharedRoster = function(normalizer)
+            return controller:SharedRoster(normalizer)
+        end,
     })
     return controller
 end
@@ -831,16 +834,23 @@ function Controller:LiveMembers(normalizer)
     bump("rosterReads")
     local members = {}
     local count = self.client:GetGuildRosterCount() or 0
+    -- Complete when every row has a key and no name repeats (see
+    -- SharedRoster).
+    local complete = count > 0
     local index
     for index = 1, count do
         local member = self.client:GetGuildMember(index)
         local key = member and normalizer:Key(member.name)
+        if key == nil or members[key] ~= nil then
+            complete = false
+        end
         if key ~= nil then
             members[key] = member
         end
     end
     if next(members) ~= nil then
-        self.snapshot = { normalizer = normalizer, generation = self.rosterGeneration, members = members }
+        self.snapshot = { normalizer = normalizer, generation = self.rosterGeneration, members = members,
+            complete = complete }
         -- What the roster says about anyone changed (see AuditStamp).
         if not sameRosterFacts(members, self.lastMembers) then
             self.rosterVersion = (self.rosterVersion or 0) + 1
@@ -848,6 +858,15 @@ function Controller:LiveMembers(normalizer)
         self.lastMembers = members
     end
     return members
+end
+
+-- The shared roster read (LiveMembers), and whether it's complete: every
+-- row had a key and no name repeated, so it can stand in for a scan's own
+-- read (see ScanScheduler's sharedRoster).
+function Controller:SharedRoster(normalizer)
+    local members = self:LiveMembers(normalizer)
+    local snapshot = self.snapshot
+    return members, snapshot ~= nil and snapshot.members == members and snapshot.complete == true
 end
 
 -- The members the Roster shows: the live roster (LiveMembers), plus, in a

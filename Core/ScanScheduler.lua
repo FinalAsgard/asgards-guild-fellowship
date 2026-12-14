@@ -42,12 +42,19 @@ Scheduler.__index = Scheduler
 --   context      function() -> guild, partition, normalizer (or nil)
 --   rules        the client profile's name rules
 --   onFinished   function(result, summary) after a scan completes
+--   sharedRoster optional function(normalizer) -> members, complete: the
+--                roster read the rest of the add-on shares for this update
+--                (keyed by character key, read-only), and whether it's
+--                complete (every row has a key, no name repeats). An
+--                incremental check uses a complete one instead of reading
+--                the roster again.
 function ScanScheduler.Create(options)
     return setmetatable({
         client = options.client,
         context = options.context,
         rules = options.rules or {},
         onFinished = options.onFinished or function() end,
+        sharedRoster = options.sharedRoster,
         ready = false,
         dailyChecked = false,
     }, Scheduler)
@@ -120,8 +127,10 @@ function Scheduler:OnRosterUpdate()
         return
     end
     if self.job ~= nil then
-        -- The roster changed under a running read; that read can't be trusted.
+        -- The roster changed under a running read; that read can't be
+        -- trusted, and the change is checked once the scan ends.
         self.rosterChanged = true
+        self.updatedDuringScan = true
         return
     end
     if not self.dailyChecked then
@@ -256,12 +265,33 @@ function Scheduler:ReadRoster(normalizer)
     return members
 end
 
+-- The add-on's shared read of this update's roster, when it's complete;
+-- otherwise nil. It's read in one go, so no update can fall in the middle.
+function Scheduler:SharedRead(normalizer)
+    if self.sharedRoster == nil then
+        return nil
+    end
+    local ok, members, complete = pcall(self.sharedRoster, normalizer)
+    if not ok or complete ~= true or type(members) ~= "table" or next(members) == nil then
+        return nil
+    end
+    return members
+end
+
 function Scheduler:Run(mode, force)
     local guild, partition, normalizer = self.context()
     if guild == nil then
         return nil
     end
-    local members, why = self:ReadRoster(normalizer)
+    -- Full scans always read for themselves; an incremental check reuses
+    -- a complete shared read, and falls back to its own otherwise.
+    local members, why
+    if mode == "incremental" then
+        members = self:SharedRead(normalizer)
+    end
+    if members == nil then
+        members, why = self:ReadRoster(normalizer)
+    end
     if members == nil then
         return { incomplete = true, changed = why == "changed" }
     end
@@ -373,6 +403,18 @@ function Scheduler:Step()
     end
 
     self.job = nil
+    local updated = self.updatedDuringScan
+    self.updatedDuringScan = false
+    self:Finish(ok, outcome)
+    -- A roster update that arrived during the scan is checked now (unless
+    -- a full scan is waiting to read again anyway).
+    if updated and self.dailyChecked then
+        self:ScheduleIncremental()
+    end
+end
+
+-- Handles a finished scan job's outcome.
+function Scheduler:Finish(ok, outcome)
     if not ok then
         self.client:Print(addon.Identity.chatPrefix .. " The roster scan failed: " .. tostring(outcome))
         return
