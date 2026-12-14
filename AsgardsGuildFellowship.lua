@@ -4313,18 +4313,21 @@ if clientProfile.supported then
             end,
         })
     end
+    -- As officer cards, all of them in one batch.
     local function shareDates(facts)
-        if facts ~= nil and facts[1] ~= nil then
-            -- As officer cards.
-            if selfIsOfficer() then
-                local index
-                for index = 1, #facts do
-                    if facts[index] ~= nil then
-                        shareOfficerCard(addon.MembershipDates.CardFor(facts[index]))
-                    end
-                end
+        local roster = rosterCardsOf()
+        if facts == nil or facts[1] == nil or roster == nil or not selfIsOfficer() then
+            return
+        end
+        local cards = {}
+        local index
+        for index = 1, #facts do
+            local card = facts[index] ~= nil and addon.MembershipDates.CardFor(facts[index]) or nil
+            if card ~= nil and roster.store:Merge(card) then
+                table.insert(cards, card)
             end
         end
+        cardSync:Share(cards)
     end
     -- Date cards heard from guildmates: each date settles by its kind's own
     -- rule. Their author was judged an officer when they arrived.

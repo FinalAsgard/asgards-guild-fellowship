@@ -2094,3 +2094,67 @@ test.test("exactly the kinds the roster projection reads affect the roster; ever
     end
     test.assertFalse(rules.AffectsRoster("unknown"))
 end)
+
+test.test("dates shared together go out as one batch, chunked when large, and settle as when sent one by one",
+    function()
+        local addon = load()
+        local counters = addon.PerfCounters
+        local net = newNet()
+        local officer = join(net, addon, OFFICER)
+        local hammer = join(net, addon, HAMMER)
+        local single = join(net, addon, WRENCH)
+        local DAY = 86400
+        local function facts(at)
+            return {
+                dateCard(addon, "joined", HAMMER, { time = NOW - 10 * DAY, source = "log", at = at }),
+                dateCard(addon, "rankSince", HAMMER, { time = NOW - 2 * DAY, source = "log", rank = 3, at = at }),
+                dateCard(addon, "addonSeen", HAMMER, { time = NOW - 60, source = "heard", at = at }),
+                dateCard(addon, "joined", BONNIE, { time = NOW - 5 * DAY, source = "first-seen", at = at }),
+            }
+        end
+
+        -- One officer's batch, and the same facts one message each to a
+        -- guildmate offline for the batch.
+        single.online = false
+        local cards = facts(net.time)
+        local index
+        for index = 1, #cards do
+            officer.store:Merge(cards[index])
+        end
+        local sent, before = #officer.sent, counters.Get("dateMessagesSent")
+        officer.sync:Share(cards)
+        test.assertEqual(sent + 1, #officer.sent, "one message")
+        test.assertEqual(4, #officer.sent[#officer.sent].message.c)
+        test.assertEqual("NORMAL", officer.sent[#officer.sent].priority, "live")
+        test.assertEqual(before + 1, counters.Get("dateMessagesSent"))
+        run(net, 1)
+        for index = 1, #cards do
+            single.store:Merge(copy(cards[index]))
+        end
+
+        local checks = { { "joined", HAMMER }, { "rankSince", HAMMER }, { "addonSeen", HAMMER },
+            { "joined", BONNIE } }
+        for index = 1, #checks do
+            local kind, character = checks[index][1], checks[index][2]
+            local batched = settled(addon, hammer.store, kind, character)
+            local oneByOne = settled(addon, single.store, kind, character)
+            test.assertTrue(batched ~= nil, kind .. " settled")
+            test.assertEqual(oneByOne.time, batched.time, kind .. " time")
+            test.assertEqual(oneByOne.source, batched.source, kind .. " source")
+        end
+
+        -- More than a chunk's worth goes out in chunks, still one batch.
+        local many = {}
+        for index = 1, addon.CardSync.CHUNK + 5 do
+            local card = dateCard(addon, "addonSeen", "member" .. index .. "-area52",
+                { time = NOW - index, source = "heard", at = net.time })
+            officer.store:Merge(card)
+            table.insert(many, card)
+        end
+        sent, before = #officer.sent, counters.Get("dateMessagesSent")
+        officer.sync:Share(many)
+        test.assertEqual(sent + 2, #officer.sent, "two chunks")
+        test.assertEqual(before + 1, counters.Get("dateMessagesSent"), "one batch")
+        run(net, 2)
+        test.assertEqual(#many, #hammer.store:List({ "date" }) - #cards, "every one heard")
+    end)

@@ -450,6 +450,22 @@ function Sync:Send(cards)
     self.onSend(cards, false)
 end
 
+-- Sends `cards`, written together, as one batch: live in one message, or
+-- in chunks (see Publish) when there are more than CHUNK.
+function Sync:Share(cards)
+    if type(cards) ~= "table" or cards[1] == nil then
+        return
+    end
+    if #cards <= CardSync.CHUNK then
+        self:Send(cards)
+        return
+    end
+    if holdsDate(cards) then
+        bump("dateMessagesSent")
+    end
+    self:Publish(cards)
+end
+
 -- Sends `cards` in chunks of CHUNK, each a "cards" message with `fields`;
 -- the last says so. With no cards, one empty last chunk still goes out.
 function Sync:SendChunks(cards, fields)
