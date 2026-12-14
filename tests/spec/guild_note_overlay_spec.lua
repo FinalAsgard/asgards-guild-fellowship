@@ -101,6 +101,23 @@ local function installGuildRoster(environment)
     return detail
 end
 
+-- Lets the guild window installGuildRoster gave `environment` be hidden
+-- and shown, as the game's is. Returns it.
+local function showableWindow(environment)
+    local window = environment.CommunitiesFrame
+    window.shown, window.hooks = true, {}
+    function window:IsShown() return self.shown end
+    function window:HookScript(name, handler) self.hooks[name] = handler end
+    function window:Hide() self.shown = false end
+    function window:Show()
+        self.shown = true
+        if self.hooks.OnShow ~= nil then
+            self.hooks.OnShow(self)
+        end
+    end
+    return window
+end
+
 local function loadAdapter()
     return test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/GuildNoteOverlay.lua")
 end
@@ -431,6 +448,65 @@ local function registerProfileTests(profile)
 end
 
 local function registerRowTests(profile)
+    test.test(profile .. ": rows rest while the guild window is hidden, and are marked once when it's shown",
+        function()
+        local world = fixtures.newEnvironment(profile)
+        local detail = installGuildRoster(world.environment)
+        local window = showableWindow(world.environment)
+        local list = detail.memberList
+        list.rows = { fakeRow("Hammer"), fakeRow("Bolt") }
+        local options = { rows = { Hammer = ROW }, ready = { Bolt = true } }
+        local overlay = build(world, options)
+        overlay:AttachRows()
+        test.assertTrue(list.rows[2].readyMarker.shown)
+        local checks = options.readyChecks
+
+        -- Closed, while roster updates refresh, redraw and reuse rows.
+        window:Hide()
+        options.rows = {}
+        options.ready = { Hammer = true }
+        overlay:Refresh()
+        list:RefreshListDisplay()
+        list.rows[1]:SetMember({ name = "Hammer" })
+        test.assertEqual(checks, options.readyChecks, "no ready check while hidden")
+        test.assertTrue(list.rows[1].marker.shown, "rows left alone")
+        test.assertTrue(list.rows[2].readyMarker.shown)
+
+        -- Opened again: right at once.
+        window:Show()
+        test.assertEqual(checks + 1, options.readyChecks, "worked out once")
+        test.assertFalse(list.rows[1].marker.shown)
+        test.assertTrue(list.rows[1].readyMarker.shown)
+        test.assertFalse(list.rows[2].readyMarker.shown)
+        test.assertEqual("Guild window shown: yes", overlay:ReadyProbeLines()[5])
+
+        -- Closed and opened with nothing put off: nothing more.
+        window:Hide()
+        window:Show()
+        test.assertEqual(checks + 2, options.readyChecks, "only the probe's own")
+        window:Hide()
+        test.assertEqual("Guild window shown: no (rows marked when it's shown again)",
+            overlay:ReadyProbeLines()[5])
+    end)
+
+    test.test(profile .. ": where the guild window's visibility can't be read, rows are marked on every refresh",
+        function()
+        local world = fixtures.newEnvironment(profile)
+        local detail = installGuildRoster(world.environment)
+        local list = detail.memberList
+        list.rows = { fakeRow("Bolt") }
+        local options = { ready = { Bolt = true } }
+        local overlay = build(world, options)
+        overlay:AttachRows()
+
+        options.ready = {}
+        overlay:Refresh()
+
+        test.assertFalse(list.rows[1].readyMarker.shown)
+        test.assertEqual("Guild window shown: can't tell on this client (rows marked on every roster update)",
+            overlay:ReadyProbeLines()[5])
+    end)
+
     test.test(profile .. ": an officer sees a marker on rows of members with an out-of-date note", function()
         local world = fixtures.newEnvironment(profile)
         local detail = installGuildRoster(world.environment)
