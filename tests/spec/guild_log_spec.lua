@@ -83,7 +83,8 @@ test.test("each game log type becomes an event with its character, actor, and ra
     test.assertEqual("join", events[1].type)
     test.assertEqual("bolt", events[1].character)
     test.assertEqual(nil, events[1].actor)
-    test.assertEqual(NOW - 5 * DAY, events[1].at)
+    -- On the hour.
+    test.assertEqual(math.floor((NOW - 5 * DAY) / HOUR) * HOUR, events[1].at)
     test.assertEqual("log", events[1].source)
     test.assertEqual("invite", events[2].type)
     test.assertEqual("bolt", events[2].character)
@@ -640,6 +641,59 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(addon.agfWindow:ModuleShown("guildlog"))
     end)
 
+    test.test(profile .. " re-reading the game log for hours sends no new log or date cards, and dates stay put",
+        function()
+            local event
+            local function ages(world)
+                local hours = math.floor((world.time - event) / HOUR)
+                local days = math.floor(hours / 24)
+                world.guildEvents = {
+                    { "promote", "Boss", "Bolt", "Member", 0, 0, days, hours % 24 },
+                    { "join", "Bolt", nil, nil, 0, 0, days + 1, hours % 24 },
+                }
+            end
+            local world, addon = loggedIn(profile, { setup = function(world)
+                event = math.floor(world.time / HOUR) * HOUR - 2 * DAY + 40 * 60
+                ages(world)
+            end })
+            fixtures.fire(world, "GUILD_EVENT_LOG_UPDATE")
+            fixtures.runTimers(world)
+            local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+            local function cardsSent()
+                local count = 0
+                local index
+                for index = 1, #world.sentMessages do
+                    local _, message = serializer:Deserialize(world.sentMessages[index].text)
+                    local cards = type(message) == "table" and message.c or {}
+                    local cardIndex
+                    for cardIndex = 1, #cards do
+                        if cards[cardIndex].k == "logentry" or cards[cardIndex].k == "date" then
+                            count = count + 1
+                        end
+                    end
+                end
+                return count
+            end
+            local _, partition = addon.rosterController:QuietContext()
+            local function datesNow()
+                return addon.SettingCards.Pack(partition:GetMembershipDates().characters or {})
+            end
+            local sent, dates = cardsSent(), datesNow()
+            test.assertEqual(2, #storedLog(addon).entries)
+
+            -- Every 10 minutes for a day, the ages moving on.
+            local step
+            for step = 1, 144 do
+                world.time = world.time + 600
+                ages(world)
+                fixtures.fire(world, "GUILD_EVENT_LOG_UPDATE")
+            end
+            fixtures.runTimers(world)
+            test.assertEqual(2, #storedLog(addon).entries)
+            test.assertEqual(sent, cardsSent(), "nothing shared again")
+            test.assertEqual(dates, datesNow())
+        end)
+
     test.test(profile .. " the Guild Log searches characters, aliases and officers, and filters by Show and Range",
         function()
         local world, addon = loggedIn(profile)
@@ -1060,6 +1114,143 @@ test.test("a more precise time from another officer replaces a vaguer one", func
     test.assertEqual(0, added)
     test.assertEqual(exact, entry.at)
     test.assertEqual("live", entry.source)
+end)
+
+-- Drift: the game gives ages in whole hours, so each read places an event a
+-- little differently.
+
+-- The game's age of an event at `at`, read at `now`: whole days and hours.
+local function ageAt(now, at)
+    local hours = math.floor((now - at) / HOUR)
+    return age(0, 0, math.floor(hours / 24), hours % 24)
+end
+
+-- What an officer shares of `entries`: each one's card ID.
+local function cardIds(GuildLog, entries, into)
+    local index
+    for index = 1, #entries do
+        into["e" .. GuildLog.HashOf(entries[index])] = true
+    end
+end
+
+local function sorted(set)
+    local list = {}
+    local key
+    for key in pairs(set) do
+        table.insert(list, key)
+    end
+    table.sort(list)
+    return table.concat(list, " ")
+end
+
+test.test("reading the same game log over and over settles on the first read's entry, sharing nothing new", function()
+    local log, GuildLog = newLog()
+    -- Promoted 40 minutes past an hour, three days ago.
+    local event = math.floor(NOW / HOUR) * HOUR - 3 * DAY + 40 * 60
+    local function read(now)
+        return log:RecordBatch(fromGame(GuildLog, {
+            raw("promote", "Toolbox", "Bolt", "Veteran", ageAt(now, event)),
+            raw("join", "Nail", nil, nil, ageAt(now, event - 5 * DAY)),
+        }, now))
+    end
+    local shared = {}
+    local added, changed = read(NOW)
+    test.assertEqual(2, added)
+    cardIds(GuildLog, changed, shared)
+    local first = sorted(shared)
+    local times = {}
+    local index
+    for index = 1, 2 do
+        times[index] = log:Entries()[index].at
+        test.assertEqual(0, times[index] % HOUR, "on the hour")
+    end
+
+    -- Read every 7 minutes for two days, across every hour's boundary.
+    local now
+    for now = NOW + 420, NOW + 2 * DAY, 420 do
+        added, changed = read(now)
+        test.assertEqual(0, added)
+        test.assertEqual(0, #changed, "nothing changed at " .. (now - NOW))
+    end
+    test.assertEqual(2, #log:Entries())
+    test.assertEqual(times[1], log:Entries()[1].at)
+    test.assertEqual(times[2], log:Entries()[2].at)
+    test.assertEqual(first, sorted(shared))
+end)
+
+test.test("two officers reading the same log at different times settle on the same entry and cards", function()
+    local _, GuildLog = newLog()
+    local logs = { GuildLog.Create({}), GuildLog.Create({}) }
+    local held = { {}, {} }
+    local event = math.floor(NOW / HOUR) * HOUR - 2 * DAY + 40 * 60
+    -- Each officer reads and shares what changed; the other hears it when
+    -- `heard`, else later (deliver).
+    local waiting = { {}, {} }
+    local function deliver()
+        local officer
+        for officer = 1, 2 do
+            logs[3 - officer]:Merge(waiting[officer])
+            waiting[officer] = {}
+        end
+    end
+    local function read(officer, now, heard)
+        local _, changed = logs[officer]:RecordBatch(fromGame(GuildLog, {
+            raw("promote", "Toolbox", "Bolt", "Veteran", ageAt(now, event)),
+        }, now))
+        local cards = {}
+        cardIds(GuildLog, changed, cards)
+        cardIds(GuildLog, changed, held[1])
+        cardIds(GuildLog, changed, held[2])
+        local index
+        for index = 1, #changed do
+            table.insert(waiting[officer], changed[index])
+        end
+        if heard ~= false then
+            deliver()
+        end
+        local count = 0
+        local _
+        for _ in pairs(cards) do
+            count = count + 1
+        end
+        return count
+    end
+    -- Both read before hearing each other: the first late in the event's
+    -- age-hour, the second early in it, so an hour apart.
+    test.assertEqual(1, read(1, event + 50 * HOUR + 30 * 60, false))
+    test.assertEqual(1, read(2, event + 51 * HOUR + 5 * 60, false))
+    test.assertTrue(logs[1]:Entries()[1].at ~= logs[2]:Entries()[1].at, "two placings")
+    deliver()
+    local settled = logs[1]:Entries()[1].at
+    test.assertEqual(settled, logs[2]:Entries()[1].at)
+    test.assertEqual(sorted(held[1]), sorted(held[2]))
+    test.assertTrue(settled < event, "the earlier of the two hours")
+    test.assertTrue(event - settled < HOUR)
+
+    -- Reading on, both ways round, shares nothing more.
+    local now
+    for now = event + 52 * HOUR, event + 80 * HOUR, 900 do
+        test.assertEqual(0, read(1, now))
+        test.assertEqual(0, read(2, now + 450))
+    end
+    test.assertEqual(settled, logs[1]:Entries()[1].at)
+    test.assertEqual(settled, logs[2]:Entries()[1].at)
+    test.assertEqual(1, #logs[1]:Entries())
+    test.assertEqual(1, #logs[2]:Entries())
+end)
+
+test.test("a live sighting still beats a game-log time, and a read never moves a live time", function()
+    local log, GuildLog = newLog()
+    log:RecordBatch(fromGame(GuildLog, { raw("join", "Bolt", nil, nil, age(0, 0, 0, 1)) }))
+    local exact = NOW - HOUR - 600
+    local _, changed = log:RecordLive(GuildLog.JOIN, "bolt", exact, "Bolt")
+    test.assertEqual(1, #changed)
+    test.assertEqual(exact, log:Entries()[1].at)
+    test.assertEqual("live", log:Entries()[1].source)
+    _, changed = log:RecordBatch(fromGame(GuildLog, { raw("join", "Bolt", nil, nil, age(0, 0, 0, 2)) },
+        NOW + HOUR))
+    test.assertEqual(0, #changed)
+    test.assertEqual(exact, log:Entries()[1].at)
 end)
 
 test.test("entries from another officer that aren't entries are dropped, and odd fields are left out", function()

@@ -92,6 +92,10 @@ end
 -- second). `keyOf(name)` gives a character key, and `rankIndexOf(name)` a
 -- rank name's 0-based index or nil. Entries of an unknown type, or naming
 -- nobody, are left out.
+--
+-- Each time is placed on the hour: an age counts whole hours, so every
+-- read of one event then lands on one of two hours, and keeping the
+-- earlier settles it in at most one step.
 function GuildLog.FromGameEntries(raw, now, keyOf, rankIndexOf)
     local events = {}
     local rawIndex
@@ -99,6 +103,9 @@ function GuildLog.FromGameEntries(raw, now, keyOf, rankIndexOf)
         local entry = raw[rawIndex]
         local kind = type(entry) == "table" and GAME_TYPES[entry.type] or nil
         local at, tolerance = GuildLog.AgeToTime(now, entry and entry.age)
+        if at ~= nil then
+            at = math.floor(at / GuildLog.HOUR) * GuildLog.HOUR
+        end
         if kind ~= nil and at ~= nil then
             local names = { entry.actor, entry.target }
             local character = keyOf(names[kind.character])
@@ -223,9 +230,18 @@ local function betterTime(event, entry)
     return event.at < entry.at
 end
 
+-- Whether `event`, read from the game log by this add-on, only moves the
+-- game-log time `entry` already holds: no more precise, so within its
+-- tolerance. Such a move isn't taken from a read (see RecordBatch).
+local function drift(entry, event)
+    return event.source == GuildLog.SOURCE_LOG and entry.source == GuildLog.SOURCE_LOG
+        and (event.tolerance or GuildLog.LIVE_TOLERANCE) >= (entry.tolerance or GuildLog.LIVE_TOLERANCE)
+end
+
 -- Adds what `event` knows that `entry` doesn't, and takes its time when
--- it's the better one. True when `entry` changed.
-local function merge(entry, event)
+-- it's the better one, unless `keepLogTimes` and it's only drift. True
+-- when `entry` changed.
+local function merge(entry, event, keepLogTimes)
     local changed = false
     local fields = { "name", "actor", "actorName", "fromRank", "toRank", "rankName", "from" }
     local fieldIndex
@@ -236,7 +252,7 @@ local function merge(entry, event)
             changed = true
         end
     end
-    if betterTime(event, entry) then
+    if betterTime(event, entry) and not (keepLogTimes and drift(entry, event)) then
         entry.at = event.at
         entry.tolerance = event.tolerance or GuildLog.LIVE_TOLERANCE
         entry.source = event.source or GuildLog.SOURCE_LIVE
@@ -252,7 +268,17 @@ end
 -- in one read stay two entries. `checkpoint`, when given, is called after
 -- each event so a scheduler can spread the work across frames. Returns how
 -- many entries were added, and the entries added or changed.
+--
+-- A read never moves a game-log time already held when it's no more
+-- precise: re-reading the log then changes nothing and shares nothing.
+-- Officers' logs still settle on one time, the earliest any of them shared
+-- (see Merge), as each time held came from the read that added the entry,
+-- which was shared, or from another officer's shared entry.
 function Log:RecordBatch(events, checkpoint)
+    return self:record(events, checkpoint, true)
+end
+
+function Log:record(events, checkpoint, keepLogTimes)
     local added = 0
     local changed = {}
     local used = {}
@@ -262,7 +288,7 @@ function Log:RecordBatch(events, checkpoint)
         if valid(event) then
             local entry = self:match(event, used)
             if entry ~= nil then
-                if merge(entry, event) then
+                if merge(entry, event, keepLogTimes) then
                     table.insert(changed, entry)
                 end
                 used[entry] = true
@@ -426,9 +452,10 @@ end
 
 -- Merges `entries` received from another officer: each is cleaned (those
 -- that aren't entries are dropped) and recorded as one reading, so it
--- fills in the entry it repeats rather than adding a second. `checkpoint`,
--- as for RecordBatch. Returns how many were added, and the entries added
--- or changed.
+-- fills in the entry it repeats rather than adding a second, and moves its
+-- time to the better one (betterTime) even when both came from the game
+-- log. `checkpoint`, as for RecordBatch. Returns how many were added, and
+-- the entries added or changed.
 function Log:Merge(entries, checkpoint)
     local events = {}
     local entryIndex
@@ -438,7 +465,7 @@ function Log:Merge(entries, checkpoint)
             table.insert(events, event)
         end
     end
-    return self:RecordBatch(events, checkpoint)
+    return self:record(events, checkpoint, false)
 end
 
 -- Entries as guild sync v2 officer-only cards (CardRules' "logentry"):
