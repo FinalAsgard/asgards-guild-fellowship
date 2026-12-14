@@ -660,6 +660,24 @@ function MembershipDates.FactOfCard(card)
     return fact, MembershipDates.DateSubject(kind, character)
 end
 
+-- The date a date card's subject is about: all of it but the author.
+local function dateOfSubject(subject)
+    return string.match(subject, "^(.+):[^:]+$")
+end
+
+-- Every officer's fact (FactOfCard) for date `date` (a DateSubject) held
+-- in card store `store`, found without walking the other dates' cards.
+function MembershipDates.FactsFor(store, date)
+    local facts = {}
+    store:Group(MembershipDates.CARD_KIND, dateOfSubject, date, function(card)
+        local fact, of = MembershipDates.FactOfCard(card)
+        if fact ~= nil and of == date then
+            table.insert(facts, fact)
+        end
+    end)
+    return facts
+end
+
 -- The winner among `facts`, every officer's record of one date: folded in
 -- a fixed order (oldest stamp first, then by author) with Replaces, the
 -- earliest mark for tracking. Nil for none.

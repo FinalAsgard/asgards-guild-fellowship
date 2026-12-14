@@ -4344,7 +4344,7 @@ if clientProfile.supported then
             if cards[index].k == addon.MembershipDates.CARD_KIND then
                 local _, date = addon.MembershipDates.FactOfCard(cards[index])
                 if date ~= nil then
-                    touched[date], any = {}, true
+                    touched[date], any = true, true
                 end
             end
         end
@@ -4352,17 +4352,11 @@ if clientProfile.supported then
             return
         end
         -- Every officer's card for each date those cards are about.
-        roster.store:Each(addon.MembershipDates.CARD_KIND, function(card)
-            local fact, date = addon.MembershipDates.FactOfCard(card)
-            if fact ~= nil and touched[date] ~= nil then
-                table.insert(touched[date], fact)
-            end
-        end)
         local dates = datesOf(partition)
         local changed = false
-        local _, facts
-        for _, facts in pairs(touched) do
-            if dates:Settled(addon.MembershipDates.Settle(facts)) then
+        local date
+        for date in pairs(touched) do
+            if dates:Settled(addon.MembershipDates.Settle(addon.MembershipDates.FactsFor(roster.store, date))) then
                 changed = true
             end
         end

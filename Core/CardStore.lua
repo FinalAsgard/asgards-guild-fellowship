@@ -102,6 +102,11 @@ function CardStore.IsNewer(a, b)
     return a.v > b.v
 end
 
+-- Cards grouped by a key their subject gives (see Group), per saved table
+-- and kind, so every Store over the same table shares them: built on first
+-- use, then kept by put and Remove. Never saved.
+local groupings = setmetatable({}, { __mode = "k" })
+
 -- `data` is the saved table the cards live in (created by the caller).
 function CardStore.Create(data)
     return setmetatable({ data = data }, Store)
@@ -122,9 +127,27 @@ function Store:Value(kind, subject)
     return held and held.v
 end
 
+-- The grouping kept for `kind`'s cards in this store's table, or nil.
+function Store:grouping(kind)
+    local kinds = groupings[self.data]
+    return kinds and kinds[kind]
+end
+
+local function addToGroup(grouping, subject)
+    local key = grouping.keyOf(subject)
+    if key ~= nil then
+        grouping.groups[key] = grouping.groups[key] or {}
+        grouping.groups[key][subject] = true
+    end
+end
+
 function Store:put(card)
     self.data[card.k] = self.data[card.k] or {}
     self.data[card.k][card.s] = { v = card.v, t = card.t, a = card.a, g = card.g, d = card.d }
+    local grouping = self:grouping(card.k)
+    if grouping ~= nil then
+        addToGroup(grouping, card.s)
+    end
 end
 
 -- Stamps a new card saying (kind, subject) is `value`, signed by `author`
@@ -162,6 +185,35 @@ end
 function Store:Remove(kind, subject)
     if self.data[kind] ~= nil then
         self.data[kind][subject] = nil
+    end
+    local grouping = self:grouping(kind)
+    local key = grouping and grouping.keyOf(subject)
+    if key ~= nil and grouping.groups[key] ~= nil then
+        grouping.groups[key][subject] = nil
+    end
+end
+
+-- Calls `callback(card)` for every held card of `kind` whose subject
+-- `keyOf(subject)` maps to `key`, without walking the kind's other cards.
+-- `keyOf` must depend on the subject alone, and be the same function on
+-- every call for a kind: the first call groups the kind's cards with it.
+function Store:Group(kind, keyOf, key, callback)
+    local grouping = self:grouping(kind)
+    if grouping == nil then
+        groupings[self.data] = groupings[self.data] or {}
+        grouping = { keyOf = keyOf, groups = {} }
+        groupings[self.data][kind] = grouping
+        local subject
+        for subject in pairs(self.data[kind] or {}) do
+            addToGroup(grouping, subject)
+        end
+    end
+    local subject
+    for subject in pairs(grouping.groups[key] or {}) do
+        local card = self:Get(kind, subject)
+        if card ~= nil then
+            callback(card)
+        end
     end
 end
 

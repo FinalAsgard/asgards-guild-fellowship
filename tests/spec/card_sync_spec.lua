@@ -1848,6 +1848,61 @@ test.test("date cards merged in any order settle on the same dates", function()
     end
 end)
 
+test.test("each date's officer cards, found by its group, settle as walking every date card does", function()
+    local addon = load()
+    local DAY = 86400
+    local data = {}
+    local store = addon.CardStore.Create(data)
+    local officers = { OFFICER, GM, BONNIE }
+    local kinds = { "joined", "addonSeen", "rankSince", "lastPromotion" }
+    local sources = { joined = "officer", addonSeen = "heard", rankSince = "log", lastPromotion = "log" }
+    local characters = { WRENCH, "hammer-area52", "nail-area52" }
+    -- Several officers' cards for each date, and a mark from each.
+    local function seedAll(offset)
+        local o, k, c
+        for o = 1, #officers do
+            store:Merge(dateCard(addon, "tracking", officers[o], { time = NOW - 100 * o + offset, at = NOW + offset,
+                by = officers[o] }))
+            for k = 1, #kinds do
+                for c = 1, #characters do
+                    store:Merge(dateCard(addon, kinds[k], characters[c], {
+                        time = NOW - (o + c + k) * DAY + offset,
+                        source = o == 2 and kinds[k] == "joined" and "log" or sources[kinds[k]],
+                        rank = kinds[k] ~= "addonSeen" and kinds[k] ~= "joined" and 3 + (o % 2) or nil,
+                        promoter = kinds[k] == "lastPromotion" and officers[o] or nil,
+                        at = NOW + 10 * o + offset, by = officers[o],
+                    }))
+                end
+            end
+        end
+    end
+    local function same()
+        local k, c
+        local function check(kind, character)
+            local walked = settled(addon, store, kind, character)
+            test.assertTrue(walked ~= nil, kind .. " " .. character .. " settles")
+            local grouped = addon.MembershipDates.Settle(addon.MembershipDates.FactsFor(
+                addon.CardStore.Create(data), addon.MembershipDates.DateSubject(kind, character)))
+            test.assertEqual(addon.MembershipDates.CardFor(walked).v, addon.MembershipDates.CardFor(grouped).v,
+                kind .. " " .. character)
+            test.assertEqual(walked.by, grouped.by)
+        end
+        check("tracking", OFFICER)
+        for k = 1, #kinds do
+            for c = 1, #characters do
+                check(kinds[k], characters[c])
+            end
+        end
+    end
+    seedAll(0)
+    same()
+    -- Officers' newer records replace their older ones.
+    seedAll(1000)
+    same()
+    test.assertEqual(#officers, #addon.MembershipDates.FactsFor(store, "joined:" .. WRENCH),
+        "one card per officer")
+end)
+
 test.test("membership dates travel as cards, live and through catch-up", function()
     local addon = load()
     local net = newNet()

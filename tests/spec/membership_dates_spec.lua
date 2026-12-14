@@ -451,4 +451,24 @@ for profileIndex = 1, #fixtures.PROFILES do
         local key = keyOf(tool, names[2])
         test.assertEqual(datesIn(tool):FactOf(key, "addonSeen").time, datesIn(hammer):FactOf(key, "addonSeen").time)
     end)
+
+    test.test(profile .. " a heard date that changes a settled date refreshes the promotion views", function()
+        local channel = fixtures.newChannel()
+        local tool = login(profile, channel, names[1])
+        local hammer = login(profile, channel, names[2])
+        settle(channel)
+        local overlay = hammer.addon.guildNoteOverlay
+        local refresh = overlay.Refresh
+        local refreshed = 0
+        overlay.Refresh = function(...)
+            refreshed = refreshed + 1
+            return refresh(...)
+        end
+
+        fixtures.slash(tool, "setdate join " .. names[2] .. " 2026-01-15")
+        fixtures.deliver(channel)
+        test.assertEqual(1768435200, datesIn(hammer):Joined(keyOf(hammer, names[2])).time)
+        test.assertTrue(refreshed > 0, "the settled join changed")
+        overlay.Refresh = refresh
+    end)
 end
