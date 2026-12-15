@@ -184,7 +184,7 @@ test.test("a join and a leave seen live and then read from the game log in one h
     test.assertTrue(log:RecordLive(GuildLog.LEAVE, "bolt", NOW - 1140))
     local added = log:RecordBatch(fromGame(GuildLog, {
         raw("join", "Bolt", nil, nil, age(0, 0, 0, 0)),
-        raw("leave", "Bolt", nil, nil, age(0, 0, 0, 0)),
+        raw("quit", "Bolt", nil, nil, age(0, 0, 0, 0)),
     }))
     test.assertEqual(0, added, "the read repeats both")
     test.assertEqual(2, #log:Entries())
@@ -1574,6 +1574,35 @@ test.test("a rejoin with the leave between is never a copy of the join, read fro
         test.assertEqual(0, GuildLog.CompactAll(store), source)
         test.assertEqual(3, #logFrom(GuildLog, cards):Entries(), source .. ": the log keeps all three")
     end
+end)
+
+test.test("a leave seen live keeps two joins read hours apart separate once its read is compacted away", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local q = math.floor(NOW / HOUR) * HOUR - 3 * DAY
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 2 * HOUR or nil }, "toolbox", NOW)
+    end
+    local join, rejoin = card("join", q, "log"), card("join", q + 2 * HOUR, "log")
+    local store = addon.CardStore.Create({})
+    local index
+    local cards = { join, card("leave", q + HOUR, "log"), rejoin, card("leave", q + HOUR + 60, "live") }
+    for index = 1, #cards do
+        test.assertTrue(store:Merge(cards[index]))
+    end
+
+    test.assertEqual(1, GuildLog.CompactAll(store), "the read leave goes, the live one holding it all")
+    test.assertEqual(0, GuildLog.CompactAll(store), "the live leave still separates the joins")
+    test.assertTrue(store:Get("logentry", join.s) ~= nil)
+    test.assertTrue(store:Get("logentry", rejoin.s) ~= nil)
+    test.assertFalse(GuildLog.Compacted(store, rejoin), "the rejoin sent again isn't a copy")
+
+    -- A log holding the join and the live leave records a read rejoin as new.
+    local log = GuildLog.Create({})
+    log:RecordBatch({ GuildLog.EntryOf(join) })
+    test.assertTrue(log:RecordLive(GuildLog.LEAVE, "nail", q + HOUR + 60))
+    test.assertEqual(1, log:RecordBatch({ GuildLog.EntryOf(rejoin) }))
 end)
 
 test.test("log entry cards merged in catch-up's order keep a rejoin, whatever order they were held in", function()

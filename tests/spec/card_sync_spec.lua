@@ -2380,22 +2380,9 @@ test.test("a checksum that pauses between cards hashes the cards held when it be
     test.assertEqual(table.concat(before.piles, ","), table.concat(digest.piles, ","))
 end)
 
-test.test("a Guild Log card judged a copy is judged again once the rest of its batch is in", function()
-    local addon = load()
-    local GuildLog = addon.GuildLog
-    local store = addon.CardStore.Create({})
-    local q = math.floor(NOW / 3600) * 3600 - 3 * 86400
-    local function card(kind, at, source)
-        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
-            tolerance = source == "log" and 7200 or nil }, OFFICER, NOW)
-    end
-    -- Held already: Nail's rejoin, seen live.
-    local rejoin = card("join", q + 7140, "live")
-    test.assertTrue(store:Merge(rejoin))
-    -- Heard: the first join and the leave, read from the game log. The join
-    -- comes first (the older), while the rejoin seems to hold it all.
-    local join, leave = card("join", q, "log"), card("leave", q + 3600, "log")
-    local sync = addon.CardSync.Create({
+-- An officer's sync over `store`, refusing Guild Log copies as the add-on does.
+local function logSync(addon, store)
+    return addon.CardSync.Create({
         comm = { Broadcast = function()
             return true
         end },
@@ -2404,8 +2391,8 @@ test.test("a Guild Log card judged a copy is judged again once the rest of its b
                 return true
             end, now = function()
                 return NOW
-            end, compacted = function(heard)
-                return GuildLog.Compacted(store, heard)
+            end, compacted = function(heard, alongside)
+                return addon.GuildLog.Compacted(store, heard, alongside)
             end })
         end,
         selfKey = function()
@@ -2421,11 +2408,52 @@ test.test("a Guild Log card judged a copy is judged again once the rest of its b
             return false
         end,
     })
+end
+
+test.test("a Guild Log card judged a copy is judged again once the rest of its batch is in", function()
+    local addon = load()
+    local GuildLog = addon.GuildLog
+    local store = addon.CardStore.Create({})
+    local q = math.floor(NOW / 3600) * 3600 - 3 * 86400
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 7200 or nil }, OFFICER, NOW)
+    end
+    -- Held already: Nail's rejoin, seen live.
+    local rejoin = card("join", q + 7140, "live")
+    test.assertTrue(store:Merge(rejoin))
+    -- Heard: the first join and the leave, read from the game log. The join
+    -- comes first (the older), while the rejoin seems to hold it all.
+    local join, leave = card("join", q, "log"), card("leave", q + 3600, "log")
+    local sync = logSync(addon, store)
     test.assertTrue(GuildLog.Compacted(store, join), "alone, the join reads as a copy of the rejoin")
     local accepted = sync:Merge({ leave, join }, GM, true)
     test.assertEqual(2, #accepted)
     test.assertTrue(store:Get("logentry", join.s) ~= nil, "the join is kept")
     test.assertTrue(store:Get("logentry", leave.s) ~= nil)
+    test.assertEqual(0, GuildLog.CompactAll(store), "and nothing is compacted")
+end)
+
+test.test("Guild Log cards that each separate the other's copy are both kept", function()
+    local addon = load()
+    local GuildLog = addon.GuildLog
+    local store = addon.CardStore.Create({})
+    local q = math.floor(NOW / 3600) * 3600 - 3 * 86400
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 7200 or nil }, OFFICER, NOW)
+    end
+    -- Held already: a leave and a rejoin of Nail's, seen live hours apart.
+    test.assertTrue(store:Merge(card("leave", q, "live")))
+    test.assertTrue(store:Merge(card("join", q + 3 * 3600, "live")))
+    -- Heard: the join and leave between, read from the game log. Each reads
+    -- as a copy of the held one alone; the other separates them.
+    local join, leave = card("join", q + 3600, "log"), card("leave", q + 2 * 3600, "log")
+    test.assertTrue(GuildLog.Compacted(store, join))
+    test.assertTrue(GuildLog.Compacted(store, leave))
+    local accepted = logSync(addon, store):Merge({ join, leave }, GM, true)
+    test.assertEqual(2, #accepted)
+    test.assertEqual(4, #store:List({ "logentry" }))
     test.assertEqual(0, GuildLog.CompactAll(store), "and nothing is compacted")
 end)
 

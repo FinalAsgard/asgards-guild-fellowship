@@ -177,13 +177,20 @@ local function valid(event)
         and event.character ~= "" and isTime(event.at)
 end
 
+local function hourOf(at)
+    return math.floor(at / GuildLog.HOUR)
+end
+
 -- Whether `other`, an entry of a different type (or a change to a
 -- different value), separates entries `a` and `b`: it falls between their
 -- times, so a leave between two joins makes them two joins. Between two
 -- live times any entry does. Once either was read from the game log, whose
--- times are only to the hour, only another entry read from it does (a read
--- keeps a leave and a rejoin apart, see RecordBatch): a leave seen live
--- just after a join seen live doesn't make a read of that join a rejoin.
+-- times are only to the hour, another entry read from it does (a read keeps
+-- a leave and a rejoin apart, see RecordBatch), and one seen live does in
+-- an hour between theirs: a read lands in the event's hour or the next, so
+-- a leave seen live just after a join seen live doesn't make a read of that
+-- join a rejoin, while it still separates two joins read hours apart once
+-- its own read is compacted away.
 local function separates(other, a, b)
     if other.type == a.type and other.to == a.to then
         return false
@@ -191,8 +198,13 @@ local function separates(other, a, b)
     if other.at <= math.min(a.at, b.at) or other.at >= math.max(a.at, b.at) then
         return false
     end
-    return (a.source == GuildLog.SOURCE_LIVE and b.source == GuildLog.SOURCE_LIVE)
+    if (a.source == GuildLog.SOURCE_LIVE and b.source == GuildLog.SOURCE_LIVE)
         or other.source ~= GuildLog.SOURCE_LIVE
+    then
+        return true
+    end
+    local hour = hourOf(other.at)
+    return hour > math.min(hourOf(a.at), hourOf(b.at)) and hour < math.max(hourOf(a.at), hourOf(b.at))
 end
 
 -- Whether another entry held about the character separates `a` and `b`.
@@ -678,8 +690,10 @@ function GuildLog.CompactOnce(store, checkpoint)
 end
 
 -- Whether log entry card `card` is a copy Compact drops: another card held
--- in `store` about its event Covers it.
-function GuildLog.Compacted(store, card)
+-- in `store` about its event Covers it. Cards in `alongside`, when given,
+-- arrived with it: what they hold can separate it from a held card, but
+-- they don't cover it.
+function GuildLog.Compacted(store, card, alongside)
     local entry = GuildLog.EntryOf(card)
     if entry == nil then
         return false
@@ -687,6 +701,12 @@ function GuildLog.Compacted(store, card)
     local held = heldAbout(store, entry.character)
     local entries = entriesOf(held)
     local index
+    for index = 1, #(alongside or {}) do
+        local other = alongside[index] ~= card and GuildLog.EntryOf(alongside[index]) or nil
+        if other ~= nil and other.character == entry.character then
+            table.insert(entries, other)
+        end
+    end
     for index = 1, #held do
         if held[index].card.s ~= card.s and GuildLog.Covers(held[index].entry, entry, entries) then
             return true

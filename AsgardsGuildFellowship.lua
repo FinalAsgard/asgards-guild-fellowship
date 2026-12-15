@@ -5941,9 +5941,9 @@ if clientProfile.supported then
             local guild = rosterController:QuietContext()
             return guild and guild.name or nil
         end,
-        compacted = function(card)
+        compacted = function(card, alongside)
             local roster = rosterCardsOf()
-            return roster ~= nil and addon.GuildLog.Compacted(roster.store, card)
+            return roster ~= nil and addon.GuildLog.Compacted(roster.store, card, alongside)
         end,
     })
     -- Every member's guild note, from the live roster: key -> text.

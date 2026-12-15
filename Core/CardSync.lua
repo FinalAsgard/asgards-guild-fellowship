@@ -838,9 +838,9 @@ function Sync:Merge(cards, sender, officerChannel)
     local ordered = CardSync.InMergeOrder(cards)
     local index
     local officers = officerChannel == true and self.selfIsOfficer()
-    -- A Guild Log card judged a copy is judged again once the rest are in:
-    -- what separates it from a card already held may come later in the
-    -- batch.
+    -- A Guild Log card judged a copy is judged again once the rest are in,
+    -- alongside the other copies: what separates it from a card already
+    -- held may come later in the batch, or be one of them.
     local copies = {}
     for index = 1, #ordered do
         local card = ordered[index]
@@ -855,7 +855,7 @@ function Sync:Merge(cards, sender, officerChannel)
         self:Checkpoint()
     end
     for index = 1, #copies do
-        if rules:Judge(copies[index]) and store:Merge(copies[index]) then
+        if rules:Judge(copies[index], copies) and store:Merge(copies[index]) then
             table.insert(accepted, copies[index])
         end
     end

@@ -347,8 +347,8 @@ function CardRules.Create(options)
         ourGuild = options.ourGuild or function()
             return nil
         end,
-        -- Whether a Guild Log entry card is a copy compaction drops
-        -- (GuildLog.Compacted).
+        -- Whether a Guild Log entry card is a copy compaction drops, given
+        -- the cards that arrived with it (GuildLog.Compacted).
         compacted = options.compacted or function()
             return false
         end,
@@ -438,8 +438,9 @@ local function valueProblem(card)
 end
 
 -- Whether a card that just arrived may be merged: true, or false and why
--- not.
-function Rules:Judge(card)
+-- not. `alongside`, when given, lists cards that arrived with it, for
+-- telling a Guild Log copy (`compacted`).
+function Rules:Judge(card, alongside)
     if not addon.CardStore.IsCard(card) then
         return false, addon.CardStore.REFUSED_MALFORMED
     end
@@ -477,7 +478,7 @@ function Rules:Judge(card)
             return false, CardRules.REFUSED_NOT_ORIGIN
         end
     end
-    if card.k == CardRules.KIND_LOG_ENTRY and self.compacted(card) then
+    if card.k == CardRules.KIND_LOG_ENTRY and self.compacted(card, alongside) then
         return false, CardRules.REFUSED_COMPACTED
     end
     if writer == CardRules.WRITER_SELF and card.a ~= card.s then
