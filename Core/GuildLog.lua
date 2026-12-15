@@ -207,8 +207,22 @@ local function separates(other, a, b)
     return hour > math.min(hourOf(a.at), hourOf(b.at)) and hour < math.max(hourOf(a.at), hourOf(b.at))
 end
 
--- Whether another entry held about the character separates `a` and `b`.
+-- Whether `a` and `b`, both read from the game log within the month (so
+-- precise to the hour), are two hours or more apart: a read lands in the
+-- event's hour or the next, so they're two events whatever lies between.
+local function apart(a, b)
+    return a.source == GuildLog.SOURCE_LOG and b.source == GuildLog.SOURCE_LOG
+        and (a.tolerance or GuildLog.LIVE_TOLERANCE) <= GuildLog.LIVE_TOLERANCE
+        and (b.tolerance or GuildLog.LIVE_TOLERANCE) <= GuildLog.LIVE_TOLERANCE
+        and math.abs(hourOf(a.at) - hourOf(b.at)) >= 2
+end
+
+-- Whether another entry held about the character separates `a` and `b`,
+-- or they're apart.
 function Log:separated(a, b)
+    if apart(a, b) then
+        return true
+    end
     local list = self.byCharacter[a.character] or {}
     local otherIndex
     for otherIndex = 1, #list do
@@ -562,6 +576,9 @@ end
 
 -- Log:separated, among `entries`.
 local function separatedIn(entries, a, b)
+    if apart(a, b) then
+        return true
+    end
     local index
     for index = 1, #entries do
         if separates(entries[index], a, b) then
