@@ -350,3 +350,47 @@ function FellowshipLinks.Resolve(ours, cards)
         mainInHome = switch ~= nil and switch.v == "1",
     }
 end
+
+-- Each FellowshipStore's last realm view: store -> { stamp, view }.
+local realmViews = setmetatable({}, { __mode = "k" })
+
+-- Guild `guild`'s ({ name, realm }) Fellowship as the fellowship cards
+-- held on its realm say (every partition `store`, a FellowshipStore,
+-- holds): Resolve over the realm's listings and the cards of our guild and
+-- the guilds linked with it, with `cards` (those cards, for PartnerLinks)
+-- added. The same view until a fellowship card changes anywhere
+-- (CardStore.KindRevision: by this add-on; the realm's card stamp: in
+-- saved data, by anyone) or the guild does: read-only for callers.
+-- `fresh` works it out again regardless, leaving the kept one be.
+function FellowshipLinks.RealmView(store, guild, fresh)
+    local stamp = tostring(guild.name) .. "#" .. tostring(guild.realm) .. "#"
+        .. addon.CardStore.KindRevision(FellowshipLinks.KIND) .. "#"
+        .. store:RealmCardStamp(guild, FellowshipLinks.KIND)
+    local cached = realmViews[store]
+    if not fresh and cached ~= nil and cached.stamp == stamp then
+        return cached.view
+    end
+    local cards = {}
+    store:EachRealmCard(guild, FellowshipLinks.KIND, function(card, from)
+        table.insert(cards, { card = card, from = from })
+    end)
+    local all = {}
+    local index
+    for index = 1, #cards do
+        all[index] = cards[index].card
+    end
+    local linked = FellowshipLinks.Resolve(guild.name, all).linked
+    local ours = {}
+    for index = 1, #cards do
+        local card = cards[index].card
+        if string.sub(card.s, 1, 5) == "list:" or cards[index].from == guild.name or linked[cards[index].from] then
+            table.insert(ours, card)
+        end
+    end
+    local view = FellowshipLinks.Resolve(guild.name, ours)
+    view.cards = ours
+    if not fresh then
+        realmViews[store] = { stamp = stamp, view = view }
+    end
+    return view
+end

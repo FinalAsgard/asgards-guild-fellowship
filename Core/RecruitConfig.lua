@@ -81,6 +81,21 @@ end
 local Config = {}
 Config.__index = Config
 
+-- How often each saved settings table changed this session, keyed by the
+-- table itself (see Revision). A Config is made fresh per call over the
+-- same table, so the count can't live on it.
+local revisions = setmetatable({}, { __mode = "k" })
+
+local function changed(settings)
+    revisions[settings] = (revisions[settings] or 0) + 1
+end
+
+-- A number that changes whenever these settings do, for work done from
+-- them.
+function Config:Revision()
+    return revisions[self.settings] or 0
+end
+
 -- `saved` is the table to keep settings in (nil keeps them only in memory).
 -- options.isOfficer(key) -> true when the character is an officer.
 -- options.settings: another set of officer settings, in the shape of
@@ -138,6 +153,7 @@ function Config:Set(name, value, at, by)
     end
     local entry = { value = value, at = at, by = by }
     self.settings[name] = entry
+    changed(self.settings)
     return entry
 end
 
@@ -159,6 +175,7 @@ function Config:Apply(name, entry, judged)
         return false
     end
     self.settings[name] = { value = entry.value, at = entry.at, by = entry.by }
+    changed(self.settings)
     return true
 end
 

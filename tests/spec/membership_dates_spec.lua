@@ -401,4 +401,74 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertContains(joined, "Joined guild: Not set")
         test.assertFalse(string.find(log, "joined before tracking", 1, true) ~= nil)
     end)
+
+    test.test(profile .. " the officer's add-on-seen dates go out together, in one message", function()
+        local channel = fixtures.newChannel()
+        local tool = login(profile, channel, names[1])
+        local hammer = login(profile, channel, names[2])
+        settle(channel)
+        local serializer = tool.environment.LibStub:GetLibrary("AceSerializer-3.0")
+        local function dateMessages()
+            local found = {}
+            local index
+            for index = 1, #tool.sentMessages do
+                local _, message = serializer:Deserialize(tool.sentMessages[index].text)
+                local cards = type(message) == "table" and message.c or {}
+                local cardIndex
+                for cardIndex = 1, #cards do
+                    if cards[cardIndex].k == "date" then
+                        table.insert(found, cards)
+                        break
+                    end
+                end
+            end
+            return found
+        end
+        -- The member's add-on catches up, so the officer's hears it.
+        fixtures.runTimers(hammer, 60)
+        fixtures.deliver(channel)
+        test.assertTrue(#hammer.sentMessages > 0, "the member's add-on spoke")
+        local before = #dateMessages()
+        local counted = tool.addon.PerfCounters.Get("dateMessagesSent")
+
+        -- The flush, a few minutes after hearing both add-ons.
+        fixtures.runTimers(tool, 300)
+
+        local sent = dateMessages()
+        test.assertEqual(before + 1, #sent, "one message")
+        test.assertEqual(counted + 1, tool.addon.PerfCounters.Get("dateMessagesSent"))
+        local seen = {}
+        local index
+        for index = 1, #sent[#sent] do
+            seen[sent[#sent][index].s] = true
+        end
+        test.assertTrue(seen["addonSeen:" .. keyOf(tool, names[1]) .. ":" .. keyOf(tool, names[1])],
+            "the officer's own")
+        test.assertTrue(seen["addonSeen:" .. keyOf(tool, names[2]) .. ":" .. keyOf(tool, names[1])], "the member's")
+
+        -- The member's add-on settles them as the officer's did.
+        fixtures.deliver(channel)
+        local key = keyOf(tool, names[2])
+        test.assertEqual(datesIn(tool):FactOf(key, "addonSeen").time, datesIn(hammer):FactOf(key, "addonSeen").time)
+    end)
+
+    test.test(profile .. " a heard date that changes a settled date refreshes the promotion views", function()
+        local channel = fixtures.newChannel()
+        local tool = login(profile, channel, names[1])
+        local hammer = login(profile, channel, names[2])
+        settle(channel)
+        local overlay = hammer.addon.guildNoteOverlay
+        local refresh = overlay.Refresh
+        local refreshed = 0
+        overlay.Refresh = function(...)
+            refreshed = refreshed + 1
+            return refresh(...)
+        end
+
+        fixtures.slash(tool, "setdate join " .. names[2] .. " 2026-01-15")
+        fixtures.deliver(channel)
+        test.assertEqual(1768435200, datesIn(hammer):Joined(keyOf(hammer, names[2])).time)
+        test.assertTrue(refreshed > 0, "the settled join changed")
+        overlay.Refresh = refresh
+    end)
 end

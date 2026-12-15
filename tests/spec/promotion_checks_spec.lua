@@ -1,5 +1,6 @@
 local test = require("tests.test_helper")
 local fixtures = require("tests.client_fixtures")
+local fakeFrames = require("tests.fake_frames")
 
 -- Officers' ticks on promotion checklists, and the rules engine that turns
 -- requirements and ticks into each character's progress.
@@ -853,5 +854,148 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertEqual("Help a new member", own.items[1].label)
         test.assertFalse(own.items[1].checked)
         test.assertFalse((hammer.addon.promotions.tick(own.key, own.items[1].id, true)))
+    end)
+end
+
+-- Officers' promotion caches ---------------------------------------------------
+
+-- `world`'s clock moved on to the start of the next minute, so what follows
+-- (a few seconds of timers) stays within one.
+local function startOfMinute(world)
+    world.time = world.time + 60 - world.time % 60
+end
+
+-- `/agf setdate join` for the character named `name`, `days` days ago.
+local function setJoined(world, name, days)
+    fixtures.slash(world, "setdate join " .. name .. " " .. os.date("!%Y-%m-%d", world.time - days * DAY))
+end
+
+for profileIndex = 1, #fixtures.PROFILES do
+    local profile = fixtures.PROFILES[profileIndex]
+    local names = NAMES[profile]
+
+    test.test(profile .. " an officer's Ready flags and Due list are reused across logins and logouts", function()
+        local channel = fixtures.newChannel()
+        local tool = login(profile, channel, names[1])
+        local hammer = login(profile, channel, names[2])
+        settle(channel, 5)
+        local promotions = tool.addon.promotions
+        test.assertTrue(promotions.automated(newest(tool.addon), "level", true, "10"))
+        local boltKey = keyOf(tool, names[3])
+        startOfMinute(tool)
+        -- On frames that draw (installed after login, so the fixtures' event
+        -- frames keep working).
+        fakeFrames.install(tool.environment)
+        test.assertTrue(tool.addon.agfWindow:Open("rank"))
+        local ready, match, due = promotions.readyKeys(), promotions.matchKeys(), promotions.due()
+        test.assertTrue(ready[boltKey])
+        test.assertEqual(1, due.ready)
+        local badge = tool.addon.agfWindow:Badge("rank").text.text
+        local worked = 0
+        local dueOf = tool.addon.RankUpViewModel.Due
+        tool.addon.RankUpViewModel.Due = function(...)
+            worked = worked + 1
+            return dueOf(...)
+        end
+
+        -- Hammer logs out and Bolt logs in.
+        tool.guild.members[2].online = false
+        tool.guild.members[3].online = true
+        fixtures.fire(tool, "GUILD_ROSTER_UPDATE")
+        fixtures.runTimers(tool, 5)
+        tool.addon.agfWindow:RefreshBadges()
+
+        test.assertTrue(promotions.readyKeys() == ready, "the same Ready set")
+        test.assertTrue(promotions.matchKeys() == match, "the same match set")
+        test.assertTrue(promotions.due() == due, "the same Due list")
+        test.assertEqual(badge, tool.addon.agfWindow:Badge("rank").text.text)
+        test.assertEqual(0, worked, "the Rank badge didn't work the Due list out again")
+        -- A search for the text "nil" is its own list, not the unsearched one.
+        test.assertTrue(promotions.due("nil") ~= due, "searching \"nil\" isn't searching nothing")
+        -- A Missing choice is keyed by what it picks, not by which table holds it.
+        local picked = promotions.due(nil, nil, { rank = 1, id = "level", label = "Level" })
+        test.assertTrue(promotions.due(nil, nil, { rank = 1, id = "level", label = "Level" }) == picked,
+            "the same choice, made again")
+        test.assertTrue(promotions.due(nil, nil, { rank = 1, id = "other", label = "Other" }) ~= picked,
+            "another choice")
+
+        -- A member's add-on still has none.
+        test.assertEqual(nil, hammer.addon.promotions.readyKeys())
+        test.assertEqual(nil, hammer.addon.promotions.due())
+    end)
+
+    test.test(profile .. " each change the promotion checks read updates the Ready flags and Due list at once",
+        function()
+        local channel = fixtures.newChannel()
+        local tool = login(profile, channel, names[1])
+        settle(channel, 5)
+        local rank = newest(tool.addon)
+        local promotions = tool.addon.promotions
+        local boltKey = keyOf(tool, names[3])
+        local function ready()
+            return promotions.readyKeys()[boltKey] == true
+        end
+        test.assertFalse(ready())
+        test.assertEqual(0, promotions.due().ready)
+
+        -- A requirement.
+        test.assertTrue(promotions.automated(rank, "level", true, "10"))
+        test.assertTrue(ready(), "a requirement Bolt meets")
+        test.assertEqual(1, promotions.due().ready)
+        test.assertTrue(promotions.automated(rank, "level", true, "20"))
+        test.assertFalse(ready(), "one Bolt doesn't")
+
+        -- A level.
+        tool.guild.members[3].level = 25
+        fixtures.fire(tool, "GUILD_ROSTER_UPDATE")
+        fixtures.runTimers(tool, 5)
+        test.assertTrue(ready(), "Bolt levelled up")
+
+        -- A tick.
+        test.assertTrue(promotions.add(rank, "Read the rules", false))
+        test.assertFalse(ready())
+        local itemId = promotions.editor(rank).items[1].id
+        test.assertTrue(promotions.tick(boltKey, itemId, true))
+        test.assertTrue(ready(), "ticked")
+
+        -- A membership date.
+        test.assertTrue(promotions.automated(rank, "char-guild-days", true, "7"))
+        setJoined(tool, names[3], 2)
+        test.assertFalse(ready(), "joined 2 days ago")
+        setJoined(tool, names[3], 30)
+        test.assertTrue(ready(), "joined 30 days ago")
+
+        -- A snooze.
+        test.assertTrue(promotions.tick(boltKey, itemId, false))
+        test.assertEqual(1, promotions.due().due, "Due: time's up, but not ticked")
+        test.assertTrue(promotions.snoozeDays(rank, "3"))
+        test.assertTrue(promotions.snooze(boltKey))
+        test.assertEqual(0, promotions.due().due)
+        test.assertEqual(1, promotions.due().snoozed)
+
+        -- A note.
+        local before = promotions.readyKeys()
+        tool.guild.members[3].note = "rogue in training"
+        fixtures.fire(tool, "GUILD_ROSTER_UPDATE")
+        fixtures.runTimers(tool, 5)
+        test.assertTrue(promotions.readyKeys() ~= before, "worked out again")
+
+        -- A rank: Bolt is promoted in the game's own guild window.
+        tool.guild.members[3].rank = 3
+        tool.guild.members[3].rankName = "Member"
+        tool.addon.rosterController:Rescan()
+        fixtures.fire(tool, "GUILD_ROSTER_UPDATE")
+        fixtures.runTimers(tool, 5)
+        test.assertEqual(0, promotions.due().snoozed, "a new rank, nothing due")
+        test.assertFalse(ready())
+
+        -- A date from the game's guild log: the scan saw Bolt at the new
+        -- rank just now, the log says Bolt was promoted 30 days ago.
+        test.assertTrue(promotions.automated(rank - 1, "rank-days", true, "7"))
+        test.assertFalse(ready(), "at the new rank since just now")
+        tool.guildEvents = { { "promote", "Boss", names[3], "Member", 0, 0, 30, 0 } }
+        fixtures.fire(tool, "GUILD_EVENT_LOG_UPDATE")
+        fixtures.runTimers(tool, 5)
+        test.assertTrue(ready(), "promoted 30 days ago")
     end)
 end

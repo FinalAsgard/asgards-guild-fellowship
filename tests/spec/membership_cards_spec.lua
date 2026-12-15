@@ -261,3 +261,106 @@ test.test("membership cards: anyone's sensible card is accepted, and nonsense is
     test.assertFalse(addon.CardRules.IsFellowshipWide("setting"), "officers' settings stay each guild's own")
     test.assertFalse(addon.CardRules.IsFellowshipWide("origin"))
 end)
+
+-- Another guild's members, held in `store`.
+local function heldElsewhere(Cards, store, count)
+    local index
+    for index = 1, count do
+        store:Merge(Cards.MemberCard("knight" .. index .. "-area52", { guild = AG, rank = 2, rankName = "Knight",
+            level = 60, online = index % 2 == 0, note = "", name = "Knight" .. index }, "toolbox-area52", NOW))
+    end
+end
+
+-- A copy of `store`'s held cards in a freshly loaded add-on: nothing
+-- decoded before.
+local function coldCopy(store)
+    local Cards, addon = load()
+    local copy = addon.CardStore.Create({})
+    store:Each(Cards.KIND, function(card)
+        copy:Merge(card)
+    end)
+    store:Each(Cards.KIND_RANKS, function(card)
+        copy:Merge(card)
+    end)
+    return Cards, copy
+end
+
+local function described(cards)
+    local lines = {}
+    local index
+    for index = 1, #cards do
+        local card = cards[index]
+        table.insert(lines, table.concat({ card.k, card.s, card.v, tostring(card.t), card.a }, "|"))
+    end
+    return table.concat(lines, "\n")
+end
+
+test.test("membership cards: publishing from decoded cards held gives the same cards as decoding afresh", function()
+    local Cards, addon = load()
+    local store = addon.CardStore.Create({})
+    heldElsewhere(Cards, store, 5)
+    local members = {
+        ["forge-area52"] = member("Forge-Area52", 1, "Captain", true),
+        ["ember-area52"] = member("Ember-Area52", 3, "Recruit", false),
+        ["anvil-area52"] = member("Anvil-Area52", 0, "Warlord", false),
+        ["bolt-area52"] = member("Bolt-Area52", 3, "Recruit", true),
+    }
+    publish(Cards, store, members, NOW, true)
+
+    -- Ember levels, Forge logs off, Bolt and Anvil leave.
+    members["ember-area52"].level = 81
+    members["forge-area52"].online = false
+    members["forge-area52"].lastOnline = { years = 0, months = 0, days = 0, hours = 1 }
+    members["bolt-area52"], members["anvil-area52"] = nil, nil
+    local ColdCards, cold = coldCopy(store)
+    local expected = described(publish(ColdCards, cold, members, NOW + 600, true))
+    local cards = publish(Cards, store, members, NOW + 600, true)
+
+    test.assertEqual(expected, described(cards))
+    test.assertEqual(4, #cards, "two members and two left cards")
+    test.assertEqual(NOW + 600, Cards.Held(store, "bolt-area52").left)
+
+    -- Again, with nothing new.
+    ColdCards, cold = coldCopy(store)
+    test.assertEqual(described(publish(ColdCards, cold, members, NOW + 700, true)),
+        described(publish(Cards, store, members, NOW + 700, true)))
+end)
+
+test.test("membership cards: a held card replaced by a newer one is read afresh, and what's read can be changed",
+    function()
+        local Cards, addon = load()
+        local store = addon.CardStore.Create({})
+        store:Merge(Cards.MemberCard("anvil-area52", { guild = IV, rank = 1, rankName = "Member", level = 60,
+            online = true, note = "", name = "Anvil" }, "forge-area52", NOW))
+        local held = Cards.Held(store, "anvil-area52")
+        held.online = false
+        test.assertTrue(Cards.Held(store, "anvil-area52").online, "a change to what was read isn't held")
+
+        store:Merge(Cards.MemberCard("anvil-area52", { guild = IV, rank = 0, rankName = "Leader", level = 61,
+            online = false, note = "", name = "Anvil" }, "ember-area52", NOW + 1))
+        held = Cards.Held(store, "anvil-area52")
+        test.assertEqual(0, held.rank)
+        test.assertEqual(61, held.level)
+        test.assertFalse(held.online)
+    end)
+
+test.test("membership cards: a full scan's look for who left passes over other guilds' cards undecoded", function()
+    local Cards, addon = load()
+    local store = addon.CardStore.Create({})
+    heldElsewhere(Cards, store, 8)
+    local members = { ["forge-area52"] = member("Forge-Area52", 1, "Captain", true) }
+    local decode = Cards.Decode
+    local elsewhere = 0
+    Cards.Decode = function(value)
+        if type(value) == "string" and string.sub(value, 1, #AG) == AG then
+            elsewhere = elsewhere + 1
+        end
+        return decode(value)
+    end
+
+    publish(Cards, store, members, NOW, true)
+    Cards.Decode = decode
+
+    test.assertEqual(0, elsewhere)
+    test.assertEqual(AG, Cards.Held(store, "knight1-area52").guild, "and they're left as they were")
+end)

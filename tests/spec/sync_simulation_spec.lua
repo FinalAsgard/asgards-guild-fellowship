@@ -583,6 +583,46 @@ test.test("an officer's requirement edit goes out as a card, and the old ask and
     test.assertEqual("Raid twice", requirements:Items(3)[1].label)
 end)
 
+test.test("a batch with no roster cards refreshes the views without rebuilding; a roster card rebuilds", function()
+    local channel = fixtures.newChannel()
+    local officer = login(channel, "Toolbox-Area52")
+    local member = login(channel, "Hammer-Area52")
+    local round
+    for round = 1, 10 do
+        fixtures.runTimers(officer, 30)
+        fixtures.runTimers(member, 30)
+        fixtures.deliver(channel)
+    end
+    local counters, controller = member.addon.PerfCounters, member.addon.rosterController
+    test.assertTrue(member.addon.RosterCards.Create(partitionOf(member), member.addon.CardStore.Create(
+        partitionOf(member):GetCards())):Active(), "the member's roster is built from cards")
+    local rebuilds, skipped = counters.Get("rosterRebuilds"), counters.Get("rebuildsSkipped")
+    local revision = controller.dataRevision
+
+    -- A requirement card can't change the roster.
+    test.assertTrue(officer.addon.promotions.add(3, "Raid twice", false))
+    fixtures.deliver(channel)
+
+    local requirements = member.addon.RankRequirements.Create(partitionOf(member):GetRankRequirements())
+    test.assertEqual("Raid twice", requirements:Items(3)[1].label, "stored")
+    test.assertEqual(rebuilds, counters.Get("rosterRebuilds"), "no rebuild")
+    test.assertEqual(skipped + 1, counters.Get("rebuildsSkipped"))
+    test.assertTrue(controller.dataRevision > revision, "the views refresh")
+
+    -- A roster card rebuilds, and the Log credits its author and relay.
+    linkAlt(officer, "wrench-area52", "toolbox-area52")
+    fixtures.deliver(channel)
+
+    test.assertEqual(rebuilds + 1, counters.Get("rosterRebuilds"))
+    test.assertEqual("toolbox-area52", mainOf(member, "wrench-area52"))
+    local changes = partitionOf(member):GetChanges(playerIdOf(member, "wrench-area52"))
+    local entry = changes[#changes]
+    test.assertTrue(entry ~= nil, "logged")
+    test.assertEqual("toolbox-area52", entry.by)
+    test.assertEqual("sync", entry.via)
+    test.assertEqual("Toolbox-Area52", entry.relay)
+end)
+
 test.test("the Welcome mail and who was welcomed travel as officer cards, with no old config or welcomed sent", function()
     local channel = fixtures.newChannel()
     local leader = login(channel, "Grandmaster-Area52")
@@ -1106,3 +1146,72 @@ test.test("linked guilds: two guilds' add-ons meet on the Fellowship channel, en
             end
         end
     end)
+
+-- Guild Log compaction ------------------------------------------------------------
+
+test.test("two officers' add-ons compact Guild Log copies and end with the same officers' checksums", function()
+    local channel = fixtures.newChannel()
+    local gm = login(channel, "Grandmaster-Area52")
+    local tool = login(channel, "Toolbox-Area52")
+    local hammer = login(channel, "Hammer-Area52")
+    settle(channel, { gm, tool, hammer }, 20, 30)
+
+    -- Copies of one promotion, as add-ons before v1.3.1 shared them: each
+    -- officer holds some.
+    local GuildLog = gm.addon.GuildLog
+    local _, _, normalizer = gm.addon.rosterController:QuietContext()
+    local wrench, gmKey, toolKey = normalizer:Key("Wrench-Area52"), normalizer:Key("Grandmaster-Area52"),
+        normalizer:Key("Toolbox-Area52")
+    local q = math.floor(gm.time / 3600) * 3600 - 3 * 86400
+    local function card(at, author, extra)
+        local entry = { type = "promote", character = wrench, actor = toolKey, toRank = 2, fromRank = 3,
+            rankName = "Veteran", at = at, tolerance = 7200, source = "log" }
+        local field, value
+        for field, value in pairs(extra or {}) do
+            entry[field] = value
+        end
+        return GuildLog.CardFor(entry, author, q + 3 * 3600)
+    end
+    local kept = card(q, toolKey)
+    local copied = card(q + 3600, gmKey)
+    local lesser = GuildLog.CardFor({ type = "promote", character = wrench, actor = toolKey, toRank = 2,
+        at = q + 7200, tolerance = 7200, source = "log" }, toolKey, q + 3 * 3600)
+    local richer = card(q + 1800, gmKey, { actorName = "Toolbox-Area52" })
+    local function hold(world, cards)
+        local store = world.addon.CardStore.Create(partitionOf(world):GetCards())
+        local index
+        for index = 1, #cards do
+            test.assertTrue(store:Merge(cards[index]))
+        end
+    end
+    hold(gm, { kept, copied, richer })
+    hold(tool, { copied, lesser })
+
+    -- Both reload, compact what they hold, and catch up with each other.
+    logOff(channel, gm)
+    logOff(channel, tool)
+    gm = login(channel, "Grandmaster-Area52", { database = gm.database })
+    tool = login(channel, "Toolbox-Area52", { database = tool.database })
+    -- A second at a time, so each answer is heard within its window.
+    settle(channel, { gm, tool, hammer }, 400, 1)
+
+    local function officersDigest(world)
+        local store = world.addon.CardStore.Create(partitionOf(world):GetCards())
+        local digest = world.addon.CardDigest.Of(store:List({ "logentry", "tick" }))
+        return table.concat(digest.piles, ",")
+    end
+    local function holds(world, held)
+        return world.addon.CardStore.Create(partitionOf(world):GetCards()):Get("logentry", held.s) ~= nil
+    end
+    test.assertEqual(officersDigest(gm), officersDigest(tool))
+    local _, world
+    for _, world in ipairs({ gm, tool }) do
+        test.assertTrue(holds(world, kept), "the better time")
+        test.assertTrue(holds(world, richer), "the copy with the actor's name")
+        test.assertFalse(holds(world, copied), "a bare copy")
+        test.assertFalse(holds(world, lesser), "a copy holding less")
+    end
+    test.assertTrue(gm.addon.PerfCounters.Get("logCompacted") >= 1)
+    -- A member's add-on never holds the officers' cards.
+    test.assertEqual(nil, next(partitionOf(hammer):GetCards().logentry or {}))
+end)

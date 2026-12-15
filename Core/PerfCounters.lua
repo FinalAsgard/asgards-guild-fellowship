@@ -18,6 +18,17 @@ local PerfCounters = {
         { name = "chatTagHits", label = "Chat tags reused" },
         { name = "greetChecks", label = "Guild chat greet checks run" },
         { name = "greetChecksSkipped", label = "Guild chat greet checks skipped (no prompt open)" },
+        { name = "cardBatches", label = "Card batches merged (guild sync and Fellowship channel)" },
+        { name = "rosterRebuilds", label = "Roster rebuilds from cards" },
+        { name = "rebuildsSkipped", label = "Roster rebuilds skipped (no roster cards)" },
+        { name = "checksums", label = "Sync checksums computed" },
+        { name = "checksumHits", label = "Sync checksum cache hits (card hashes reused)" },
+        { name = "dateMessagesSent", label = "Date messages sent" },
+        { name = "dateMessagesHeard", label = "Date messages heard" },
+        { name = "membershipApplies", label = "Linked-guild membership applies (full)" },
+        { name = "membershipAppliesBatch", label = "Linked-guild membership applies (batch only)" },
+        { name = "membershipAppliesSkipped", label = "Linked-guild membership batches skipped (our guild only)" },
+        { name = "logCompacted", label = "Guild Log cards compacted" },
     },
 }
 addon.PerfCounters = PerfCounters

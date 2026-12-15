@@ -477,7 +477,9 @@ function Overlay:MarkRow(row)
         -- Scrolling reuses rows for other members: follow each new one.
         if type(row.SetMember) == "function" then
             pcall(self.environment.hooksecurefunc, row, "SetMember", function(drawn)
-                self:MarkRow(drawn)
+                if not self:Resting() then
+                    self:MarkRow(drawn)
+                end
             end)
         end
     end
@@ -551,11 +553,52 @@ function Overlay:PlaceReady(row, marker)
     self.readyPlaces[row] = "edge"
 end
 
+-- Whether the game's guild window is shown: true or false, or nil when
+-- this client can't tell (best guess: CommunitiesFrame's IsShown, and its
+-- OnShow followed; see /agf probe ready). Then the overlay works on every
+-- redraw, as it always did.
+function Overlay:WindowShown()
+    if not self.followsShow then
+        return nil
+    end
+    local frame = self.environment.CommunitiesFrame
+    local ok, shown = pcall(frame.IsShown, frame)
+    if not ok or type(shown) ~= "boolean" then
+        return nil
+    end
+    return shown
+end
+
+-- True while the guild window is hidden: the work waits until it's shown
+-- again, done then once.
+function Overlay:Resting()
+    if self:WindowShown() == false then
+        self.waiting = true
+        return true
+    end
+    return false
+end
+
+-- Follows the guild window being shown, so work put off while it was hidden
+-- is done then. True when it can.
+function Overlay:FollowShow()
+    local frame = self.environment.CommunitiesFrame
+    if type(frame) ~= "table" or type(frame.IsShown) ~= "function" or type(frame.HookScript) ~= "function" then
+        return false
+    end
+    return pcall(frame.HookScript, frame, "OnShow", function()
+        if self.waiting then
+            self.waiting = false
+            self:Refresh()
+        end
+    end) == true
+end
+
 -- Marks every row the member list shows now, with the ready check worked
--- out afresh.
+-- out afresh; nothing while the guild window is hidden.
 function Overlay:MarkRows()
     self.ready = nil
-    if self.memberList == nil then
+    if self.memberList == nil or self:Resting() then
         return
     end
     pcall(eachRow, self.memberList, function(row)
@@ -569,6 +612,13 @@ end
 function Overlay:ReadyProbeLines()
     if self.memberList == nil then
         return { "Guild roster rows followed: no (open the game's guild roster, then probe again)" }
+    end
+    local visible = self:WindowShown()
+    local window
+    if visible == nil then
+        window = "Guild window shown: can't tell on this client (rows marked on every roster update)"
+    else
+        window = "Guild window shown: " .. (visible and "yes" or "no (rows marked when it's shown again)")
     end
     self:MarkRows()
     local shown, rows, byRank, matches = 0, 0, 0, 0
@@ -594,6 +644,7 @@ function Overlay:ReadyProbeLines()
         "Flags next to the rank: " .. byRank .. "; at the row's right edge (no rank text found): " ..
             (shown - byRank),
         "Rows with a Promote to match flag now: " .. matches,
+        window,
     }
 end
 
@@ -621,13 +672,17 @@ function Overlay:AttachRows()
         return false
     end
     self.memberList = list
+    self.followsShow = self:FollowShow()
     self:MarkRows()
     return true
 end
 
 -- After a scan, sync, or manual change: redraws the member shown now and
--- the row markers.
+-- the row markers; while the guild window is hidden, once it's shown.
 function Overlay:Refresh()
+    if self:Resting() then
+        return
+    end
     if self.member ~= nil then
         self:ShowMember(self.member)
     end

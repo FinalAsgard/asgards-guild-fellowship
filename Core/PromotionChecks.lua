@@ -43,6 +43,21 @@ addon.PromotionChecks = PromotionChecks
 local Checks = {}
 Checks.__index = Checks
 
+-- How often each saved table's ticks and snoozes changed this session,
+-- keyed by the table itself (see Revision). A Checks object is made fresh
+-- per call over the same table, so the count can't live on it.
+local revisions = setmetatable({}, { __mode = "k" })
+
+local function changed(saved)
+    revisions[saved] = (revisions[saved] or 0) + 1
+end
+
+-- A number that changes whenever these ticks or snoozes do, for caches
+-- worked out from them.
+function Checks:Revision()
+    return revisions[self.saved] or 0
+end
+
 local function isText(value)
     return type(value) == "string" and value ~= ""
 end
@@ -193,6 +208,7 @@ function Checks:Apply(record, fromOfficer)
         return false
     end
     self.saved.records[keyOf(record)] = copy(record)
+    changed(self.saved)
     return true
 end
 
@@ -322,6 +338,7 @@ function Checks:Prune()
         if not self:live(record) then
             self.saved.records[key] = nil
             dropped = dropped + 1
+            changed(self.saved)
         end
     end
     return dropped

@@ -188,6 +188,19 @@ local function isLeftSubject(subject)
     return string.sub(subject, 1, 5) == "left|"
 end
 
+-- The character a member card's subject is about: the key itself, or the
+-- key in a left card's subject. Nil for anything else.
+function MembershipCards.KeyOf(subject)
+    if type(subject) ~= "string" or subject == "" then
+        return nil
+    end
+    if isLeftSubject(subject) then
+        local key = string.match(subject, "^left|.*|([^|]+)$")
+        return key
+    end
+    return subject
+end
+
 -- `facts` (with `left` set) as guild `facts.guild`'s word that character
 -- `key` left it.
 function MembershipCards.LeftCard(key, facts, author, now)
@@ -202,16 +215,47 @@ function MembershipCards.RanksCard(guild, names, author, now)
         a = author, g = now }
 end
 
+-- Held cards' facts, as decoded once, per store's saved table: subject
+-- -> { t, a, v, facts }. A card replaced by a newer one has another
+-- time, author or value, so it's decoded afresh.
+local decoded = setmetatable({}, { __mode = "k" })
+
+-- Held member card `card`'s facts, or nil: a fresh copy each time, since
+-- callers change them.
+local function factsOfHeld(store, card)
+    local byData = store.data ~= nil and decoded[store.data] or nil
+    if byData == nil then
+        byData = {}
+        if store.data ~= nil then
+            decoded[store.data] = byData
+        end
+    end
+    local known = byData[card.s]
+    if known == nil or known.t ~= card.t or known.a ~= card.a or known.v ~= card.v then
+        known = { t = card.t, a = card.a, v = card.v, facts = MembershipCards.Decode(card.v) or false }
+        byData[card.s] = known
+    end
+    if not known.facts then
+        return nil
+    end
+    local copy = {}
+    local name, value
+    for name, value in pairs(known.facts) do
+        copy[name] = value
+    end
+    return copy
+end
+
 -- The facts `store` holds for character `key`, or nil: its guild's
 -- latest report, or that guild's newer word that it left.
 function MembershipCards.Held(store, key)
     local card = store:Get(MembershipCards.KIND, key)
-    local facts = card and MembershipCards.Decode(card.v) or nil
+    local facts = card and factsOfHeld(store, card) or nil
     if facts == nil then
         return nil
     end
     local left = store:Get(MembershipCards.KIND, MembershipCards.LeftSubject(key, facts.guild))
-    local gone = left and MembershipCards.Decode(left.v) or nil
+    local gone = left and factsOfHeld(store, left) or nil
     if gone ~= nil and gone.left ~= nil and gone.guild == facts.guild and addon.CardStore.IsNewer(left, card) then
         return gone
     end
@@ -299,8 +343,12 @@ function MembershipCards.Publish(inputs)
     end
     if inputs.full and keys[1] ~= nil then
         local left = {}
+        -- A value starts with its guild: other guilds' cards are passed
+        -- over without decoding them.
+        local ours = clean(guild) .. MembershipCards.SEPARATOR
         store:Each(MembershipCards.KIND, function(card)
-            local held = not isLeftSubject(card.s) and MembershipCards.Held(store, card.s) or nil
+            local held = not isLeftSubject(card.s) and type(card.v) == "string"
+                and string.sub(card.v, 1, #ours) == ours and MembershipCards.Held(store, card.s) or nil
             if held ~= nil and held.guild == guild and held.left == nil and inputs.members[card.s] == nil then
                 held.left, held.online = now, false
                 table.insert(left, MembershipCards.LeftCard(card.s, held, author, now))
@@ -356,6 +404,20 @@ function MembershipCards.Others(store, linked, ours)
     return others
 end
 
+-- Others, for only the characters `keys` (a set of keys) names: what
+-- Others would give for each of them, leaving out the same ones.
+function MembershipCards.OthersOf(store, keys, linked, ours)
+    local others = {}
+    local key
+    for key in pairs(keys) do
+        local facts = MembershipCards.Held(store, key)
+        if facts ~= nil and facts.guild ~= ours and linked[facts.guild] then
+            others[key] = facts
+        end
+    end
+    return others
+end
+
 -- The other guilds' members (`others`, as Others gives them) as live
 -- roster members: key -> { name, guild, rankIndex, rankName, level,
 -- classToken, online, note }, without those that left.
@@ -382,19 +444,20 @@ end
 -- Records the other guilds' members (`others`) in `partition`: each
 -- character's name, class, level, rank and guild, and whether it left.
 -- Characters in our own roster (`here`, a set of keys) are the game's to
--- report, so they're skipped. Returns how many characters changed.
+-- report, so they're skipped. Returns how many characters were added or
+-- changed (a new level counts: it can pick a player's main); a change of
+-- online alone isn't counted.
 function MembershipCards.Apply(partition, others, here)
     local changed = 0
     local key, facts
+    local function snapshotOf(character)
+        return table.concat({ tostring(character.guild), tostring(character.rank), tostring(character.level),
+            tostring(character.departed), tostring(character.name), tostring(character.class) }, "|")
+    end
     for key, facts in pairs(others) do
         -- A report that one we don't hold left never adds it: one an
         -- officer removed stays removed until it's seen in a guild again.
         if not (here and here[key]) and not (facts.left ~= nil and partition:GetCharacter(key) == nil) then
-            local function snapshotOf(character)
-                return table.concat({ tostring(character.guild), tostring(character.rank),
-                    tostring(character.level), tostring(character.departed), tostring(character.name),
-                    tostring(character.class) }, "|")
-            end
             local before = partition:GetCharacter(key)
             local snapshot = before and snapshotOf(before) or nil
             partition:RecordCharacter(key, {

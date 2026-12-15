@@ -129,6 +129,59 @@ test.test("a malformed card is refused", function()
     test.assertEqual(nil, store:Get("alias", "hammer-area52"))
 end)
 
+test.test("a group finds its cards without walking the kind's others, and keeps up as cards change", function()
+    local addon = load()
+    local data = {}
+    local store = addon.CardStore.Create(data)
+    local looked = 0
+    -- Grouped by all of the subject but its last part.
+    local function keyOf(subject)
+        looked = looked + 1
+        return string.match(subject, "^(.+):[^:]+$")
+    end
+    local function subjects(group)
+        local found = {}
+        addon.CardStore.Create(data):Group("date", keyOf, group, function(held)
+            table.insert(found, held.s .. "=" .. held.v)
+        end)
+        table.sort(found)
+        return table.concat(found, " ")
+    end
+    local index
+    for index = 1, 50 do
+        store:Merge(card({ k = "date", s = "joined:member" .. index .. ":" .. OFFICER, v = "x" }))
+    end
+    store:Merge(card({ k = "date", s = "joined:hammer:" .. OFFICER, v = "a" }))
+    store:Merge(card({ k = "alias", s = "joined:hammer:" .. GM, v = "not a date" }))
+
+    test.assertEqual("joined:hammer:" .. OFFICER .. "=a", subjects("joined:hammer"))
+    test.assertEqual(51, looked, "grouped once, on first use")
+    looked = 0
+    test.assertEqual("joined:hammer:" .. OFFICER .. "=a", subjects("joined:hammer"))
+    test.assertEqual(0, looked, "then found without walking")
+
+    -- Merged, written and replaced, through any store over the same table.
+    addon.CardStore.Create(data):Merge(card({ k = "date", s = "joined:hammer:" .. GM, v = "b" }))
+    store:Write("date", "joined:hammer:" .. MEMBER, "c", MEMBER, NOW)
+    store:Merge(card({ k = "date", s = "joined:hammer:" .. OFFICER, v = "a2", t = NOW + 5 }))
+    test.assertEqual(table.concat({ "joined:hammer:" .. GM .. "=b", "joined:hammer:" .. OFFICER .. "=a2",
+        "joined:hammer:" .. MEMBER .. "=c" }, " "), subjects("joined:hammer"))
+    test.assertEqual(3, looked, "one look per card put")
+    -- Removed.
+    store:Remove("date", "joined:hammer:" .. MEMBER)
+    test.assertEqual(table.concat({ "joined:hammer:" .. GM .. "=b", "joined:hammer:" .. OFFICER .. "=a2" }, " "),
+        subjects("joined:hammer"))
+    test.assertEqual("", subjects("joined:nobody"))
+    -- Another saved table keeps its own.
+    test.assertEqual("", (function()
+        local found = {}
+        addon.CardStore.Create({}):Group("date", keyOf, "joined:hammer", function(held)
+            table.insert(found, held.s)
+        end)
+        return table.concat(found, " ")
+    end)())
+end)
+
 -- CardRules -------------------------------------------------------------------
 
 local function rules(addon, officers, now)

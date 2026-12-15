@@ -83,7 +83,8 @@ test.test("each game log type becomes an event with its character, actor, and ra
     test.assertEqual("join", events[1].type)
     test.assertEqual("bolt", events[1].character)
     test.assertEqual(nil, events[1].actor)
-    test.assertEqual(NOW - 5 * DAY, events[1].at)
+    -- On the hour.
+    test.assertEqual(math.floor((NOW - 5 * DAY) / HOUR) * HOUR, events[1].at)
     test.assertEqual("log", events[1].source)
     test.assertEqual("invite", events[2].type)
     test.assertEqual("bolt", events[2].character)
@@ -175,6 +176,18 @@ test.test("an event seen live and then read from the game log is stored once, ke
     test.assertEqual(1, #entries)
     test.assertEqual(NOW - 1200, entries[1].at)
     test.assertEqual("live", entries[1].source)
+end)
+
+test.test("a join and a leave seen live and then read from the game log in one hour are stored once each", function()
+    local log, GuildLog = newLog()
+    test.assertTrue(log:RecordLive(GuildLog.JOIN, "bolt", NOW - 1200))
+    test.assertTrue(log:RecordLive(GuildLog.LEAVE, "bolt", NOW - 1140))
+    local added = log:RecordBatch(fromGame(GuildLog, {
+        raw("join", "Bolt", nil, nil, age(0, 0, 0, 0)),
+        raw("quit", "Bolt", nil, nil, age(0, 0, 0, 0)),
+    }))
+    test.assertEqual(0, added, "the read repeats both")
+    test.assertEqual(2, #log:Entries())
 end)
 
 test.test("a read fills in an entry seen live, and a later live sighting keeps the earlier details", function()
@@ -640,6 +653,59 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(addon.agfWindow:ModuleShown("guildlog"))
     end)
 
+    test.test(profile .. " re-reading the game log for hours sends no new log or date cards, and dates stay put",
+        function()
+            local event
+            local function ages(world)
+                local hours = math.floor((world.time - event) / HOUR)
+                local days = math.floor(hours / 24)
+                world.guildEvents = {
+                    { "promote", "Boss", "Bolt", "Member", 0, 0, days, hours % 24 },
+                    { "join", "Bolt", nil, nil, 0, 0, days + 1, hours % 24 },
+                }
+            end
+            local world, addon = loggedIn(profile, { setup = function(world)
+                event = math.floor(world.time / HOUR) * HOUR - 2 * DAY + 40 * 60
+                ages(world)
+            end })
+            fixtures.fire(world, "GUILD_EVENT_LOG_UPDATE")
+            fixtures.runTimers(world)
+            local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+            local function cardsSent()
+                local count = 0
+                local index
+                for index = 1, #world.sentMessages do
+                    local _, message = serializer:Deserialize(world.sentMessages[index].text)
+                    local cards = type(message) == "table" and message.c or {}
+                    local cardIndex
+                    for cardIndex = 1, #cards do
+                        if cards[cardIndex].k == "logentry" or cards[cardIndex].k == "date" then
+                            count = count + 1
+                        end
+                    end
+                end
+                return count
+            end
+            local _, partition = addon.rosterController:QuietContext()
+            local function datesNow()
+                return addon.SettingCards.Pack(partition:GetMembershipDates().characters or {})
+            end
+            local sent, dates = cardsSent(), datesNow()
+            test.assertEqual(2, #storedLog(addon).entries)
+
+            -- Every 10 minutes for a day, the ages moving on.
+            local step
+            for step = 1, 144 do
+                world.time = world.time + 600
+                ages(world)
+                fixtures.fire(world, "GUILD_EVENT_LOG_UPDATE")
+            end
+            fixtures.runTimers(world)
+            test.assertEqual(2, #storedLog(addon).entries)
+            test.assertEqual(sent, cardsSent(), "nothing shared again")
+            test.assertEqual(dates, datesNow())
+        end)
+
     test.test(profile .. " the Guild Log searches characters, aliases and officers, and filters by Show and Range",
         function()
         local world, addon = loggedIn(profile)
@@ -1062,6 +1128,147 @@ test.test("a more precise time from another officer replaces a vaguer one", func
     test.assertEqual("live", entry.source)
 end)
 
+-- Drift: the game gives ages in whole hours, so each read places an event a
+-- little differently.
+
+-- The game's age of an event at `at`, read at `now`: whole days and hours.
+local function ageAt(now, at)
+    local hours = math.floor((now - at) / HOUR)
+    return age(0, 0, math.floor(hours / 24), hours % 24)
+end
+
+-- What an officer shares of `entries`: each one's card ID.
+local function cardIds(GuildLog, entries, into)
+    local index
+    for index = 1, #entries do
+        into["e" .. GuildLog.HashOf(entries[index])] = true
+    end
+end
+
+local function sorted(set)
+    local list = {}
+    local key
+    for key in pairs(set) do
+        table.insert(list, key)
+    end
+    table.sort(list)
+    return table.concat(list, " ")
+end
+
+test.test("reading the same game log over and over settles on the first read's entry, sharing nothing new", function()
+    local log, GuildLog = newLog()
+    -- Promoted 40 minutes past an hour, three days ago.
+    local event = math.floor(NOW / HOUR) * HOUR - 3 * DAY + 40 * 60
+    local function read(now)
+        return log:RecordBatch(fromGame(GuildLog, {
+            raw("promote", "Toolbox", "Bolt", "Veteran", ageAt(now, event)),
+            raw("join", "Nail", nil, nil, ageAt(now, event - 5 * DAY)),
+        }, now))
+    end
+    local shared = {}
+    local added, changed = read(NOW)
+    test.assertEqual(2, added)
+    cardIds(GuildLog, changed, shared)
+    local first = sorted(shared)
+    local times = {}
+    local index
+    for index = 1, 2 do
+        times[index] = log:Entries()[index].at
+        test.assertEqual(0, times[index] % HOUR, "on the hour")
+    end
+
+    -- Read every 7 minutes for two days, across every hour's boundary.
+    local now
+    for now = NOW + 420, NOW + 2 * DAY, 420 do
+        added, changed = read(now)
+        test.assertEqual(0, added)
+        test.assertEqual(0, #changed, "nothing changed at " .. (now - NOW))
+    end
+    test.assertEqual(2, #log:Entries())
+    test.assertEqual(times[1], log:Entries()[1].at)
+    test.assertEqual(times[2], log:Entries()[2].at)
+    test.assertEqual(first, sorted(shared))
+end)
+
+test.test("two officers reading the same log at different times settle on the same entry and cards", function()
+    local _, GuildLog = newLog()
+    local logs = { GuildLog.Create({}), GuildLog.Create({}) }
+    -- The cards an officer's log holds now.
+    local function held(officer)
+        local ids = {}
+        cardIds(GuildLog, logs[officer]:Entries(), ids)
+        return sorted(ids)
+    end
+    local event = math.floor(NOW / HOUR) * HOUR - 2 * DAY + 40 * 60
+    -- Each officer reads and shares what changed; the other hears it when
+    -- `heard`, else later (deliver).
+    local waiting = { {}, {} }
+    local function deliver()
+        local officer
+        for officer = 1, 2 do
+            logs[3 - officer]:Merge(waiting[officer])
+            waiting[officer] = {}
+        end
+    end
+    local function read(officer, now, heard)
+        local _, changed = logs[officer]:RecordBatch(fromGame(GuildLog, {
+            raw("promote", "Toolbox", "Bolt", "Veteran", ageAt(now, event)),
+        }, now))
+        local cards = {}
+        cardIds(GuildLog, changed, cards)
+        local index
+        for index = 1, #changed do
+            table.insert(waiting[officer], changed[index])
+        end
+        if heard ~= false then
+            deliver()
+        end
+        local count = 0
+        local _
+        for _ in pairs(cards) do
+            count = count + 1
+        end
+        return count
+    end
+    -- Both read before hearing each other: the first late in the event's
+    -- age-hour, the second early in it, so an hour apart.
+    test.assertEqual(1, read(1, event + 50 * HOUR + 30 * 60, false))
+    test.assertEqual(1, read(2, event + 51 * HOUR + 5 * 60, false))
+    test.assertTrue(logs[1]:Entries()[1].at ~= logs[2]:Entries()[1].at, "two placings")
+    test.assertTrue(held(1) ~= held(2), "two cards")
+    deliver()
+    local settled = logs[1]:Entries()[1].at
+    test.assertEqual(settled, logs[2]:Entries()[1].at)
+    test.assertEqual(held(1), held(2))
+    test.assertTrue(settled < event, "the earlier of the two hours")
+    test.assertTrue(event - settled < HOUR)
+
+    -- Reading on, both ways round, shares nothing more.
+    local now
+    for now = event + 52 * HOUR, event + 80 * HOUR, 900 do
+        test.assertEqual(0, read(1, now))
+        test.assertEqual(0, read(2, now + 450))
+    end
+    test.assertEqual(settled, logs[1]:Entries()[1].at)
+    test.assertEqual(settled, logs[2]:Entries()[1].at)
+    test.assertEqual(1, #logs[1]:Entries())
+    test.assertEqual(1, #logs[2]:Entries())
+end)
+
+test.test("a live sighting still beats a game-log time, and a read never moves a live time", function()
+    local log, GuildLog = newLog()
+    log:RecordBatch(fromGame(GuildLog, { raw("join", "Bolt", nil, nil, age(0, 0, 0, 1)) }))
+    local exact = NOW - HOUR - 600
+    local _, changed = log:RecordLive(GuildLog.JOIN, "bolt", exact, "Bolt")
+    test.assertEqual(1, #changed)
+    test.assertEqual(exact, log:Entries()[1].at)
+    test.assertEqual("live", log:Entries()[1].source)
+    _, changed = log:RecordBatch(fromGame(GuildLog, { raw("join", "Bolt", nil, nil, age(0, 0, 0, 2)) },
+        NOW + HOUR))
+    test.assertEqual(0, #changed)
+    test.assertEqual(exact, log:Entries()[1].at)
+end)
+
 test.test("entries from another officer that aren't entries are dropped, and odd fields are left out", function()
     local log, GuildLog = newLog()
     local long = string.rep("x", 65)
@@ -1166,3 +1373,405 @@ test.test("an alt the Discord bridge linked reads as a sentence", function()
     end
     test.assertEqual("Bridge: Zelbank linked to Zel (same Battle.net as Zelwindran)", table.concat(words))
 end)
+
+-- Compaction ----------------------------------------------------------------------
+
+local function compactLoad()
+    return test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/CardStore.lua", "Core/CardRules.lua",
+        "Core/PerfCounters.lua")
+end
+
+-- One event's records, as add-ons before v1.3.1 shared them: the first
+-- read's card, copies from later reads, one copy holding a fact the first
+-- lacks, and a live sighting without the actor.
+local function promotionCards(GuildLog)
+    local q = math.floor(NOW / HOUR) * HOUR - 3 * DAY
+    local function entry(fields)
+        local record = { type = "promote", character = "bolt", actor = "toolbox", toRank = 2, fromRank = 3,
+            rankName = "Veteran", name = "Bolt", tolerance = 2 * HOUR, source = "log", at = q }
+        local field, value
+        -- `false` leaves the field out.
+        for field, value in pairs(fields) do
+            if value == false then
+                record[field] = nil
+            else
+                record[field] = value
+            end
+        end
+        return record
+    end
+    local function card(fields, author)
+        return GuildLog.CardFor(entry(fields), author or "toolbox", NOW)
+    end
+    return {
+        kept = card({}),
+        copy = card({ at = q + HOUR }, "boss"),
+        lesser = card({ at = q + HOUR + 1800, rankName = false, name = false }),
+        richer = card({ at = q + 1800, actorName = "Toolbox" }, "boss"),
+        live = card({ at = q + 600, source = "live", actor = false, fromRank = false, toRank = false,
+            rankName = false }),
+        other = GuildLog.CardFor({ type = "join", character = "nail", at = q, tolerance = 2 * HOUR, source = "log" },
+            "toolbox", NOW),
+        later = card({ at = q + 2 * DAY }),
+    }
+end
+
+-- Every entry `log` holds, field by field.
+local function logText(log)
+    local lines = {}
+    local entries = log:Entries()
+    local index
+    for index = 1, #entries do
+        local fields = {}
+        local field, value
+        for field, value in pairs(entries[index]) do
+            table.insert(fields, field .. "=" .. tostring(value))
+        end
+        table.sort(fields)
+        table.insert(lines, table.concat(fields, ","))
+    end
+    table.sort(lines)
+    return table.concat(lines, "\n")
+end
+
+-- The log an officer's add-on builds from `cards`, one heard at a time.
+local function logFrom(GuildLog, cards)
+    local log = GuildLog.Create({})
+    local index
+    for index = 1, #cards do
+        log:Merge({ GuildLog.EntryOf(cards[index]) })
+    end
+    return log
+end
+
+local function heldSubjects(store)
+    local subjects = {}
+    store:Each("logentry", function(card)
+        table.insert(subjects, card.s)
+    end)
+    table.sort(subjects)
+    return table.concat(subjects, " ")
+end
+
+test.test("compaction keeps the better-time card and every card holding a fact, and drops only bare copies", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local cards = promotionCards(GuildLog)
+    local order = { cards.kept, cards.copy, cards.lesser, cards.richer, cards.live, cards.other, cards.later }
+    local store = addon.CardStore.Create({})
+    local index
+    for index = 1, #order do
+        test.assertTrue(store:Merge(order[index]))
+    end
+    local before = logText(logFrom(GuildLog, order))
+
+    test.assertEqual(2, GuildLog.CompactAll(store))
+    test.assertEqual(nil, store:Get("logentry", cards.copy.s), "a copy at a worse time")
+    test.assertEqual(nil, store:Get("logentry", cards.lesser.s), "one holding less")
+    test.assertTrue(store:Get("logentry", cards.kept.s) ~= nil, "the better time")
+    test.assertTrue(store:Get("logentry", cards.richer.s) ~= nil, "a copy holding a fact the better one lacks")
+    test.assertTrue(store:Get("logentry", cards.live.s) ~= nil, "the live sighting, without the actor")
+    test.assertTrue(store:Get("logentry", cards.other.s) ~= nil, "another character's")
+    test.assertTrue(store:Get("logentry", cards.later.s) ~= nil, "another promotion, days apart")
+    test.assertEqual(2, addon.PerfCounters.Get("logCompacted"))
+
+    -- The Guild Log built from what's left reads the same, field for field.
+    local left = {}
+    store:Each("logentry", function(card)
+        table.insert(left, card)
+    end)
+    table.sort(left, function(a, b)
+        return a.s < b.s
+    end)
+    test.assertEqual(before, logText(logFrom(GuildLog, left)))
+    -- Compacting again drops nothing.
+    test.assertEqual(0, GuildLog.CompactAll(store))
+end)
+
+test.test("every add-on compacts the same cards the same way, in whatever order they arrived", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local cards = promotionCards(GuildLog)
+    local all = { cards.kept, cards.copy, cards.lesser, cards.richer, cards.live, cards.other, cards.later }
+    local expected
+    local seedNumber
+    for seedNumber = 1, 20 do
+        math.randomseed(seedNumber)
+        local store = addon.CardStore.Create({})
+        local order = {}
+        local index
+        for index = 1, #all do
+            table.insert(order, math.random(#order + 1), all[index])
+        end
+        -- Compacted as each arrives, as an officer's add-on does.
+        for index = 1, #order do
+            if not GuildLog.Compacted(store, order[index]) then
+                store:Merge(order[index])
+                GuildLog.Compact(store, GuildLog.EntryOf(order[index]).character)
+            end
+        end
+        local result = heldSubjects(store)
+        expected = expected or result
+        test.assertEqual(expected, result, "seed " .. seedNumber)
+    end
+end)
+
+test.test("a dropped copy sent again is refused, and a card holding something new isn't", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local cards = promotionCards(GuildLog)
+    local store = addon.CardStore.Create({})
+    store:Merge(cards.kept)
+    store:Merge(cards.copy)
+    GuildLog.CompactAll(store)
+    local rules = addon.CardRules.Create({
+        isOfficer = function()
+            return true
+        end,
+        now = function()
+            return NOW
+        end,
+        compacted = function(card)
+            return GuildLog.Compacted(store, card)
+        end,
+    })
+
+    local ok, why = rules:Judge(cards.copy)
+    test.assertFalse(ok)
+    test.assertEqual(addon.CardRules.REFUSED_COMPACTED, why)
+    test.assertTrue(rules:Judge(cards.richer), "holds the actor's name")
+    test.assertTrue(rules:Judge(cards.later), "another event")
+    test.assertTrue(rules:Judge(cards.kept), "the kept card itself")
+end)
+
+-- A join, a leave and a rejoin of Nail's, at `times`, read from the game log
+-- (`source` "log", tolerance two hours) or seen live.
+local function rejoinCards(GuildLog, source, times)
+    local tolerance = source == "log" and 2 * HOUR or nil
+    local function card(kind, at)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, tolerance = tolerance,
+            source = source }, "toolbox", NOW)
+    end
+    return { card("join", times[1]), card("leave", times[2]), card("join", times[3]) }
+end
+
+test.test("a rejoin with the leave between is never a copy of the join, read from the game log or live", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local q = math.floor(NOW / HOUR) * HOUR - 3 * DAY
+    local cases = {
+        log = rejoinCards(GuildLog, "log", { q + 2 * HOUR, q + 3 * HOUR, q + 4 * HOUR }),
+        live = rejoinCards(GuildLog, "live", { NOW - 120, NOW - 60, NOW }),
+    }
+    local source, cards
+    for source, cards in pairs(cases) do
+        local store = addon.CardStore.Create({})
+        local index
+        for index = 1, #cards do
+            test.assertFalse(GuildLog.Compacted(store, cards[index]), source .. " card " .. index)
+            test.assertTrue(store:Merge(cards[index]))
+        end
+        test.assertEqual(0, GuildLog.CompactAll(store), source)
+        test.assertEqual(3, #logFrom(GuildLog, cards):Entries(), source .. ": the log keeps all three")
+    end
+end)
+
+test.test("a leave seen live keeps two joins read hours apart separate once its read is compacted away", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local q = math.floor(NOW / HOUR) * HOUR - 3 * DAY
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 2 * HOUR or nil }, "toolbox", NOW)
+    end
+    local join, rejoin = card("join", q, "log"), card("join", q + 2 * HOUR, "log")
+    local store = addon.CardStore.Create({})
+    local index
+    local cards = { join, card("leave", q + HOUR, "log"), rejoin, card("leave", q + HOUR + 60, "live") }
+    for index = 1, #cards do
+        test.assertTrue(store:Merge(cards[index]))
+    end
+
+    test.assertEqual(1, GuildLog.CompactAll(store), "the read leave goes, the live one holding it all")
+    test.assertEqual(0, GuildLog.CompactAll(store), "the live leave still separates the joins")
+    test.assertTrue(store:Get("logentry", join.s) ~= nil)
+    test.assertTrue(store:Get("logentry", rejoin.s) ~= nil)
+    test.assertFalse(GuildLog.Compacted(store, rejoin), "the rejoin sent again isn't a copy")
+
+    -- A log holding the join and the live leave records a read rejoin as new.
+    local log = GuildLog.Create({})
+    log:RecordBatch({ GuildLog.EntryOf(join) })
+    test.assertTrue(log:RecordLive(GuildLog.LEAVE, "nail", q + HOUR + 60))
+    test.assertEqual(1, log:RecordBatch({ GuildLog.EntryOf(rejoin) }))
+end)
+
+test.test("two joins read two hours apart are two events, though the leave seen live is in the first one's hour", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local q = math.floor(NOW / HOUR) * HOUR - 3 * DAY
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 2 * HOUR or nil }, "toolbox", NOW)
+    end
+    local join, rejoin = card("join", q, "log"), card("join", q + 2 * HOUR, "log")
+    local store = addon.CardStore.Create({})
+    local index
+    local cards = { join, card("leave", q + HOUR, "log"), rejoin, card("leave", q + HOUR - 60, "live") }
+    for index = 1, #cards do
+        test.assertTrue(store:Merge(cards[index]))
+    end
+
+    test.assertEqual(1, GuildLog.CompactAll(store), "the read leave goes, the live one holding it all")
+    test.assertEqual(0, GuildLog.CompactAll(store), "the joins stay two")
+    test.assertTrue(store:Get("logentry", rejoin.s) ~= nil)
+    test.assertFalse(GuildLog.Compacted(store, rejoin), "the rejoin sent again isn't a copy")
+
+    local log = GuildLog.Create({})
+    log:RecordBatch({ GuildLog.EntryOf(join) })
+    test.assertTrue(log:RecordLive(GuildLog.LEAVE, "nail", q + HOUR - 60))
+    test.assertEqual(1, log:RecordBatch({ GuildLog.EntryOf(rejoin) }), "a read rejoin is recorded as new")
+end)
+
+test.test("log entry cards merged in catch-up's order keep a rejoin, whatever order they were held in", function()
+    local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/CardStore.lua",
+        "Core/CardRules.lua", "Core/PerfCounters.lua", "Core/CardDigest.lua", "Core/CardSync.lua")
+    local GuildLog = addon.GuildLog
+    local cards = rejoinCards(GuildLog, "live", { NOW - 120, NOW - 60, NOW })
+    -- Every order the sender might list them in (catch-up lists by subject).
+    local orders = { { 1, 2, 3 }, { 1, 3, 2 }, { 2, 1, 3 }, { 2, 3, 1 }, { 3, 1, 2 }, { 3, 2, 1 } }
+    local index
+    for index = 1, #orders do
+        local listed = {}
+        local at
+        for at = 1, 3 do
+            listed[at] = cards[orders[index][at]]
+        end
+        local store = addon.CardStore.Create({})
+        local ordered = addon.CardSync.InMergeOrder(listed)
+        for at = 1, #ordered do
+            -- Judged, merged and compacted one by one, as an officer's add-on does.
+            if not GuildLog.Compacted(store, ordered[at]) then
+                store:Merge(ordered[at])
+                GuildLog.Compact(store, "nail")
+            end
+        end
+        test.assertEqual(3, #store:List({ "logentry" }), table.concat(orders[index], ","))
+    end
+end)
+
+-- Catch-up's conversions -------------------------------------------------------
+
+-- The kinds catch-up's conversions make cards of.
+local CONVERTED_KINDS = { "logentry", "date", "rankreq", "tick", "setting", "welcomed" }
+
+-- Every converted kind's cards in `cards` (a partition's saved cards), as
+-- subject -> value per kind, packed to compare.
+local function convertedValues(addon, cards)
+    local values = {}
+    local index
+    for index = 1, #CONVERTED_KINDS do
+        local kind = CONVERTED_KINDS[index]
+        values[kind] = {}
+        local subject, held
+        for subject, held in pairs(cards[kind] or {}) do
+            values[kind][subject] = held.v
+        end
+    end
+    return addon.SettingCards.Pack(values)
+end
+
+-- How many cards catch-up's conversions make while `run` runs.
+local function cardsMade(addon, run)
+    local made = 0
+    local modules = { addon.GuildLog, addon.MembershipDates, addon.RankRequirements, addon.PromotionChecks,
+        addon.RecruitConfig, addon.GuildWelcome }
+    local originals = {}
+    local index
+    for index = 1, #modules do
+        originals[index] = modules[index].CardFor
+        modules[index].CardFor = function(...)
+            made = made + 1
+            return originals[index](...)
+        end
+    end
+    run()
+    for index = 1, #modules do
+        modules[index].CardFor = originals[index]
+    end
+    return made
+end
+
+for profileIndex = 1, #fixtures.PROFILES do
+    local profile = fixtures.PROFILES[profileIndex]
+
+    test.test(profile .. " catch-up converts an officer's older data once, and again only what changed", function()
+        local world, addon = loggedIn(profile, { setup = function(world)
+            world.guildEvents = {
+                { "promote", "Boss", "Bolt", "Member", 0, 0, 2, 3 },
+                { "join", "Bolt", nil, nil, 0, 0, 3, 3 },
+            }
+        end })
+        fixtures.fire(world, "GUILD_EVENT_LOG_UPDATE")
+        fixtures.runTimers(world)
+        local guild, partition = addon.rosterController:QuietContext()
+        local selfKey = addon.rosterController:SelfKey()
+        local cards = partition:GetCards()
+        local prepare = addon.cardSync.prepare
+        prepare()
+        local held = convertedValues(addon, cards)
+        test.assertTrue(next(cards.logentry or {}) ~= nil, "the log is held as cards")
+        test.assertTrue(next(cards.date or {}) ~= nil, "so are its dates")
+
+        -- Nothing changed: nothing is made, and nothing changes.
+        test.assertEqual(0, cardsMade(addon, prepare))
+        test.assertEqual(0, cardsMade(addon, addon.cardSync.onCaughtUp))
+        test.assertEqual(held, convertedValues(addon, cards))
+
+        -- Each source changed (as older data would be, with no card of its
+        -- own): converted on the next run.
+        local function isOfficer()
+            return true
+        end
+        local entry = { type = "join", character = "anvil-area52", name = "Anvil", at = world.time,
+            tolerance = addon.GuildLog.LIVE_TOLERANCE, source = addon.GuildLog.SOURCE_LIVE }
+        addon.GuildLog.Create(storedLog(addon)):Merge({ entry })
+        addon.RankRequirements.Create(partition:GetRankRequirements(guild.name), { isOfficer = isOfficer })
+            :Add(3, "Read the rules", "check", "Veteran", selfKey, world.time)
+        addon.RecruitConfig.Create(partition:GetRecruitConfig(), { isOfficer = isOfficer })
+            :Set("guildAd", "Knights of Camelot are recruiting", world.time, selfKey)
+        local dates = addon.MembershipDates.Create(partition:GetMembershipDates(), { isOfficer = isOfficer })
+        local fact = dates:Facts()[1]
+        local moved = {}
+        local field, value
+        for field, value in pairs(fact) do
+            moved[field] = value
+        end
+        moved.character = "anvil-area52"
+        dates:Apply(moved)
+        test.assertTrue(cardsMade(addon, prepare) > 0)
+        test.assertTrue(cards.logentry[addon.GuildLog.SubjectFor(entry)] ~= nil, "the new log entry")
+        test.assertTrue(next(cards.rankreq or {}) ~= nil, "the requirement")
+        test.assertTrue((cards.setting or {})["recruit:guildAd"] ~= nil, "the setting")
+        test.assertTrue(cards.date[addon.MembershipDates.CardFor(moved).s] ~= nil, "the date")
+        test.assertEqual(0, cardsMade(addon, prepare), "and only once")
+        -- A welcome alone, too.
+        local member
+        partition:EachCharacter(function(key)
+            member = member or key
+        end)
+        test.assertTrue(addon.guildWelcome:MarkWelcomed(member, world.time, selfKey))
+        prepare()
+        test.assertTrue((cards.welcomed or {})[member] ~= nil, "the welcome")
+
+        -- In a new session, with none of those cards held, the same cards
+        -- are made again.
+        held = convertedValues(addon, cards)
+        local index
+        for index = 1, #CONVERTED_KINDS do
+            cards[CONVERTED_KINDS[index]] = nil
+        end
+        addon.promotions.converted = setmetatable({}, { __mode = "k" })
+        prepare()
+        test.assertEqual(held, convertedValues(addon, cards))
+    end)
+end

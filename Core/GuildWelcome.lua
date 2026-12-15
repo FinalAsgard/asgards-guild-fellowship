@@ -63,6 +63,16 @@ GuildWelcome.SETTINGS = {
 
 addon.RecruitConfig.SCOPES.welcome = GuildWelcome.SETTINGS
 
+-- How often each ledger's welcomed table changed this session, keyed by
+-- the table itself (see WelcomedRevision).
+local welcomedRevisions = setmetatable({}, { __mode = "k" })
+
+-- A number that changes whenever `welcomed` (a ledger's welcomed table)
+-- does, for work done from it.
+function GuildWelcome.WelcomedRevision(welcomed)
+    return welcomedRevisions[welcomed] or 0
+end
+
 -- The card recording that `key` was welcomed (`record`, the ledger's {
 -- main, at, by }).
 function GuildWelcome.CardFor(key, record)
@@ -341,6 +351,7 @@ function Welcome:MarkWelcomed(key, at, by)
         return false
     end
     ledger.welcomed[key] = { main = mainOf(partition, key), at = at, by = by }
+    welcomedRevisions[ledger.welcomed] = (welcomedRevisions[ledger.welcomed] or 0) + 1
     ledger.seen[key] = nil
     return true
 end

@@ -329,12 +329,47 @@ function Network:Heard(message, heardAt)
     table.insert(kept, { guilds = sortedCopy(message.g), partners = sortedCopy(message.p), heard = now,
         signature = signature })
     self.presences = kept
-    -- Looked at again once it would go stale; heard again by then, it stays.
-    options.after(GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS - (options.now() - now) + 1, function()
-        self:Expire()
-    end)
+    self:sweep()
     if changed then
         options.onChanged()
+    end
+end
+
+-- One timer for every presence heard: it looks at them again once the
+-- oldest would go stale (heard again by then, it stays), and again for
+-- the next. A presence that goes stale sooner than the timer is set for
+-- (one handed over, heard earlier) sets it sooner; the later one then
+-- does nothing.
+function Network:sweep()
+    local options = self.options
+    local now = options.now()
+    if self.presences[1] == nil or type(now) ~= "number" then
+        return
+    end
+    local oldest
+    local index
+    for index = 1, #self.presences do
+        local heard = self.presences[index].heard
+        if oldest == nil or heard < oldest then
+            oldest = heard
+        end
+    end
+    local at = oldest + GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS + 1
+    if self.sweepAt ~= nil and self.sweepAt <= at then
+        return
+    end
+    -- The timer set before stays the one that counts until this one's set.
+    local token = (self.sweepToken or 0) + 1
+    if options.after(math.max(1, at - now), function()
+        if self.sweepToken ~= token then
+            return
+        end
+        self.sweepAt = nil
+        self:Expire()
+        self:sweep()
+    end) then
+        self.sweepToken = token
+        self.sweepAt = at
     end
 end
 

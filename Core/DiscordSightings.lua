@@ -98,12 +98,37 @@ function Sightings:playerCard(kind, playerId, earliest)
     return found
 end
 
+-- Each member ID's newest member card: member ID -> card, from one walk
+-- of the member cards.
+function Sightings:newestMembers()
+    local newest = {}
+    self.store:Each(addon.CardRules.KIND_DISCORD_MEMBER, function(card)
+        local held = newest[card.v]
+        if held == nil or addon.CardStore.IsNewer(card, held) then
+            newest[card.v] = card
+        end
+    end)
+    return newest
+end
+
+-- The player of member ID `memberId`'s newest card in `newest` (see
+-- newestMembers), or nil.
+function Sightings:anchoredIn(newest, memberId)
+    if type(memberId) ~= "string" or memberId == "" then
+        return nil
+    end
+    local card = newest[memberId]
+    local character = card and self.partition:GetCharacter(card.s)
+    return character and character.player or nil
+end
+
 -- The player member ID `memberId` is anchored to, or nil: the player of the
 -- newest member card naming it.
 function Sightings:AnchoredPlayer(memberId)
     if type(memberId) ~= "string" or memberId == "" then
         return nil
     end
+    -- One ID: a walk without building the whole table (see newestMembers).
     local newest
     self.store:Each(addon.CardRules.KIND_DISCORD_MEMBER, function(card)
         if card.v == memberId and (newest == nil or addon.CardStore.IsNewer(card, newest)) then
@@ -232,13 +257,17 @@ end
 function Sightings:Offers()
     local rules, engine = addon.CardRules, addon.RequestEngine
     local offers = {}
+    -- Built once for every offer: a walk of the member cards per offer
+    -- grows with offers x members.
+    local newest
     self.store:Each(rules.KIND_DISCORD_OFFER, function(card)
         local kind, reporter, discordId = engine.ParseOffer(card.v)
         local memberId, key = string.match(card.s, "^([^|]+)|(.+)$")
         if kind == nil or memberId == nil or self.store:Value(rules.KIND_DISCORD_SPLIT, card.s) == "1" then
             return
         end
-        local into = self:AnchoredPlayer(memberId)
+        newest = newest or self:newestMembers()
+        local into = self:anchoredIn(newest, memberId)
         local character = self.partition:GetCharacter(key)
         local from = character and character.player
         if into == nil or from == nil or from == into or self.partition:GetPlayer(from) == nil then

@@ -50,6 +50,9 @@ end
 -- given, is called after each card so a scheduler can spread the work
 -- across frames.
 function CardDigest.Of(cards, checkpoint)
+    if addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump("checksums")
+    end
     local piles, subs = {}, {}
     local index
     for index = 1, CardDigest.PILES do
@@ -64,6 +67,69 @@ function CardDigest.Of(cards, checkpoint)
         if checkpoint ~= nil then
             checkpoint()
         end
+    end
+    return { piles = piles, subs = subs }
+end
+
+-- Each stored card entry's hash, pile and sub-pile: { hash, pile, sub },
+-- keyed by the entry itself. A store replaces an entry rather than
+-- changing it, so a changed card is a new key, and a dropped one goes
+-- with its entry.
+local remembered = setmetatable({}, { __mode = "k" })
+
+-- The digest (as Of) of every card of `kinds` (a list) held in card store
+-- `store`, straight from its stored entries, each one's hash remembered
+-- for the next time. The same as Of over the same cards. `checkpoint`,
+-- when given, is called after each card hashed.
+function CardDigest.OfStore(store, kinds, checkpoint)
+    local perf = addon.PerfCounters
+    if perf ~= nil then
+        perf.Bump("checksums")
+    end
+    local piles, subs = {}, {}
+    local index
+    for index = 1, CardDigest.PILES do
+        piles[index] = 0
+    end
+    local hits = 0
+    for index = 1, #kinds do
+        local kind = kinds[index]
+        local function add(subject, held)
+            local known = remembered[held]
+            if known == nil then
+                local pile, sub = CardDigest.PlaceOf({ k = kind, s = subject })
+                known = { cardHash({ k = kind, s = subject, v = held.v, t = held.t, a = held.a, g = held.g,
+                    d = held.d }), pile, sub }
+                remembered[held] = known
+                if checkpoint ~= nil then
+                    checkpoint()
+                end
+            else
+                hits = hits + 1
+            end
+            piles[known[2]] = (piles[known[2]] + known[1]) % MODULUS
+            subs[known[3]] = ((subs[known[3]] or 0) + known[1]) % MODULUS
+        end
+        if checkpoint == nil then
+            store:EachHeld(kind, add)
+        else
+            -- A checkpoint can yield, and a card merged meanwhile would add
+            -- a key to the table being walked: walk a list of the entries
+            -- instead. A card replaced after the list is taken is hashed as
+            -- it was.
+            local subjects, entries = {}, {}
+            store:EachHeld(kind, function(subject, held)
+                subjects[#subjects + 1] = subject
+                entries[#entries + 1] = held
+            end)
+            local at
+            for at = 1, #subjects do
+                add(subjects[at], entries[at])
+            end
+        end
+    end
+    if hits > 0 and perf ~= nil then
+        perf.Bump("checksumHits", hits)
     end
     return { piles = piles, subs = subs }
 end

@@ -102,6 +102,11 @@ function CardStore.IsNewer(a, b)
     return a.v > b.v
 end
 
+-- Cards grouped by a key their subject gives (see Group), per saved table
+-- and kind, so every Store over the same table shares them: built on first
+-- use, then kept by put and Remove. Never saved.
+local groupings = setmetatable({}, { __mode = "k" })
+
 -- `data` is the saved table the cards live in (created by the caller).
 function CardStore.Create(data)
     return setmetatable({ data = data }, Store)
@@ -122,9 +127,84 @@ function Store:Value(kind, subject)
     return held and held.v
 end
 
+-- The grouping kept for `kind`'s cards in this store's table, or nil.
+function Store:grouping(kind)
+    local kinds = groupings[self.data]
+    return kinds and kinds[kind]
+end
+
+-- Takes `subject` out of the group it was in.
+local function leaveGroup(grouping, subject)
+    local key = grouping.keys[subject]
+    if key ~= nil then
+        grouping.groups[key][subject] = nil
+        grouping.keys[subject] = nil
+    end
+end
+
+-- Puts `subject`, held as `held`, in its group.
+local function addToGroup(grouping, subject, held)
+    leaveGroup(grouping, subject)
+    local key = grouping.keyOf(subject, held)
+    if key ~= nil then
+        grouping.groups[key] = grouping.groups[key] or {}
+        grouping.groups[key][subject] = true
+        grouping.keys[subject] = key
+    end
+end
+
+-- `kind`'s grouping by `keyOf`, made on first use.
+function Store:grouped(kind, keyOf)
+    local grouping = self:grouping(kind)
+    if grouping == nil then
+        groupings[self.data] = groupings[self.data] or {}
+        grouping = { keyOf = keyOf, groups = {}, keys = {} }
+        groupings[self.data][kind] = grouping
+        local subject, held
+        for subject, held in pairs(self.data[kind] or {}) do
+            addToGroup(grouping, subject, held)
+        end
+    end
+    return grouping
+end
+
+-- Every key that some held card of `kind` is grouped under (see Group),
+-- sorted.
+function Store:GroupKeys(kind, keyOf)
+    local keys = {}
+    local key, members
+    for key, members in pairs(self:grouped(kind, keyOf).groups) do
+        if next(members) ~= nil then
+            table.insert(keys, key)
+        end
+    end
+    table.sort(keys)
+    return keys
+end
+
+-- How many times a card of each kind was stored or dropped, in any store:
+-- kind -> count. See KindRevision.
+local kindRevisions = {}
+
+local function touched(kind)
+    kindRevisions[kind] = (kindRevisions[kind] or 0) + 1
+end
+
+-- Goes up whenever any store holds a new card of `kind` or drops one, so
+-- what's worked out from that kind's cards (in whichever partition) can be
+-- kept until it changes.
+function CardStore.KindRevision(kind)
+    return kindRevisions[kind] or 0
+end
+
 function Store:put(card)
+    touched(card.k)
     self.data[card.k] = self.data[card.k] or {}
     self.data[card.k][card.s] = { v = card.v, t = card.t, a = card.a, g = card.g, d = card.d }
+    local grouping = self:grouping(card.k)
+    if grouping ~= nil then
+        addToGroup(grouping, card.s, self.data[card.k][card.s])
+    end
 end
 
 -- Stamps a new card saying (kind, subject) is `value`, signed by `author`
@@ -158,10 +238,32 @@ function Store:Merge(card)
 end
 
 -- Drops the card held for (kind, subject): only Migration does, for the
--- converted cards of an origin that lost.
+-- converted cards of an origin that lost, and GuildLog's compaction, for
+-- copies another card holds everything of.
 function Store:Remove(kind, subject)
+    touched(kind)
     if self.data[kind] ~= nil then
         self.data[kind][subject] = nil
+    end
+    local grouping = self:grouping(kind)
+    if grouping ~= nil then
+        leaveGroup(grouping, subject)
+    end
+end
+
+-- Calls `callback(card)` for every held card of `kind` that
+-- `keyOf(subject, held)` (`held` the stored { v, t, a, g, d }) maps to
+-- `key`, without walking the kind's other cards. `keyOf` must be the same
+-- function on every call for a kind: the first call groups the kind's
+-- cards with it, and each card is grouped again when it's replaced.
+function Store:Group(kind, keyOf, key, callback)
+    local grouping = self:grouped(kind, keyOf)
+    local subject
+    for subject in pairs(grouping.groups[key] or {}) do
+        local card = self:Get(kind, subject)
+        if card ~= nil then
+            callback(card)
+        end
     end
 end
 
@@ -170,6 +272,15 @@ function Store:Each(kind, callback)
     local subject, held
     for subject, held in pairs(self.data[kind] or {}) do
         callback({ k = kind, s = subject, v = held.v, t = held.t, a = held.a, g = held.g, d = held.d })
+    end
+end
+
+-- Calls `callback(subject, held)` for every held card of `kind`, with its
+-- stored entry ({ v, t, a, g, d }) itself, never copied: for reading only.
+function Store:EachHeld(kind, callback)
+    local subject, held
+    for subject, held in pairs(self.data[kind] or {}) do
+        callback(subject, held)
     end
 end
 

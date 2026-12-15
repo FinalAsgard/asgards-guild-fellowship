@@ -640,6 +640,35 @@ function Store:EachRealmCard(guild, kind, fn)
     end
 end
 
+-- A stamp of the cards of `kind` held on guild `guild`'s realm (as
+-- EachRealmCard walks them), without copying any: per partition, how many
+-- and their times added up. It changes when a card is added, dropped or
+-- replaced by a newer one there, whoever wrote it.
+function Store:RealmCardStamp(guild, kind)
+    local key = FellowshipStore.PartitionKey(guild)
+    if key == nil or type(self.database) ~= "table" or type(self.database.guilds) ~= "table" then
+        return ""
+    end
+    local suffix = string.sub(key, #guild.name + 1)
+    local count, total, partitions = 0, 0, 0
+    local partitionKey, data
+    for partitionKey, data in pairs(self.database.guilds) do
+        local cards = type(data) == "table" and type(data.cards) == "table" and data.cards[kind] or nil
+        if type(partitionKey) == "string" and string.sub(partitionKey, -#suffix) == suffix and type(cards) == "table"
+        then
+            partitions = partitions + 1
+            local held
+            for _, held in pairs(cards) do
+                if type(held) == "table" and type(held.t) == "number" then
+                    count = count + 1
+                    total = total + held.t
+                end
+            end
+        end
+    end
+    return partitions .. ":" .. count .. ":" .. total
+end
+
 -- Where the player panel was last left on screen ({ point, relativePoint,
 -- x, y }), shared by every character, or nil when it was never moved or an
 -- unusable value is stored.

@@ -36,6 +36,38 @@ test.test("perf lines show memory in KB or MB, and every count, never-run ones a
     test.assertContains(shown, "Incremental scans skipped (nothing changed): 0")
 end)
 
+test.test("perf lines list guild sync's work since login, after the roster's", function()
+    local addon = load()
+    addon.PerfCounters.Bump("cardBatches", 4)
+    addon.PerfCounters.Bump("dateMessagesHeard", 2)
+
+    local shown = table.concat(addon.PerfCounters.Lines({ profiling = false }), "\n")
+
+    local expected = {
+        "Card batches merged (guild sync and Fellowship channel): 4",
+        "Roster rebuilds from cards: 0",
+        "Sync checksums computed: 0",
+        "Sync checksum cache hits (card hashes reused): 0",
+        "Date messages sent: 0",
+        "Date messages heard: 2",
+        "Linked-guild membership applies (full): 0",
+        "Linked-guild membership applies (batch only): 0",
+        "Linked-guild membership batches skipped (our guild only): 0",
+        "Guild Log cards compacted: 0",
+    }
+    local last
+    local index
+    for index = 1, #expected do
+        test.assertContains(shown, expected[index])
+        local at = string.find(shown, expected[index], 1, true)
+        test.assertTrue(at > string.find(shown, "Since login:", 1, true), expected[index] .. " is since login")
+        test.assertTrue(last == nil or at > last, expected[index] .. " in order")
+        last = at
+    end
+    test.assertTrue(string.find(shown, "Whole-roster reads", 1, true) < string.find(shown, "Card batches", 1, true),
+        "after the roster's counts")
+end)
+
 test.test("perf lines say how to turn CPU profiling on when it's off, and show CPU when it's on", function()
     local addon = load()
 
@@ -141,11 +173,17 @@ for index = 1, #PROFILES do
         local counted = countRosterCalls(world)
         local size = #world.guild.members
 
-        -- Everything the update refreshes, and the scan's own read.
+        -- Everything the update refreshes, and the scan's incremental check,
+        -- which reuses the shared copy.
+        local reads = addon.PerfCounters.Get("rosterReads")
+        local planned = addon.PerfCounters.Get("scansPlanned") + addon.PerfCounters.Get("scansSkipped")
         fixtures.fire(world, "GUILD_ROSTER_UPDATE")
         fixtures.runTimers(world, 5)
         local afterUpdate = counted.calls
-        test.assertTrue(afterUpdate <= 2 * size, "the shared copy and the scan's read: " .. afterUpdate)
+        test.assertEqual(size, afterUpdate, "one read of the roster")
+        test.assertEqual(reads + 1, addon.PerfCounters.Get("rosterReads"))
+        test.assertEqual(planned + 1, addon.PerfCounters.Get("scansPlanned") + addon.PerfCounters.Get("scansSkipped"),
+            "the scan's check ran")
         -- More callers read nothing more.
         local guild, _, normalizer = controller:QuietContext()
         test.assertTrue(guild ~= nil)

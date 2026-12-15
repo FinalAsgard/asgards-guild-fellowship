@@ -37,7 +37,9 @@ local function load()
         "Core/NoteInbox.lua",
         "Core/RosterCards.lua",
         "Core/CardSync.lua",
-        "Core/Migration.lua"
+        "Core/Migration.lua",
+        "Core/GuildLog.lua",
+        "Core/PerfCounters.lua"
     )
 end
 
@@ -276,9 +278,9 @@ local function deliver(net)
     for index = 1, #order do
         local item = order[index]
         if item.to.online and math.random() >= net.drop then
-            item.to.sync:Receive(copy(item.message), item.from)
+            item.to.sync:Receive(copy(item.message), item.from, item.officer)
             if math.random() < net.repeats then
-                item.to.sync:Receive(copy(item.message), item.from)
+                item.to.sync:Receive(copy(item.message), item.from, item.officer)
             end
         end
     end
@@ -1847,6 +1849,66 @@ test.test("date cards merged in any order settle on the same dates", function()
     end
 end)
 
+test.test("each date's officer cards, found by its group, settle as walking every date card does", function()
+    local addon = load()
+    local DAY = 86400
+    local data = {}
+    local store = addon.CardStore.Create(data)
+    local officers = { OFFICER, GM, BONNIE }
+    local kinds = { "joined", "addonSeen", "rankSince", "lastPromotion" }
+    local sources = { joined = "officer", addonSeen = "heard", rankSince = "log", lastPromotion = "log" }
+    local characters = { WRENCH, "hammer-area52", "nail-area52" }
+    -- Several officers' cards for each date, and a mark from each.
+    local function seedAll(offset)
+        local o, k, c
+        for o = 1, #officers do
+            store:Merge(dateCard(addon, "tracking", officers[o], { time = NOW - 100 * o + offset, at = NOW + offset,
+                by = officers[o] }))
+            for k = 1, #kinds do
+                for c = 1, #characters do
+                    store:Merge(dateCard(addon, kinds[k], characters[c], {
+                        time = NOW - (o + c + k) * DAY + offset,
+                        source = o == 2 and kinds[k] == "joined" and "log" or sources[kinds[k]],
+                        rank = kinds[k] ~= "addonSeen" and kinds[k] ~= "joined" and 3 + (o % 2) or nil,
+                        promoter = kinds[k] == "lastPromotion" and officers[o] or nil,
+                        at = NOW + 10 * o + offset, by = officers[o],
+                    }))
+                end
+            end
+        end
+    end
+    local function same()
+        local k, c
+        local function check(kind, character)
+            local walked = settled(addon, store, kind, character)
+            test.assertTrue(walked ~= nil, kind .. " " .. character .. " settles")
+            local grouped = addon.MembershipDates.Settle(addon.MembershipDates.FactsFor(
+                addon.CardStore.Create(data), addon.MembershipDates.DateSubject(kind, character)))
+            test.assertEqual(addon.MembershipDates.CardFor(walked).v, addon.MembershipDates.CardFor(grouped).v,
+                kind .. " " .. character)
+            test.assertEqual(walked.by, grouped.by)
+        end
+        check("tracking", OFFICER)
+        for k = 1, #kinds do
+            for c = 1, #characters do
+                check(kinds[k], characters[c])
+            end
+        end
+    end
+    seedAll(0)
+    -- A tracking mark under any middle part is still the guild's: here the
+    -- earliest, so it's the one that settles.
+    store:Merge(addon.SettingCards.ToCard("date", "tracking:x:anvil-area52", { time = NOW - 1000, at = NOW,
+        by = "anvil-area52" }))
+    test.assertEqual("anvil-area52", settled(addon, store, "tracking", OFFICER).by)
+    same()
+    -- Officers' newer records replace their older ones.
+    seedAll(1000)
+    same()
+    test.assertEqual(#officers, #addon.MembershipDates.FactsFor(store, "joined:" .. WRENCH),
+        "one card per officer")
+end)
+
 test.test("membership dates travel as cards, live and through catch-up", function()
     local addon = load()
     local net = newNet()
@@ -2011,4 +2073,426 @@ test.test("the Fellowship's channel carries only requirements that name their gu
     test.assertEqual(nil, store:Get("rankreq", unnamed.s))
     store:Merge(unnamed)
     test.assertEqual(1, #sync:TierCards(store, 4), "nor is it caught up on")
+end)
+
+-- `/agf perf` ---------------------------------------------------------------------------
+
+test.test("perf counts each date message sent and heard, each merged batch, rebuild and checksum once", function()
+    local addon = load()
+    local counters = addon.PerfCounters
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local hammer = join(net, addon, HAMMER)
+    local function counts()
+        return { sent = counters.Get("dateMessagesSent"), heard = counters.Get("dateMessagesHeard"),
+            batches = counters.Get("cardBatches"), rebuilds = counters.Get("rosterRebuilds"),
+            checksums = counters.Get("checksums") }
+    end
+
+    -- Two dates in one message.
+    local before = counts()
+    local joined = dateCard(addon, "joined", HAMMER, { time = NOW - 86400, source = "log", at = net.time })
+    local seen = dateCard(addon, "addonSeen", HAMMER, { time = NOW - 3600, source = "heard", at = net.time })
+    officer.store:Merge(joined)
+    officer.store:Merge(seen)
+    officer.sync:Send({ joined, seen })
+    run(net, 1)
+    local after = counts()
+    test.assertEqual(before.sent + 1, after.sent)
+    test.assertEqual(before.heard + 1, after.heard)
+    test.assertEqual(before.batches + 1, after.batches)
+    test.assertEqual(before.rebuilds + 1, after.rebuilds)
+
+    -- A message without dates counts as neither.
+    officer.sync:Send({ officer.store:Write("alias", HAMMER, "Hammer", OFFICER, net.time) })
+    run(net, 1)
+    local alias = counts()
+    test.assertEqual(after.sent, alias.sent)
+    test.assertEqual(after.heard, alias.heard)
+    test.assertEqual(after.batches + 1, alias.batches)
+
+    -- Each checksum computed counts once.
+    addon.CardDigest.Of(hammer.store:List({ "date" }))
+    addon.CardDigest.Of({})
+    test.assertEqual(alias.checksums + 2, counts().checksums)
+end)
+
+test.test("perf counts an announcement's checksums: one per tier announced", function()
+    local addon = load()
+    local net = newNet()
+    local hammer = join(net, addon, HAMMER)
+    local before = addon.PerfCounters.Get("checksums")
+
+    hammer.sync:Announce(1)
+
+    test.assertEqual(before + 1, addon.PerfCounters.Get("checksums"))
+end)
+
+test.test("exactly the kinds the roster projection reads affect the roster; every known kind is judged", function()
+    local addon = load()
+    local rules = addon.CardRules
+    local affects = {
+        belongs = true, main = true, alias = true, declared = true, origin = true, roles = true, discord = true,
+        discordAlias = true, location = true, bio = true, request = true, receipt = true,
+    }
+    local others = {
+        "date", "logentry", "tick", "setting", "welcomed", "rankreq", "mates", "dmember", "dfirst", "dseen",
+        "dreset", "doffer", "dsplit", "fellowship", "member", "ranks",
+    }
+    local judged = {}
+    local kind
+    for kind in pairs(affects) do
+        test.assertTrue(rules.AffectsRoster(kind), kind .. " affects the roster")
+        judged[kind] = true
+    end
+    local index
+    for index = 1, #others do
+        test.assertFalse(rules.AffectsRoster(others[index]), others[index] .. " doesn't")
+        judged[others[index]] = true
+    end
+    for kind in pairs(rules.KINDS) do
+        test.assertTrue(judged[kind], kind .. " is judged here")
+    end
+    test.assertFalse(rules.AffectsRoster("unknown"))
+end)
+
+test.test("dates shared together go out as one batch, chunked when large, and settle as when sent one by one",
+    function()
+        local addon = load()
+        local counters = addon.PerfCounters
+        local net = newNet()
+        local officer = join(net, addon, OFFICER)
+        local hammer = join(net, addon, HAMMER)
+        local single = join(net, addon, WRENCH)
+        local DAY = 86400
+        local function facts(at)
+            return {
+                dateCard(addon, "joined", HAMMER, { time = NOW - 10 * DAY, source = "log", at = at }),
+                dateCard(addon, "rankSince", HAMMER, { time = NOW - 2 * DAY, source = "log", rank = 3, at = at }),
+                dateCard(addon, "addonSeen", HAMMER, { time = NOW - 60, source = "heard", at = at }),
+                dateCard(addon, "joined", BONNIE, { time = NOW - 5 * DAY, source = "first-seen", at = at }),
+            }
+        end
+
+        -- One officer's batch, and the same facts one message each to a
+        -- guildmate offline for the batch.
+        single.online = false
+        local cards = facts(net.time)
+        local index
+        for index = 1, #cards do
+            officer.store:Merge(cards[index])
+        end
+        local sent, before = #officer.sent, counters.Get("dateMessagesSent")
+        officer.sync:Share(cards)
+        test.assertEqual(sent + 1, #officer.sent, "one message")
+        test.assertEqual(4, #officer.sent[#officer.sent].message.c)
+        test.assertEqual("NORMAL", officer.sent[#officer.sent].priority, "live")
+        test.assertEqual(before + 1, counters.Get("dateMessagesSent"))
+        run(net, 1)
+        for index = 1, #cards do
+            single.store:Merge(copy(cards[index]))
+        end
+
+        local checks = { { "joined", HAMMER }, { "rankSince", HAMMER }, { "addonSeen", HAMMER },
+            { "joined", BONNIE } }
+        for index = 1, #checks do
+            local kind, character = checks[index][1], checks[index][2]
+            local batched = settled(addon, hammer.store, kind, character)
+            local oneByOne = settled(addon, single.store, kind, character)
+            test.assertTrue(batched ~= nil, kind .. " settled")
+            test.assertEqual(oneByOne.time, batched.time, kind .. " time")
+            test.assertEqual(oneByOne.source, batched.source, kind .. " source")
+        end
+
+        -- More than a chunk's worth goes out in chunks, still one batch.
+        local many = {}
+        for index = 1, addon.CardSync.CHUNK + 5 do
+            local card = dateCard(addon, "addonSeen", "member" .. index .. "-area52",
+                { time = NOW - index, source = "heard", at = net.time })
+            officer.store:Merge(card)
+            table.insert(many, card)
+        end
+        sent, before = #officer.sent, counters.Get("dateMessagesSent")
+        officer.sync:Share(many)
+        test.assertEqual(sent + 2, #officer.sent, "two chunks")
+        test.assertEqual(before + 1, counters.Get("dateMessagesSent"), "one batch")
+        run(net, 2)
+        test.assertEqual(#many, #hammer.store:List({ "date" }) - #cards, "every one heard")
+    end)
+
+-- Guild Log compaction -------------------------------------------------------------
+
+-- `node` is an officer's add-on, reached on the officer channel too.
+local function officerChannel(net, node)
+    node.sync.selfIsOfficer = function()
+        return true
+    end
+    node.sync.sendOfficers = function(message, live)
+        local sent = copy(message)
+        table.insert(node.sent, { message = sent, at = net.time, officer = true })
+        local other
+        for other = 1, #net.nodes do
+            if net.nodes[other] ~= node then
+                table.insert(net.flight, { to = net.nodes[other], from = node.key, message = sent, live = live,
+                    officer = true })
+            end
+        end
+        return true
+    end
+end
+
+test.test("an add-on refusing Guild Log copies an older one keeps sending stops after its rounds", function()
+    local addon = load()
+    local net = newNet()
+    local newer = join(net, addon, OFFICER)
+    local older = join(net, addon, GM)
+    officerChannel(net, newer)
+    officerChannel(net, older)
+    -- The newer add-on drops copies and refuses them; the older one doesn't.
+    newer.rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return RANKS[key] ~= nil and RANKS[key] <= 1
+        end,
+        now = function()
+            return net.time
+        end,
+        compacted = function(card)
+            return addon.GuildLog.Compacted(newer.store, card)
+        end,
+    })
+    local q = math.floor(NOW / 3600) * 3600 - 86400
+    local entry = { type = "promote", character = WRENCH, actor = OFFICER, toRank = 2, at = q,
+        tolerance = 7200, source = "log" }
+    local kept = addon.GuildLog.CardFor(entry, OFFICER, NOW - 100)
+    entry.at = q + 3600
+    local copied = addon.GuildLog.CardFor(entry, GM, NOW - 50)
+    newer.store:Merge(copy(kept))
+    older.store:Merge(copy(kept))
+    older.store:Merge(copy(copied))
+
+    local function officerDigests(node)
+        local count = 0
+        local index
+        for index = 1, #node.sent do
+            local message = node.sent[index].message
+            if message.t == addon.CardSync.TYPE_DIGEST and message.tier == addon.CardRules.OFFICER_TIER then
+                count = count + 1
+            end
+        end
+        return count
+    end
+    newer.sync:Start()
+    older.sync:Start()
+    run(net, 1800)
+    test.assertEqual(nil, newer.store:Get("logentry", copied.s), "never kept")
+    test.assertTrue(newer.sync.caughtUp, "the newer add-on finished")
+    test.assertTrue(older.sync.caughtUp, "and so did the older one")
+    test.assertTrue(officerDigests(newer) > 1, "the copy kept the officers' tier differing")
+    test.assertTrue(officerDigests(newer) <= addon.CardSync.MAX_ROUNDS, "rounds: " .. officerDigests(newer))
+    test.assertTrue(officerDigests(older) <= addon.CardSync.MAX_ROUNDS, "rounds: " .. officerDigests(older))
+    -- And then quiet.
+    local sentBefore = #newer.sent + #older.sent
+    run(net, 1800)
+    test.assertEqual(sentBefore, #newer.sent + #older.sent)
+end)
+
+-- Checksums from remembered hashes ----------------------------------------------------
+
+test.test("checksums from the store's remembered hashes equal those of its cards, however they change", function()
+    local addon = load()
+    local digests = addon.CardDigest
+    local store = addon.CardStore.Create({})
+    local kinds = { "alias", "date", "logentry" }
+    local function same(what)
+        local expected = digests.Of(store:List(kinds))
+        local remembered = digests.OfStore(store, kinds)
+        test.assertEqual(table.concat(expected.piles, ","), table.concat(remembered.piles, ","), what)
+        local sub
+        for sub = 1, digests.PILES * digests.SUB_PILES do
+            test.assertEqual(expected.subs[sub], remembered.subs[sub], what .. " sub " .. sub)
+        end
+    end
+    same("an empty store")
+    local index
+    for index = 1, 60 do
+        store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+    end
+    store:Merge(dateCard(addon, "joined", WRENCH, { time = NOW - 86400, source = "log" }))
+    same("after writes")
+    -- Merges that replace held cards, and an adopted one.
+    for index = 1, 20 do
+        test.assertTrue(store:Merge({ k = "alias", s = "player" .. index, v = "New " .. index, t = NOW + 500,
+            a = GM, g = NOW + 500 }))
+    end
+    test.assertTrue(store:Merge({ k = "alias", s = "player30", v = "Alias 30", t = NOW + 30, a = GM, g = NOW + 600,
+        d = OFFICER }))
+    same("after replacing merges")
+    for index = 40, 50 do
+        store:Remove("alias", "player" .. index)
+    end
+    same("after removals")
+    -- A card the other kinds hold isn't counted.
+    store:Write("bio", WRENCH, "Hi", WRENCH, NOW)
+    same("with other kinds held")
+end)
+
+test.test("a second checksum of an unchanged tier reuses every card's hash", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local index
+    for index = 1, 40 do
+        store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+    end
+    local hits = addon.PerfCounters.Get("checksumHits")
+    addon.CardDigest.OfStore(store, { "alias" })
+    test.assertEqual(hits, addon.PerfCounters.Get("checksumHits"), "the first pass hashes every card")
+    addon.CardDigest.OfStore(store, { "alias" })
+    test.assertEqual(hits + 40, addon.PerfCounters.Get("checksumHits"))
+    -- One changed card is hashed again; the rest are reused.
+    store:Write("alias", "player1", "Changed", OFFICER, NOW + 100)
+    local yielded = 0
+    addon.CardDigest.OfStore(store, { "alias" }, function()
+        yielded = yielded + 1
+    end)
+    test.assertEqual(hits + 79, addon.PerfCounters.Get("checksumHits"))
+    test.assertEqual(1, yielded, "yields for each card hashed")
+end)
+
+test.test("a checksum that pauses between cards hashes the cards held when it began, whatever's merged meanwhile", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local index
+    for index = 1, 40 do
+        store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+    end
+    local before = addon.CardDigest.Of(store:List({ "alias" }))
+    local added = false
+    -- The first pause is when a sync message arrives and adds many cards.
+    local digest = addon.CardDigest.OfStore(store, { "alias" }, function()
+        if not added then
+            added = true
+            for index = 41, 400 do
+                store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+            end
+        end
+    end)
+    test.assertTrue(added, "cards were merged mid-checksum")
+    test.assertEqual(table.concat(before.piles, ","), table.concat(digest.piles, ","))
+end)
+
+-- An officer's sync over `store`, refusing Guild Log copies as the add-on does.
+local function logSync(addon, store)
+    return addon.CardSync.Create({
+        comm = { Broadcast = function()
+            return true
+        end },
+        context = function()
+            return store, addon.CardRules.Create({ isOfficer = function()
+                return true
+            end, now = function()
+                return NOW
+            end, compacted = function(heard, alongside)
+                return addon.GuildLog.Compacted(store, heard, alongside)
+            end })
+        end,
+        selfKey = function()
+            return OFFICER
+        end,
+        selfIsOfficer = function()
+            return true
+        end,
+        now = function()
+            return NOW
+        end,
+        after = function()
+            return false
+        end,
+    })
+end
+
+test.test("a Guild Log card judged a copy is judged again once the rest of its batch is in", function()
+    local addon = load()
+    local GuildLog = addon.GuildLog
+    local store = addon.CardStore.Create({})
+    local q = math.floor(NOW / 3600) * 3600 - 3 * 86400
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 7200 or nil }, OFFICER, NOW)
+    end
+    -- Held already: Nail's rejoin, seen live.
+    local rejoin = card("join", q + 7140, "live")
+    test.assertTrue(store:Merge(rejoin))
+    -- Heard: the first join and the leave, read from the game log. The join
+    -- comes first (the older), while the rejoin seems to hold it all.
+    local join, leave = card("join", q, "log"), card("leave", q + 3600, "log")
+    local sync = logSync(addon, store)
+    test.assertTrue(GuildLog.Compacted(store, join), "alone, the join reads as a copy of the rejoin")
+    local accepted = sync:Merge({ leave, join }, GM, true)
+    test.assertEqual(2, #accepted)
+    test.assertTrue(store:Get("logentry", join.s) ~= nil, "the join is kept")
+    test.assertTrue(store:Get("logentry", leave.s) ~= nil)
+    test.assertEqual(0, GuildLog.CompactAll(store), "and nothing is compacted")
+end)
+
+test.test("Guild Log cards that each separate the other's copy are both kept", function()
+    local addon = load()
+    local GuildLog = addon.GuildLog
+    local store = addon.CardStore.Create({})
+    local q = math.floor(NOW / 3600) * 3600 - 3 * 86400
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 7200 or nil }, OFFICER, NOW)
+    end
+    -- Held already: a leave and a rejoin of Nail's, seen live hours apart.
+    test.assertTrue(store:Merge(card("leave", q, "live")))
+    test.assertTrue(store:Merge(card("join", q + 3 * 3600, "live")))
+    -- Heard: the join and leave between, read from the game log. Each reads
+    -- as a copy of the held one alone; the other separates them.
+    local join, leave = card("join", q + 3600, "log"), card("leave", q + 2 * 3600, "log")
+    test.assertTrue(GuildLog.Compacted(store, join))
+    test.assertTrue(GuildLog.Compacted(store, leave))
+    local accepted = logSync(addon, store):Merge({ join, leave }, GM, true)
+    test.assertEqual(2, #accepted)
+    test.assertEqual(4, #store:List({ "logentry" }))
+    test.assertEqual(0, GuildLog.CompactAll(store), "and nothing is compacted")
+end)
+
+test.test("a conversation that picks cards one by one keeps checksumming the cards it carries", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    store:Write("alias", "player1", "Carried", OFFICER, NOW)
+    store:Write("alias", "player2", "Left out", OFFICER, NOW)
+    local announced
+    local sync = addon.CardSync.Create({
+        comm = {
+            Broadcast = function(_, message)
+                announced = announced or message
+                return true
+            end,
+        },
+        context = function()
+            return store, addon.CardRules.Create({ isOfficer = function()
+                return true
+            end, now = function()
+                return NOW
+            end })
+        end,
+        selfKey = function()
+            return OFFICER
+        end,
+        carriesCard = function(card)
+            return card.s == "player1"
+        end,
+        now = function()
+            return NOW
+        end,
+        after = function()
+            return false
+        end,
+    })
+    local hits = addon.PerfCounters.Get("checksumHits")
+    local digest = sync:TierDigest(store, 1)
+    local expected = addon.CardDigest.Of({ store:Get("alias", "player1") })
+    test.assertEqual(table.concat(expected.piles, ","), table.concat(digest.piles, ","))
+    test.assertEqual(hits, addon.PerfCounters.Get("checksumHits"), "not from remembered hashes")
 end)

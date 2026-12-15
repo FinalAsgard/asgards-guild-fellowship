@@ -108,6 +108,36 @@ local promotions = {
         return nil
     end,
 }
+-- Catch-up's conversions of older officer data to cards (requirements,
+-- settings, dates, the Guild Log and ticks): each step's source on its last
+-- run this session, per saved card table.
+promotions.converted = setmetatable({}, { __mode = "k" })
+-- Whether catch-up's conversion `step` into `store` has its source changed
+-- since its last run, the source being every value after `step` (saved
+-- tables and their revisions). Unchanged, every card it would merge is
+-- already held, or was replaced by a newer one.
+promotions.sourceChanged = function(store, step, ...)
+    local runs = promotions.converted[store.data]
+    if runs == nil then
+        runs = {}
+        promotions.converted[store.data] = runs
+    end
+    local count, last = select("#", ...), runs[step]
+    if last ~= nil and last.n == count then
+        local index
+        for index = 1, count do
+            if last[index] ~= select(index, ...) then
+                last = nil
+                break
+            end
+        end
+        if last ~= nil then
+            return false
+        end
+    end
+    runs[step] = { n = count, ... }
+    return true
+end
 local guildGreet, greetPrompts, guildRecruit, recruitPrompts, officerAuthority, slowModeConfig
 -- The releases guildmates' add-ons run, from their messages. Kept on the
 -- add-on, since this file is at Lua's limit of top-level locals.
@@ -4313,18 +4343,21 @@ if clientProfile.supported then
             end,
         })
     end
+    -- As officer cards, all of them in one batch.
     local function shareDates(facts)
-        if facts ~= nil and facts[1] ~= nil then
-            -- As officer cards.
-            if selfIsOfficer() then
-                local index
-                for index = 1, #facts do
-                    if facts[index] ~= nil then
-                        shareOfficerCard(addon.MembershipDates.CardFor(facts[index]))
-                    end
-                end
+        local roster = rosterCardsOf()
+        if facts == nil or facts[1] == nil or roster == nil or not selfIsOfficer() then
+            return
+        end
+        local cards = {}
+        local index
+        for index = 1, #facts do
+            local card = facts[index] ~= nil and addon.MembershipDates.CardFor(facts[index]) or nil
+            if card ~= nil and roster.store:Merge(card) then
+                table.insert(cards, card)
             end
         end
+        cardSync:Share(cards)
     end
     -- Date cards heard from guildmates: each date settles by its kind's own
     -- rule. Their author was judged an officer when they arrived.
@@ -4341,7 +4374,7 @@ if clientProfile.supported then
             if cards[index].k == addon.MembershipDates.CARD_KIND then
                 local _, date = addon.MembershipDates.FactOfCard(cards[index])
                 if date ~= nil then
-                    touched[date], any = {}, true
+                    touched[date], any = true, true
                 end
             end
         end
@@ -4349,17 +4382,11 @@ if clientProfile.supported then
             return
         end
         -- Every officer's card for each date those cards are about.
-        roster.store:Each(addon.MembershipDates.CARD_KIND, function(card)
-            local fact, date = addon.MembershipDates.FactOfCard(card)
-            if fact ~= nil and touched[date] ~= nil then
-                table.insert(touched[date], fact)
-            end
-        end)
         local dates = datesOf(partition)
         local changed = false
-        local _, facts
-        for _, facts in pairs(touched) do
-            if dates:Settled(addon.MembershipDates.Settle(facts)) then
+        local date
+        for date in pairs(touched) do
+            if dates:Settled(addon.MembershipDates.Settle(addon.MembershipDates.FactsFor(roster.store, date))) then
                 changed = true
             end
         end
@@ -4370,12 +4397,20 @@ if clientProfile.supported then
     -- The officers' dates this add-on held before guild sync v2, as its own
     -- copy of their cards, so catching up compares and carries them.
     datesToCards = function()
-        local guild, partition = rosterController:QuietContext()
+        local guild, partition, normalizer = rosterController:QuietContext()
         local roster = rosterCardsOf()
         if guild == nil or roster == nil then
             return
         end
-        local facts = datesOf(partition):Facts()
+        local dates = datesOf(partition)
+        -- Only officers' dates go: a rank change can change whose those are.
+        rosterController:LiveMembers(normalizer)
+        if not promotions.sourceChanged(roster.store, "dates", dates.saved, dates:Revision(),
+            rosterController:RosterVersion())
+        then
+            return
+        end
+        local facts = dates:Facts()
         local index
         for index = 1, #facts do
             roster.store:Merge(addon.MembershipDates.CardFor(facts[index]))
@@ -4716,6 +4751,11 @@ if clientProfile.supported then
         -- ours, with the same IDs and stamps, so the other guilds see them.
         local guild = rosterController:QuietContext()
         local _, _, linked = promotions.guildOf(false)
+        if not promotions.sourceChanged(roster.store, "requirements", requirements.saved, requirements:Revision(),
+            guild and guild.name, linked)
+        then
+            return
+        end
         local records = requirements:Snapshot()
         local index
         for index = 1, #records do
@@ -4831,24 +4871,67 @@ if clientProfile.supported then
             and requirements:SnoozeDays(character.rank) or nil
         return { online = online, main = mainCharacter and mainCharacter.name or nil, snoozeDays = days }
     end
+    -- Officers' promotion checks (the Ready and Promote-to-match sets, the
+    -- Due list) are worked out once per change to what they read, under
+    -- `what` (the check and its arguments): saved data and the roster's
+    -- notes, ranks and levels (AuditStamp), the requirements, ticks and
+    -- dates, the guild worked on and its rank names, and the minute, as
+    -- time requirements count days. Logins and logouts change none of it.
+    -- Each linked guild Rank management works on keeps its own.
+    promotions.cache = {}
+    promotions.cached = function(inputs, what, compute)
+        local _, partition, normalizer = rosterController:QuietContext()
+        -- Read first, so a roster update that changed notes, ranks or
+        -- levels is counted (see AuditStamp).
+        rosterController:LiveMembers(normalizer)
+        local stamp = table.concat({ rosterController:AuditStamp(partition), inputs.requirements:Revision(),
+            inputs.checks:Revision(), inputs.dates:Revision(), table.concat(inputs.rankNames, "\31"),
+            math.floor((inputs.now or 0) / 60) }, "#")
+        local held = promotions.cache[inputs.guild]
+        if held == nil or held.stamp ~= stamp then
+            held = { stamp = stamp }
+            promotions.cache[inputs.guild] = held
+        end
+        if held[what] == nil then
+            held[what] = compute()
+        end
+        return held[what]
+    end
     -- The Rank management page's Due list (RankUpViewModel.Due) for what's
     -- typed in its search, the rank picked to promote to (nil for any) and
     -- the Missing choice picked (nil for none), or nil for a member or
-    -- without a guild.
+    -- without a guild. Callers mustn't change it (see promotions.cached).
     promotions.due = function(search, rank, missing, sortBy, sortAscending)
         local inputs = promotionInputs(true)
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        local _, _, normalizer = rosterController:QuietContext()
-        inputs.normalizer = normalizer
-        inputs.members = promotions.membersOf(inputs, normalizer)
-        inputs.search = search
-        inputs.rank = rank
-        inputs.missing = missing
-        inputs.sortBy = sortBy
-        inputs.sortAscending = sortAscending
-        return addon.RankUpViewModel.Due(inputs)
+        -- Each choice keyed so that none (nil) never matches the text "nil",
+        -- and a Missing choice (a table) by what it picks, not by where it
+        -- lives: a new choice can be made where a dropped one was.
+        local function part(value)
+            if value == nil then
+                return ""
+            end
+            if type(value) == "table" then
+                return table.concat({ "table", tostring(value.rank), tostring(value.id), tostring(value.label),
+                    tostring(value.text) }, ":")
+            end
+            return type(value) .. ":" .. tostring(value)
+        end
+        local what = table.concat({ "due", part(search), part(rank), part(missing), part(sortBy),
+            part(sortAscending) }, "\31")
+        return promotions.cached(inputs, what, function()
+            local _, _, normalizer = rosterController:QuietContext()
+            inputs.normalizer = normalizer
+            inputs.members = promotions.membersOf(inputs, normalizer)
+            inputs.search = search
+            inputs.rank = rank
+            inputs.missing = missing
+            inputs.sortBy = sortBy
+            inputs.sortAscending = sortAscending
+            return addon.RankUpViewModel.Due(inputs)
+        end)
     end
     -- The Rank management page's All players list (RankUpViewModel.All) for
     -- what's typed in its search and the status filter, or nil for a member
@@ -4869,22 +4952,27 @@ if clientProfile.supported then
         return addon.RankUpViewModel.All(inputs)
     end
     -- The characters ready for promotion, as a set, for the Ready arrow on
-    -- the game's guild roster: officers only.
+    -- the game's guild roster: officers only. Read-only (see
+    -- promotions.cached).
     promotions.readyKeys = function()
         local inputs = promotionInputs()
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        return addon.PromotionPolicy.ReadySet(inputs)
+        return promotions.cached(inputs, "ready", function()
+            return addon.PromotionPolicy.ReadySet(inputs)
+        end)
     end
     -- The characters to promote to match their player, as key -> target
-    -- rank, for the roster's marker: officers only.
+    -- rank, for the roster's marker: officers only. Read-only.
     promotions.matchKeys = function()
         local inputs = promotionInputs()
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        return addon.PromotionPolicy.MatchSet(inputs)
+        return promotions.cached(inputs, "match", function()
+            return addon.PromotionPolicy.MatchSet(inputs)
+        end)
     end
     -- Why the character named `name` (in the game's guild roster) should be
     -- promoted to match its player: { rankName, highestName,
@@ -5441,8 +5529,9 @@ if clientProfile.supported then
         local index
         for index = 1, #entries do
             local card = addon.GuildLog.CardFor(entries[index], author, now)
-            if roster.store:Merge(card) then
+            if not addon.GuildLog.Compacted(roster.store, card) and roster.store:Merge(card) then
                 table.insert(cards, card)
+                addon.GuildLog.Compact(roster.store, entries[index].character)
             end
         end
         cardSync:Send(cards)
@@ -5466,6 +5555,18 @@ if clientProfile.supported then
             end
         end
         local log = guildLogOf()
+        local roster = entries[1] ~= nil and rosterCardsOf() or nil
+        if roster ~= nil then
+            -- A better card heard may hold everything an older one does.
+            local compacted = {}
+            for index = 1, #entries do
+                local character = entries[index] and entries[index].character
+                if character ~= nil and not compacted[character] then
+                    compacted[character] = true
+                    addon.GuildLog.Compact(roster.store, character)
+                end
+            end
+        end
         if entries[1] ~= nil and log ~= nil then
             local _, changed = log:Merge(entries)
             if changed ~= nil and changed[1] ~= nil then
@@ -5486,16 +5587,37 @@ if clientProfile.supported then
         if roster == nil or log == nil or author == nil or now == nil then
             return
         end
-        local entries = log:Entries()
         local index
-        for index = 1, #entries do
-            local card = addon.GuildLog.CardFor(entries[index], author, now)
-            if roster.store:Get(card.k, card.s) == nil then
-                roster.store:Merge(card)
+        if promotions.sourceChanged(roster.store, "log", log.entries, log:Revision(), author) then
+            local entries = log:Entries()
+            for index = 1, #entries do
+                -- Only an entry no card holds yet is made one.
+                if roster.store:Value(addon.GuildLog.CARD_KIND, addon.GuildLog.SubjectFor(entries[index])) == nil
+                then
+                    local card = addon.GuildLog.CardFor(entries[index], author, now)
+                    if not addon.GuildLog.Compacted(roster.store, card) then
+                        roster.store:Merge(card)
+                    end
+                end
             end
         end
+        -- Copies held from before v1.3.1; heard cards are compacted as they
+        -- arrive.
+        addon.GuildLog.CompactOnce(roster.store)
         local checks = promotions.checks()
-        local records = checks and checks:Snapshot() or {}
+        if checks == nil then
+            return
+        end
+        -- Only current ticks go: a rank change, or a date that starts a new
+        -- stint at a rank, can change which those are.
+        local _, partition, normalizer = rosterController:QuietContext()
+        rosterController:LiveMembers(normalizer)
+        if not promotions.sourceChanged(roster.store, "ticks", checks.saved, checks:Revision(),
+            datesOf(partition):Revision(), rosterController:RosterVersion())
+        then
+            return
+        end
+        local records = checks:Snapshot()
         for index = 1, #records do
             roster.store:Merge(addon.PromotionChecks.CardFor(records[index]))
         end
@@ -5818,6 +5940,10 @@ if clientProfile.supported then
         ourGuild = function()
             local guild = rosterController:QuietContext()
             return guild and guild.name or nil
+        end,
+        compacted = function(card, alongside)
+            local roster = rosterCardsOf()
+            return roster ~= nil and addon.GuildLog.Compacted(roster.store, card, alongside)
         end,
     })
     -- Every member's guild note, from the live roster: key -> text.
@@ -6160,33 +6286,15 @@ if clientProfile.supported then
     -- those of any other guild on this realm the account has saved. Its
     -- settings (channel, home, tags) are only those our Fellowship's
     -- guilds hold, never another Fellowship's on the same account.
+    -- Worked out again only when a fellowship card changed: the Greater
+    -- Fellowship asks for every message heard. Read-only for callers.
     addon.fellowship.links = function()
         local guild = rosterController:QuietContext()
         local store = rosterController:Store()
         if guild == nil or store == nil then
             return nil
         end
-        local cards = {}
-        store:EachRealmCard(guild, addon.FellowshipLinks.KIND, function(card, from)
-            table.insert(cards, { card = card, from = from })
-        end)
-        local all = {}
-        local index
-        for index = 1, #cards do
-            all[index] = cards[index].card
-        end
-        local linked = addon.FellowshipLinks.Resolve(guild.name, all).linked
-        local ours = {}
-        for index = 1, #cards do
-            local card = cards[index].card
-            if string.sub(card.s, 1, 5) == "list:" or cards[index].from == guild.name or linked[cards[index].from] then
-                table.insert(ours, card)
-            end
-        end
-        local view = addon.FellowshipLinks.Resolve(guild.name, ours)
-        -- The cards it came from, for PartnerLinks.
-        view.cards = ours
-        return view
+        return addon.FellowshipLinks.RealmView(store, guild)
     end
     -- The Greater Fellowship (PartnerLinks): the Join switch, our partners
     -- and their state, from our Fellowship's cards and the presences heard
@@ -6365,9 +6473,15 @@ if clientProfile.supported then
     -- ... and for the Settings tab, who may edit it and how many players
     -- this guild has.
     addon.fellowship.view = function()
-        local view = addon.fellowship.links()
-        if view == nil then
+        local links = addon.fellowship.links()
+        if links == nil then
             return nil
+        end
+        -- A copy: the links view is shared.
+        local view = {}
+        local name, value
+        for name, value in pairs(links) do
+            view[name] = value
         end
         local _, partition = rosterController:QuietContext()
         view.canEdit = selfIsOfficer()
@@ -6468,6 +6582,7 @@ if clientProfile.supported then
     end
     -- Fellowship cards heard from guildmates: the tab shows them, and the
     -- channel follows. Membership cards: the other guilds' members change.
+    -- Returns how many characters the membership apply added or changed.
     addon.fellowship.cards = function(cards)
         local index
         for index = 1, #cards do
@@ -6475,26 +6590,26 @@ if clientProfile.supported then
                 if addon.fellowship.tab ~= nil then
                     addon.fellowship.tab:Refresh()
                 end
-                addon.fellowship.refresh()
-                return
+                return addon.fellowship.refresh()
             end
         end
         local watched = false
         for index = 1, #cards do
             if cards[index].k == addon.MembershipCards.KIND then
-                addon.fellowship.network:Apply()
+                local changed = addon.fellowship.network:ApplyCards(cards)
                 -- A `Confirm:` in another guild's note may complete a
                 -- request here.
                 handleNotes()
-                return
+                return changed
             end
             watched = watched or cards[index].k == addon.MembershipCards.KIND_RANKS
         end
         -- A rank list alone: someone's watching that guild again, so its
         -- members show online once more.
         if watched then
-            addon.fellowship.network:Apply()
+            return addon.fellowship.network:Apply()
         end
+        return 0
     end
     -- Merges `cards` this add-on wrote and sends them: a handful live, many
     -- (a guild's membership) in chunks.
@@ -6535,11 +6650,12 @@ if clientProfile.supported then
                 cardSync:Send(absorbed)
             end
         end
-        addon.fellowship.network:Refresh()
+        local changed = addon.fellowship.network:Refresh()
         addon.fellowship.greaterNetwork:Refresh()
         if addon.fellowship.greaterPage ~= nil then
             addon.fellowship.greaterPage:Refresh()
         end
+        return changed
     end
     -- The guild ad and Welcome mail settings, and who was welcomed, that
     -- this add-on held before guild sync v2, as its own copy of their
@@ -6552,6 +6668,14 @@ if clientProfile.supported then
         end
         local scopes = { recruit = guildRecruit:Config(), welcome = guildWelcome:Config(),
             [addon.SlowModeConfig.SCOPE] = slowModeConfig:Config() }
+        local welcomed = partition:GetWelcomeLedger().welcomed
+        local recruit, welcome, slow = scopes.recruit, scopes.welcome, scopes[addon.SlowModeConfig.SCOPE]
+        if not promotions.sourceChanged(roster.store, "settings", recruit and recruit.settings,
+            recruit and recruit:Revision(), welcome and welcome.settings, welcome and welcome:Revision(),
+            slow and slow.settings, slow and slow:Revision(), welcomed, addon.GuildWelcome.WelcomedRevision(welcomed))
+        then
+            return
+        end
         local scope, config, name, entry
         for scope, config in pairs(scopes) do
             for name, entry in pairs(config and config:Changes() or {}) do
@@ -6559,7 +6683,7 @@ if clientProfile.supported then
             end
         end
         local key, record
-        for key, record in pairs(partition:GetWelcomeLedger().welcomed) do
+        for key, record in pairs(welcomed) do
             if type(record) == "table" and type(record.at) == "number" and type(record.by) == "string"
                 and type(record.main) == "string"
             then
@@ -6669,17 +6793,33 @@ if clientProfile.supported then
             return roster.store, cardRules
         end,
         onMerged = function(cards, sender)
-            noteVersion = noteVersion + 1
             local roster = rosterCardsOf()
             if roster == nil then
+                noteVersion = noteVersion + 1
                 return
+            end
+            -- Linked guilds' membership alone: saved data changed only
+            -- if the apply added or changed characters.
+            local membershipOnly = true
+            local index
+            for index = 1, #cards do
+                local kind = cards[index].k
+                if kind ~= addon.MembershipCards.KIND and kind ~= addon.MembershipCards.KIND_RANKS then
+                    membershipOnly = false
+                    break
+                end
+            end
+            if not membershipOnly then
+                noteVersion = noteVersion + 1
             end
             promotions.requirementCards(cards)
             settingCards(cards)
-            addon.fellowship.cards(cards)
+            -- Characters the linked guilds' membership added or changed
+            -- need placing on their players.
+            local changed = addon.fellowship.cards(cards) or 0
+            local rebuild = changed > 0
             dateCards(cards)
             officerCards(cards)
-            local index
             for index = 1, #cards do
                 -- A (better) official roster: only its own converted cards
                 -- count, and the guild is asked for them.
@@ -6689,10 +6829,19 @@ if clientProfile.supported then
                     break
                 end
             end
-            if roster:Active() then
-                roster:Rebuild(nil, client:Timestamp(), "sync", sender)
-                rosterController:Invalidate()
+            for index = 1, #cards do
+                rebuild = rebuild or addon.CardRules.AffectsRoster(cards[index].k)
             end
+            -- At once, per batch: a scan, a local edit or an officer
+            -- handling requests next must see the cards applied.
+            if roster:Active() then
+                if rebuild then
+                    roster:Rebuild(nil, client:Timestamp(), "sync", sender)
+                else
+                    addon.PerfCounters.Bump("rebuildsSkipped")
+                end
+            end
+            rosterController:Invalidate(membershipOnly and changed == 0)
             for index = 1, #cards do
                 if cards[index].k == addon.CardRules.KIND_REQUEST then
                     handleRequests(roster)
@@ -6870,8 +7019,10 @@ if clientProfile.supported then
         write = function(cards)
             addon.fellowship.writeCards(cards)
         end,
-        onChanged = function()
-            rosterController:Invalidate()
+        -- Only who's online: the views redraw, but nothing worked out from
+        -- saved data (chat tags, notes) is redone.
+        onChanged = function(saved)
+            rosterController:Invalidate(not saved)
         end,
     })
     rosterController.fellowshipMembers = function()
@@ -8354,7 +8505,9 @@ if clientProfile.supported then
         then
             return nil
         end
-        local stamp = rosterController:AuditStamp(partition)
+        -- Another guild's notes count too (their `Confirm:`s).
+        local stamp = rosterController:AuditStamp(partition) .. "#"
+            .. (addon.fellowship.network and addon.fellowship.network:NotesRevision() or 0)
         if noteCache == nil or noteCache.stamp ~= stamp or noteCache.version ~= noteVersion then
             local read = noteInboxOf(roster):Read(liveNotes(), addon.fellowship.notes())
             local function name(key)

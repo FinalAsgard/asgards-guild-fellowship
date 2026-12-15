@@ -633,3 +633,52 @@ test.test("discord bridge: linking an alt into a player with no main card keeps 
     test.assertEqual(michael, playerIdOf(node, DEVON))
     test.assertEqual(MICHAEL, node.partition:GetPlayer(michael).main, "the main never changes")
 end)
+
+test.test("discord bridge: merge offers come from one walk of the member cards, the same as looking each one up",
+    function()
+        local addon, node = setup()
+        local engine = addon.RequestEngine
+        -- m1 on Kitt and on Devon at the same moment: the greater author's
+        -- card wins the tie.
+        node.store:Write("dmember", KITT, "m1", OFFICER, NOW + 1)
+        node.store:Write("dmember", DEVON, "m1", GM, NOW + 1)
+        -- Bonnie's member card named m2, then was replaced by m3: m2 is
+        -- left with the officer's older card.
+        node.store:Write("dmember", OFFICER, "m2", OFFICER, NOW + 1)
+        node.store:Write("dmember", BONNIE, "m2", OFFICER, NOW + 2)
+        node.store:Write("dmember", BONNIE, "m3", OFFICER, NOW + 3)
+        local function offer(memberId, key, at)
+            node.store:Write("doffer", memberId .. "|" .. key, engine.OfferValue("char", GM, "FinalAsgard"), OFFICER,
+                at)
+        end
+        offer("m1", BONNIE, NOW + 10)
+        offer("m2", DEVON, NOW + 11)
+        offer("m3", GM, NOW + 12)
+        offer("m1", MICHAEL, NOW + 13)
+        offer("m9", DEVON, NOW + 14)
+
+        local walks = 0
+        local each = node.store.Each
+        node.store.Each = function(store, kind, callback)
+            if kind == "dmember" then
+                walks = walks + 1
+            end
+            return each(store, kind, callback)
+        end
+        local offers = node.sightings:Offers()
+        node.store.Each = nil
+        test.assertEqual(1, walks, "one walk for every offer")
+
+        local shown = {}
+        local index
+        for index = 1, #offers do
+            local into = offers[index].into
+            test.assertEqual(node.sightings:AnchoredPlayer(offers[index].memberId), into, offers[index].subject)
+            table.insert(shown, offers[index].subject .. ">" .. tostring(into))
+        end
+        test.assertEqual(table.concat({
+            "m3|" .. GM .. ">" .. playerIdOf(node, BONNIE),
+            "m2|" .. DEVON .. ">" .. playerIdOf(node, OFFICER),
+            "m1|" .. BONNIE .. ">" .. playerIdOf(node, KITT),
+        }, ","), table.concat(shown, ","), "Kitt's own character and an unanchored member aren't offered")
+    end)

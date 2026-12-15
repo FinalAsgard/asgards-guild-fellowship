@@ -41,7 +41,9 @@ local function load()
         "Core/NoteRequests.lua",
         "Core/NoteInbox.lua",
         "Core/RosterCards.lua",
-        "Core/CardSync.lua"
+        "Core/CardSync.lua",
+        "Core/FellowshipLinks.lua",
+        "Core/MembershipCards.lua"
     )
 end
 
@@ -735,3 +737,37 @@ test.test("the Note requests page lists notes to clear with reasons, and waiting
     test.assertContains(text, "line: alt: Kitt - waiting for Confirm: on " .. KITT)
     test.assertEqual("empty", addon.NoteInbox.PageRows({}, tostring)[1].kind)
 end)
+
+test.test("linked guilds: a new character from another guild, its belongs card held, lands on its main's player",
+    function()
+        local addon = load()
+        local node = newAddOn(addon, "A")
+        local ANVIL = "anvil-area52"
+        local IRON = "Iron Vanguard"
+        node.partition:SetLinkedGuilds({ [GUILD.name] = true, [IRON] = true })
+        -- An officer linked Anvil to Kitt's player before its guild's
+        -- membership was heard here.
+        node.store:Merge({ k = "belongs", s = ANVIL, v = KITT, t = NOW, a = OFFICER, g = NOW })
+        node.roster:Rebuild(nil, NOW, "sync", "Toolbox")
+        test.assertEqual(nil, node.partition:GetCharacter(ANVIL))
+
+        node.store:Merge(addon.MembershipCards.MemberCard(ANVIL, { guild = IRON, rank = 1, rankName = "Member",
+            level = 60, online = true, note = "", name = "Anvil" }, "forge-area52", NOW))
+        local here = {}
+        local index
+        for index = 1, #CHARACTERS do
+            here[CHARACTERS[index].key] = true
+        end
+        local others = addon.MembershipCards.Others(node.store, { [GUILD.name] = true, [IRON] = true }, GUILD.name)
+        local changed = addon.MembershipCards.Apply(node.partition, others, here)
+
+        test.assertEqual(1, changed, "a new character is a change")
+        test.assertTrue(playerIdOf(node, ANVIL) ~= playerIdOf(node, KITT), "not placed until the rebuild")
+        -- The rebuild a change calls for.
+        node.roster:Rebuild(nil, NOW, "sync", "Forge")
+        test.assertEqual(playerIdOf(node, KITT), playerIdOf(node, ANVIL))
+
+        -- Only coming online again is no change.
+        others[ANVIL].online = false
+        test.assertEqual(0, addon.MembershipCards.Apply(node.partition, others, here))
+    end)

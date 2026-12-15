@@ -134,6 +134,17 @@ RankRequirements.AUTOMATED = {
 local Requirements = {}
 Requirements.__index = Requirements
 
+-- How often each saved table's requirements changed this session, keyed
+-- by the table itself (see Revision). A Requirements object is made fresh
+-- per call over the same table, so the count can't live on it.
+local revisions = setmetatable({}, { __mode = "k" })
+
+-- A number that changes whenever these requirements do, for caches worked
+-- out from them.
+function Requirements:Revision()
+    return revisions[self.saved] or 0
+end
+
 local function isText(value)
     return type(value) == "string" and value ~= ""
 end
@@ -348,6 +359,7 @@ function Requirements:Apply(record, fromOfficer)
         return false
     end
     self.saved[STORES[record.t]][storeKey(record)] = copy(record)
+    revisions[self.saved] = (revisions[self.saved] or 0) + 1
     return true
 end
 

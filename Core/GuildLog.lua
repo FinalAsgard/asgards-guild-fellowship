@@ -64,6 +64,16 @@ local GAME_TYPES = {
 local Log = {}
 Log.__index = Log
 
+-- How often each saved log's entries changed this session, keyed by its
+-- entries table (see Revision).
+local revisions = setmetatable({}, { __mode = "k" })
+
+-- A number that changes whenever this log's entries do, for work done
+-- from them.
+function Log:Revision()
+    return revisions[self.entries] or 0
+end
+
 local function isTime(value)
     return type(value) == "number" and value == value
 end
@@ -92,6 +102,10 @@ end
 -- second). `keyOf(name)` gives a character key, and `rankIndexOf(name)` a
 -- rank name's 0-based index or nil. Entries of an unknown type, or naming
 -- nobody, are left out.
+--
+-- Each time is placed on the hour: an age counts whole hours, so every
+-- read of one event then lands on one of two hours, and keeping the
+-- earlier settles it in at most one step.
 function GuildLog.FromGameEntries(raw, now, keyOf, rankIndexOf)
     local events = {}
     local rawIndex
@@ -99,6 +113,9 @@ function GuildLog.FromGameEntries(raw, now, keyOf, rankIndexOf)
         local entry = raw[rawIndex]
         local kind = type(entry) == "table" and GAME_TYPES[entry.type] or nil
         local at, tolerance = GuildLog.AgeToTime(now, entry and entry.age)
+        if at ~= nil then
+            at = math.floor(at / GuildLog.HOUR) * GuildLog.HOUR
+        end
         if kind ~= nil and at ~= nil then
             local names = { entry.actor, entry.target }
             local character = keyOf(names[kind.character])
@@ -160,19 +177,56 @@ local function valid(event)
         and event.character ~= "" and isTime(event.at)
 end
 
+local function hourOf(at)
+    return math.floor(at / GuildLog.HOUR)
+end
+
 -- Whether `other`, an entry of a different type (or a change to a
--- different value), falls between two exact live times: a leave between two
--- live joins makes them two joins.
-function Log:separated(a, b)
-    if a.source ~= GuildLog.SOURCE_LIVE or b.source ~= GuildLog.SOURCE_LIVE then
+-- different value), separates entries `a` and `b`: it falls between their
+-- times, so a leave between two joins makes them two joins. Between two
+-- live times any entry does. Once either was read from the game log, whose
+-- times are only to the hour, another entry read from it does (a read keeps
+-- a leave and a rejoin apart, see RecordBatch), and one seen live does in
+-- an hour between theirs: a read lands in the event's hour or the next, so
+-- a leave seen live just after a join seen live doesn't make a read of that
+-- join a rejoin, while it still separates two joins read hours apart once
+-- its own read is compacted away.
+local function separates(other, a, b)
+    if other.type == a.type and other.to == a.to then
         return false
     end
-    local low, high = math.min(a.at, b.at), math.max(a.at, b.at)
+    if other.at <= math.min(a.at, b.at) or other.at >= math.max(a.at, b.at) then
+        return false
+    end
+    if (a.source == GuildLog.SOURCE_LIVE and b.source == GuildLog.SOURCE_LIVE)
+        or other.source ~= GuildLog.SOURCE_LIVE
+    then
+        return true
+    end
+    local hour = hourOf(other.at)
+    return hour > math.min(hourOf(a.at), hourOf(b.at)) and hour < math.max(hourOf(a.at), hourOf(b.at))
+end
+
+-- Whether `a` and `b`, both read from the game log within the month (so
+-- precise to the hour), are two hours or more apart: a read lands in the
+-- event's hour or the next, so they're two events whatever lies between.
+local function apart(a, b)
+    return a.source == GuildLog.SOURCE_LOG and b.source == GuildLog.SOURCE_LOG
+        and (a.tolerance or GuildLog.LIVE_TOLERANCE) <= GuildLog.LIVE_TOLERANCE
+        and (b.tolerance or GuildLog.LIVE_TOLERANCE) <= GuildLog.LIVE_TOLERANCE
+        and math.abs(hourOf(a.at) - hourOf(b.at)) >= 2
+end
+
+-- Whether another entry held about the character separates `a` and `b`,
+-- or they're apart.
+function Log:separated(a, b)
+    if apart(a, b) then
+        return true
+    end
     local list = self.byCharacter[a.character] or {}
     local otherIndex
     for otherIndex = 1, #list do
-        local other = list[otherIndex]
-        if (other.type ~= a.type or other.to ~= a.to) and other.at > low and other.at < high then
+        if separates(list[otherIndex], a, b) then
             return true
         end
     end
@@ -223,9 +277,18 @@ local function betterTime(event, entry)
     return event.at < entry.at
 end
 
+-- Whether `event`, read from the game log by this add-on, only moves the
+-- game-log time `entry` already holds: no more precise, so within its
+-- tolerance. Such a move isn't taken from a read (see RecordBatch).
+local function drift(entry, event)
+    return event.source == GuildLog.SOURCE_LOG and entry.source == GuildLog.SOURCE_LOG
+        and (event.tolerance or GuildLog.LIVE_TOLERANCE) >= (entry.tolerance or GuildLog.LIVE_TOLERANCE)
+end
+
 -- Adds what `event` knows that `entry` doesn't, and takes its time when
--- it's the better one. True when `entry` changed.
-local function merge(entry, event)
+-- it's the better one, unless `keepLogTimes` and it's only drift. True
+-- when `entry` changed.
+local function merge(entry, event, keepLogTimes)
     local changed = false
     local fields = { "name", "actor", "actorName", "fromRank", "toRank", "rankName", "from" }
     local fieldIndex
@@ -236,7 +299,7 @@ local function merge(entry, event)
             changed = true
         end
     end
-    if betterTime(event, entry) then
+    if betterTime(event, entry) and not (keepLogTimes and drift(entry, event)) then
         entry.at = event.at
         entry.tolerance = event.tolerance or GuildLog.LIVE_TOLERANCE
         entry.source = event.source or GuildLog.SOURCE_LIVE
@@ -252,7 +315,17 @@ end
 -- in one read stay two entries. `checkpoint`, when given, is called after
 -- each event so a scheduler can spread the work across frames. Returns how
 -- many entries were added, and the entries added or changed.
+--
+-- A read never moves a game-log time already held when it's no more
+-- precise: re-reading the log then changes nothing and shares nothing.
+-- Officers' logs still settle on one time, the earliest any of them shared
+-- (see Merge), as each time held came from the read that added the entry,
+-- which was shared, or from another officer's shared entry.
 function Log:RecordBatch(events, checkpoint)
+    return self:record(events, checkpoint, true)
+end
+
+function Log:record(events, checkpoint, keepLogTimes)
     local added = 0
     local changed = {}
     local used = {}
@@ -262,7 +335,7 @@ function Log:RecordBatch(events, checkpoint)
         if valid(event) then
             local entry = self:match(event, used)
             if entry ~= nil then
-                if merge(entry, event) then
+                if merge(entry, event, keepLogTimes) then
                     table.insert(changed, entry)
                 end
                 used[entry] = true
@@ -292,6 +365,9 @@ function Log:RecordBatch(events, checkpoint)
         if checkpoint ~= nil then
             checkpoint()
         end
+    end
+    if changed[1] ~= nil then
+        revisions[self.entries] = (revisions[self.entries] or 0) + 1
     end
     return added, changed
 end
@@ -426,9 +502,10 @@ end
 
 -- Merges `entries` received from another officer: each is cleaned (those
 -- that aren't entries are dropped) and recorded as one reading, so it
--- fills in the entry it repeats rather than adding a second. `checkpoint`,
--- as for RecordBatch. Returns how many were added, and the entries added
--- or changed.
+-- fills in the entry it repeats rather than adding a second, and moves its
+-- time to the better one (betterTime) even when both came from the game
+-- log. `checkpoint`, as for RecordBatch. Returns how many were added, and
+-- the entries added or changed.
 function Log:Merge(entries, checkpoint)
     local events = {}
     local entryIndex
@@ -438,7 +515,7 @@ function Log:Merge(entries, checkpoint)
             table.insert(events, event)
         end
     end
-    return self:RecordBatch(events, checkpoint)
+    return self:record(events, checkpoint, false)
 end
 
 -- Entries as guild sync v2 officer-only cards (CardRules' "logentry"):
@@ -447,6 +524,11 @@ end
 -- at slightly different times makes two cards; Merge settles them into one
 -- entry, so every officer's log comes out the same.
 GuildLog.CARD_KIND = "logentry"
+
+-- The subject of `entry`'s card, without making the card.
+function GuildLog.SubjectFor(entry)
+    return "e" .. GuildLog.HashOf(entry)
+end
 
 -- The card for `entry`, signed by `author` at `now`.
 function GuildLog.CardFor(entry, author, now)
@@ -472,6 +554,182 @@ function GuildLog.EntryOf(card)
         return nil
     end
     return entry
+end
+
+-- Compaction ------------------------------------------------------------------------
+
+-- Add-ons before v1.3.1 shared an event again each time a read of the game
+-- log moved its time, so one event can be held as several cards. A copy is
+-- dropped when another card held about the same event holds everything it
+-- does, at a time no worse (Covers): compaction, never pruning. Every
+-- officer's add-on runs the same rule on the cards it holds (Compact), and
+-- refuses a copy it would drop when it's sent again (Compacted).
+
+-- The facts besides the time a copy must not hold more of.
+local FACTS = { "name", "actor", "actorName", "fromRank", "toRank", "rankName", "from", "to" }
+
+-- The character a log entry card is about: compaction's group.
+local function characterOf(subject, held)
+    local entry = held ~= nil and GuildLog.EntryOf({ s = subject, v = held.v }) or nil
+    return entry and entry.character
+end
+
+-- Log:separated, among `entries`.
+local function separatedIn(entries, a, b)
+    if apart(a, b) then
+        return true
+    end
+    local index
+    for index = 1, #entries do
+        if separates(entries[index], a, b) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Whether entry `kept` holds everything entry `copy` does about one event:
+-- the same type, character and change, every fact `copy` has the same,
+-- within either's tolerance, at a time no worse (betterTime), and not two
+-- entries with another event between them (`entries`: every entry held
+-- about the character). A store still catching up may not hold what
+-- separates two events yet, so catch-up sends and merges it first
+-- (CardSync.InMergeOrder).
+function GuildLog.Covers(kept, copy, entries)
+    if kept.type ~= copy.type or kept.character ~= copy.character or kept.to ~= copy.to
+        or kept.from ~= copy.from
+    then
+        return false
+    end
+    local index
+    for index = 1, #FACTS do
+        local fact = FACTS[index]
+        if copy[fact] ~= nil and kept[fact] ~= copy[fact] then
+            return false
+        end
+    end
+    local tolerance = math.max(kept.tolerance or GuildLog.LIVE_TOLERANCE, copy.tolerance or GuildLog.LIVE_TOLERANCE)
+    if math.abs(kept.at - copy.at) > tolerance or betterTime(copy, kept) then
+        return false
+    end
+    return not separatedIn(entries or {}, kept, copy)
+end
+
+-- The log entry cards `store` holds about `character`: { card, entry }.
+local function heldAbout(store, character)
+    local held = {}
+    store:Group(GuildLog.CARD_KIND, characterOf, character, function(card)
+        local entry = GuildLog.EntryOf(card)
+        if entry ~= nil then
+            table.insert(held, { card = card, entry = entry })
+        end
+    end)
+    return held
+end
+
+local function entriesOf(held)
+    local entries = {}
+    local index
+    for index = 1, #held do
+        entries[index] = held[index].entry
+    end
+    return entries
+end
+
+-- The better time first, then the lesser subject: the same order on every
+-- add-on.
+local function bestFirst(a, b)
+    if betterTime(a.entry, b.entry) then
+        return true
+    end
+    if betterTime(b.entry, a.entry) then
+        return false
+    end
+    return a.card.s < b.card.s
+end
+
+-- Drops from card store `store` every log entry card about `character`
+-- that a card it keeps Covers, best first. Returns how many it dropped.
+function GuildLog.Compact(store, character)
+    local held = heldAbout(store, character)
+    table.sort(held, bestFirst)
+    local entries = entriesOf(held)
+    local kept = {}
+    local dropped = 0
+    local index, keptIndex
+    for index = 1, #held do
+        local covered = false
+        for keptIndex = 1, #kept do
+            if GuildLog.Covers(kept[keptIndex].entry, held[index].entry, entries) then
+                covered = true
+                break
+            end
+        end
+        if covered then
+            store:Remove(GuildLog.CARD_KIND, held[index].card.s)
+            dropped = dropped + 1
+        else
+            table.insert(kept, held[index])
+        end
+    end
+    if dropped > 0 and addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump("logCompacted", dropped)
+    end
+    return dropped
+end
+
+-- Compacts every character's log entry cards in `store`. `checkpoint`,
+-- when given, is called after each character. Returns how many it dropped.
+function GuildLog.CompactAll(store, checkpoint)
+    local characters = store:GroupKeys(GuildLog.CARD_KIND, characterOf)
+    local dropped = 0
+    local index
+    for index = 1, #characters do
+        dropped = dropped + GuildLog.Compact(store, characters[index])
+        if checkpoint ~= nil then
+            checkpoint()
+        end
+    end
+    return dropped
+end
+
+-- The saved card tables CompactOnce compacted this session.
+local compactedOnce = setmetatable({}, { __mode = "k" })
+
+-- CompactAll, the first time this session for `store`'s saved cards.
+-- Returns how many it dropped.
+function GuildLog.CompactOnce(store, checkpoint)
+    if compactedOnce[store.data] then
+        return 0
+    end
+    compactedOnce[store.data] = true
+    return GuildLog.CompactAll(store, checkpoint)
+end
+
+-- Whether log entry card `card` is a copy Compact drops: another card held
+-- in `store` about its event Covers it. Cards in `alongside`, when given,
+-- arrived with it: what they hold can separate it from a held card, but
+-- they don't cover it.
+function GuildLog.Compacted(store, card, alongside)
+    local entry = GuildLog.EntryOf(card)
+    if entry == nil then
+        return false
+    end
+    local held = heldAbout(store, entry.character)
+    local entries = entriesOf(held)
+    local index
+    for index = 1, #(alongside or {}) do
+        local other = alongside[index] ~= card and GuildLog.EntryOf(alongside[index]) or nil
+        if other ~= nil and other.character == entry.character then
+            table.insert(entries, other)
+        end
+    end
+    for index = 1, #held do
+        if held[index].card.s ~= card.s and GuildLog.Covers(held[index].entry, entry, entries) then
+            return true
+        end
+    end
+    return false
 end
 
 -- What happened, in words: "Joined", "Invited", "Left", "Kicked",

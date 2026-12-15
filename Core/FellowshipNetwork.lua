@@ -32,7 +32,8 @@ local _, addon = ...
 --   write(cards)     merges and sends cards this add-on wrote
 --   after(seconds, callback) -> false when there are no timers
 --   sync             the channel's CardSync (Start, Receive)
---   onChanged()      the other guilds' members changed
+--   onChanged(saved) the other guilds' members changed; `saved` when saved
+--                    data did, not just who's online
 --   print(text)
 local FellowshipNetwork = {
     -- Joining a channel takes the client a moment: it's checked again
@@ -42,9 +43,12 @@ local FellowshipNetwork = {
     -- this often, at most this many times.
     LEAVE_WAIT_SECONDS = 5,
     LEAVE_TRIES = 12,
-    -- Roster updates come in bursts: membership goes out at most this
-    -- often from them.
-    PUBLISH_GAP_SECONDS = 15,
+    -- After a roster update, membership goes out after a random wait in
+    -- this range (a burst of updates waits once), then only what the store
+    -- doesn't hold yet: every add-on user sees the same update, and the
+    -- first to publish makes the others' cards unnecessary.
+    PUBLISH_DELAY_MIN_SECONDS = 5,
+    PUBLISH_DELAY_MAX_SECONDS = 30,
     -- While linked, our guild's rank list card goes out again this often:
     -- word that someone's watching our roster. Another guild's online
     -- counts only while its word is newer than WATCH_STALE_SECONDS; after
@@ -63,7 +67,7 @@ local Network = {}
 Network.__index = Network
 
 function FellowshipNetwork.Create(options)
-    return setmetatable({ options = options, others = {}, live = {}, liveStamp = "" }, Network)
+    return setmetatable({ options = options, others = {}, live = {}, notesRevision = 0 }, Network)
 end
 
 -- The Fellowship as it stands, or nil.
@@ -91,12 +95,12 @@ end
 -- Brings the channel in line with the Fellowship: makes one when 2+ guilds
 -- are linked and none was made yet (an officer's add-on only), joins it,
 -- or leaves it once the guild isn't linked any more. Then applies the
--- other guilds' members.
+-- other guilds' members. Returns what that apply returned (see Apply).
 function Network:Refresh()
     local options = self.options
     local view = self:view()
     if view == nil then
-        return
+        return 0
     end
     local linked = view.linkedCount >= 2
     if not linked then
@@ -115,10 +119,10 @@ function Network:Refresh()
         -- What's still going out (an unlink, say) goes first: the channel
         -- is left once it's sent, or after LEAVE_TRIES waits at most.
         if self:waitToLeave() then
-            self:Apply()
+            local changed = self:Apply()
             -- Unlinked already, so linking again while it waits publishes.
             self.wasLinked = linked
-            return
+            return changed
         end
         options.leave(self.joined)
         options.comm:UseChannel(nil)
@@ -128,7 +132,7 @@ function Network:Refresh()
     if channel ~= nil and self.joined == nil then
         self:join(channel)
     end
-    self:Apply()
+    local changed = self:Apply()
     -- Newly linked (a link card, after this guild was scanned): its
     -- membership goes out now. Before the first scan there's no roster
     -- yet, and the scan publishes it.
@@ -144,6 +148,7 @@ function Network:Refresh()
         end
         self:watch()
     end
+    return changed
 end
 
 -- Whether leaving the channel waits for messages still to go out over
@@ -197,14 +202,99 @@ function Network:join(channel)
     end
 end
 
+local function bump(name)
+    if addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump(name)
+    end
+end
+
+-- What a full apply was worked out for: our guild's partition and the
+-- linked guilds. A batch applies on its own only while these hold.
+local function scopeOf(view, partition)
+    local guilds = {}
+    local guild
+    for guild in pairs(view.linked) do
+        table.insert(guilds, guild)
+    end
+    table.sort(guilds)
+    return tostring(partition.key) .. "#" .. tostring(view.ours) .. "#" .. table.concat(guilds, "|")
+end
+
+local LIVE_FIELDS = { "name", "guild", "rankIndex", "rankName", "level", "classToken", "online", "note" }
+
+local function sameMember(a, b)
+    if a == nil or b == nil then
+        return a == b
+    end
+    local index
+    for index = 1, #LIVE_FIELDS do
+        if a[LIVE_FIELDS[index]] ~= b[LIVE_FIELDS[index]] then
+            return false
+        end
+    end
+    return true
+end
+
+-- Puts `others`' live members for `keys` (a set; every key when nil) in
+-- place of self.live's: a new table when any differ, since whoever shows
+-- them caches by the table. Returns whether any did.
+function Network:updateLive(others, keys)
+    local live = self.live
+    local fresh, swapped, notes = nil, false, false
+    local function put(key, member)
+        if sameMember(live[key], member) then
+            return
+        end
+        if not swapped then
+            swapped = true
+            fresh = {}
+            local known, entry
+            for known, entry in pairs(live) do
+                fresh[known] = entry
+            end
+        end
+        notes = notes or (live[key] and live[key].note) ~= (member and member.note)
+        fresh[key] = member
+    end
+    local key, member
+    if keys == nil then
+        local all = addon.MembershipCards.LiveOf(others)
+        for key, member in pairs(all) do
+            put(key, member)
+        end
+        for key in pairs(live) do
+            if all[key] == nil then
+                put(key, nil)
+            end
+        end
+    else
+        for key in pairs(keys) do
+            local facts = others[key]
+            put(key, facts and addon.MembershipCards.LiveOf({ [key] = facts })[key] or nil)
+        end
+    end
+    if swapped then
+        self.live = fresh
+    end
+    if notes then
+        self.notesRevision = self.notesRevision + 1
+    end
+    return swapped
+end
+
 -- Records the other guilds' members, as the cards held now say, and which
--- guilds are linked, and tells whoever shows them when anything changed.
+-- guilds are linked, and tells whoever shows them when anything changed
+-- (onChanged(saved): `saved` when saved data changed, not just who's
+-- online). Returns how many characters it added or changed (being online
+-- or not isn't a change; a level is), with 1 more when the linked guilds
+-- changed.
 function Network:Apply()
     local options = self.options
     local view, store, partition = self:view(), options.store(), options.partition()
     if view == nil or store == nil or partition == nil then
-        return
+        return 0
     end
+    bump("membershipApplies")
     local others = {}
     if view.linkedCount >= 2 then
         others = addon.MembershipCards.Others(store, view.linked, view.ours)
@@ -219,19 +309,74 @@ function Network:Apply()
     -- unlink, the other guild's keep everything, as Not in a linked guild.
     local changed = partition:SetLinkedGuilds(view.linked) and 1 or 0
     changed = changed + addon.MembershipCards.Apply(partition, others, here)
-    local live = addon.MembershipCards.LiveOf(others)
-    local before = self.liveStamp
-    local stamp = {}
-    local facts
-    for key, facts in pairs(live) do
-        table.insert(stamp, key .. "=" .. tostring(facts.online) .. tostring(facts.rankIndex) .. tostring(facts.level))
+    self.others = others
+    self.scope = view.linkedCount >= 2 and scopeOf(view, partition) or nil
+    local swapped = self:updateLive(others, nil)
+    if changed > 0 or swapped then
+        options.onChanged(changed > 0)
     end
-    table.sort(stamp)
-    stamp = table.concat(stamp, ",")
-    self.others, self.live, self.liveStamp = others, live, stamp
-    if changed > 0 or stamp ~= before then
-        options.onChanged()
+    return changed
+end
+
+-- Applies a batch of `cards` heard: only the characters its member cards
+-- name, as Apply would for them. A full Apply runs instead before the
+-- first, once the linked guilds (or our guild) changed since, or when the
+-- batch says someone's watching another guild again (its rank list card),
+-- which brings back online members no batch names. A batch of only our
+-- guild's members, none of them known in another linked guild, changes
+-- nothing here and is skipped. Returns as Apply does.
+function Network:ApplyCards(cards)
+    local options = self.options
+    local view, store, partition = self:view(), options.store(), options.partition()
+    if view == nil or store == nil or partition == nil then
+        return 0
     end
+    if view.linkedCount < 2 or self.scope == nil or self.scope ~= scopeOf(view, partition) then
+        return self:Apply()
+    end
+    local keys = {}
+    local index
+    for index = 1, #cards do
+        if cards[index].k == addon.MembershipCards.KIND_RANKS and cards[index].s ~= view.ours then
+            return self:Apply()
+        end
+        local key = cards[index].k == addon.MembershipCards.KIND and addon.MembershipCards.KeyOf(cards[index].s)
+            or nil
+        if key ~= nil then
+            keys[key] = true
+        end
+    end
+    local others = addon.MembershipCards.OthersOf(store, keys, view.linked, view.ours)
+    local relevant = false
+    local key
+    for key in pairs(keys) do
+        if others[key] ~= nil or self.others[key] ~= nil then
+            relevant = true
+            break
+        end
+    end
+    if not relevant then
+        bump("membershipAppliesSkipped")
+        return 0
+    end
+    bump("membershipAppliesBatch")
+    self:offlineUnwatched(others, store, partition)
+    local changed = addon.MembershipCards.Apply(partition, others, options.liveMembers() or {})
+    for key in pairs(keys) do
+        -- One that moved into our guild drops out, as in a full apply.
+        self.others[key] = others[key]
+    end
+    local swapped = self:updateLive(others, keys)
+    if changed > 0 or swapped then
+        options.onChanged(changed > 0)
+    end
+    return changed
+end
+
+-- Goes up whenever another guild's member's public note changes, so
+-- whoever reads their notes (`Confirm:`s) knows to read them again.
+function Network:NotesRevision()
+    return self.notesRevision
 end
 
 -- Marks offline, in `others` (as Others gives them), whoever can't be
@@ -283,13 +428,18 @@ function Network:watch()
 end
 
 -- Sends our guild's rank list card anew: someone's watching its roster.
--- True when it went out.
+-- Skipped while the one held is younger than half WATCH_SECONDS: a
+-- guildmate's add-on just said so. True when it went out or was skipped.
 function Network:Watch()
     local options = self.options
     local view, store = self:view(), options.store()
     local selfKey, now = options.selfKey(), options.now()
     if view == nil or view.linkedCount < 2 or store == nil or selfKey == nil or now == nil then
         return false
+    end
+    local at = addon.MembershipCards.WatchedAt(store, view.ours)
+    if at ~= nil and now - at < FellowshipNetwork.WATCH_SECONDS / 2 then
+        return true
     end
     local card = addon.MembershipCards.WatchCard(store, view.ours, options.rankNames and options.rankNames() or nil,
         selfKey, now)
@@ -321,28 +471,32 @@ function Network:IsOfficerElsewhere(key)
 end
 
 -- Reports our guild's membership, when 2+ guilds are linked: `full` after
--- a full scan (anyone our guild's cards hold that's missing has left).
--- Without `full` (a roster update), at most once per PUBLISH_GAP_SECONDS.
+-- a full scan (anyone our guild's cards hold that's missing has left), at
+-- once. Without `full` (a roster update), after a random wait (see
+-- PUBLISH_DELAY_MIN_SECONDS), comparing against the store as it is then.
 function Network:Publish(full)
     local options = self.options
     if not full then
-        if self.publishWaiting then
+        if self.publishWaiting or not self:Linked() then
             return
         end
-        if self.publishedAt ~= nil and options.now() ~= nil
-            and options.now() - self.publishedAt < FellowshipNetwork.PUBLISH_GAP_SECONDS
-        then
-            self.publishWaiting = true
-            if options.after(FellowshipNetwork.PUBLISH_GAP_SECONDS, function()
-                self.publishWaiting = false
-                self:Publish(false)
-            end) then
-                return
-            end
-            -- No timer: published now rather than not at all.
+        local low, high = FellowshipNetwork.PUBLISH_DELAY_MIN_SECONDS, FellowshipNetwork.PUBLISH_DELAY_MAX_SECONDS
+        local wait = options.random and options.random(low, high) or high
+        self.publishWaiting = true
+        if options.after(wait, function()
             self.publishWaiting = false
+            self:publish(false)
+        end) then
+            return
         end
+        -- No timer: published now rather than not at all.
+        self.publishWaiting = false
     end
+    self:publish(full)
+end
+
+function Network:publish(full)
+    local options = self.options
     local view, store = self:view(), options.store()
     local selfKey, now = options.selfKey(), options.now()
     if view == nil or view.linkedCount < 2 or store == nil or selfKey == nil or now == nil then
@@ -352,7 +506,6 @@ function Network:Publish(full)
     if next(members) == nil then
         return
     end
-    self.publishedAt = now
     local cards = addon.MembershipCards.Publish({
         store = store,
         guild = view.ours,

@@ -143,6 +143,24 @@ local function never()
     return false
 end
 
+-- Counts sync work for `/agf perf`.
+local function bump(name)
+    if addon.PerfCounters ~= nil then
+        addon.PerfCounters.Bump(name)
+    end
+end
+
+-- Whether `cards` hold a membership date card.
+local function holdsDate(cards)
+    local index
+    for index = 1, #cards do
+        if type(cards[index]) == "table" and cards[index].k == addon.CardRules.KIND_DATE then
+            return true
+        end
+    end
+    return false
+end
+
 function CardSync.Create(options)
     return setmetatable({
         comm = options.comm,
@@ -417,6 +435,9 @@ function Sync:Send(cards)
     for index = 1, #lists do
         if lists[index][1] ~= nil then
             local message = { v = CardSync.PROTOCOL, t = CardSync.TYPE_CARDS, c = lists[index] }
+            if holdsDate(lists[index]) then
+                bump("dateMessagesSent")
+            end
             if self.busy() then
                 self:Queue(function()
                     self:deliver(message, CardSync.LIVE_PRIORITY)
@@ -429,9 +450,64 @@ function Sync:Send(cards)
     self.onSend(cards, false)
 end
 
+-- Sends `cards`, written together, as one batch: live in one message, or
+-- in chunks (see Publish) when there are more than CHUNK.
+function Sync:Share(cards)
+    if type(cards) ~= "table" or cards[1] == nil then
+        return
+    end
+    if #cards <= CardSync.CHUNK then
+        self:Send(cards)
+        return
+    end
+    if holdsDate(cards) then
+        bump("dateMessagesSent")
+    end
+    self:Publish(cards)
+end
+
+-- `cards` in the order they're merged: an origin first, so the converted
+-- cards with it are judged by it; Guild Log entries last, oldest event
+-- first, so whatever happened between two of a character's events is held
+-- before the later one is judged a copy of the earlier (see
+-- GuildLog.Compacted). The rest keep their order.
+function CardSync.InMergeOrder(cards)
+    local origins, rest, entries = {}, {}, {}
+    local index
+    for index = 1, #cards do
+        local card = cards[index]
+        local entry = addon.GuildLog ~= nil and addon.CardStore.IsCard(card) and card.k == addon.GuildLog.CARD_KIND
+            and addon.GuildLog.EntryOf(card) or nil
+        if type(card) == "table" and card.k == addon.CardRules.KIND_ORIGIN then
+            table.insert(origins, card)
+        elseif entry ~= nil then
+            table.insert(entries, { card = card, at = entry.at })
+        else
+            -- Malformed ones too: merging refuses each on its own.
+            table.insert(rest, card)
+        end
+    end
+    table.sort(entries, function(a, b)
+        if a.at ~= b.at then
+            return a.at < b.at
+        end
+        return a.card.s < b.card.s
+    end)
+    for index = 1, #rest do
+        table.insert(origins, rest[index])
+    end
+    for index = 1, #entries do
+        table.insert(origins, entries[index].card)
+    end
+    return origins
+end
+
 -- Sends `cards` in chunks of CHUNK, each a "cards" message with `fields`;
 -- the last says so. With no cards, one empty last chunk still goes out.
+-- They go in the order they're merged (InMergeOrder), so a card judged
+-- by another one comes after it, whichever chunk that one's in.
 function Sync:SendChunks(cards, fields)
+    cards = CardSync.InMergeOrder(cards)
     local index = 1
     repeat
         local chunk = {}
@@ -463,6 +539,16 @@ function Sync:Publish(cards)
         end
         self.onSend(cards, true)
     end
+end
+
+-- The digest of tier `tier`'s cards this add-on holds and this
+-- conversation carries: from the store's remembered hashes, unless the
+-- conversation picks cards one by one (the Fellowship's channel).
+function Sync:TierDigest(store, tier)
+    if self.carriesCard == nil then
+        return addon.CardDigest.OfStore(store, self:TierKinds(tier), self:checkpointer())
+    end
+    return addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
 end
 
 -- The cards of tier `tier` this add-on holds and this conversation
@@ -555,7 +641,7 @@ function Sync:SendDigest(index, round)
     if index == 1 and round == 1 then
         self.prepare()
     end
-    local digest = addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
+    local digest = self:TierDigest(store, tier)
     local token = {}
     -- Each announcement is its own exchange, so a late part of an earlier
     -- one never counts toward this one.
@@ -607,7 +693,7 @@ function Sync:OnSubs(message, senderKey, store)
     if state == nil or state.phase ~= "announced" or message.tier ~= tier or message.x ~= state.x then
         return
     end
-    local digest = addon.CardDigest.Of(self:TierCards(store, tier), self:checkpointer())
+    local digest = self:TierDigest(store, tier)
     local wanted = addon.CardDigest.DifferingSubs(digest, message.s)
     if wanted == nil then
         return
@@ -669,7 +755,7 @@ function Sync:OnDigest(message, announcer, store)
     if not self:isTier(message.tier) or not digests.IsPiles(message.p) or self.replies[slot] ~= nil then
         return
     end
-    local digest = digests.Of(self:TierCards(store, message.tier), self:checkpointer())
+    local digest = self:TierDigest(store, message.tier)
     local piles = digests.DifferingPiles(digest.piles, message.p)
     if piles[1] == nil then
         return
@@ -695,7 +781,7 @@ function Sync:OnDigest(message, announcer, store)
             if current == nil then
                 return
             end
-            local now = digests.Of(self:TierCards(current, message.tier), self:checkpointer())
+            local now = self:TierDigest(current, message.tier)
             local differing = digests.DifferingPiles(now.piles, message.p)
             if differing[1] ~= nil then
                 self:Broadcast({ t = CardSync.TYPE_SUBS, re = announcer, tier = message.tier,
@@ -749,27 +835,32 @@ function Sync:Merge(cards, sender, officerChannel)
     if store == nil or type(cards) ~= "table" then
         return accepted
     end
-    -- An origin first, so the converted cards with it are judged by it.
-    local ordered = {}
+    local ordered = CardSync.InMergeOrder(cards)
     local index
-    for index = 1, #cards do
-        if type(cards[index]) == "table" and cards[index].k == addon.CardRules.KIND_ORIGIN then
-            table.insert(ordered, 1, cards[index])
-        else
-            table.insert(ordered, cards[index])
-        end
-    end
     local officers = officerChannel == true and self.selfIsOfficer()
+    -- A Guild Log card judged a copy is judged again once the rest are in,
+    -- alongside the other copies: what separates it from a card already
+    -- held may come later in the batch, or be one of them.
+    local copies = {}
     for index = 1, #ordered do
         local card = ordered[index]
-        if self:CarriesCard(card) and (officers or not addon.CardRules.IsOfficerOnly(card.k))
-            and rules:Judge(card) and store:Merge(card)
-        then
-            table.insert(accepted, card)
+        if self:CarriesCard(card) and (officers or not addon.CardRules.IsOfficerOnly(card.k)) then
+            local ok, why = rules:Judge(card)
+            if ok and store:Merge(card) then
+                table.insert(accepted, card)
+            elseif not ok and why == addon.CardRules.REFUSED_COMPACTED then
+                table.insert(copies, card)
+            end
         end
         self:Checkpoint()
     end
+    for index = 1, #copies do
+        if rules:Judge(copies[index], copies) and store:Merge(copies[index]) then
+            table.insert(accepted, copies[index])
+        end
+    end
     if accepted[1] ~= nil then
+        bump("cardBatches")
         self.onMerged(accepted, sender)
     end
     return accepted
@@ -790,6 +881,9 @@ function Sync:Process(message, sender, officerChannel)
     if message.t == CardSync.TYPE_CARDS then
         if type(message.c) ~= "table" then
             return
+        end
+        if holdsDate(message.c) then
+            bump("dateMessagesHeard")
         end
         self:Merge(message.c, sender, officerChannel)
         self.onSynced()

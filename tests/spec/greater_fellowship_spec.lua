@@ -192,6 +192,9 @@ local function network()
             return low
         end,
         after = function(seconds, callback)
+            if world.noTimers then
+                return false
+            end
             table.insert(world.timers, { at = world.now + seconds, callback = callback })
             return true
         end,
@@ -424,6 +427,77 @@ test.test("greater network: the same presence heard again after it went stale te
     world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = { AG } })
     test.assertEqual(2, world.changed, "back: the page is told")
     test.assertEqual(1, #world.net:Presences())
+end)
+
+test.test("greater network: heard presences expire on time, with one timer however many are heard", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    -- A member's add-on: no turns of its own, so every timer is expiry's.
+    world.officer = false
+    world.net:Refresh()
+    local stale = Network.PRESENCE_STALE_SECONDS
+
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = {} })
+    world.run(100)
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BR }, p = {} })
+    world.run(100)
+    world.net:Heard({ v = 1, t = "gf-presence", g = { SC }, p = {} })
+    -- Bifrost Wardens' heard again, many times over.
+    local index
+    for index = 1, 20 do
+        world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = {} })
+    end
+    test.assertEqual(1, #world.timers, "one timer")
+    test.assertEqual(3, #world.net:Presences())
+
+    -- The second goes stale first now: dropped on time, the page told.
+    local changed = world.changed
+    world.run(stale - 101)
+    test.assertEqual(3, #world.net:Presences(), "not a second early")
+    test.assertEqual(changed, world.changed)
+    world.run(2)
+    test.assertEqual(2, #world.net:Presences())
+    test.assertEqual(changed + 1, world.changed)
+    test.assertEqual(1, #world.timers, "still one timer, for the next")
+
+    world.run(100)
+    test.assertEqual(0, #world.net:Presences(), "the last two, heard at the same moment, go together")
+    test.assertEqual(changed + 2, world.changed)
+    test.assertEqual(0, #world.timers, "nothing left to look at")
+end)
+
+test.test("greater network: a presence handed over, heard earlier, still expires on time", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.officer = false
+    world.net:Refresh()
+
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = {} })
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BR }, p = {} }, world.now - 600)
+    local changed = world.changed
+    world.run(Network.PRESENCE_STALE_SECONDS - 600 + 1)
+    test.assertEqual(changed + 1, world.changed, "the page told when the handed one went, on its own clock")
+    test.assertEqual(1, #world.net:Presences())
+    test.assertEqual(BW, world.net:Presences()[1].guilds[1])
+    world.run(600)
+    test.assertEqual(0, #world.net:Presences())
+end)
+
+test.test("greater network: a sooner timer that can't be set leaves the one already set working", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.officer = false
+    world.net:Refresh()
+
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = {} })
+    test.assertEqual(1, #world.timers)
+    world.noTimers = true
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BR }, p = {} }, world.now - 600)
+    world.noTimers = false
+    local changed = world.changed
+    world.run(Network.PRESENCE_STALE_SECONDS + 1)
+    test.assertEqual(0, #world.net:Presences())
+    test.assertEqual(changed + 1, world.changed, "the first timer still expires them, and says so")
 end)
 
 test.test("greater network: our presence put back after another add-on changed it goes out soon", function()
