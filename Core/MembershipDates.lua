@@ -684,8 +684,13 @@ function MembershipDates.FactOfCard(card)
     return fact, MembershipDates.DateSubject(kind, character)
 end
 
--- The date a date card's subject is about: all of it but the author.
+-- The date a date card's subject is about (DateSubject, as FactOfCard
+-- gives it): all of it but the author, every tracking mark the guild's.
 local function dateOfSubject(subject)
+    local kind, character = string.match(subject, "^(%a+):([^:]+):[^:]+$")
+    if kind ~= nil then
+        return MembershipDates.DateSubject(kind, character)
+    end
     return string.match(subject, "^(.+):[^:]+$")
 end
 

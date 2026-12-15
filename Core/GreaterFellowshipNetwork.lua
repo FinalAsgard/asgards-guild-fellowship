@@ -358,8 +358,8 @@ function Network:sweep()
     if self.sweepAt ~= nil and self.sweepAt <= at then
         return
     end
+    -- The timer set before stays the one that counts until this one's set.
     local token = (self.sweepToken or 0) + 1
-    self.sweepToken = token
     if options.after(math.max(1, at - now), function()
         if self.sweepToken ~= token then
             return
@@ -368,6 +368,7 @@ function Network:sweep()
         self:Expire()
         self:sweep()
     end) then
+        self.sweepToken = token
         self.sweepAt = at
     end
 end

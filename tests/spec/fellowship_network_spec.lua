@@ -670,6 +670,15 @@ test.test("fellowship network: applying each batch on its own shows the same as 
     test.assertEqual(b, a, "an unwatched guild")
     same("an unwatched guild")
     test.assertFalse(pair.incremental.network:Members()["cog-area52"].online)
+
+    -- Someone's watching Iron Vanguard again, said in the same batch as
+    -- Anvil's return there: Cog, whose own card is unchanged, shows online.
+    local watchedAt = now + pair.incremental.addon.FellowshipNetwork.WATCH_STALE_SECONDS + 10
+    a, b = pair.hear({ Cards.RanksCard(IV, { "Leader", "Member" }, "forge-area52", watchedAt),
+        member("anvil-area52", { guild = IV, rank = 1, level = 60, online = true, name = "Anvil" }, now + 6) })
+    test.assertEqual(b, a, "watched again")
+    same("watched again")
+    test.assertTrue(pair.incremental.network:Members()["cog-area52"].online)
 end)
 
 test.test("fellowship network: a batch of only our guild's members skips the apply, unless one was another guild's",
@@ -702,7 +711,7 @@ test.test("fellowship network: a batch of only our guild's members skips the app
         test.assertEqual(nil, world.network:FactsOf("anvil-area52"))
     end)
 
-test.test("fellowship network: online and level changes redraw without counting as saved-data changes", function()
+test.test("fellowship network: online changes redraw without counting as saved-data changes; a level counts", function()
     local world = setup()
     world.link()
     -- Someone's watching Iron Vanguard, so its members' online counts.
@@ -727,9 +736,11 @@ test.test("fellowship network: online and level changes redraw without counting 
 
     batch = { member("anvil-area52", { guild = IV, rank = 1, level = 61, online = false, name = "Anvil" }, now + 3) }
     world.store:Merge(batch[1])
-    test.assertEqual(0, world.network:ApplyCards(batch), "a level")
-    test.assertFalse(world.saved, "not saved data either")
-    test.assertEqual(61, world.partition:GetCharacter("anvil-area52").level, "though it's recorded")
+    -- A level can pick a player's main (the highest in the guild), so it
+    -- calls for a rebuild.
+    test.assertEqual(1, world.network:ApplyCards(batch), "a level")
+    test.assertTrue(world.saved, "saved data")
+    test.assertEqual(61, world.partition:GetCharacter("anvil-area52").level)
     test.assertEqual(61, world.network:Members()["anvil-area52"].level)
 
     -- The same facts again, reported later: nothing to show.

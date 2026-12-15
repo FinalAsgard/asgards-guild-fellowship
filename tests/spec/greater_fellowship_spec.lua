@@ -192,6 +192,9 @@ local function network()
             return low
         end,
         after = function(seconds, callback)
+            if world.noTimers then
+                return false
+            end
             table.insert(world.timers, { at = world.now + seconds, callback = callback })
             return true
         end,
@@ -478,6 +481,23 @@ test.test("greater network: a presence handed over, heard earlier, still expires
     test.assertEqual(BW, world.net:Presences()[1].guilds[1])
     world.run(600)
     test.assertEqual(0, #world.net:Presences())
+end)
+
+test.test("greater network: a sooner timer that can't be set leaves the one already set working", function()
+    local world = network()
+    local Network = world.addon.GreaterFellowshipNetwork
+    world.officer = false
+    world.net:Refresh()
+
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BW }, p = {} })
+    test.assertEqual(1, #world.timers)
+    world.noTimers = true
+    world.net:Heard({ v = 1, t = "gf-presence", g = { BR }, p = {} }, world.now - 600)
+    world.noTimers = false
+    local changed = world.changed
+    world.run(Network.PRESENCE_STALE_SECONDS + 1)
+    test.assertEqual(0, #world.net:Presences())
+    test.assertEqual(changed + 1, world.changed, "the first timer still expires them, and says so")
 end)
 
 test.test("greater network: our presence put back after another add-on changed it goes out soon", function()

@@ -319,9 +319,11 @@ end
 
 -- Applies a batch of `cards` heard: only the characters its member cards
 -- name, as Apply would for them. A full Apply runs instead before the
--- first, or once the linked guilds (or our guild) changed since. A batch
--- of only our guild's members, none of them known in another linked
--- guild, changes nothing here and is skipped. Returns as Apply does.
+-- first, once the linked guilds (or our guild) changed since, or when the
+-- batch says someone's watching another guild again (its rank list card),
+-- which brings back online members no batch names. A batch of only our
+-- guild's members, none of them known in another linked guild, changes
+-- nothing here and is skipped. Returns as Apply does.
 function Network:ApplyCards(cards)
     local options = self.options
     local view, store, partition = self:view(), options.store(), options.partition()
@@ -334,6 +336,9 @@ function Network:ApplyCards(cards)
     local keys = {}
     local index
     for index = 1, #cards do
+        if cards[index].k == addon.MembershipCards.KIND_RANKS and cards[index].s ~= view.ours then
+            return self:Apply()
+        end
         local key = cards[index].k == addon.MembershipCards.KIND and addon.MembershipCards.KeyOf(cards[index].s)
             or nil
         if key ~= nil then

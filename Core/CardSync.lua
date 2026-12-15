@@ -466,9 +466,46 @@ function Sync:Share(cards)
     self:Publish(cards)
 end
 
+-- `cards` in the order they're merged: an origin first, so the converted
+-- cards with it are judged by it; Guild Log entries last, oldest event
+-- first, so whatever happened between two of a character's events is held
+-- before the later one is judged a copy of the earlier (see
+-- GuildLog.Compacted). The rest keep their order.
+function CardSync.InMergeOrder(cards)
+    local origins, rest, entries = {}, {}, {}
+    local index
+    for index = 1, #cards do
+        local card = cards[index]
+        if type(card) == "table" and card.k == addon.CardRules.KIND_ORIGIN then
+            table.insert(origins, card)
+        elseif type(card) == "table" and addon.GuildLog ~= nil and card.k == addon.GuildLog.CARD_KIND then
+            local entry = addon.GuildLog.EntryOf(card)
+            table.insert(entries, { card = card, at = entry and entry.at or math.huge })
+        else
+            table.insert(rest, card)
+        end
+    end
+    table.sort(entries, function(a, b)
+        if a.at ~= b.at then
+            return a.at < b.at
+        end
+        return a.card.s < b.card.s
+    end)
+    for index = 1, #rest do
+        table.insert(origins, rest[index])
+    end
+    for index = 1, #entries do
+        table.insert(origins, entries[index].card)
+    end
+    return origins
+end
+
 -- Sends `cards` in chunks of CHUNK, each a "cards" message with `fields`;
 -- the last says so. With no cards, one empty last chunk still goes out.
+-- They go in the order they're merged (InMergeOrder), so a card judged
+-- by another one comes after it, whichever chunk that one's in.
 function Sync:SendChunks(cards, fields)
+    cards = CardSync.InMergeOrder(cards)
     local index = 1
     repeat
         local chunk = {}
@@ -796,16 +833,8 @@ function Sync:Merge(cards, sender, officerChannel)
     if store == nil or type(cards) ~= "table" then
         return accepted
     end
-    -- An origin first, so the converted cards with it are judged by it.
-    local ordered = {}
+    local ordered = CardSync.InMergeOrder(cards)
     local index
-    for index = 1, #cards do
-        if type(cards[index]) == "table" and cards[index].k == addon.CardRules.KIND_ORIGIN then
-            table.insert(ordered, 1, cards[index])
-        else
-            table.insert(ordered, cards[index])
-        end
-    end
     local officers = officerChannel == true and self.selfIsOfficer()
     for index = 1, #ordered do
         local card = ordered[index]

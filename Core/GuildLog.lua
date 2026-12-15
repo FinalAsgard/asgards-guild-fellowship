@@ -178,12 +178,10 @@ local function valid(event)
 end
 
 -- Whether `other`, an entry of a different type (or a change to a
--- different value), falls between two exact live times: a leave between two
--- live joins makes them two joins.
+-- different value), falls between two entries' times: a leave between two
+-- joins makes them two joins, live or read from the game log (a read keeps
+-- a leave and a rejoin apart, see RecordBatch).
 function Log:separated(a, b)
-    if a.source ~= GuildLog.SOURCE_LIVE or b.source ~= GuildLog.SOURCE_LIVE then
-        return false
-    end
     local low, high = math.min(a.at, b.at), math.max(a.at, b.at)
     local list = self.byCharacter[a.character] or {}
     local otherIndex
@@ -539,9 +537,6 @@ end
 
 -- Log:separated, among `entries`.
 local function separatedIn(entries, a, b)
-    if a.source ~= GuildLog.SOURCE_LIVE or b.source ~= GuildLog.SOURCE_LIVE then
-        return false
-    end
     local low, high = math.min(a.at, b.at), math.max(a.at, b.at)
     local index
     for index = 1, #entries do
@@ -556,8 +551,10 @@ end
 -- Whether entry `kept` holds everything entry `copy` does about one event:
 -- the same type, character and change, every fact `copy` has the same,
 -- within either's tolerance, at a time no worse (betterTime), and not two
--- live sightings with another event between them (`entries`: every entry
--- held about the character).
+-- entries with another event between them (`entries`: every entry held
+-- about the character). A store still catching up may not hold what
+-- separates two events yet, so catch-up sends and merges it first
+-- (CardSync.InMergeOrder).
 function GuildLog.Covers(kept, copy, entries)
     if kept.type ~= copy.type or kept.character ~= copy.character or kept.to ~= copy.to
         or kept.from ~= copy.from

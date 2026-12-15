@@ -4906,8 +4906,15 @@ if clientProfile.supported then
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        local what = table.concat({ "due", tostring(search), tostring(rank), tostring(missing), tostring(sortBy),
-            tostring(sortAscending) }, "\31")
+        -- Each choice keyed so that none (nil) never matches the text "nil".
+        local function part(value)
+            if value == nil then
+                return ""
+            end
+            return type(value) .. ":" .. tostring(value)
+        end
+        local what = table.concat({ "due", part(search), part(rank), part(missing), part(sortBy),
+            part(sortAscending) }, "\31")
         return promotions.cached(inputs, what, function()
             local _, _, normalizer = rosterController:QuietContext()
             inputs.normalizer = normalizer

@@ -94,7 +94,7 @@ function CardDigest.OfStore(store, kinds, checkpoint)
     local hits = 0
     for index = 1, #kinds do
         local kind = kinds[index]
-        store:EachHeld(kind, function(subject, held)
+        local function add(subject, held)
             local known = remembered[held]
             if known == nil then
                 local pile, sub = CardDigest.PlaceOf({ k = kind, s = subject })
@@ -109,7 +109,24 @@ function CardDigest.OfStore(store, kinds, checkpoint)
             end
             piles[known[2]] = (piles[known[2]] + known[1]) % MODULUS
             subs[known[3]] = ((subs[known[3]] or 0) + known[1]) % MODULUS
-        end)
+        end
+        if checkpoint == nil then
+            store:EachHeld(kind, add)
+        else
+            -- A checkpoint can yield, and a card merged meanwhile would add
+            -- a key to the table being walked: walk a list of the entries
+            -- instead. A card replaced after the list is taken is hashed as
+            -- it was.
+            local subjects, entries = {}, {}
+            store:EachHeld(kind, function(subject, held)
+                subjects[#subjects + 1] = subject
+                entries[#entries + 1] = held
+            end)
+            local at
+            for at = 1, #subjects do
+                add(subjects[at], entries[at])
+            end
+        end
     end
     if hits > 0 and perf ~= nil then
         perf.Bump("checksumHits", hits)

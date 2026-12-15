@@ -910,6 +910,8 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertTrue(promotions.due() == due, "the same Due list")
         test.assertEqual(badge, tool.addon.agfWindow:Badge("rank").text.text)
         test.assertEqual(0, worked, "the Rank badge didn't work the Due list out again")
+        -- A search for the text "nil" is its own list, not the unsearched one.
+        test.assertTrue(promotions.due("nil") ~= due, "searching \"nil\" isn't searching nothing")
 
         -- A member's add-on still has none.
         test.assertEqual(nil, hammer.addon.promotions.readyKeys())

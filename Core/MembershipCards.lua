@@ -445,13 +445,13 @@ end
 -- character's name, class, level, rank and guild, and whether it left.
 -- Characters in our own roster (`here`, a set of keys) are the game's to
 -- report, so they're skipped. Returns how many characters were added or
--- changed; a new level alone isn't counted, since nothing worked out
--- from saved data shows levels.
+-- changed (a new level counts: it can pick a player's main); a change of
+-- online alone isn't counted.
 function MembershipCards.Apply(partition, others, here)
     local changed = 0
     local key, facts
     local function snapshotOf(character)
-        return table.concat({ tostring(character.guild), tostring(character.rank),
+        return table.concat({ tostring(character.guild), tostring(character.rank), tostring(character.level),
             tostring(character.departed), tostring(character.name), tostring(character.class) }, "|")
     end
     for key, facts in pairs(others) do

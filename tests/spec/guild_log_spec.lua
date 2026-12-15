@@ -1181,7 +1181,12 @@ end)
 test.test("two officers reading the same log at different times settle on the same entry and cards", function()
     local _, GuildLog = newLog()
     local logs = { GuildLog.Create({}), GuildLog.Create({}) }
-    local held = { {}, {} }
+    -- The cards an officer's log holds now.
+    local function held(officer)
+        local ids = {}
+        cardIds(GuildLog, logs[officer]:Entries(), ids)
+        return sorted(ids)
+    end
     local event = math.floor(NOW / HOUR) * HOUR - 2 * DAY + 40 * 60
     -- Each officer reads and shares what changed; the other hears it when
     -- `heard`, else later (deliver).
@@ -1199,8 +1204,6 @@ test.test("two officers reading the same log at different times settle on the sa
         }, now))
         local cards = {}
         cardIds(GuildLog, changed, cards)
-        cardIds(GuildLog, changed, held[1])
-        cardIds(GuildLog, changed, held[2])
         local index
         for index = 1, #changed do
             table.insert(waiting[officer], changed[index])
@@ -1220,10 +1223,11 @@ test.test("two officers reading the same log at different times settle on the sa
     test.assertEqual(1, read(1, event + 50 * HOUR + 30 * 60, false))
     test.assertEqual(1, read(2, event + 51 * HOUR + 5 * 60, false))
     test.assertTrue(logs[1]:Entries()[1].at ~= logs[2]:Entries()[1].at, "two placings")
+    test.assertTrue(held(1) ~= held(2), "two cards")
     deliver()
     local settled = logs[1]:Entries()[1].at
     test.assertEqual(settled, logs[2]:Entries()[1].at)
-    test.assertEqual(sorted(held[1]), sorted(held[2]))
+    test.assertEqual(held(1), held(2))
     test.assertTrue(settled < event, "the earlier of the two hours")
     test.assertTrue(event - settled < HOUR)
 
@@ -1526,6 +1530,65 @@ test.test("a dropped copy sent again is refused, and a card holding something ne
     test.assertTrue(rules:Judge(cards.richer), "holds the actor's name")
     test.assertTrue(rules:Judge(cards.later), "another event")
     test.assertTrue(rules:Judge(cards.kept), "the kept card itself")
+end)
+
+-- A join, a leave and a rejoin of Nail's, at `times`, read from the game log
+-- (`source` "log", tolerance two hours) or seen live.
+local function rejoinCards(GuildLog, source, times)
+    local tolerance = source == "log" and 2 * HOUR or nil
+    local function card(kind, at)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, tolerance = tolerance,
+            source = source }, "toolbox", NOW)
+    end
+    return { card("join", times[1]), card("leave", times[2]), card("join", times[3]) }
+end
+
+test.test("a rejoin with the leave between is never a copy of the join, read from the game log or live", function()
+    local addon = compactLoad()
+    local GuildLog = addon.GuildLog
+    local q = math.floor(NOW / HOUR) * HOUR - 3 * DAY
+    local cases = {
+        log = rejoinCards(GuildLog, "log", { q + 2 * HOUR, q + 3 * HOUR, q + 4 * HOUR }),
+        live = rejoinCards(GuildLog, "live", { NOW - 120, NOW - 60, NOW }),
+    }
+    local source, cards
+    for source, cards in pairs(cases) do
+        local store = addon.CardStore.Create({})
+        local index
+        for index = 1, #cards do
+            test.assertFalse(GuildLog.Compacted(store, cards[index]), source .. " card " .. index)
+            test.assertTrue(store:Merge(cards[index]))
+        end
+        test.assertEqual(0, GuildLog.CompactAll(store), source)
+        test.assertEqual(3, #logFrom(GuildLog, cards):Entries(), source .. ": the log keeps all three")
+    end
+end)
+
+test.test("log entry cards merged in catch-up's order keep a rejoin, whatever order they were held in", function()
+    local addon = test.newAddon("Core/GuildLog.lua", "Core/SettingCards.lua", "Core/CardStore.lua",
+        "Core/CardRules.lua", "Core/PerfCounters.lua", "Core/CardDigest.lua", "Core/CardSync.lua")
+    local GuildLog = addon.GuildLog
+    local cards = rejoinCards(GuildLog, "live", { NOW - 120, NOW - 60, NOW })
+    -- Every order the sender might list them in (catch-up lists by subject).
+    local orders = { { 1, 2, 3 }, { 1, 3, 2 }, { 2, 1, 3 }, { 2, 3, 1 }, { 3, 1, 2 }, { 3, 2, 1 } }
+    local index
+    for index = 1, #orders do
+        local listed = {}
+        local at
+        for at = 1, 3 do
+            listed[at] = cards[orders[index][at]]
+        end
+        local store = addon.CardStore.Create({})
+        local ordered = addon.CardSync.InMergeOrder(listed)
+        for at = 1, #ordered do
+            -- Judged, merged and compacted one by one, as an officer's add-on does.
+            if not GuildLog.Compacted(store, ordered[at]) then
+                store:Merge(ordered[at])
+                GuildLog.Compact(store, "nail")
+            end
+        end
+        test.assertEqual(3, #store:List({ "logentry" }), table.concat(orders[index], ","))
+    end
 end)
 
 -- Catch-up's conversions -------------------------------------------------------

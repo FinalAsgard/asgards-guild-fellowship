@@ -1896,6 +1896,11 @@ test.test("each date's officer cards, found by its group, settle as walking ever
         end
     end
     seedAll(0)
+    -- A tracking mark under any middle part is still the guild's: here the
+    -- earliest, so it's the one that settles.
+    store:Merge(addon.SettingCards.ToCard("date", "tracking:x:anvil-area52", { time = NOW - 1000, at = NOW,
+        by = "anvil-area52" }))
+    test.assertEqual("anvil-area52", settled(addon, store, "tracking", OFFICER).by)
     same()
     -- Officers' newer records replace their older ones.
     seedAll(1000)
@@ -2351,6 +2356,28 @@ test.test("a second checksum of an unchanged tier reuses every card's hash", fun
     end)
     test.assertEqual(hits + 79, addon.PerfCounters.Get("checksumHits"))
     test.assertEqual(1, yielded, "yields for each card hashed")
+end)
+
+test.test("a checksum that pauses between cards hashes the cards held when it began, whatever's merged meanwhile", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local index
+    for index = 1, 40 do
+        store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+    end
+    local before = addon.CardDigest.Of(store:List({ "alias" }))
+    local added = false
+    -- The first pause is when a sync message arrives and adds many cards.
+    local digest = addon.CardDigest.OfStore(store, { "alias" }, function()
+        if not added then
+            added = true
+            for index = 41, 400 do
+                store:Write("alias", "player" .. index, "Alias " .. index, OFFICER, NOW + index)
+            end
+        end
+    end)
+    test.assertTrue(added, "cards were merged mid-checksum")
+    test.assertEqual(table.concat(before.piles, ","), table.concat(digest.piles, ","))
 end)
 
 test.test("a conversation that picks cards one by one keeps checksumming the cards it carries", function()
