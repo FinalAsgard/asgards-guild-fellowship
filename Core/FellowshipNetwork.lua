@@ -32,7 +32,8 @@ local _, addon = ...
 --   write(cards)     merges and sends cards this add-on wrote
 --   after(seconds, callback) -> false when there are no timers
 --   sync             the channel's CardSync (Start, Receive)
---   onChanged()      the other guilds' members changed
+--   onChanged(saved) the other guilds' members changed; `saved` when saved
+--                    data did, not just who's online
 --   print(text)
 local FellowshipNetwork = {
     -- Joining a channel takes the client a moment: it's checked again
@@ -284,9 +285,9 @@ end
 -- Records the other guilds' members, as the cards held now say, and which
 -- guilds are linked, and tells whoever shows them when anything changed
 -- (onChanged(saved): `saved` when saved data changed, not just who's
--- online or their level). Returns how many characters it added or
--- changed (being online or not, or a level, isn't a change), with 1 more
--- when the linked guilds changed.
+-- online). Returns how many characters it added or changed (being online
+-- or not isn't a change; a level is), with 1 more when the linked guilds
+-- changed.
 function Network:Apply()
     local options = self.options
     local view, store, partition = self:view(), options.store(), options.partition()

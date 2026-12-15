@@ -7019,8 +7019,8 @@ if clientProfile.supported then
         write = function(cards)
             addon.fellowship.writeCards(cards)
         end,
-        -- Only who's online, or a level: the views redraw, but nothing
-        -- worked out from saved data (chat tags, notes) is redone.
+        -- Only who's online: the views redraw, but nothing worked out from
+        -- saved data (chat tags, notes) is redone.
         onChanged = function(saved)
             rosterController:Invalidate(not saved)
         end,
