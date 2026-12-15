@@ -178,6 +178,18 @@ test.test("an event seen live and then read from the game log is stored once, ke
     test.assertEqual("live", entries[1].source)
 end)
 
+test.test("a join and a leave seen live and then read from the game log in one hour are stored once each", function()
+    local log, GuildLog = newLog()
+    test.assertTrue(log:RecordLive(GuildLog.JOIN, "bolt", NOW - 1200))
+    test.assertTrue(log:RecordLive(GuildLog.LEAVE, "bolt", NOW - 1140))
+    local added = log:RecordBatch(fromGame(GuildLog, {
+        raw("join", "Bolt", nil, nil, age(0, 0, 0, 0)),
+        raw("leave", "Bolt", nil, nil, age(0, 0, 0, 0)),
+    }))
+    test.assertEqual(0, added, "the read repeats both")
+    test.assertEqual(2, #log:Entries())
+end)
+
 test.test("a read fills in an entry seen live, and a later live sighting keeps the earlier details", function()
     local log, GuildLog = newLog()
     log:RecordBatch(fromGame(GuildLog, { raw("invite", "Toolbox", "Bolt", nil, age(0, 0, 0, 1)) }))

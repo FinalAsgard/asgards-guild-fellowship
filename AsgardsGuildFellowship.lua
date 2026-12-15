@@ -4906,10 +4906,16 @@ if clientProfile.supported then
         if inputs == nil or not selfIsOfficer() then
             return nil
         end
-        -- Each choice keyed so that none (nil) never matches the text "nil".
+        -- Each choice keyed so that none (nil) never matches the text "nil",
+        -- and a Missing choice (a table) by what it picks, not by where it
+        -- lives: a new choice can be made where a dropped one was.
         local function part(value)
             if value == nil then
                 return ""
+            end
+            if type(value) == "table" then
+                return table.concat({ "table", tostring(value.rank), tostring(value.id), tostring(value.label),
+                    tostring(value.text) }, ":")
             end
             return type(value) .. ":" .. tostring(value)
         end

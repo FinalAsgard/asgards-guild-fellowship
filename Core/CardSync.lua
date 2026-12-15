@@ -476,12 +476,14 @@ function CardSync.InMergeOrder(cards)
     local index
     for index = 1, #cards do
         local card = cards[index]
+        local entry = addon.GuildLog ~= nil and addon.CardStore.IsCard(card) and card.k == addon.GuildLog.CARD_KIND
+            and addon.GuildLog.EntryOf(card) or nil
         if type(card) == "table" and card.k == addon.CardRules.KIND_ORIGIN then
             table.insert(origins, card)
-        elseif type(card) == "table" and addon.GuildLog ~= nil and card.k == addon.GuildLog.CARD_KIND then
-            local entry = addon.GuildLog.EntryOf(card)
-            table.insert(entries, { card = card, at = entry and entry.at or math.huge })
+        elseif entry ~= nil then
+            table.insert(entries, { card = card, at = entry.at })
         else
+            -- Malformed ones too: merging refuses each on its own.
             table.insert(rest, card)
         end
     end
@@ -836,14 +838,26 @@ function Sync:Merge(cards, sender, officerChannel)
     local ordered = CardSync.InMergeOrder(cards)
     local index
     local officers = officerChannel == true and self.selfIsOfficer()
+    -- A Guild Log card judged a copy is judged again once the rest are in:
+    -- what separates it from a card already held may come later in the
+    -- batch.
+    local copies = {}
     for index = 1, #ordered do
         local card = ordered[index]
-        if self:CarriesCard(card) and (officers or not addon.CardRules.IsOfficerOnly(card.k))
-            and rules:Judge(card) and store:Merge(card)
-        then
-            table.insert(accepted, card)
+        if self:CarriesCard(card) and (officers or not addon.CardRules.IsOfficerOnly(card.k)) then
+            local ok, why = rules:Judge(card)
+            if ok and store:Merge(card) then
+                table.insert(accepted, card)
+            elseif not ok and why == addon.CardRules.REFUSED_COMPACTED then
+                table.insert(copies, card)
+            end
         end
         self:Checkpoint()
+    end
+    for index = 1, #copies do
+        if rules:Judge(copies[index]) and store:Merge(copies[index]) then
+            table.insert(accepted, copies[index])
+        end
     end
     if accepted[1] ~= nil then
         bump("cardBatches")

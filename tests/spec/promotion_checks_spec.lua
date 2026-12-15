@@ -912,6 +912,12 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertEqual(0, worked, "the Rank badge didn't work the Due list out again")
         -- A search for the text "nil" is its own list, not the unsearched one.
         test.assertTrue(promotions.due("nil") ~= due, "searching \"nil\" isn't searching nothing")
+        -- A Missing choice is keyed by what it picks, not by which table holds it.
+        local picked = promotions.due(nil, nil, { rank = 1, id = "level", label = "Level" })
+        test.assertTrue(promotions.due(nil, nil, { rank = 1, id = "level", label = "Level" }) == picked,
+            "the same choice, made again")
+        test.assertTrue(promotions.due(nil, nil, { rank = 1, id = "other", label = "Other" }) ~= picked,
+            "another choice")
 
         -- A member's add-on still has none.
         test.assertEqual(nil, hammer.addon.promotions.readyKeys())

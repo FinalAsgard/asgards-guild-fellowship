@@ -2380,6 +2380,55 @@ test.test("a checksum that pauses between cards hashes the cards held when it be
     test.assertEqual(table.concat(before.piles, ","), table.concat(digest.piles, ","))
 end)
 
+test.test("a Guild Log card judged a copy is judged again once the rest of its batch is in", function()
+    local addon = load()
+    local GuildLog = addon.GuildLog
+    local store = addon.CardStore.Create({})
+    local q = math.floor(NOW / 3600) * 3600 - 3 * 86400
+    local function card(kind, at, source)
+        return GuildLog.CardFor({ type = kind, character = "nail", name = "Nail", at = at, source = source,
+            tolerance = source == "log" and 7200 or nil }, OFFICER, NOW)
+    end
+    -- Held already: Nail's rejoin, seen live.
+    local rejoin = card("join", q + 7140, "live")
+    test.assertTrue(store:Merge(rejoin))
+    -- Heard: the first join and the leave, read from the game log. The join
+    -- comes first (the older), while the rejoin seems to hold it all.
+    local join, leave = card("join", q, "log"), card("leave", q + 3600, "log")
+    local sync = addon.CardSync.Create({
+        comm = { Broadcast = function()
+            return true
+        end },
+        context = function()
+            return store, addon.CardRules.Create({ isOfficer = function()
+                return true
+            end, now = function()
+                return NOW
+            end, compacted = function(heard)
+                return GuildLog.Compacted(store, heard)
+            end })
+        end,
+        selfKey = function()
+            return OFFICER
+        end,
+        selfIsOfficer = function()
+            return true
+        end,
+        now = function()
+            return NOW
+        end,
+        after = function()
+            return false
+        end,
+    })
+    test.assertTrue(GuildLog.Compacted(store, join), "alone, the join reads as a copy of the rejoin")
+    local accepted = sync:Merge({ leave, join }, GM, true)
+    test.assertEqual(2, #accepted)
+    test.assertTrue(store:Get("logentry", join.s) ~= nil, "the join is kept")
+    test.assertTrue(store:Get("logentry", leave.s) ~= nil)
+    test.assertEqual(0, GuildLog.CompactAll(store), "and nothing is compacted")
+end)
+
 test.test("a conversation that picks cards one by one keeps checksumming the cards it carries", function()
     local addon = load()
     local store = addon.CardStore.Create({})

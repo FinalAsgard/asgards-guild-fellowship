@@ -178,16 +178,29 @@ local function valid(event)
 end
 
 -- Whether `other`, an entry of a different type (or a change to a
--- different value), falls between two entries' times: a leave between two
--- joins makes them two joins, live or read from the game log (a read keeps
--- a leave and a rejoin apart, see RecordBatch).
+-- different value), separates entries `a` and `b`: it falls between their
+-- times, so a leave between two joins makes them two joins. Between two
+-- live times any entry does. Once either was read from the game log, whose
+-- times are only to the hour, only another entry read from it does (a read
+-- keeps a leave and a rejoin apart, see RecordBatch): a leave seen live
+-- just after a join seen live doesn't make a read of that join a rejoin.
+local function separates(other, a, b)
+    if other.type == a.type and other.to == a.to then
+        return false
+    end
+    if other.at <= math.min(a.at, b.at) or other.at >= math.max(a.at, b.at) then
+        return false
+    end
+    return (a.source == GuildLog.SOURCE_LIVE and b.source == GuildLog.SOURCE_LIVE)
+        or other.source ~= GuildLog.SOURCE_LIVE
+end
+
+-- Whether another entry held about the character separates `a` and `b`.
 function Log:separated(a, b)
-    local low, high = math.min(a.at, b.at), math.max(a.at, b.at)
     local list = self.byCharacter[a.character] or {}
     local otherIndex
     for otherIndex = 1, #list do
-        local other = list[otherIndex]
-        if (other.type ~= a.type or other.to ~= a.to) and other.at > low and other.at < high then
+        if separates(list[otherIndex], a, b) then
             return true
         end
     end
@@ -537,11 +550,9 @@ end
 
 -- Log:separated, among `entries`.
 local function separatedIn(entries, a, b)
-    local low, high = math.min(a.at, b.at), math.max(a.at, b.at)
     local index
     for index = 1, #entries do
-        local other = entries[index]
-        if (other.type ~= a.type or other.to ~= a.to) and other.at > low and other.at < high then
+        if separates(entries[index], a, b) then
             return true
         end
     end
