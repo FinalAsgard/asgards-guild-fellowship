@@ -106,6 +106,8 @@ local LfgButton = {
     REPLY_TAGS = { busy = "|cff4da6ffBusy|r", ignored = "|cffa335eeIgnored|r" },
     TREE_TAG = "|T" .. Theme.TEXTURES.tree .. ":12|t",
     CHECK_HEIGHT = 140,
+    RUN_CHOOSE_TEXT = "Choose a dungeon",
+    RUN_OPEN_TEXT = "Still open to any",
     SNOOZE_TEXT = "Snooze 30 min",
 }
 addon.LfgButton = LfgButton
@@ -193,7 +195,11 @@ end
 --                   zone, or nil; the menu's Show Nearby lists them
 --   askRoles        function(listing) -> the open roles the current
 --                   character can ask to join a dungeon listing as
---   onAsk           function(listing, role?): Ask to join
+--   askDungeons     function(listing) -> the dungeons the current character
+--                   may name asking to join an open run (LfgRun.AskChoices)
+--   onAsk           function(listing, role?, dungeon?): Ask to join
+--   onRunChoose     function(dungeon?): the runner's "choose a dungeon?"
+--                   answer, a dungeon or nil for still open to any
 --   onWhisper       function(name): whispers someone
 --   onHideGuild     function(guild): hides a partner guild's groups (a
 --                   partner group's right-click menu)
@@ -627,6 +633,33 @@ function Button:buildDrawer()
     self.kickButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     self.swapInviteButton = ui:Button(drawer, "Invite", "primary", swapAction("onSwapInvite"))
     self.swapInviteButton:SetWidth(half)
+    -- A run's "choose a dungeon?": a menu of its dungeons (the most picked
+    -- first), and Still open to any.
+    self.runChooseButton = ui:Button(drawer, LfgButton.RUN_CHOOSE_TEXT, "primary", function(button)
+        local choices = owner.runChoices or {}
+        local items = {}
+        local index
+        for index = 1, #choices do
+            local dungeon = choices[index].dungeon
+            items[index] = { label = choices[index].label, onClick = function()
+                if owner.options.onRunChoose ~= nil then
+                    owner.options.onRunChoose(dungeon)
+                end
+            end }
+        end
+        if items[1] ~= nil then
+            owner.menu:Open(button, items)
+        end
+    end)
+    self.runChooseButton:SetWidth(half)
+    self.runChooseButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.runOpenButton = ui:Button(drawer, LfgButton.RUN_OPEN_TEXT, "secondary", function()
+        if owner.options.onRunChoose ~= nil then
+            owner.options.onRunChoose(nil)
+        end
+    end)
+    self.runOpenButton:SetWidth(half)
+    self.runOpenButton:SetPoint("LEFT", self.runChooseButton, "RIGHT", Theme.SPACING.xs, 0)
 
     -- A nudge: the new group's card, its note, Ask to join as the role the
     -- player would take, then Ignore and Snooze.
@@ -872,14 +905,23 @@ function Button:refreshToasts()
 end
 
 -- Ask to join `listing`: a dungeon's asks pick one open role the current
--- character can play (from a menu when there's a choice). A leader who
--- takes no asks is whispered instead.
+-- character can play (from a menu when there's a choice); an open run's may
+-- name one of its dungeons. A leader who takes no asks is whispered
+-- instead.
 function Button:askOrWhisper(anchor, listing)
     if type(listing) ~= "table" then
         return
     end
     if not listing.acceptsAsk then
         self.options.onWhisper(listing.sender)
+        return
+    end
+    -- An open run: any dungeon, or one of its own.
+    local dungeons = self.options.askDungeons and self.options.askDungeons(listing) or {}
+    if dungeons[1] ~= nil then
+        self.menu:Open(anchor, addon.LfgRun.AskItems(dungeons, function(dungeon)
+            self.options.onAsk(listing, nil, dungeon)
+        end))
         return
     end
     if listing.kind ~= "dungeon" then
@@ -967,6 +1009,7 @@ local function asks(kind)
     return kind == addon.LfgDrawerModel.ASK or kind == addon.LfgDrawerModel.GATE
         or kind == addon.LfgDrawerModel.SLOT or kind == addon.LfgDrawerModel.CHECK
         or kind == addon.LfgDrawerModel.AVAILABLE_CHECK or kind == addon.LfgDrawerModel.SWAP
+        or kind == addon.LfgDrawerModel.RUN_CHOICE
 end
 
 -- Redraws the drawer from the last view.
@@ -991,7 +1034,8 @@ function Button:refreshDrawer()
         or "Your party", [addon.LfgDrawerModel.ASK] = "Open to the guild?",
         [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party",
         [addon.LfgDrawerModel.CHECK] = "Still looking?", [addon.LfgDrawerModel.NUDGE] = "New group for you",
-        [addon.LfgDrawerModel.AVAILABLE_CHECK] = "Still available?", [addon.LfgDrawerModel.SWAP] = "Swap?" }
+        [addon.LfgDrawerModel.AVAILABLE_CHECK] = "Still available?", [addon.LfgDrawerModel.SWAP] = "Swap?",
+        [addon.LfgDrawerModel.RUN_CHOICE] = "Your run" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "Guild LFG"))
     drawer.forYou:SetText((view.count or 0) > 0 and (view.count .. " for you") or "")
     local nudge = kind == addon.LfgDrawerModel.NUDGE
@@ -1012,6 +1056,7 @@ function Button:refreshDrawer()
         setShown(self.checkWhoButton, false)
         setShown(self.checkAskButton, false)
         self:showSwap(nil)
+        self:showRunChoice(nil)
         drawer.slot:Hide()
         drawer.groupsLabel:Hide()
         drawer.groupsArea:Hide()
@@ -1025,14 +1070,19 @@ function Button:refreshDrawer()
     local availableCheck = kind == addon.LfgDrawerModel.AVAILABLE_CHECK
     local check = kind == addon.LfgDrawerModel.CHECK or availableCheck
     local swap = kind == addon.LfgDrawerModel.SWAP and top.swap or nil
+    local runChoice = kind == addon.LfgDrawerModel.RUN_CHOICE and top.runChoice or nil
+    -- Both have their own one row of buttons.
+    local own = swap or runChoice
     drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT or swap and swap.text
+        or runChoice and runChoice.text
         or kind == addon.LfgDrawerModel.GATE and LfgButton.GATE_TEXT or LfgButton.ASK_TEXT)
     setShown(drawer.question, asking)
     setShown(drawer.slotDetails, slot)
-    setShown(self.listButton, asking and not check and not swap)
-    setShown(self.notLookingButton, asking and not check and not swap)
-    setShown(self.snoozeButton, asking and not gate and not check and not swap)
+    setShown(self.listButton, asking and not check and not own)
+    setShown(self.notLookingButton, asking and not check and not own)
+    setShown(self.snoozeButton, asking and not gate and not check and not own)
     self:showSwap(swap)
+    self:showRunChoice(runChoice)
     setShown(self.stillButton, check)
     setShown(self.checkStopButton, check)
     setShown(self.checkWhoButton, check and not availableCheck)
@@ -1068,10 +1118,10 @@ function Button:refreshDrawer()
     if asking then
         drawer.empty:Hide()
         drawer.fade:Hide()
-        -- The availability's check and the Swap prompt have one row of
-        -- buttons, not two.
-        local height = (check or swap) and LfgButton.CHECK_HEIGHT or LfgButton.DRAWER_HEIGHTS[kind]
-        if availableCheck or swap then
+        -- The availability's check, the Swap prompt and the run's choice have
+        -- one row of buttons, not two.
+        local height = (check or own) and LfgButton.CHECK_HEIGHT or LfgButton.DRAWER_HEIGHTS[kind]
+        if availableCheck or own then
             height = height - addon.Widgets.BUTTON_HEIGHT - Theme.SPACING.xs
         end
         drawer:SetHeight(height + extraHeight(drawer.question, 2))
@@ -1095,6 +1145,20 @@ function Button:refreshDrawer()
     drawer.groupsArea:SetHeight(math.max(listed, 1))
     drawer:SetHeight(y + math.max(listed, 16) + pad)
     self:refreshToasts()
+end
+
+-- The run's "choose a dungeon?" buttons for `runChoice` (the drawer
+-- model's), or none: Choose a dungeon (its menu lists `runChoice.choices`)
+-- and Still open to any.
+function Button:showRunChoice(runChoice)
+    self.runChoices = runChoice ~= nil and runChoice.choices or nil
+    setShown(self.runChooseButton, runChoice ~= nil)
+    setShown(self.runOpenButton, runChoice ~= nil)
+    if runChoice ~= nil then
+        self.runChooseButton:SetLabel(LfgButton.RUN_CHOOSE_TEXT)
+        self.runChooseButton:SetActive((runChoice.choices or {})[1] ~= nil)
+        self.runOpenButton:SetLabel(LfgButton.RUN_OPEN_TEXT)
+    end
 end
 
 -- The Swap prompt's buttons for `swap` (the drawer model's), or none: Swap
@@ -2350,7 +2414,7 @@ function Button:refreshNearby()
         drawer.slotDetails, self.listButton, self.notLookingButton, self.snoozeButton, self.stillButton,
         self.checkStopButton, self.checkWhoButton, self.checkAskButton, drawer.nudgeCard, drawer.nudgeNote,
         self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton, self.swapButton, self.swapNotNowButton,
-        self.kickButton, self.swapInviteButton }
+        self.kickButton, self.swapInviteButton, self.runChooseButton, self.runOpenButton }
     local index
     for index = 1, #hidden do
         hidden[index]:Hide()

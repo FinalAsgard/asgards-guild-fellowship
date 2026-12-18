@@ -36,6 +36,8 @@ local LfgDrawerModel = {
     AVAILABLE_CHECK = "availcheck",
     -- A group member came back on another character: swap them in?
     SWAP = "swap",
+    -- A run's first passenger joined: which dungeon?
+    RUN_CHOICE = "runchoice",
     -- A nudge: a new group that fits the player.
     NUDGE = "nudge",
 }
@@ -182,6 +184,8 @@ end
 --   swap      the Swap prompt for the group's leader ({ text, state =
 --             LfgSwap.ASK or SWAP, old, new, buttons = LfgSwap's
 --             Buttons }), or nil; it glows orange, as a slot to fill does
+--   runChoice the runner's "choose a dungeon?" ({ text, choices = LfgRun's
+--             Choices }), or nil; it glows orange too
 --   available the player's availability while it's on ({ label: what it's
 --             for }), shown as Start a group's "You're available for …"
 --             strip, or nil
@@ -262,7 +266,7 @@ function Model:Update(facts)
         end
     end
     local glow
-    if facts.slotOpen or facts.swap ~= nil then
+    if facts.slotOpen or facts.swap ~= nil or facts.runChoice ~= nil then
         glow = "orange"
     elseif facts.check ~= nil then
         glow = "gold"
@@ -282,6 +286,8 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
     elseif facts.availableCheck ~= nil and facts.party == nil then
         top = { kind = LfgDrawerModel.AVAILABLE_CHECK, check = facts.availableCheck }
+    elseif facts.runChoice ~= nil then
+        top = { kind = LfgDrawerModel.RUN_CHOICE, runChoice = facts.runChoice }
     elseif facts.nudge ~= nil then
         local listing = facts.nudge
         top = { kind = LfgDrawerModel.NUDGE, card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),

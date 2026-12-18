@@ -211,6 +211,11 @@ local lfgJoin = {
     -- group the drawer is nudging about now, if any.
     nudges = addon.LfgNudgePolicy.Create(),
     nudge = nil,
+    -- A run's passengers' picks (dungeon ids) by their key, from their asks,
+    -- and /agfdev lfgtest's stand-in "choose a dungeon?" ({ range,
+    -- passengers }), if any.
+    runPicks = {},
+    standInRun = nil,
 }
 local LFG_HAND_OFF_SECONDS = 5
 -- A guildmate's group-friend tier by character key (set up with the group
@@ -2164,8 +2169,15 @@ if clientProfile.supported then
         askRoles = function(listing)
             return lfgJoin.askRoles(listing)
         end,
-        onAsk = function(listing, role)
-            lfgJoin.ask(listing, role)
+        askDungeons = function(listing)
+            return lfgJoin.askDungeons(listing)
+        end,
+        onAsk = function(listing, role, dungeon)
+            lfgJoin.ask(listing, role, dungeon)
+        end,
+        -- The runner's "choose a dungeon?": one, or still open to any.
+        onRunChoose = function(dungeon)
+            lfgJoin.chooseRun(dungeon)
         end,
         onWhisper = function(name)
             client:OpenWhisper(name)
@@ -2611,6 +2623,7 @@ if clientProfile.supported then
             sendLfg(addon.LfgProtocol.End(left))
         end
         lfgJoin.requests:Clear()
+        lfgJoin.runPicks = {}
         -- Its keep-alive check, asked marks and replies go with it.
         lfgJoin.keepAlive = nil
         -- Stopped looking: the party, if it goes on, is Playing.
@@ -3382,6 +3395,14 @@ if clientProfile.supported then
             client:Print("  Questing zones: " .. #list .. " from the game's map tree, " .. ranged ..
                 " with levels from the game.")
         end
+        -- Which dungeon the add-on thinks the player is in, and from what:
+        -- a run ends on entering one of its dungeons.
+        local instanceName, instanceType = client:ProbeInstance()
+        local here, source = lfgJoin.currentDungeon()
+        client:Print("  Dungeon here: " .. (here and (here.name .. (source == "zone"
+            and ", from the zone's name (the fallback)" or ", from the instance's name")) or "none") ..
+            "; GetInstanceInfo gives " .. tostring(instanceName) .. " (" .. tostring(instanceType) .. "), in an" ..
+            " instance: " .. (client:IsInInstance() and "yes" or "no") .. ".")
         local own =lfgListing:Announcement(lfgMembers(), settings:Get("lfgButton") == true)
         client:Print("  Your listing: " .. (own and addon.LfgListing.Label(own.k, own.p) or "none") .. ".")
         if own ~= nil then
@@ -3389,6 +3410,11 @@ if clientProfile.supported then
             client:Print("    As sent: " .. (problem and ("guildmates would ignore it (" .. problem .. ")")
                 or "valid") .. "; you " .. (lfgLister() and "list it" or "don't list it (not the leader or contact)")
                 .. ".")
+            if own.k == "run" then
+                local chosen = lfgListing:RunChosen()
+                client:Print("    Run: " .. (chosen and ("running " .. chosen.name) or addon.LfgRun.STILL_OPEN) ..
+                    "; it ends when you enter one of its dungeons.")
+            end
         end
         -- What went out and came in since login.
         local stats = lfgJoin.stats
@@ -3628,6 +3654,7 @@ if clientProfile.supported then
             player = { level = client:GetPlayerLevel(), zone = (client:GetZone() or {}).name },
             check = lfgJoin.check(),
             swap = lfgJoin.swapFacts(),
+            runChoice = lfgJoin.runFacts(),
             available = lfgJoin.availableStrip(),
             availableCheck = lfgJoin.availableCheck(),
             -- A group's star: starred friends in it (Top 5 or pinned).
@@ -3752,23 +3779,47 @@ if clientProfile.supported then
         end
         return { kind = "raid" }
     end
-    -- The dungeon the player is in, from the dungeon list, or nil.
+    -- The dungeon the player is in, from the dungeon list, or nil; and
+    -- where it was read: "instance" (the best guess: the instance's name,
+    -- in a party instance) or "zone" (the fallback: inside any instance,
+    -- the zone's name, for a client that names or types it otherwise).
     local function lfgCurrentDungeon()
+        local catalog = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
         local name = client:GetDungeonInstanceName()
-        local dungeon = name and addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()):Named(name)
-        if dungeon == nil then
+        local dungeon, source = name and catalog:Named(name), "instance"
+        if dungeon == nil and client:IsInInstance() then
+            local zone = client:GetZone()
+            dungeon, source = zone and catalog:Named(zone.name), "zone"
+        end
+        if not dungeon then
             return nil
         end
-        return { id = dungeon.id, name = dungeon.name, minLevel = dungeon.minLevel, maxLevel = dungeon.maxLevel }
+        return { id = dungeon.id, name = dungeon.name, minLevel = dungeon.minLevel, maxLevel = dungeon.maxLevel },
+            source
     end
+    lfgJoin.currentDungeon = lfgCurrentDungeon
     -- A best guess at the party's purpose: its dungeon, else questing here.
     local function lfgGuess()
         local zone = client:GetZone()
         return addon.LfgListing.Guess(lfgCurrentDungeon(), zone and zone.name, lfgZoneLevels())
     end
-    -- Entering a dungeon makes a guessed purpose that dungeon.
-    lfgOnZone = function()
-        if lfgListing:IsActive() and lfgListing:EnteredDungeon(lfgCurrentDungeon()) then
+    -- Entering a dungeon makes a guessed purpose that dungeon, and ends a
+    -- run that covers it.
+    lfgOnZone = function(again)
+        local dungeon = lfgCurrentDungeon()
+        if lfgJoin.runEntered(dungeon) then
+            lfgRefresh()
+            return
+        end
+        -- Listed for a run and inside an instance not known yet: the
+        -- client may not have named it so soon, so look once more.
+        local purpose = lfgListing:IsActive() and lfgListing:Purpose() or nil
+        if not again and dungeon == nil and purpose ~= nil and purpose.kind == "run" and client:IsInInstance() then
+            client:After(LFG_HAND_OFF_SECONDS, function()
+                lfgOnZone(true)
+            end)
+        end
+        if lfgListing:IsActive() and lfgListing:EnteredDungeon(dungeon) then
             announceListing()
         end
         lfgRefresh()
@@ -4075,20 +4126,37 @@ if clientProfile.supported then
         end
         return roles
     end
+    -- The dungeons the current character may name asking to join an open
+    -- run (LfgRun.AskChoices); none for anything else.
+    lfgJoin.askDungeons = function(listing)
+        return addon.LfgRun.AskChoices(listing, lfgJoin.dungeonCatalog(), client:GetPlayerLevel())
+    end
+    -- An asker's pick `id`, kept while the player's listing is an open run
+    -- that covers it; nil otherwise.
+    lfgJoin.askedRunDungeon = function(id)
+        local purpose = lfgListing:IsActive() and lfgListing:Purpose() or nil
+        if id == nil or purpose == nil or purpose.kind ~= "run" or lfgListing:RunChosen() ~= nil then
+            return nil
+        end
+        local dungeon = addon.LfgRun.Covered(purpose.range, lfgJoin.dungeonCatalog(), id)
+        return dungeon and dungeon.id or nil
+    end
     -- Asks to join `listing` as the current character, whispered to its
-    -- leader.
-    lfgJoin.ask = function(listing, role)
+    -- leader; for an open run, naming `dungeon` (an id) when given.
+    lfgJoin.ask = function(listing, role, dungeon)
         -- A stand-in's leader isn't real: the request stays pending here.
         if addon.LfgStandIns.IsStandIn(listing.id) then
             lfgBoard:Ask(listing.id, role, client:Timestamp() or 0)
-            rosterController:Print("Asked the stand-in " .. listing.leader .. "; nothing was sent.")
+            local picked = dungeon and lfgJoin.dungeonCatalog():Get(dungeon) or nil
+            rosterController:Print("Asked the stand-in " .. listing.leader .. (picked and (" for " .. picked.name)
+                or "") .. "; nothing was sent.")
             lfgRefresh()
             return
         end
         -- Our guild's name, so a linked or partner guild's leader takes it.
         local guild = client:GetGuildIdentity()
         local message = addon.LfgProtocol.Ask(role, client:GetPlayerLevel(), client:GetPlayerClass(),
-            guild and guild.name or nil)
+            guild and guild.name or nil, dungeon)
         if comm:WhisperLfg(message, listing.sender) then
             lfgBoard:Ask(listing.id, role, client:Timestamp() or 0)
         else
@@ -4118,7 +4186,80 @@ if clientProfile.supported then
             rosterController:Print("Couldn't invite " .. tostring(request.name) .. ". Try inviting them yourself.")
             return
         end
+        -- A run's passenger keeps their pick, for the runner's choice.
+        if type(request) == "table" and request.dungeon ~= nil then
+            lfgJoin.runPicks[request.key] = request.dungeon
+        end
         lfgJoin.answer(request, "invited")
+    end
+    -- The runner's "choose a dungeon?" for the drawer, or nil: listed for
+    -- a run not yet chosen or kept open, with a passenger in the party
+    -- (or /agfdev lfgtest's stand-in one). { text, choices } as LfgRun's
+    -- AskText and Choices give them.
+    lfgJoin.runFacts = function()
+        local catalog = lfgJoin.dungeonCatalog()
+        local standIn = lfgJoin.standInRun
+        if standIn ~= nil then
+            return { text = addon.LfgRun.AskText(standIn.passengers, catalog),
+                choices = addon.LfgRun.Choices(standIn.range, catalog, standIn.passengers), standIn = true }
+        end
+        -- Only a run's lister reads the party (and so the guild's data).
+        if not lfgListing:IsActive() or lfgListing:Purpose().kind ~= "run" or not lfgLister() then
+            return nil
+        end
+        local members = lfgMembers()
+        if not addon.LfgRun.ShouldAsk(lfgListing:Purpose(), lfgListing:RunAnswered(), #members) then
+            return nil
+        end
+        local passengers = {}
+        local index
+        for index = 1, #members do
+            local member = members[index]
+            if not member.isPlayer then
+                table.insert(passengers, { name = member.name, level = member.level,
+                    pick = lfgJoin.runPicks[lfgKeyOf(member)] })
+            end
+        end
+        local range = lfgListing:Purpose().range
+        return { text = addon.LfgRun.AskText(passengers, catalog),
+            choices = addon.LfgRun.Choices(range, catalog, passengers) }
+    end
+    -- The runner chose `dungeon` (a catalog dungeon) for their run, or kept
+    -- it open to any (nil): the board hears it now.
+    lfgJoin.chooseRun = function(dungeon)
+        if lfgJoin.standInRun ~= nil then
+            lfgJoin.standInRun = nil
+            rosterController:Print("Stand-in run: " .. (dungeon and ("you chose " .. dungeon.name)
+                or addon.LfgRun.STILL_OPEN) .. "; nothing was changed.")
+            lfgRefresh()
+            return
+        end
+        local chosen = dungeon and addon.LfgRun.Covered(lfgListing:IsActive() and lfgListing:Purpose().range or nil,
+            lfgJoin.dungeonCatalog(), dungeon.id) or nil
+        if dungeon ~= nil and chosen == nil then
+            return
+        end
+        if lfgListing:ChooseRun(chosen) then
+            announceListing()
+        end
+        lfgRefresh()
+    end
+    -- Entering a dungeon: a run that covers it ends (open to any, that
+    -- dungeon counted as chosen), and can be listed again at once.
+    lfgJoin.runEntered = function(dungeon)
+        local purpose = lfgListing:IsActive() and lfgListing:Purpose() or nil
+        if purpose == nil or purpose.kind ~= "run" or not lfgLister() or dungeon == nil then
+            return false
+        end
+        local entered = addon.LfgRun.Entered(purpose.range, lfgJoin.dungeonCatalog(), dungeon.id)
+        if entered == nil then
+            return false
+        end
+        lfgListing:ChooseRun(entered)
+        endListing()
+        rosterController:Print("Your run is off the Guild LFG Board: you entered " .. entered.name ..
+            ". Type " .. addon.Identity.slashCommand .. " lfg to list the next one.")
+        return true
     end
     lfgJoin.decline = function(request)
         lfgJoin.answer(request, "declined")
@@ -4152,7 +4293,8 @@ if clientProfile.supported then
     -- them is ever sent.
     if addon.Identity.isDev then
         router:Register("lfgtest", "fill the Guild LFG Board with stand-in listings and available guildmates," ..
-            " and show a stand-in slot question, Swap prompt, Ask to join request and, while you're available," ..
+            " and show a stand-in slot question, Swap prompt, run's \"choose a dungeon?\" (WoW Forever)," ..
+            " Ask to join request and, while you're available," ..
             " its \"still available?\" check; nothing is sent", function()
             local now = client:Timestamp() or 0
             local current, alts = lfgCharacters()
@@ -4183,6 +4325,11 @@ if clientProfile.supported then
             -- A stand-in Swap prompt: never kicks or invites anyone.
             lfgJoin.swap:StandIn({ key = addon.LfgStandIns.PREFIX .. "old", name = "Tankard" },
                 { key = addon.LfgStandIns.PREFIX .. "new", name = "Tankardalt" })
+            -- Where runs are offered, a stand-in run's "choose a dungeon?",
+            -- after the Swap prompt: choosing changes nothing.
+            if addon.LfgRun.Offered(clientProfile.id) then
+                lfgJoin.standInRun = addon.LfgStandIns.RunPrompt(current.level, lfgJoin.dungeonCatalog())
+            end
             rosterController:Print(#listings .. " stand-in listings are on your Guild LFG Board for " ..
                 math.floor(addon.LfgBoard.STALE_SECONDS / 60) .. " minutes, with a stand-in slot question and" ..
                 " Ask to join request." .. (why and (" Left out: " .. why .. ".") or ""))
@@ -4419,8 +4566,11 @@ if clientProfile.supported then
             askRoles = function(listing)
                 return lfgJoin.askRoles(listing)
             end,
-            onAsk = function(listing, role)
-                lfgJoin.ask(listing, role)
+            askDungeons = function(listing)
+                return lfgJoin.askDungeons(listing)
+            end,
+            onAsk = function(listing, role, dungeon)
+                lfgJoin.ask(listing, role, dungeon)
             end,
             party = function()
                 if not client:IsInGroup() then
@@ -4637,7 +4787,8 @@ if clientProfile.supported then
             end
             local added = lfgJoin.requests:Add({ key = senderKey, sender = sender,
                 name = string.match(sender, "^[^%-]+") or sender, classToken = message.c, level = message.l,
-                role = message.r, guild = askerGuild }, client:Timestamp() or 0)
+                role = message.r, guild = askerGuild,
+                dungeon = lfgJoin.askedRunDungeon(message.d) }, client:Timestamp() or 0)
             -- Looked at again when it would expire.
             client:After(addon.LfgRequests.EXPIRE_SECONDS, lfgRefresh)
             lfgRefresh()

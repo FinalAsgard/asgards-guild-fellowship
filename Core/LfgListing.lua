@@ -174,6 +174,10 @@ function Listing:Start(purpose, note, now, party, guessed)
     self.guessed = guessed == true
     self.held = nil
     self.openRole = nil
+    -- A run's chosen dungeon, and whether the runner answered "choose a
+    -- dungeon?" (chose one or kept it open).
+    self.runChosen = nil
+    self.runAnswered = nil
     -- Shared with partners or not: set once it's listed (SetShared).
     self.shared = nil
     return true
@@ -277,6 +281,23 @@ function LfgListing.FillRoles(members, rolesFor)
     return filled
 end
 
+-- Whether two run ranges are the same: equal, or the same dungeon ids.
+local function sameRange(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    if #a ~= #b then
+        return false
+    end
+    local index
+    for index = 1, #a do
+        if a[index] ~= b[index] then
+            return false
+        end
+    end
+    return true
+end
+
 -- Changes a live listing's purpose and note. True, or false and why not.
 function Listing:Update(purpose, note)
     if not self.active then
@@ -285,6 +306,11 @@ function Listing:Update(purpose, note)
     local cleaned, reason = LfgListing.CleanPurpose(purpose)
     if cleaned == nil then
         return false, reason
+    end
+    -- A run edited into a new range is open again.
+    if cleaned.kind ~= "run" or self.purpose.kind ~= "run" or not sameRange(cleaned.range, self.purpose.range) then
+        self.runChosen = nil
+        self.runAnswered = nil
     end
     self.purpose = cleaned
     self.note = cleanNote(note)
@@ -295,6 +321,12 @@ end
 
 -- Takes the listing off the board (Not looking, or it expired).
 function Listing:End()
+    -- A run is kept, so the runner can list the next one in a click.
+    if self.purpose ~= nil and self.purpose.kind == "run" then
+        self.lastRun = self.purpose
+    end
+    self.runChosen = nil
+    self.runAnswered = nil
     self.active = false
     self.purpose = nil
     self.note = nil
@@ -306,6 +338,34 @@ end
 
 function Listing:IsActive()
     return self.active == true
+end
+
+-- The runner chose dungeon `dungeon` ({ id, name, minLevel, maxLevel },
+-- one the run covers) for their run, or kept it open to any (nil). The
+-- board then shows the chosen one. False when not listed for a run.
+function Listing:ChooseRun(dungeon)
+    if not self.active or self.purpose.kind ~= "run" then
+        return false
+    end
+    self.runChosen = dungeon
+    self.runAnswered = true
+    return true
+end
+
+-- The run's chosen dungeon, or nil while it's open to any.
+function Listing:RunChosen()
+    return self.active and self.runChosen or nil
+end
+
+-- Whether the runner answered "choose a dungeon?".
+function Listing:RunAnswered()
+    return self.active and self.runAnswered == true
+end
+
+-- The last run the player listed, after it ended (for listing the next
+-- one), or nil.
+function Listing:LastRun()
+    return self.lastRun
 end
 
 function Listing:Purpose()
@@ -409,6 +469,14 @@ function Listing:Announcement(members, accepts)
         fields.lo = purpose.minLevel
         fields.hi = purpose.maxLevel
         fields.rr = purpose.range
+        -- Chosen: the board names that dungeon, and it's for anyone below
+        -- it.
+        local chosen = self.runChosen
+        if chosen ~= nil then
+            fields.p = LfgListing.Truncate(chosen.name, Protocol.TEXT_LETTERS)
+            fields.hi = chosen.maxLevel
+            fields.cd = chosen.id
+        end
     end
     return fields
 end

@@ -38,7 +38,8 @@ local LfgProtocol = {
     -- guildmates stop being asked about it.
     TYPE_CONTACT = "lfg-contact",
     -- { v, t, r = the role asked for (dungeon only)?, l = level, c = class
-    -- token?, g = the sender's guild? }: whispered to a listing's leader,
+    -- token?, g = the sender's guild?, d = the dungeon wanted (an open run
+    -- only, one of its dungeons' ids)? }: whispered to a listing's leader,
     -- asking to join it as the sender's current character. The guild lets
     -- a linked or partner guild's player ask.
     TYPE_ASK = "lfg-ask",
@@ -94,8 +95,9 @@ local LfgProtocol = {
     -- The most dungeons one availability names.
     MOST_DUNGEONS = 20,
     -- A run (WoW Forever, see LfgRun) also carries rr = its range: "all",
-    -- a highest dungeon level, or the dungeons' ids. An add-on that
-    -- doesn't know the kind drops it.
+    -- a highest dungeon level, or the dungeons' ids; once the runner
+    -- chooses one, cd = its id (and p names it). An add-on that doesn't know
+    -- the kind drops it.
     KINDS = { dungeon = true, questing = true, raid = true, other = true, run = true },
 }
 addon.LfgProtocol = LfgProtocol
@@ -216,6 +218,10 @@ local CHECKS = {
         elseif message.rr ~= nil then
             return false
         end
+        -- A run's chosen dungeon, by id.
+        if message.cd ~= nil and (message.k ~= "run" or not isShortText(message.cd)) then
+            return false
+        end
         return isCount(message.x, 1, LfgProtocol.MOST_PLAYERS) and isCount(message.s, 1, message.x)
             and isMembers(message.mb, message.s)
             and (message.no == nil or isShortText(message.no))
@@ -237,6 +243,7 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_ASK] = function(message)
         return (message.r == nil or ROLES[message.r] == true) and isLevel(message.l)
+            and (message.d == nil or isShortText(message.d))
             and (message.c == nil or isShortText(message.c))
             and (message.g == nil or isShortText(message.g))
     end,
@@ -355,9 +362,11 @@ function LfgProtocol.Contact(leaderName)
 end
 
 -- Asking to join as `role` (a dungeon's; nil otherwise), at `level`, as a
--- `classToken`, from `guild` (the asker's guild's name, or nil).
-function LfgProtocol.Ask(role, level, classToken, guild)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken, g = guild }
+-- `classToken`, from `guild` (the asker's guild's name, or nil), for
+-- `dungeon` (an open run's dungeon id, or nil).
+function LfgProtocol.Ask(role, level, classToken, guild, dungeon)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken, g = guild,
+        d = dungeon }
 end
 
 -- The answer `answer` (invited, declined, expired or roleFilled) to an ask.
@@ -425,6 +434,7 @@ function LfgProtocol.Problem(message)
         { "purpose", message.k == "raid" and (message.p == nil or isShortText(message.p)) or isShortText(message.p) },
         { "roles", message.k == "dungeon" and isOpenRoles(message.r) or message.k ~= "dungeon" and message.r == nil },
         { "run", message.k == "run" and isRunRange(message.rr) or message.k ~= "run" and message.rr == nil },
+        { "chosen", message.cd == nil or message.k == "run" and isShortText(message.cd) },
         { "size", isCount(message.x, 1, LfgProtocol.MOST_PLAYERS) and isCount(message.s, 1, message.x) },
         { "members", isMembers(message.mb, message.s) },
         { "note", message.no == nil or isShortText(message.no) },

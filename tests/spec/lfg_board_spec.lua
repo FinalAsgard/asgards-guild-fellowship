@@ -788,18 +788,26 @@ test.test("Forever a max-level Run covers all dungeons; a guildmate below fits i
     test.assertTrue(tiles[1].filled)
     test.assertFalse(tiles[2].filled)
 
-    -- Asking to join is the usual flow, with no role to pick.
+    -- Asking to join is the usual flow, with no role to pick, and may name
+    -- one of the run's dungeons Zap is below (or any).
     local zapPage = openBoard(zap)
     local card = zapPage.largeCards[1]
     test.assertEqual(run.id, card.listing.id)
     test.assertContains(card.details.text, "below 60")
     click(card.ask)
-    test.assertFalse(zapPage.roleMenu ~= nil and zapPage.roleMenu:IsOpen())
+    test.assertTrue(zapPage.roleMenu:IsOpen())
+    local choices = zapAddon.LfgRun.AskChoices(run, zapAddon.DungeonCatalog.For("forever", nil), 30)
+    test.assertTrue(choices[1] ~= nil)
+    test.assertTrue(30 < choices[1].maxLevel, "only dungeons Zap gains from")
+    test.assertEqual("Ask to join (any dungeon)", zapPage.roleMenu.rows[1].label.text)
+    test.assertEqual("Ask for " .. choices[1].name, zapPage.roleMenu.rows[2].label.text)
+    click(zapPage.roleMenu.rows[2])
     test.assertEqual("pending", zapAddon.lfgBoard:Request(run.id, zap.time).state)
     fixtures.deliver(channel)
     local request = toolAddon.lfgButton.view.requests[1]
     test.assertContains(request.name, "Zap")
     test.assertEqual(nil, request.role, "no role on a run")
+    test.assertEqual(choices[1].id, request.dungeon, "Zap's pick")
 end)
 
 test.test("Forever a Run below max level: up to level − 11 by default, or picked dungeons with XP labels", function()

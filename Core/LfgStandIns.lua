@@ -133,9 +133,18 @@ function LfgStandIns.Listings(facts)
         mb = members(5, level, { "tank", "healer", "dps", "dps", "dps" }) })
     add("raid", { k = "raid", p = "Guild event", s = 12, x = 40, mb = members(12, level) })
     -- Where the client offers runs (WoW Forever), a run the character fits.
+    -- One is open to any; one has a passenger and its runner chose the
+    -- dungeon the character fits.
     if facts.runs then
         add("run", { k = "run", p = addon.LfgRun.ALL_TEXT, lo = 1, hi = level + 1, rr = addon.LfgRun.ALL, s = 1,
             x = addon.LfgRun.SEATS + 1, mb = members(1, level + addon.LfgRun.DEFAULT_GAP) })
+        local fitting = facts.dungeons and facts.dungeons:Split(level) or {}
+        if fitting[1] ~= nil then
+            local runner = members(2, level + addon.LfgRun.DEFAULT_GAP)
+            runner[2].l = level
+            add("runchosen", { k = "run", p = fitting[1].name, lo = 1, hi = math.max(fitting[1].maxLevel, level + 1),
+                rr = addon.LfgRun.ALL, cd = fitting[1].id, s = 2, x = addon.LfgRun.SEATS + 1, mb = runner })
+        end
     end
     return listings, note
 end
@@ -209,6 +218,20 @@ end
 function LfgStandIns.Request()
     return { key = LfgStandIns.PREFIX .. "asker", sender = "Brightleaf-StandIn", name = "Brightleaf",
         classToken = "PRIEST", level = 24, role = "healer", standIn = true }
+end
+
+-- A stand-in run's "choose a dungeon?" for a runner at `level`: { range,
+-- passengers }, one passenger who picked a dungeon the run covers and one
+-- who didn't (LfgRun.AskText and Choices take them).
+function LfgStandIns.RunPrompt(level, dungeons)
+    level = type(level) == "number" and level or 1
+    local range = addon.LfgRun.AtTop("forever", level) and addon.LfgRun.ALL or addon.LfgRun.DefaultMaxLevel(level)
+    local covered = addon.LfgRun.Covers(range, dungeons)
+    local passengerLevel = covered[1] ~= nil and math.max(1, covered[1].minLevel) or 1
+    return { range = range, passengers = {
+        { name = NAMES[2], level = passengerLevel, pick = covered[1] and covered[1].id or nil },
+        { name = NAMES[3], level = passengerLevel },
+    } }
 end
 
 -- A stand-in party for "fill the empty slot?" (LfgDrawerModel's party).

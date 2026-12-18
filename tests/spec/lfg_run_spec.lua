@@ -4,7 +4,7 @@ local test = require("tests.test_helper")
 -- passenger, the listing's run kind, and who fits one.
 local function load()
     return test.newAddon("Core/LfgProtocol.lua", "Core/DungeonCatalog.lua", "Core/LfgListing.lua",
-        "Core/LfgRelevance.lua", "Core/LfgRun.lua")
+        "Core/LfgRelevance.lua", "Core/LfgRun.lua", "Core/LfgReach.lua", "Core/LfgBoard.lua")
 end
 
 local function catalog(addon)
@@ -147,4 +147,123 @@ test.test("lfg run: anyone below the highest dungeon it covers fits a run, whate
     run.size = 5
     test.assertFalse(Relevance.Fits(run, { level = 20, roles = {} }), "every seat taken")
     test.assertEqual("below 38", addon.LfgRun.RangeText(38))
+end)
+
+test.test("lfg run: a passenger may name one of an open run's dungeons they're below", function()
+    local addon = load()
+    local Run, dungeons = addon.LfgRun, catalog(addon)
+    local listing = { kind = "run", runRange = { "rfc", "dm", "sfk" } }
+    -- At 20: past Ragefire Chasm (13-18), below the other two.
+    test.assertEqual("dm,sfk", ids(Run.AskChoices(listing, dungeons, 20)))
+    test.assertEqual("rfc,dm,sfk", ids(Run.AskChoices(listing, dungeons, nil)))
+    -- Once the runner chose, or for any other kind: no picker.
+    listing.runChosen = "dm"
+    test.assertEqual(0, #Run.AskChoices(listing, dungeons, 20))
+    test.assertEqual(0, #Run.AskChoices({ kind = "dungeon" }, dungeons, 20))
+
+    -- The menu: any dungeon first, then one per dungeon.
+    local asked = {}
+    local items = Run.AskItems(Run.AskChoices({ kind = "run", runRange = { "dm" } }, dungeons, 20), function(id)
+        table.insert(asked, tostring(id))
+    end)
+    test.assertEqual(2, #items)
+    test.assertEqual("Ask to join (any dungeon)", items[1].label)
+    test.assertEqual("Ask for The Deadmines", items[2].label)
+    items[1].onClick()
+    items[2].onClick()
+    test.assertEqual("nil,dm", table.concat(asked, ","))
+
+    -- The pick travels with the ask; a bad one is dropped.
+    local Protocol = addon.LfgProtocol
+    local ask = Protocol.Ask(nil, 20, "MAGE", nil, "dm")
+    test.assertEqual("dm", ask.d)
+    test.assertTrue(Protocol.IsValid(ask))
+    ask.d = 3
+    test.assertFalse(Protocol.IsValid(ask))
+    test.assertTrue(Protocol.IsValid(Protocol.Ask(nil, 20, "MAGE")))
+end)
+
+test.test("lfg run: on the first passenger the runner chooses a dungeon, seeing the picks, or keeps it open", function()
+    local addon = load()
+    local Run, Listing, dungeons = addon.LfgRun, addon.LfgListing, catalog(addon)
+    local purpose = Run.Purpose("forever", 49, { dungeons = { "rfc", "dm", "sfk" } }, dungeons)
+    local listing = Listing.Create()
+    test.assertTrue(listing:Start(purpose, nil, 0))
+    -- Asked only with a passenger, and only until answered.
+    test.assertFalse(Run.ShouldAsk(listing:Purpose(), listing:RunAnswered(), 1))
+    test.assertTrue(Run.ShouldAsk(listing:Purpose(), listing:RunAnswered(), 2))
+    test.assertFalse(Run.ShouldAsk({ kind = "dungeon" }, false, 2))
+
+    local passengers = { { name = "Bolt", level = 20, pick = "sfk" }, { name = "Zap", level = 20 } }
+    test.assertEqual("Bolt joined your run. Choose a dungeon?\nBolt: Shadowfang Keep \194\183 Zap: any",
+        Run.AskText(passengers, dungeons))
+    -- The most picked first; a dungeon nobody's below (Ragefire Chasm) is
+    -- left out.
+    local choices = Run.Choices(purpose.range, dungeons, passengers)
+    test.assertEqual(2, #choices)
+    test.assertEqual("Shadowfang Keep \194\183 1 pick", choices[1].label)
+    test.assertEqual("The Deadmines", choices[2].label)
+    -- Nobody below any: every dungeon it covers.
+    test.assertEqual(3, #Run.Choices(purpose.range, dungeons, { { name = "Old", level = 50 } }))
+
+    -- Still open to any: answered, the board unchanged.
+    test.assertTrue(listing:ChooseRun(nil))
+    test.assertTrue(listing:RunAnswered())
+    test.assertFalse(Run.ShouldAsk(listing:Purpose(), listing:RunAnswered(), 3))
+    local members = { { name = "Tool", classToken = "WARRIOR", level = 49, isPlayer = true } }
+    local fields = listing:Announcement(members)
+    test.assertEqual(nil, fields.cd)
+    test.assertEqual("Ragefire Chasm, The Deadmines, Shadowfang Keep", fields.p)
+
+    -- Chosen: the board names it, for anyone below it.
+    test.assertTrue(listing:ChooseRun(Run.Covered(purpose.range, dungeons, "dm")))
+    fields = listing:Announcement(members)
+    test.assertEqual("The Deadmines", fields.p)
+    test.assertEqual("dm", fields.cd)
+    test.assertEqual(26, fields.hi)
+    test.assertEqual("dm", listing:RunChosen().id)
+    local message = addon.LfgProtocol.Listing(fields)
+    test.assertTrue(addon.LfgProtocol.IsValid(message))
+    local board = addon.LfgBoard.Create()
+    board:OnListing(message, "tool", "Tool-Camelot", 0)
+    test.assertEqual("dm", board:Get("tool", 0).runChosen)
+    test.assertEqual("Run (no XP): The Deadmines", Listing.Label(fields.k, fields.p))
+    -- Only a run carries a chosen dungeon, and it must be an id.
+    message.cd = 7
+    test.assertEqual("bad chosen", addon.LfgProtocol.Problem(message))
+
+    -- Editing the note keeps the choice; a new range opens it again.
+    test.assertTrue(listing:Update(Run.Purpose("forever", 49, { dungeons = { "rfc", "dm", "sfk" } }, dungeons),
+        "boots"))
+    test.assertEqual("dm", listing:RunChosen().id)
+    test.assertTrue(listing:Update(Run.Purpose("forever", 49, {}, dungeons), nil))
+    test.assertEqual(nil, listing:RunChosen())
+    test.assertFalse(listing:RunAnswered())
+    -- Nothing to choose outside a run.
+    local other = Listing.Create()
+    other:Start({ kind = "other", text = "Gold" }, nil, 0)
+    test.assertFalse(other:ChooseRun(nil))
+end)
+
+test.test("lfg run: entering one of its dungeons ends the run, counting it as chosen; it can be listed again", function()
+    local addon = load()
+    local Run, Listing, dungeons = addon.LfgRun, addon.LfgListing, catalog(addon)
+    local range = { "dm", "sfk" }
+    test.assertEqual("sfk", Run.Entered(range, dungeons, "sfk").id)
+    test.assertEqual(nil, Run.Entered(range, dungeons, "rfc"), "a dungeon the run doesn't cover")
+    test.assertEqual(nil, Run.Entered(range, dungeons, nil), "outside a dungeon")
+    test.assertEqual("strat", Run.Entered(Run.ALL, dungeons, "strat").id)
+
+    local listing = Listing.Create()
+    local purpose = Run.Purpose("forever", 49, { dungeons = range }, dungeons)
+    test.assertTrue(listing:Start(purpose, nil, 0))
+    listing:ChooseRun(Run.Entered(purpose.range, dungeons, "sfk"))
+    listing:End()
+    test.assertFalse(listing:IsActive())
+    test.assertEqual(nil, listing:RunChosen())
+    -- The last run is kept, and listing it again starts open.
+    test.assertEqual("dm", listing:LastRun().range[1])
+    test.assertEqual("run", listing:LastRun().kind)
+    test.assertTrue(listing:Start(listing:LastRun(), nil, 10))
+    test.assertFalse(listing:RunAnswered())
 end)

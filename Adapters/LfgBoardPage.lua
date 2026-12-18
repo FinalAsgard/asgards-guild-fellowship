@@ -154,9 +154,11 @@ Page.__index = Page
 --                 `id`'s listing (LfgBoard:Request), or nil
 --   askRoles      function(listing) -> the open roles the current
 --                 character can ask to join a dungeon listing as
---   onAsk         function(listing, role?): Ask to join, as the current
---                 character
---   party         function() -> { inParty, isLeader, listing? (the party's
+--   askDungeons   function(listing) -> the dungeons the current character
+--                 may name asking to join an open run (LfgRun.AskChoices)
+--   onAsk         function(listing, role?, dungeon?): Ask to join, as the
+--                 current character
+--   party        function() -> { inParty, isLeader, listing? (the party's
 --                 listing on the board, when someone else leads it) }
 --   partyRoles    function() -> the members for Roles in your party, each
 --                 { key, name, classToken?, role, isPlayer?, whisper? }
@@ -604,6 +606,10 @@ end
 function Page:StartEditing(kind, wanted)
     local listing = self.options.listing
     local purpose = listing:IsActive() and listing:Purpose() or nil
+    -- A run that just ended: the next one starts from it.
+    if purpose == nil and kind == nil and self.runs ~= nil and listing.LastRun ~= nil then
+        purpose = listing:LastRun()
+    end
     self.draft = {
         kind = kind or purpose and purpose.kind or "dungeon",
         dungeon = purpose and purpose.dungeon or nil,
@@ -1978,9 +1984,25 @@ end
 
 -- Ask to join `listing` (shown on `card`) as the current character: a
 -- dungeon's ask picks one open role the character can play, from a menu
--- when there's a choice; other kinds carry no role.
+-- when there's a choice; other kinds carry no role. An open run's may name
+-- one of its dungeons, from a menu.
 function Page:ask(anchor, listing, card)
     if type(listing) ~= "table" or not listing.acceptsAsk then
+        return
+    end
+    local dungeons = self.options.askDungeons and self.options.askDungeons(listing) or {}
+    if dungeons[1] ~= nil then
+        self.roleMenu = self.roleMenu or self.ui:ContextMenu(self.content)
+        self.roleMenuFor = { card = card, id = listing.id, listedAt = listing.listedAt }
+        local owner = self
+        self.roleMenu:Open(anchor, addon.LfgRun.AskItems(dungeons, function(dungeon)
+            owner.roleMenuFor = nil
+            -- Only while that run still takes asks.
+            local now = owner:listingNow(listing.id)
+            if now ~= nil and now.listedAt == listing.listedAt and now.acceptsAsk then
+                owner.options.onAsk(now, nil, dungeon)
+            end
+        end))
         return
     end
     if listing.kind ~= "dungeon" then

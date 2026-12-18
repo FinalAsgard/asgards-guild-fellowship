@@ -2615,18 +2615,24 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     test.assertTrue(addon.lfgPage.demandCard.shown)
     test.assertTrue(addon.lfgPage.demandCard.rows[1].shown)
     local groups = addon.lfgBoard:Groups(world.time, current, {})
-    test.assertEqual(4, #groups.relevant)
+    test.assertEqual(5, #groups.relevant)
     test.assertEqual(2, #groups.other)
-    local run
+    local run, chosen
     local _, relevant
     for _, relevant in ipairs(groups.relevant) do
-        if relevant.kind == "run" then
+        if relevant.kind == "run" and relevant.runChosen == nil then
             run = relevant
+        elseif relevant.kind == "run" then
+            chosen = relevant
         end
     end
     test.assertTrue(run ~= nil, "a stand-in run")
     test.assertEqual("Run (no XP): All dungeons", addon.LfgListing.Label(run.kind, run.purpose))
     test.assertEqual(5, run.maxSize)
+    -- And one whose runner chose the dungeon: the board names it.
+    test.assertTrue(chosen ~= nil, "a stand-in run with its dungeon chosen")
+    test.assertEqual(addon.DungeonCatalog.For("forever", nil):Get(chosen.runChosen).name, chosen.purpose)
+    test.assertEqual(2, chosen.size)
 
     -- Asking a stand-in, answering the request and the slot: nothing goes out.
     local card = addon.lfgPage.largeCards[1]
@@ -2650,6 +2656,21 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     fixtures.runTimers(world, addon.LfgSwap.KICK_DELAY)
     click(button.swapInviteButton)
     test.assertEqual(nil, invited)
+    -- Then the stand-in run's "choose a dungeon?", with its passengers'
+    -- picks; choosing changes nothing.
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("runchoice", button.view.top.kind)
+    test.assertContains(button.drawer.question.text, "Brightleaf joined your run. Choose a dungeon?")
+    test.assertContains(button.drawer.question.text, "Emberly: any")
+    test.assertTrue(button.runChooseButton.shown)
+    test.assertTrue(button.runOpenButton.shown)
+    test.assertEqual("Still open to any", button.runOpenButton.label.text)
+    click(button.runChooseButton)
+    test.assertTrue(button.menu:IsOpen())
+    test.assertContains(button.menu.rows[1].label.text, "1 pick")
+    click(button.menu.rows[1])
+    test.assertContains(table.concat(world.messages, "\n"), "Stand-in run: you chose")
+    test.assertFalse(addon.lfgListing:IsActive())
     test.assertEqual(nil, button.view.glow)
     -- Not even once the stand-ins' requests would expire. (Guild sync
     -- goes on as usual.)
@@ -2968,4 +2989,100 @@ test.test("Forever only a party with a guildmate in it, led by the player, shows
     local parties = zapAddon.lfgBoard:Parties(zap.time)
     test.assertEqual(1, #parties)
     test.assertEqual("Tool Box", parties[1].leader)
+end)
+
+-- Run listings: picks, choosing the dungeon, dropping off ----------------------------
+
+test.test("Forever a run's passenger names a dungeon; the runner chooses it; entering it drops the run", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local zap, zapAddon = login(channel, "Zap Arcane")
+    zap.playerLevel = 30
+    -- Tool, at 60, lists a run of all dungeons.
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing("run")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    fixtures.deliver(channel)
+
+    -- Zap asks for a dungeon from the run's list.
+    test.assertTrue(zapAddon.agfWindow:Open("lfg"))
+    zapAddon.lfgPage:ShowTab("relevant")
+    local card = zapAddon.lfgPage.largeCards[1]
+    test.assertEqual("run", card.listing.kind)
+    click(card.ask)
+    local menu = zapAddon.lfgPage.roleMenu
+    test.assertTrue(menu:IsOpen())
+    local pick = zapAddon.LfgRun.AskChoices(card.listing, zapAddon.DungeonCatalog.For("forever", nil), 30)[2]
+    click(menu.rows[3])
+    fixtures.deliver(channel)
+    local request = toolAddon.lfgButton.view.requests[1]
+    test.assertEqual(pick.id, request.dungeon)
+
+    -- Tool invites; Zap joins: the runner is asked, with Zap's pick shown.
+    tool.environment.C_PartyInfo = { InviteUnit = function() end }
+    click(toolAddon.lfgButton.toasts[1].invite)
+    partyUp(tool, { "Tool Box", "Zap Arcane" }, "Tool Box")
+    local button = toolAddon.lfgButton
+    test.assertEqual("runchoice", button.view.top.kind)
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("Zap joined your run. Choose a dungeon?\nZap: " .. pick.name, button.drawer.question.text)
+    click(button.runChooseButton)
+    test.assertEqual(pick.name .. " \194\183 1 pick", button.menu.rows[1].label.text)
+    click(button.menu.rows[1])
+    test.assertEqual(pick.id, toolAddon.lfgListing:RunChosen().id)
+    test.assertFalse(button.view.top.kind == "runchoice", "answered")
+    fixtures.deliver(channel)
+
+    -- The board names the chosen dungeon, and offers no more picks.
+    local heard = zapAddon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual(pick.id, heard.runChosen)
+    test.assertEqual(pick.name, heard.purpose)
+    test.assertEqual(0, #zapAddon.LfgRun.AskChoices(heard, zapAddon.DungeonCatalog.For("forever", nil), 30))
+
+    -- Entering it ends the run, and the board drops it.
+    tool.environment.GetInstanceInfo = function()
+        return pick.name, "party"
+    end
+    fixtures.fire(tool, "ZONE_CHANGED_NEW_AREA")
+    test.assertFalse(toolAddon.lfgListing:IsActive())
+    test.assertContains(table.concat(tool.messages, "\n"), "Your run is off the Guild LFG Board: you entered " ..
+        pick.name)
+    fixtures.deliver(channel)
+    test.assertEqual(nil, zapAddon.lfgBoard:Listings(zap.time)[1])
+
+    -- Relisting starts from that run, open again.
+    toolAddon.lfgPage:StartEditing()
+    test.assertEqual("run", toolAddon.lfgPage.draft.kind)
+    test.assertTrue(toolAddon.lfgPage:Save())
+    test.assertTrue(toolAddon.lfgListing:IsActive())
+    test.assertEqual("all", toolAddon.lfgListing:Purpose().range)
+    test.assertFalse(toolAddon.lfgListing:RunAnswered())
+end)
+
+test.test("Forever a run still open to any ends in whichever of its dungeons the runner enters, found by zone", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, hammerAddon = login(channel, "Hammer Smith")
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing("run")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    click(toolAddon.lfgButton.runOpenButton)
+    test.assertTrue(toolAddon.lfgListing:RunAnswered())
+    test.assertEqual(nil, toolAddon.lfgListing:RunChosen())
+
+    -- A city zone: nothing. Then a dungeon the client doesn't call a party
+    -- instance: the zone's name is the fallback.
+    fixtures.fire(tool, "ZONE_CHANGED_NEW_AREA")
+    test.assertTrue(toolAddon.lfgListing:IsActive())
+    tool.inInstance = "raid"
+    tool.zone = { name = "Stratholme", mapID = tool.zone.mapID }
+    fixtures.fire(tool, "ZONE_CHANGED_NEW_AREA")
+    test.assertFalse(toolAddon.lfgListing:IsActive())
+    fixtures.deliver(channel)
+    test.assertEqual(nil, hammerAddon.lfgBoard:Listings(hammer.time)[1])
+
+    -- The probe says where the dungeon came from.
+    fixtures.slash(tool, "probe lfg")
+    test.assertContains(table.concat(tool.messages, "\n"), "Dungeon here: Stratholme, from the zone's name")
 end)

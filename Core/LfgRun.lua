@@ -205,3 +205,151 @@ function LfgRun.Fits(listing, character)
     return type(character) == "table" and type(character.level) == "number"
         and type(listing.maxLevel) == "number" and character.level < listing.maxLevel
 end
+
+-- The run's life once it's posted. A passenger asking to join an open run
+-- may name one of its dungeons (their pick). When the first passenger
+-- joins, the runner chooses a dungeon, seeing the picks, or keeps it
+-- STILL_OPEN. Entering one of the run's dungeons ends the listing: while
+-- it's open, that dungeon counts as chosen.
+LfgRun.STILL_OPEN = "Still open to any"
+LfgRun.ANY_PICK = "any"
+
+-- The covered dungeon `id` from `range`, or nil when the run doesn't cover
+-- it.
+function LfgRun.Covered(range, catalog, id)
+    if type(id) ~= "string" then
+        return nil
+    end
+    local covered = LfgRun.Covers(range, catalog)
+    local index
+    for index = 1, #covered do
+        if covered[index].id == id then
+            return covered[index]
+        end
+    end
+    return nil
+end
+
+-- The dungeons a passenger at `level` may name when asking to join
+-- `listing` (a board listing): the ones the run covers that they're below,
+-- lowest range first. None once the runner has chosen one, or for anything
+-- but a run.
+function LfgRun.AskChoices(listing, catalog, level)
+    local choices = {}
+    if type(listing) ~= "table" or listing.kind ~= "run" or listing.runChosen ~= nil then
+        return choices
+    end
+    local covered = LfgRun.Covers(listing.runRange, catalog)
+    local index
+    for index = 1, #covered do
+        if type(level) ~= "number" or level < covered[index].maxLevel then
+            table.insert(choices, covered[index])
+        end
+    end
+    return choices
+end
+
+-- The menu for asking to join an open run, given `dungeons` (AskChoices):
+-- ANY_TEXT, then "Ask for <dungeon>" for each; `ask(id?)` asks.
+LfgRun.ANY_TEXT = "Ask to join (any dungeon)"
+function LfgRun.AskItems(dungeons, ask)
+    local items = { { label = LfgRun.ANY_TEXT, onClick = function()
+        ask(nil)
+    end } }
+    local index
+    for index = 1, #dungeons do
+        local id = dungeons[index].id
+        table.insert(items, { label = "Ask for " .. dungeons[index].name, onClick = function()
+            ask(id)
+        end })
+    end
+    return items
+end
+
+-- Whether the runner is asked to choose: listed for a run (`purpose`) not
+-- yet chosen or kept open (`answered`), with a passenger in the party
+-- (`size` 2 or more).
+function LfgRun.ShouldAsk(purpose, answered, size)
+    return type(purpose) == "table" and purpose.kind == "run" and not answered
+        and type(size) == "number" and size >= 2
+end
+
+-- What the runner is asked, for `passengers` ({ name, pick? = a dungeon id
+-- }, in party order): "Bolt joined your run. Choose a dungeon?", then each
+-- passenger's pick ("Bolt: The Deadmines · Zap: any").
+function LfgRun.AskText(passengers, catalog)
+    local first = passengers[1] and passengers[1].name or "A passenger"
+    local text = first .. " joined your run. Choose a dungeon?"
+    local picks = {}
+    local index
+    for index = 1, #passengers do
+        local dungeon = catalog ~= nil and passengers[index].pick ~= nil and catalog:Get(passengers[index].pick) or nil
+        picks[index] = tostring(passengers[index].name) .. ": " .. (dungeon and dungeon.name or LfgRun.ANY_PICK)
+    end
+    if picks[1] ~= nil then
+        text = text .. "\n" .. table.concat(picks, " \194\183 ")
+    end
+    return text
+end
+
+-- The runner's choices for a run over `range`, with `passengers` ({ level?,
+-- pick? }): the dungeons it covers that a passenger is below (every one it
+-- covers when none is, or no level is known), the most-picked first, then
+-- lowest range first. Each { dungeon, picks, label = "The Deadmines · 2
+-- picks" }.
+function LfgRun.Choices(range, catalog, passengers)
+    local covered = LfgRun.Covers(range, catalog)
+    local counts = {}
+    local index
+    for index = 1, #passengers do
+        local pick = passengers[index].pick
+        if pick ~= nil then
+            counts[pick] = (counts[pick] or 0) + 1
+        end
+    end
+    local function helps(dungeon)
+        if counts[dungeon.id] then
+            return true
+        end
+        for index = 1, #passengers do
+            if type(passengers[index].level) == "number" and passengers[index].level < dungeon.maxLevel then
+                return true
+            end
+        end
+        return false
+    end
+    local choices = {}
+    local position
+    for position = 1, #covered do
+        if helps(covered[position]) then
+            table.insert(choices, { dungeon = covered[position], picks = counts[covered[position].id] or 0,
+                order = position })
+        end
+    end
+    if choices[1] == nil then
+        for position = 1, #covered do
+            table.insert(choices, { dungeon = covered[position], picks = counts[covered[position].id] or 0,
+                order = position })
+        end
+    end
+    table.sort(choices, function(a, b)
+        if a.picks ~= b.picks then
+            return a.picks > b.picks
+        end
+        return a.order < b.order
+    end)
+    for index = 1, #choices do
+        local picks = choices[index].picks
+        choices[index].label = choices[index].dungeon.name .. (picks > 0 and (" \194\183 " .. picks ..
+            (picks == 1 and " pick" or " picks")) or "")
+        choices[index].order = nil
+    end
+    return choices
+end
+
+-- The runner entered dungeon `id` (nil outside one): the covered dungeon,
+-- which the run now counts as chosen and which ends its listing, or nil
+-- when the run doesn't cover it.
+function LfgRun.Entered(range, catalog, id)
+    return LfgRun.Covered(range, catalog, id)
+end

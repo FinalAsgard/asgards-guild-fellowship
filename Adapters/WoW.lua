@@ -1373,6 +1373,16 @@ function Client:GetDungeonInstanceName()
     return name
 end
 
+-- What GetInstanceInfo gives, raw, for /agf probe lfg: the instance's name
+-- and type, or nils when the client has no such function.
+function Client:ProbeInstance()
+    local ok, name, instanceType = callFunction(self.environment.GetInstanceInfo)
+    if not ok then
+        return nil, nil
+    end
+    return name, instanceType
+end
+
 -- Whether the player leads their party or raid. False when the client
 -- can't say.
 function Client:IsGroupLeader()
