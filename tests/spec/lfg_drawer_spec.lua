@@ -1034,7 +1034,10 @@ test.test("Forever a new group that fits opens the drawer with a sound, once; Ig
     test.assertTrue(button:DrawerOpen())
     test.assertEqual("NEW GROUP FOR YOU", button.drawer.heading.text)
     test.assertEqual("Stratholme", button.drawer.nudgeCard.name.text)
-    test.assertContains(button.drawer.nudgeCard.sub.text, "needs")
+    -- The details, then "needs <roles>" on a line of its own.
+    test.assertEqual("Tool Box \194\183 1/5 \194\183 58\226\128\14760", button.drawer.nudgeCard.sub.text)
+    test.assertContains(button.drawer.nudgeCard.needs.text, "needs ")
+    test.assertTrue(button.drawer.nudgeCard.needs.shown)
     test.assertContains(button.nudgeAskButton.label.text, "Ask to join as ")
     test.assertEqual("Snooze 30 min", button.nudgeSnoozeButton.label.text)
     -- The whisper chime, once.

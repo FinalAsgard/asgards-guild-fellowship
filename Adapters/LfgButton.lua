@@ -46,6 +46,8 @@ local LfgButton = {
     -- Groups for you: each card's height and role tiles, the gap between
     -- cards, and the list's height (one card and a peek of the next).
     CARD_HEIGHT = 64,
+    -- The nudge card's "needs <roles>" line, under its details.
+    NEEDS_LINE = 14,
     CARD_TILE = 20,
     CARD_GAP = 6,
     LIST_HEIGHT = 100,
@@ -560,6 +562,12 @@ function Button:buildDrawer()
     drawer.nudgeCard:SetPoint("TOPLEFT", drawer.heading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     drawer.nudgeCard:SetWidth(inner)
     drawer.nudgeCard.ask:Hide()
+    -- "needs <roles>" gets its own line, so it never runs off the card.
+    drawer.nudgeCard.needs = ui:Text(drawer.nudgeCard, "", "regular", "small", "muted")
+    drawer.nudgeCard.needs:SetPoint("TOPLEFT", drawer.nudgeCard.sub, "BOTTOMLEFT", 0, -2)
+    drawer.nudgeCard.needs:SetWidth(inner - 3 * Theme.SPACING.s - 24)
+    drawer.nudgeCard.needs:SetJustifyH("LEFT")
+    drawer.nudgeCard.needs:SetWordWrap(false)
     drawer.nudgeNote = ui:Text(drawer, "", "italic", "small", "muted")
     drawer.nudgeNote:SetPoint("TOPLEFT", drawer.nudgeCard, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     wrapAtWords(drawer.nudgeNote, inner)
@@ -1008,7 +1016,12 @@ function Button:refreshNudge(card)
     local listing = card.listing
     self:fillCard(drawer.nudgeCard, card)
     drawer.nudgeCard.ask:Hide()
-    drawer.nudgeCard.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing), needs(listing) }))
+    local wanted = needs(listing)
+    drawer.nudgeCard.needs:SetText(wanted or "")
+    setShown(drawer.nudgeCard.needs, wanted ~= nil)
+    -- The role tiles sit at the card's foot, so they move down with it.
+    local cardHeight = LfgButton.CARD_HEIGHT + (wanted ~= nil and LfgButton.NEEDS_LINE or 0)
+    drawer.nudgeCard:SetHeight(cardHeight)
     local note = type(listing.note) == "string" and listing.note ~= "" and ("\"" .. listing.note .. "\"") or ""
     drawer.nudgeNote:SetText(note)
     local role
@@ -1030,7 +1043,7 @@ function Button:refreshNudge(card)
     self.nudgeIgnoreButton:SetLabel("Ignore")
     self.nudgeSnoozeButton:SetLabel(LfgButton.SNOOZE_TEXT)
     local pad = Theme.SPACING.m
-    local y = pad + 14 + Theme.SPACING.s + LfgButton.CARD_HEIGHT + Theme.SPACING.s
+    local y = pad + 14 + Theme.SPACING.s + cardHeight + Theme.SPACING.s
     if note ~= "" then
         y = y + 14 + Theme.SPACING.s
     end
