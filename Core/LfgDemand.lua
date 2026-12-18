@@ -42,6 +42,9 @@ end
 
 -- inputs: LfgUpFor.Section's heard, partition, members, rolesOf,
 -- classRoles, catalog (a DungeonCatalog), selfKey, display and altsOf.
+-- and runners (LfgUpFor.Runners, optional): a line counts the runners
+-- whose run covers its dungeon apart (`runners`), never as players or
+-- roles, and only on a line players are up for.
 -- Returns the lines, each { id, name (the dungeon's), dungeon (its catalog
 -- entry), count (players),
 -- roles = { tank = bool, healer = bool, dps = bool }, enough }: enough
@@ -105,10 +108,18 @@ function LfgDemand.Lines(inputs)
                 end
             end
         end
+        -- Runners whose run covers it, apart from the players.
+        local runners = 0
+        for position = 1, #(inputs.runners or {}) do
+            local runner = inputs.runners[position]
+            if runner.covers[dungeon.id] and runner.player ~= selfPlayer and not seen[runner.player] then
+                runners = runners + 1
+            end
+        end
         if covers[1] ~= nil then
             order = order + 1
             table.insert(lines, { id = dungeon.id, name = dungeon.name, dungeon = dungeon, count = #covers,
-                roles = roles,
+                roles = roles, runners = runners,
                 enough = LfgDemand.Enough(covers), order = order })
         end
     end

@@ -267,3 +267,59 @@ test.test("up for stand-ins: one more who named the listed dungeon, and a willin
     test.assertEqual(0, #StandIns.Alts({ key = listed[#listed].key, name = "Quickstep", level = 22 }))
     test.assertEqual(0, #StandIns.Alts({ key = "bolt", name = "Bolt", alts = true, level = 22 }))
 end)
+
+test.test("up for runners: grayed and last, only for dungeons their run covers, never counted", function()
+    local upFor = newGuild()
+    local runners = {
+        { key = "oldie", player = "oldie", name = "Oldie", class = "MAGE", level = 40, covers = { [1] = true } },
+        -- Covers The Deadmines only: not on Shadowfang Keep's list.
+        { key = "runner2", player = "runner2", name = "Farshot", class = "HUNTER", level = 60,
+            covers = { [2] = true } },
+        -- The player's own run: left out.
+        { key = "me", player = "me", name = "Me", level = 60, covers = { [1] = true } },
+    }
+    local section = upFor({ { key = "cleric", name = "Cleric", dungeons = { 1 }, level = 20, postedAt = 30 } }, SFK,
+        { runners = runners })
+    test.assertEqual("Cleric (healer 20), Oldie (nil 40) grayed", entryText(section))
+    test.assertEqual(1, section.count, "runners don't count")
+    test.assertEqual("Up for Shadowfang Keep \194\183 1 player", section.title)
+    local runner = section.entries[2]
+    test.assertTrue(runner.runner)
+    test.assertEqual("Available for a run-through \226\128\148 no XP for your party.", runner.hint)
+    test.assertEqual(0, #runner.characters)
+
+    -- One already up for it as a player shows once, as a player.
+    section = upFor({ { key = "oldie", name = "Oldie", dungeons = { 1 }, level = 40, postedAt = 10 } }, SFK,
+        { runners = runners })
+    test.assertEqual(1, #section.entries)
+    test.assertEqual(nil, section.entries[1].runner)
+end)
+
+test.test("up for runners: a run with a seat left, covering its dungeons, or only the one its runner chose", function()
+    local addon = test.newAddon("Core/LfgProtocol.lua", "Core/DungeonCatalog.lua", "Core/LfgListing.lua",
+        "Core/LfgRun.lua", "Core/LfgUpFor.lua")
+    local catalog = addon.DungeonCatalog.For("forever", nil)
+    local function run(fields)
+        local listing = { kind = "run", id = "tool", leader = "Tool", size = 1, maxSize = 5, runRange = { "dm", "sfk" },
+            members = { { name = "Tool", classToken = "WARRIOR", level = 60 } } }
+        local name, value
+        for name, value in pairs(fields or {}) do
+            listing[name] = value
+        end
+        return listing
+    end
+    local runners = addon.LfgUpFor.Runners({ run(), { kind = "dungeon", size = 1, maxSize = 5 } }, catalog, nil)
+    test.assertEqual(1, #runners)
+    test.assertEqual("Tool", runners[1].name)
+    test.assertEqual(60, runners[1].level)
+    test.assertTrue(runners[1].covers.dm)
+    test.assertTrue(runners[1].covers.sfk)
+    test.assertEqual(nil, runners[1].covers.rfc)
+    -- Chosen: only that one.
+    runners = addon.LfgUpFor.Runners({ run({ runChosen = "sfk" }) }, catalog, nil)
+    test.assertEqual(nil, runners[1].covers.dm)
+    test.assertTrue(runners[1].covers.sfk)
+    -- Full: gone.
+    test.assertEqual(0, #addon.LfgUpFor.Runners({ run({ size = 5 }) }, catalog, nil))
+    test.assertEqual(0, #addon.LfgUpFor.Runners(nil, catalog, nil))
+end)

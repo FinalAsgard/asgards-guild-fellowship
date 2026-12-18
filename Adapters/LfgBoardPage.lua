@@ -1230,6 +1230,8 @@ function Page:demandRow(index)
     row.enough:SetPoint("LEFT", row, "LEFT", 0, 0)
     row.right = ui:Text(row, "", "regular", "small", "muted")
     row.right:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    -- A line with runners says what a run-through costs (its `hint`).
+    ui:Hint(row, nil)
     row:SetScript("OnClick", function(self)
         local line = self.line
         if line ~= nil and line.enough and line.dungeon ~= nil and not owner.options.listing:IsActive() then
@@ -1259,7 +1261,12 @@ function Page:showDemand(lines)
             for _, role in ipairs(addon.LfgDemand.ROLES) do
                 table.insert(icons, addon.Widgets.RoleIcon(role, not line.roles[role]))
             end
-            row.right:SetText(line.count .. (line.count == 1 and " player " or " players ") .. table.concat(icons, ""))
+            -- Runners show apart, and grayed: they never count as players.
+            local runners = (line.runners or 0) > 0 and (" \194\183 |cff9d9d9d" .. line.runners ..
+                (line.runners == 1 and " runner" or " runners") .. "|r ") or ""
+            row.right:SetText(line.count .. (line.count == 1 and " player " or " players ") .. table.concat(icons, "") ..
+                runners)
+            row.hint = (line.runners or 0) > 0 and addon.LfgUpFor.RUNNER_TEXT or nil
             row:Show()
         else
             card.rows[index].line = nil
@@ -2191,6 +2198,7 @@ function Page:layoutFill()
         local open = self.upForOpen[entry.player] == true
         local characters = entry.characters or {}
         card.entry = entry
+        card.hint = entry.hint or LfgBoardPage.UP_FOR_HINT
         card.name:SetText(colorName(tostring(entry.label), entry.best and entry.best.class))
         card.details:SetText(addon.Widgets.UpForDetails(entry))
         card.count:SetText(#characters > 1 and (#characters .. " characters") or "")

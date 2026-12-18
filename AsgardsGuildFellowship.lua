@@ -3184,6 +3184,11 @@ if clientProfile.supported then
     -- The "Up for <dungeon>" section (LfgUpFor) for `listing` (as
     -- LfgWhoMightJoin takes it), from the availabilities heard; nil but for
     -- a dungeon listing.
+    -- The runners on the board with a seat left (LfgUpFor.Runners), for Up
+    -- for and the demand summary.
+    lfgJoin.runners = function(partition)
+        return addon.LfgUpFor.Runners(lfgBoard:Listings(client:Timestamp()), lfgJoin.dungeonCatalog(), partition)
+    end
     lfgJoin.upFor = function(listing, partition, normalizer, partyKeys)
         return addon.LfgUpFor.Section({
             heard = lfgJoin.heardAvailable:List(client:Timestamp()),
@@ -3203,6 +3208,7 @@ if clientProfile.supported then
             altsOf = function(entry)
                 return addon.LfgStandIns.Alts(entry)
             end,
+            runners = lfgJoin.runners(partition),
         })
     end
     -- The board's demand summary (LfgDemand): who's up for each dungeon,
@@ -3225,6 +3231,7 @@ if clientProfile.supported then
             altsOf = function(entry)
                 return addon.LfgStandIns.Alts(entry)
             end,
+            runners = lfgJoin.runners(partition),
         })
     end
     -- The AGF invite (LfgInvite): sent, and the invited player's prompt.

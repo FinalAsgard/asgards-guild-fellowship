@@ -8,13 +8,49 @@ local _, addon = ...
 -- LfgNearby), collapsed to the best-fit character, role and level, with
 -- every character that counts listed under it. Per character, a role the
 -- party has filled is dimmed; a character out of range or with no open
--- role is grayed. Pure: the guild's facts are handed in.
+-- role is grayed. Runners on the board (Run listings) show grayed too, for
+-- the dungeons their run covers, and never count as players.
+-- Pure: the guild's facts are handed in.
 local LfgUpFor = {
     LIT = "lit",
     DIMMED = "dimmed",
     GRAYED = "grayed",
+    RUNNER_TEXT = "Available for a run-through \226\128\148 no XP for your party.",
 }
 addon.LfgUpFor = LfgUpFor
+
+-- The runners for Up for and the demand summary, from the board's
+-- `listings` (LfgBoard's): each Run listing with a seat left, { key (its
+-- lister), player (their Fellowship player, from `partition`, else the
+-- key), name, class, level, covers = the dungeon ids it covers, as a set:
+-- only the chosen one once its runner chose }. A full run, or one gone
+-- from the board, has none.
+function LfgUpFor.Runners(listings, catalog, partition)
+    local runners = {}
+    local index
+    for index = 1, #(listings or {}) do
+        local listing = listings[index]
+        if listing.kind == "run" and type(listing.size) == "number" and type(listing.maxSize) == "number"
+            and listing.size < listing.maxSize
+        then
+            local covers = {}
+            if listing.runChosen ~= nil then
+                covers[listing.runChosen] = true
+            else
+                local covered = addon.LfgRun.Covers(listing.runRange, catalog)
+                local position
+                for position = 1, #covered do
+                    covers[covered[position].id] = true
+                end
+            end
+            local character = partition ~= nil and partition:GetCharacter(listing.id) or nil
+            local runner = (listing.members or {})[1] or {}
+            table.insert(runners, { key = listing.id, player = character ~= nil and character.player or listing.id,
+                name = listing.leader, class = runner.classToken, level = runner.level, covers = covers })
+        end
+    end
+    return runners
+end
 
 -- "Up for Shadowfang Keep · 3 players".
 function LfgUpFor.Title(purpose, count)
@@ -124,6 +160,9 @@ end
 --   altsOf     optional function(entry) -> the alts, each { key, name,
 --              whisper?, class, level, roles, online? }, of a willing
 --              player the partition doesn't hold (a stand-in's)
+--   runners    optional LfgUpFor.Runners: those whose run covers the
+--              listed dungeon come last, grayed, with runner = true and
+--              hint = RUNNER_TEXT, and aren't counted
 -- Returns nil for anything but a dungeon listing, else { title, count,
 -- entries }, each entry { player, label (alias or main), key (the
 -- character that posted), note, anything, best = the best-fit character,
@@ -235,7 +274,38 @@ function LfgUpFor.Section(inputs)
             end
         end
     end
+    local count = #entries
+    -- Runners whose run covers the listed dungeon: grayed, last, and not
+    -- counted.
+    local function covers(runner)
+        local id
+        for id in pairs(runner.covers) do
+            local dungeon = inputs.catalog ~= nil and inputs.catalog:Get(id) or nil
+            if dungeon ~= nil and dungeon.name == listing.purpose then
+                return true
+            end
+        end
+        return false
+    end
+    local runners = inputs.runners or {}
+    for index = 1, #runners do
+        local runner = runners[index]
+        -- By the partition's player, as the player and their party are left out.
+        local character = partition ~= nil and partition:GetCharacter(runner.key) or nil
+        local player = character ~= nil and character.player or runner.player
+        if covers(runner) and not excluded[player] and not seen[player] then
+            seen[player] = true
+            local best = { key = runner.key, name = runner.name, class = runner.class, level = runner.level,
+                roles = {}, state = LfgUpFor.GRAYED }
+            table.insert(entries, { player = player, label = runner.name, key = runner.key,
+                note = nil, anything = false, named = false, postedAt = 0, best = best, role = nil,
+                level = runner.level, grayed = true, runner = true, hint = LfgUpFor.RUNNER_TEXT, characters = {} })
+        end
+    end
     table.sort(entries, function(a, b)
+        if (a.runner == true) ~= (b.runner == true) then
+            return not a.runner
+        end
         if a.grayed ~= b.grayed then
             return not a.grayed
         end
@@ -250,7 +320,7 @@ function LfgUpFor.Section(inputs)
         end
         return tostring(a.player) < tostring(b.player)
     end)
-    return { title = LfgUpFor.Title(listing.purpose, #entries), count = #entries, entries = entries }
+    return { title = LfgUpFor.Title(listing.purpose, count), count = count, entries = entries }
 end
 
 -- The players `section` (LfgUpFor.Section's, or nil) shows, as a set, for

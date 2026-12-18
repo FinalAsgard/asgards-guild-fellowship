@@ -1744,6 +1744,8 @@ function Button:drawUpForCard(index, entry, y)
     local card = self:whoCard(index)
     local open = self.upForOpen ~= nil and self.upForOpen[entry.player] == true
     card.entry = entry
+    -- A runner's says what a run-through costs.
+    card.hint = entry.hint or LfgButton.UP_FOR_HINT
     card:ClearAllPoints()
     card:SetPoint("TOPLEFT", who, "TOPLEFT", Theme.SPACING.m, -y)
     card.name:SetText(self:classNamed(tostring(entry.label), entry.best and entry.best.class))

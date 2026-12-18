@@ -54,6 +54,8 @@ local Widgets = {
     HOLD_REPEAT = 0.08,
     SLIDER_HEIGHT = 16,
     ROLE_LABELS = { tank = "Tank", healer = "Healer", dps = "DPS" },
+    -- A runner on an Up for card: offering a run-through, no XP.
+    RUN_THROUGH_TEXT = "Run-through, no XP",
     -- Each role's icon (a Theme.TEXTURES name); "any" is a person.
     ROLE_ICONS = { tank = "shield", healer = "cross", dps = "sword", any = "person" },
 }
@@ -73,6 +75,10 @@ end
 -- icon and name, its level, and the player's note.
 function Widgets.UpForDetails(entry)
     local parts = {}
+    -- A runner (Run listing): no role, just that it's a run-through.
+    if entry.runner then
+        table.insert(parts, Widgets.RUN_THROUGH_TEXT)
+    end
     if entry.role ~= nil then
         table.insert(parts, Widgets.RoleIcon(entry.role) .. " " .. (Widgets.ROLE_LABELS[entry.role] or entry.role))
     end

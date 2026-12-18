@@ -2614,6 +2614,9 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     addon.lfgPage:ShowTab("relevant")
     test.assertTrue(addon.lfgPage.demandCard.shown)
     test.assertTrue(addon.lfgPage.demandCard.rows[1].shown)
+    -- The stand-in runs show apart on it, grayed, with what a run-through costs.
+    test.assertContains(addon.lfgPage.demandCard.rows[1].right.text, "runner")
+    test.assertEqual(addon.LfgUpFor.RUNNER_TEXT, addon.lfgPage.demandCard.rows[1].hint)
     local groups = addon.lfgBoard:Groups(world.time, current, {})
     test.assertEqual(5, #groups.relevant)
     test.assertEqual(2, #groups.other)

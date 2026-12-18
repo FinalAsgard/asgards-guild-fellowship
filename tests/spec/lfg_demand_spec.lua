@@ -109,3 +109,42 @@ test.test("demand: enough takes a tank, a healer and a DPS from three different 
     test.assertEqual("Enough people are up for Shadowfang Keep \226\128\148 start it?",
         addon.LfgDemand.EnoughText("Shadowfang Keep"))
 end)
+
+test.test("demand: runners show apart on a line players are up for, never as players or roles", function()
+    local _, addon = newGuild()
+    local runners = {
+        { key = "oldie", player = "oldie", name = "Oldie", level = 40, covers = { sfk = true, dm = true } },
+        -- Only Stratholme, which nobody's up for: no line for it.
+        { key = "farshot", player = "farshot", name = "Farshot", level = 60, covers = { strat = true } },
+        -- The player's own run: left out.
+        { key = "me", player = "me", name = "Me", level = 60, covers = { sfk = true } },
+    }
+    local heard = { { key = "cleric", dungeons = { "sfk" }, level = 20 } }
+    local index
+    for index = 1, #heard do
+        heard[index].player = heard[index].key
+    end
+    local lines = addon.LfgDemand.Lines({
+        heard = heard,
+        partition = nil,
+        members = {},
+        rolesOf = function()
+            return { "healer" }
+        end,
+        classRoles = function()
+            return { "dps" }
+        end,
+        catalog = addon.DungeonCatalog.Create({
+            { id = "dm", name = "The Deadmines", minLevel = 17, maxLevel = 24 },
+            { id = "sfk", name = "Shadowfang Keep", minLevel = 18, maxLevel = 26 },
+            { id = "strat", name = "Stratholme", minLevel = 58, maxLevel = 60 },
+        }),
+        selfKey = "me",
+        runners = runners,
+    })
+    test.assertEqual(1, #lines)
+    test.assertEqual("sfk", lines[1].id)
+    test.assertEqual(1, lines[1].count, "the runner isn't a player")
+    test.assertEqual(1, lines[1].runners)
+    test.assertFalse(lines[1].roles.tank, "a runner covers no role")
+end)
