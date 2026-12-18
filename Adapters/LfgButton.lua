@@ -597,6 +597,31 @@ function Button:buildDrawer()
     end)
     self.checkAskButton:SetWidth(half)
     self.checkAskButton:SetPoint("LEFT", self.checkWhoButton, "RIGHT", Theme.SPACING.xs, 0)
+    -- The Swap prompt: Swap and Not now, then Kick <Old> and Invite <New>,
+    -- in the same place, each on the leader's own click.
+    local function swapAction(name)
+        return function()
+            if owner.options[name] ~= nil then
+                owner.options[name]()
+            end
+        end
+    end
+    self.swapButton = ui:Button(drawer, "Swap", "primary", swapAction("onSwap"))
+    self.swapButton:SetWidth(half)
+    self.swapButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.swapNotNowButton = ui:Button(drawer, "Not now", "secondary", function()
+        owner:CloseDrawer(true)
+        if owner.options.onSwapNotNow ~= nil then
+            owner.options.onSwapNotNow()
+        end
+    end)
+    self.swapNotNowButton:SetWidth(half)
+    self.swapNotNowButton:SetPoint("LEFT", self.swapButton, "RIGHT", Theme.SPACING.xs, 0)
+    self.kickButton = ui:Button(drawer, "Kick", "secondary", swapAction("onSwapKick"))
+    self.kickButton:SetWidth(half)
+    self.kickButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.swapInviteButton = ui:Button(drawer, "Invite", "primary", swapAction("onSwapInvite"))
+    self.swapInviteButton:SetWidth(half)
 
     -- A nudge: the new group's card, its note, Ask to join as the role the
     -- player would take, then Ignore and Snooze.
@@ -933,7 +958,7 @@ end
 local function asks(kind)
     return kind == addon.LfgDrawerModel.ASK or kind == addon.LfgDrawerModel.GATE
         or kind == addon.LfgDrawerModel.SLOT or kind == addon.LfgDrawerModel.CHECK
-        or kind == addon.LfgDrawerModel.AVAILABLE_CHECK
+        or kind == addon.LfgDrawerModel.AVAILABLE_CHECK or kind == addon.LfgDrawerModel.SWAP
 end
 
 -- Redraws the drawer from the last view.
@@ -958,7 +983,7 @@ function Button:refreshDrawer()
         or "Your party", [addon.LfgDrawerModel.ASK] = "Open to the guild?",
         [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party",
         [addon.LfgDrawerModel.CHECK] = "Still looking?", [addon.LfgDrawerModel.NUDGE] = "New group for you",
-        [addon.LfgDrawerModel.AVAILABLE_CHECK] = "Still available?" }
+        [addon.LfgDrawerModel.AVAILABLE_CHECK] = "Still available?", [addon.LfgDrawerModel.SWAP] = "Swap?" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "Guild LFG"))
     drawer.forYou:SetText((view.count or 0) > 0 and (view.count .. " for you") or "")
     local nudge = kind == addon.LfgDrawerModel.NUDGE
@@ -978,6 +1003,7 @@ function Button:refreshDrawer()
         setShown(self.checkStopButton, false)
         setShown(self.checkWhoButton, false)
         setShown(self.checkAskButton, false)
+        self:showSwap(nil)
         drawer.slot:Hide()
         drawer.groupsLabel:Hide()
         drawer.groupsArea:Hide()
@@ -990,13 +1016,15 @@ function Button:refreshDrawer()
     -- slot, is a plain yes or no.
     local availableCheck = kind == addon.LfgDrawerModel.AVAILABLE_CHECK
     local check = kind == addon.LfgDrawerModel.CHECK or availableCheck
-    drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT
+    local swap = kind == addon.LfgDrawerModel.SWAP and top.swap or nil
+    drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT or swap and swap.text
         or kind == addon.LfgDrawerModel.GATE and LfgButton.GATE_TEXT or LfgButton.ASK_TEXT)
     setShown(drawer.question, asking)
     setShown(drawer.slotDetails, slot)
-    setShown(self.listButton, asking and not check)
-    setShown(self.notLookingButton, asking and not check)
-    setShown(self.snoozeButton, asking and not gate and not check)
+    setShown(self.listButton, asking and not check and not swap)
+    setShown(self.notLookingButton, asking and not check and not swap)
+    setShown(self.snoozeButton, asking and not gate and not check and not swap)
+    self:showSwap(swap)
     setShown(self.stillButton, check)
     setShown(self.checkStopButton, check)
     setShown(self.checkWhoButton, check and not availableCheck)
@@ -1032,9 +1060,10 @@ function Button:refreshDrawer()
     if asking then
         drawer.empty:Hide()
         drawer.fade:Hide()
-        -- The availability's check has one row of buttons, not two.
-        local height = check and LfgButton.CHECK_HEIGHT or LfgButton.DRAWER_HEIGHTS[kind]
-        if availableCheck then
+        -- The availability's check and the Swap prompt have one row of
+        -- buttons, not two.
+        local height = (check or swap) and LfgButton.CHECK_HEIGHT or LfgButton.DRAWER_HEIGHTS[kind]
+        if availableCheck or swap then
             height = height - addon.Widgets.BUTTON_HEIGHT - Theme.SPACING.xs
         end
         drawer:SetHeight(height + extraHeight(drawer.question, 2))
@@ -1058,6 +1087,38 @@ function Button:refreshDrawer()
     drawer.groupsArea:SetHeight(math.max(listed, 1))
     drawer:SetHeight(y + math.max(listed, 16) + pad)
     self:refreshToasts()
+end
+
+-- The Swap prompt's buttons for `swap` (the drawer model's), or none: Swap
+-- and Not now while it asks, then Kick <Old> (only while they're in the
+-- group, grayed once clicked) and Invite <New> (lit once the kick has had
+-- its head start, or at once with the old character gone).
+function Button:showSwap(swap)
+    local asking = swap ~= nil and swap.state == addon.LfgSwap.ASK
+    local swapping = swap ~= nil and not asking
+    setShown(self.swapButton, asking)
+    setShown(self.swapNotNowButton, asking)
+    if asking then
+        self.swapButton:SetLabel("Swap")
+        self.swapNotNowButton:SetLabel("Not now")
+    end
+    local buttons = swapping and swap.buttons or nil
+    local kick = buttons ~= nil and buttons.kick.shown
+    setShown(self.kickButton, kick)
+    setShown(self.swapInviteButton, swapping)
+    if not swapping then
+        return
+    end
+    self.swapInviteButton:ClearAllPoints()
+    if kick then
+        self.kickButton:SetLabel("Kick " .. tostring(swap.old.name))
+        self.kickButton:SetActive(buttons.kick.active)
+        self.swapInviteButton:SetPoint("LEFT", self.kickButton, "RIGHT", Theme.SPACING.xs, 0)
+    else
+        self.swapInviteButton:SetPoint("TOPLEFT", self.drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    end
+    self.swapInviteButton:SetLabel("Invite " .. tostring(swap.new.name))
+    self.swapInviteButton:SetActive(buttons ~= nil and buttons.invite.active)
 end
 
 -- The nudge from `card` (LfgDrawerModel's): the group, its note, and Ask
@@ -2173,7 +2234,8 @@ function Button:refreshNearby()
     local hidden = { drawer.slot, drawer.groupsLabel, drawer.groupsArea, drawer.fade, drawer.empty, drawer.question,
         drawer.slotDetails, self.listButton, self.notLookingButton, self.snoozeButton, self.stillButton,
         self.checkStopButton, self.checkWhoButton, self.checkAskButton, drawer.nudgeCard, drawer.nudgeNote,
-        self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton }
+        self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton, self.swapButton, self.swapNotNowButton,
+        self.kickButton, self.swapInviteButton }
     local index
     for index = 1, #hidden do
         hidden[index]:Hide()

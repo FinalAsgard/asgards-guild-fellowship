@@ -2623,6 +2623,18 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     click(button.toasts[1].invite)
     test.assertEqual(nil, invited)
     click(button.listButton)
+    -- Then the stand-in Swap prompt: Swap, Kick and Invite remove and
+    -- invite nobody.
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertEqual("Tankard switched to Tankardalt. Swap them in?", button.drawer.question.text)
+    click(button.swapButton)
+    test.assertEqual("Kick Tankard", button.kickButton.label.text)
+    click(button.kickButton)
+    test.assertContains(table.concat(world.messages, "\n"), "Tankard is a stand-in; nobody was removed.")
+    fixtures.runTimers(world, addon.LfgSwap.KICK_DELAY)
+    click(button.swapInviteButton)
+    test.assertEqual(nil, invited)
     test.assertEqual(nil, button.view.glow)
     -- Not even once the stand-ins' requests would expire. (Guild sync
     -- goes on as usual.)
@@ -2679,10 +2691,123 @@ test.test("Forever /agfdev lfgtest adds available guildmates, and asks \"still a
     end
     test.assertEqual(1, notes)
     test.assertEqual(1, shared)
-    -- Once the stand-in slot question is answered, the check shows.
+    -- Once the stand-in slot question and Swap prompt are answered, the
+    -- check shows.
     click(button.listButton)
+    click(button.swapNotNowButton)
     test.assertTrue(button.view.flash)
     test.assertEqual("availcheck", button.view.top.kind)
+end)
+
+-- The Swap prompt ----------------------------------------------------------------------
+
+-- On `addon`, Zap Arcane becomes Hammer Smith's alt (one player).
+local function zapIsHammersAlt(addon)
+    local _, partition, normalizer = addon.rosterController:QuietContext()
+    local hammer = partition:GetCharacter(normalizer:Key("Hammer Smith"))
+    local service = addon.PlayerService.Create(partition, { normalizer = normalizer })
+    test.assertTrue(service:SetMainPlayer(normalizer:Key("Zap Arcane"), hammer.player))
+end
+
+local function offline(world, name)
+    fixtures.fire(world, "CHAT_MSG_SYSTEM", name .. " has gone offline.")
+end
+
+local function online(world, name)
+    fixtures.fire(world, "CHAT_MSG_SYSTEM", "|Hplayer:" .. name .. "|h[" .. name .. "]|h has come online.")
+end
+
+test.test("Forever Swap: a member back on their alt asks the leader; Not now leaves the group be", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    local button = addon.lfgButton
+    local kicked, invited = {}, {}
+    tool.environment.UninviteUnit = function(name) table.insert(kicked, name) end
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) table.insert(invited, name) end }
+
+    -- The same character back: nothing.
+    offline(tool, "Hammer Smith")
+    online(tool, "Hammer Smith")
+    test.assertFalse(button.view.top.kind == "swap")
+
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    test.assertTrue(button:DrawerOpen())
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertEqual("orange", button.view.glow)
+    test.assertContains(button.drawer.question.text, "Hammer switched to Zap")
+    test.assertTrue(button.swapButton.shown and button.swapNotNowButton.shown)
+
+    click(button.swapNotNowButton)
+    test.assertFalse(button.view.top.kind == "swap")
+    test.assertEqual(0, #kicked + #invited)
+
+    -- Again, and Swap: Kick while Hammer's still in the group, then Invite.
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    test.assertTrue(button.kickButton.shown)
+    test.assertEqual("Kick Hammer", button.kickButton.label.text)
+    test.assertTrue(button.kickButton.active ~= false)
+    test.assertEqual(false, button.swapInviteButton.active)
+    click(button.kickButton)
+    test.assertEqual("Hammer", kicked[1])
+    test.assertEqual(false, button.kickButton.active)
+    test.assertEqual(false, button.swapInviteButton.active)
+    fixtures.runTimers(tool, addon.LfgSwap.KICK_DELAY)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+    click(button.swapInviteButton)
+    test.assertEqual("Zap Arcane", invited[1])
+    test.assertFalse(button.view.top.kind == "swap")
+end)
+
+test.test("Forever Swap: with the old character gone, Invite is lit; a refused kick stays usable", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    local button = addon.lfgButton
+
+    -- Hammer is already out of the group when Zap logs in.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Tool Box")
+    offline(tool, "Hammer Smith")
+    partyUp(tool, { "Tool Box", "Stranger Danger" }, "Tool Box")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    test.assertFalse(button.kickButton.shown)
+    test.assertTrue(button.swapInviteButton.shown)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+    click(button.swapNotNowButton)
+
+    -- The game refuses the kick: the add-on says so, and Kick stays usable.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Tool Box")
+    tool.environment.UninviteUnit = function() error("blocked") end
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    click(button.kickButton)
+    test.assertContains(table.concat(tool.messages, "\n"), "didn't let the add-on remove Hammer")
+    test.assertTrue(button.kickButton.active ~= false)
+end)
+
+test.test("Forever Swap: only the group's leader is asked, and the new one when the leader switched", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    local button = addon.lfgButton
+
+    -- Hammer leads; Tool's add-on sees the switch but doesn't ask.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Hammer Smith")
+    offline(tool, "Hammer Smith")
+    -- Hammer logged out: the game hands the lead to Tool.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Tool Box")
+    online(tool, "Zap Arcane")
+    test.assertEqual("swap", button.view.top.kind)
+
+    -- Had Tool not been handed the lead, nothing would show.
+    click(button.swapNotNowButton)
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Stranger Danger")
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    test.assertFalse(button.view.top.kind == "swap")
 end)
 
 -- Playing parties --------------------------------------------------------------------

@@ -103,6 +103,7 @@ local MANIFEST_FILES = {
     "Core/LfgQuickStart.lua",
     "Core/LfgKeepAlive.lua",
     "Core/LfgAvailability.lua",
+    "Core/LfgSwap.lua",
     "Core/LfgNudgePolicy.lua",
     "Core/ZoneLevels.lua",
     "Core/MajorCities.lua",

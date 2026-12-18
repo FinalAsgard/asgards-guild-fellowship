@@ -2073,6 +2073,21 @@ if clientProfile.supported then
         onStopAvailable = function()
             lfgJoin.endAvailable()
         end,
+        -- The Swap prompt's buttons.
+        onSwap = function()
+            lfgJoin.swap:Swap()
+            lfgRefresh()
+        end,
+        onSwapNotNow = function()
+            lfgJoin.swap:NotNow()
+            lfgRefresh()
+        end,
+        onSwapKick = function()
+            lfgJoin.swapKick()
+        end,
+        onSwapInvite = function()
+            lfgJoin.swapInvite()
+        end,
         onStillAvailable = function()
             local state = lfgJoin.availableState()
             state.checking = false
@@ -2922,6 +2937,112 @@ if clientProfile.supported then
         return { dungeons = addon.LfgAvailability.Dungeons(lfgJoin.dungeonCatalog(), levels),
             current = lfgJoin.available:Choice() }
     end
+    -- The Swap prompt (LfgSwap): a group member logs out and the same
+    -- player logs in on another character; the group's leader is asked to
+    -- swap them in, then kicks and invites on their own clicks.
+    lfgJoin.swap = addon.LfgSwap.Create()
+    -- `key`'s Fellowship player (its id), or the key when no profile has it.
+    function lfgJoin.playerOf(key)
+        local _, partition = rosterController:QuietContext()
+        local character = partition ~= nil and key ~= nil and partition:GetCharacter(key) or nil
+        return character ~= nil and character.player or key
+    end
+    -- The group member who is character `key` (not the player), or nil.
+    function lfgJoin.groupMemberOf(key)
+        if key == nil or not client:IsInGroup() then
+            return nil
+        end
+        local members = lfgMembers()
+        local index
+        for index = 1, #members do
+            if not members[index].isPlayer and lfgKeyOf(members[index]) == key then
+                return members[index]
+            end
+        end
+        return nil
+    end
+    -- Guildmate `name` logged out: a group member's logout is remembered.
+    function lfgJoin.swapOffline(name)
+        local key = keyOfSender(name)
+        local member = lfgJoin.groupMemberOf(key)
+        if member ~= nil then
+            lfgJoin.swap:OnOffline({ key = key, name = member.name, fullName = member.fullName,
+                player = lfgJoin.playerOf(key) }, client:Timestamp())
+        end
+    end
+    -- Guildmate `name` logged in: on another character of a member who just
+    -- logged out, the leader is asked (the drawer opens on it).
+    function lfgJoin.swapOnline(name)
+        local key = keyOfSender(name)
+        if key == nil or not client:IsInGroup() then
+            return
+        end
+        local prompt = lfgJoin.swap:OnOnline({ key = key, name = string.match(name, "^[^%-]+") or name,
+            fullName = name, player = lfgJoin.playerOf(key) }, client:Timestamp())
+        if prompt ~= nil and client:IsGroupLeader() then
+            lfgRefresh()
+            if lfgButton ~= nil and lfgButton:IsShowing() then
+                lfgButton:OpenDrawer()
+            end
+        end
+    end
+    -- The drawer's prompt, for the group's leader only, or nil.
+    function lfgJoin.swapFacts()
+        local swap = lfgJoin.swap
+        local prompt = swap:Prompt()
+        -- Once kicked, a party of two is gone, but Invite still waits.
+        local leading = client:IsInGroup() and client:IsGroupLeader() or prompt ~= nil and prompt.kickedAt ~= nil
+        if prompt == nil or not prompt.standIn and not leading then
+            return nil
+        end
+        local oldInGroup
+        if prompt.standIn then
+            oldInGroup = prompt.kickedAt == nil
+        else
+            oldInGroup = lfgJoin.groupMemberOf(prompt.old.key) ~= nil
+        end
+        return { text = addon.LfgSwap.Text(prompt), state = prompt.state, old = prompt.old, new = prompt.new,
+            buttons = swap:Buttons(oldInGroup, client:Timestamp()) }
+    end
+    function lfgJoin.swapKick()
+        local swap = lfgJoin.swap
+        local prompt = swap:Prompt()
+        if prompt == nil then
+            return
+        end
+        if prompt.standIn then
+            rosterController:Print(tostring(prompt.old.name) .. " is a stand-in; nobody was removed.")
+            swap:Kicked(client:Timestamp())
+        elseif client:UninviteFromParty(prompt.old.fullName or prompt.old.name) then
+            swap:Kicked(client:Timestamp())
+        else
+            -- Best guess: the game lets the leader's click remove them. If it
+            -- doesn't, Kick stays, and the leader can do it themselves.
+            rosterController:Print("The game didn't let the add-on remove " .. tostring(prompt.old.name) ..
+                ". Remove them from the group yourself, then press Invite.")
+        end
+        lfgRefresh()
+        -- Invite lights up once the kick has had its head start.
+        client:After(addon.LfgSwap.KICK_DELAY, function()
+            lfgRefresh()
+        end)
+    end
+    function lfgJoin.swapInvite()
+        local swap = lfgJoin.swap
+        local prompt = swap:Prompt()
+        if prompt == nil then
+            return
+        end
+        if prompt.standIn then
+            rosterController:Print(tostring(prompt.new.name) .. " is a stand-in; no invite was sent.")
+            swap:Invited()
+        elseif client:InviteToParty(prompt.new.fullName or prompt.new.name) then
+            swap:Invited()
+        else
+            rosterController:Print("Couldn't invite " .. tostring(prompt.new.name) .. ". Try inviting them yourself.")
+        end
+        lfgRefresh()
+    end
     -- The Fellowship's members for Nearby, Who might join and Find
     -- guildmates: our guild's live roster, plus, while linked, the other
     -- guilds' members, each in the zone of the map their shared location
@@ -3405,6 +3526,7 @@ if clientProfile.supported then
             -- Start a group's line: the player's level and zone.
             player = { level = client:GetPlayerLevel(), zone = (client:GetZone() or {}).name },
             check = lfgJoin.check(),
+            swap = lfgJoin.swapFacts(),
             available = lfgJoin.availableStrip(),
             availableCheck = lfgJoin.availableCheck(),
             -- A group's star: starred friends in it (Top 5 or pinned).
@@ -3583,6 +3705,12 @@ if clientProfile.supported then
         -- Joined a party: no longer available.
         if inGroup and lfgJoin.available:IsActive() then
             lfgJoin.endAvailable()
+        end
+        -- Out of the group: nothing to swap, unless the leader's Kick just
+        -- emptied a party of two and Invite is still to come.
+        local prompt = lfgJoin.swap:Prompt() or {}
+        if not inGroup and not prompt.standIn and prompt.kickedAt == nil then
+            lfgJoin.swap:Forget()
         end
         local leaderKey
         local size, guildmates, outsiders = 0, 0, 0
@@ -3906,8 +4034,8 @@ if clientProfile.supported then
     -- them is ever sent.
     if addon.Identity.isDev then
         router:Register("lfgtest", "fill the Guild LFG Board with stand-in listings and available guildmates," ..
-            " and show a stand-in slot question, Ask to join request and, while you're available, its" ..
-            " \"still available?\" check; nothing is sent", function()
+            " and show a stand-in slot question, Swap prompt, Ask to join request and, while you're available," ..
+            " its \"still available?\" check; nothing is sent", function()
             local now = client:Timestamp() or 0
             local current, alts = lfgCharacters()
             local listings, why = addon.LfgStandIns.Listings({ level = current.level, alt = alts[1], alts = alts,
@@ -3929,6 +4057,9 @@ if clientProfile.supported then
             if lfgJoin.available:IsActive() then
                 lfgJoin.availableState().checking = true
             end
+            -- A stand-in Swap prompt: never kicks or invites anyone.
+            lfgJoin.swap:StandIn({ key = addon.LfgStandIns.PREFIX .. "old", name = "Tankard" },
+                { key = addon.LfgStandIns.PREFIX .. "new", name = "Tankardalt" })
             rosterController:Print(#listings .. " stand-in listings are on your Guild LFG Board for " ..
                 math.floor(addon.LfgBoard.STALE_SECONDS / 60) .. " minutes, with a stand-in slot question and" ..
                 " Ask to join request." .. (why and (" Left out: " .. why .. ".") or ""))
@@ -9353,7 +9484,12 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             dropLocationOf(name)
         end
         if kind == "offline" then
+            -- A group member's logout first, before the party is looked at
+            -- again.
+            lfgJoin.swapOffline(name)
             lfgOnOffline(name)
+        elseif kind == "online" then
+            lfgJoin.swapOnline(name)
         end
         if kind == "notFound" then
             return
