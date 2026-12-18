@@ -2660,6 +2660,31 @@ test.test("Forever the release build has no lfgtest command", function()
     test.assertFalse(string.find(table.concat(world.messages, "\n"), "lfgtest", 1, true) ~= nil)
 end)
 
+test.test("Forever /agfdev lfgtest adds available guildmates, and asks \"still available?\" now", function()
+    local world, addon = login(fixtures.newChannel(), "Tool Box", "AsgardsGuildFellowshipDev")
+    local button = addon.lfgButton
+    local posted = button.options.onPostAvailable({ anything = true })
+    test.assertTrue(posted)
+
+    fixtures.slash(world, "lfgtest")
+
+    local heard = addon.lfgHeardAvailable:List(world.time)
+    test.assertEqual(3, #heard)
+    test.assertTrue(addon.LfgStandIns.IsStandIn(heard[1].key))
+    local notes, shared = 0, 0
+    local _, entry
+    for _, entry in ipairs(heard) do
+        notes = notes + (entry.note ~= nil and 1 or 0)
+        shared = shared + (entry.shared and 1 or 0)
+    end
+    test.assertEqual(1, notes)
+    test.assertEqual(1, shared)
+    -- Once the stand-in slot question is answered, the check shows.
+    click(button.listButton)
+    test.assertTrue(button.view.flash)
+    test.assertEqual("availcheck", button.view.top.kind)
+end)
+
 -- Playing parties --------------------------------------------------------------------
 
 test.test("Forever an unlisted party with a guildmate shows as Playing on the guild's boards until it's opened", function()

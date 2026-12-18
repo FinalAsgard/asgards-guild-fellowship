@@ -154,6 +154,29 @@ function LfgStandIns.Candidates(listing)
     return rows
 end
 
+-- Stand-in guildmates' availabilities around `level`, from `dungeons` (a
+-- DungeonCatalog, optional): one for a dungeon that fits, one for anything
+-- in range with a note who'd switch to an alt, and one shared with
+-- partners. Returns { { key, sender, message } }, as LfgAvailability.Heard
+-- takes them.
+function LfgStandIns.Availabilities(level, dungeons)
+    level = type(level) == "number" and level or 1
+    local fitting = dungeons and dungeons:Split(level) or {}
+    local list = {}
+    local function add(slot, fields)
+        fields.l = level
+        fields.c = CLASSES[slot]
+        table.insert(list, { key = LfgStandIns.PREFIX .. "avail" .. #list + 1, sender = NAMES[slot] .. "-StandIn",
+            message = addon.LfgProtocol.Available(fields) })
+    end
+    if fitting[1] ~= nil then
+        add(1, { d = { fitting[1].id } })
+    end
+    add(2, { an = true, no = "need the boots", al = true })
+    add(3, { an = true, sh = true })
+    return list
+end
+
 -- A stand-in Ask to join request, for the leader's toast.
 function LfgStandIns.Request()
     return { key = LfgStandIns.PREFIX .. "asker", sender = "Brightleaf-StandIn", name = "Brightleaf",

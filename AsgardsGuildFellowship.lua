@@ -2062,6 +2062,23 @@ if clientProfile.supported then
             state.since = client:Timestamp()
             lfgRefresh()
         end,
+        -- I'm available: its form, posting it, Stop, and its keep-alive
+        -- check's Still available (ask again later).
+        availableForm = function()
+            return lfgJoin.availableForm()
+        end,
+        onPostAvailable = function(choice)
+            return lfgJoin.postAvailable(choice)
+        end,
+        onStopAvailable = function()
+            lfgJoin.endAvailable()
+        end,
+        onStillAvailable = function()
+            local state = lfgJoin.availableState()
+            state.checking = false
+            state.since = client:Timestamp()
+            lfgRefresh()
+        end,
         quickStart = function()
             return lfgJoin.quickStart()
         end,
@@ -2268,7 +2285,9 @@ if clientProfile.supported then
     -- Drops the board's partner groups from guilds no longer connected
     -- (or all of them, off the Greater channel). True when any went.
     function lfgJoin.keepPartners()
-        return lfgBoard:KeepPartners((lfgJoin.partnerGuilds(lfgJoin.partnerState())))
+        local guilds = (lfgJoin.partnerGuilds(lfgJoin.partnerState()))
+        local dropped = lfgJoin.heardAvailable ~= nil and lfgJoin.heardAvailable:KeepPartners(guilds)
+        return lfgBoard:KeepPartners(guilds) or dropped
     end
     -- The partner guilds the player hid, { [guild] = when }: on this
     -- account only, never synced.
@@ -2750,6 +2769,158 @@ if clientProfile.supported then
             return a.name < b.name
         end)
         return current, alts
+    end
+    -- I'm available (LfgAvailability): the player's own, announced when
+    -- it's posted and every HEARTBEAT_SECONDS while it lasts (in combat it
+    -- waits, as the listing does), and the ones heard from guildmates. It
+    -- reaches the guild and linked guilds always, partners only when shared
+    -- (LfgReach). It ends on Stop or joining a party; logging off, guildmates'
+    -- add-ons drop it (lfgOnOffline).
+    lfgJoin.available = addon.LfgAvailability.Create()
+    lfgJoin.heardAvailable = addon.LfgAvailability.Heard()
+    function lfgJoin.dungeonCatalog()
+        return addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
+    end
+    function lfgJoin.availableToPartners(message)
+        local own, state = lfgJoin.available, lfgJoin.partnerState()
+        local action = addon.LfgReach.AvailabilityToPartners({
+            on = message.t == addon.LfgProtocol.TYPE_AVAILABLE and own:IsActive(),
+            shared = own:Shared(),
+            joined = state ~= nil and state.on,
+            connected = state ~= nil and state.connected or 0,
+        }, lfgJoin.availablePartnersSent ~= nil)
+        local now = client:Timestamp() or 0
+        if action == addon.LfgReach.SEND then
+            local fingerprint = addon.LfgProtocol.Fingerprint(message)
+            if addon.LfgReach.PartnersDue(fingerprint, lfgJoin.availablePartnersSent, now)
+                and comm:BroadcastGreater(message)
+            then
+                lfgJoin.availablePartnersSent = { fingerprint = fingerprint, at = now }
+            end
+        elseif action == addon.LfgReach.END then
+            local ended = message
+            if message.t ~= addon.LfgProtocol.TYPE_AVAILABLE_END then
+                ended = addon.LfgProtocol.AvailableEnd()
+                ended.g = message.g
+            end
+            comm:BroadcastGreater(ended)
+            lfgJoin.availablePartnersSent = nil
+        end
+    end
+    -- Sends an availability message (or its end), naming our guild; in
+    -- combat it waits, and a newer one replaces it.
+    function lfgJoin.sendAvailable(message)
+        local guild = client:GetGuildIdentity()
+        if guild ~= nil then
+            message.g = guild.name
+        end
+        if comm:IsBusy() then
+            lfgJoin.availableWaiting = message
+            if not lfgJoin.availableFlushing then
+                lfgJoin.availableFlushing = client:After(2, lfgJoin.flushAvailable)
+            end
+            return
+        end
+        comm:BroadcastLfg(message)
+        if addon.LfgReach.Outgoing(message.t, lfgJoin.linked()).fellowship then
+            comm:BroadcastChannel(message, addon.Comm.PRIORITY_NORMAL)
+        end
+        lfgJoin.availableToPartners(message)
+    end
+    function lfgJoin.flushAvailable()
+        lfgJoin.availableFlushing = false
+        local message = lfgJoin.availableWaiting
+        lfgJoin.availableWaiting = nil
+        if message ~= nil then
+            lfgJoin.sendAvailable(message)
+        end
+    end
+    function lfgJoin.announceAvailable()
+        local message = lfgJoin.available:Message(client:GetPlayerLevel(), client:GetPlayerClass())
+        if message ~= nil then
+            lfgJoin.sendAvailable(message)
+        end
+    end
+    -- The keep-alive check's state, fresh for each post: when it last
+    -- asked (or the post), and whether it waits for an answer.
+    function lfgJoin.availableState()
+        local own = lfgJoin.available
+        local state = lfgJoin.availableKeepAlive
+        if state == nil or state.post ~= own:Instance() then
+            state = { post = own:Instance(), since = own:StartedAt(), checking = false }
+            lfgJoin.availableKeepAlive = state
+        end
+        return state
+    end
+    function lfgJoin.availableTick()
+        lfgJoin.availableHeartbeat = false
+        if not lfgJoin.available:IsActive() then
+            return
+        end
+        -- It never runs out: now and then "still available?", the icon
+        -- flashing until it's answered.
+        local state = lfgJoin.availableState()
+        if not state.checking and addon.LfgKeepAlive.Due({ kind = addon.LfgKeepAlive.AVAILABLE, since = state.since,
+            now = client:Timestamp() })
+        then
+            state.checking = true
+            lfgRefresh()
+        end
+        lfgJoin.announceAvailable()
+        lfgJoin.availableHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgJoin.availableTick)
+    end
+    -- Posts the form's choice (replacing one that's on): true, or false and
+    -- why not.
+    function lfgJoin.postAvailable(choice)
+        if client:IsInGroup() then
+            return false, "you're in a party"
+        end
+        local posted, reason = lfgJoin.available:Post(choice, client:Timestamp() or 0)
+        if not posted then
+            return false, reason
+        end
+        lfgJoin.announceAvailable()
+        if not lfgJoin.availableHeartbeat then
+            lfgJoin.availableHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgJoin.availableTick)
+        end
+        lfgRefresh()
+        return true
+    end
+    -- Ends it (Stop, or a party): guildmates hear at once.
+    function lfgJoin.endAvailable()
+        if lfgJoin.available:End() then
+            lfgJoin.sendAvailable(addon.LfgProtocol.AvailableEnd())
+        end
+        lfgJoin.availableKeepAlive = nil
+        lfgRefresh()
+    end
+    -- The drawer's strip while it's on ({ label }), or nil.
+    function lfgJoin.availableStrip()
+        local choice = lfgJoin.available:Choice()
+        if choice == nil then
+            return nil
+        end
+        return { label = addon.LfgAvailability.Label(choice, lfgJoin.dungeonCatalog()) }
+    end
+    -- The "still available?" check while it waits ({ text }), or nil.
+    function lfgJoin.availableCheck()
+        local strip = lfgJoin.availableStrip()
+        if strip == nil or not lfgJoin.availableState().checking then
+            return nil
+        end
+        return { text = addon.LfgKeepAlive.AvailableText(strip.label) }
+    end
+    -- The form's facts: the dungeons any of the player's characters fit,
+    -- and the availability that's on, to start from.
+    function lfgJoin.availableForm()
+        local current, alts = lfgCharacters()
+        local levels = { current.level }
+        local index
+        for index = 1, #alts do
+            table.insert(levels, alts[index].level)
+        end
+        return { dungeons = addon.LfgAvailability.Dungeons(lfgJoin.dungeonCatalog(), levels),
+            current = lfgJoin.available:Choice() }
     end
     -- The Fellowship's members for Nearby, Who might join and Find
     -- guildmates: our guild's live roster, plus, while linked, the other
@@ -3234,6 +3405,8 @@ if clientProfile.supported then
             -- Start a group's line: the player's level and zone.
             player = { level = client:GetPlayerLevel(), zone = (client:GetZone() or {}).name },
             check = lfgJoin.check(),
+            available = lfgJoin.availableStrip(),
+            availableCheck = lfgJoin.availableCheck(),
             -- A group's star: starred friends in it (Top 5 or pinned).
             isFriend = function(name)
                 local key = keyOfSender(name)
@@ -3407,6 +3580,10 @@ if clientProfile.supported then
     lfgOnParty = function()
         local now = client:Timestamp() or 0
         local inGroup = client:IsInGroup()
+        -- Joined a party: no longer available.
+        if inGroup and lfgJoin.available:IsActive() then
+            lfgJoin.endAvailable()
+        end
         local leaderKey
         local size, guildmates, outsiders = 0, 0, 0
         local guildLed = true
@@ -3623,6 +3800,8 @@ if clientProfile.supported then
         if key ~= nil and lfgBoard:Get(key, client:Timestamp()) ~= nil then
             lfgBoard:OnEnd(key, true)
         end
+        -- Logged off: no longer available.
+        lfgJoin.heardAvailable:OnEnd(key)
         if client:IsInGroup() then
             lfgOnParty()
         else
@@ -3726,8 +3905,9 @@ if clientProfile.supported then
     -- question and Ask to join request show on the button; nothing about
     -- them is ever sent.
     if addon.Identity.isDev then
-        router:Register("lfgtest", "fill the Guild LFG Board with stand-in listings, and show a stand-in" ..
-            " slot question and Ask to join request; nothing is sent", function()
+        router:Register("lfgtest", "fill the Guild LFG Board with stand-in listings and available guildmates," ..
+            " and show a stand-in slot question, Ask to join request and, while you're available, its" ..
+            " \"still available?\" check; nothing is sent", function()
             local now = client:Timestamp() or 0
             local current, alts = lfgCharacters()
             local listings, why = addon.LfgStandIns.Listings({ level = current.level, alt = alts[1], alts = alts,
@@ -3739,6 +3919,16 @@ if clientProfile.supported then
             lfgJoin.standInSlot = true
             lfgJoin.standInCandidates = true
             lfgJoin.requests:Add(addon.LfgStandIns.Request(), now)
+            -- Guildmates who say they're available; and, while the player
+            -- is, "still available?" now rather than in an hour.
+            local available = addon.LfgStandIns.Availabilities(current.level, lfgJoin.dungeonCatalog())
+            for index = 1, #available do
+                lfgJoin.heardAvailable:OnPost(available[index].message, available[index].key, available[index].sender,
+                    nil, now)
+            end
+            if lfgJoin.available:IsActive() then
+                lfgJoin.availableState().checking = true
+            end
             rosterController:Print(#listings .. " stand-in listings are on your Guild LFG Board for " ..
                 math.floor(addon.LfgBoard.STALE_SECONDS / 60) .. " minutes, with a stand-in slot question and" ..
                 " Ask to join request." .. (why and (" Left out: " .. why .. ".") or ""))
@@ -4246,6 +4436,14 @@ if clientProfile.supported then
             end
         elseif message.t == addon.LfgProtocol.TYPE_ANSWER then
             lfgBoard:OnAnswer(senderKey, message.a)
+        elseif message.t == addon.LfgProtocol.TYPE_AVAILABLE then
+            -- One a player: their other characters' go.
+            local _, partition = rosterController:QuietContext()
+            local character = partition ~= nil and partition:GetCharacter(senderKey) or nil
+            lfgJoin.heardAvailable:OnPost(message, senderKey, sender, character and character.player or nil, now,
+                scope, guild)
+        elseif message.t == addon.LfgProtocol.TYPE_AVAILABLE_END then
+            lfgJoin.heardAvailable:OnEnd(senderKey)
         else
             lfgBoard:OnEnd(senderKey, message.lf == true)
         end
@@ -9280,6 +9478,8 @@ addon.promotions = promotions
 addon.lfgListing = lfgListing
 addon.lfgBoard = lfgBoard
 addon.lfgTrigger = lfgTrigger
+addon.lfgAvailable = lfgJoin.available
+addon.lfgHeardAvailable = lfgJoin.heardAvailable
 addon.cardSync = cardSync
 addon.officerAuthority = officerAuthority
 addon.router = router

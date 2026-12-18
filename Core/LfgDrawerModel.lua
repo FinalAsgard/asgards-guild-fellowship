@@ -32,6 +32,8 @@ local LfgDrawerModel = {
     SLOT = "slot",
     -- The keep-alive check: still looking?
     CHECK = "check",
+    -- The availability's keep-alive check: still available?
+    AVAILABLE_CHECK = "availcheck",
     -- A nudge: a new group that fits the player.
     NUDGE = "nudge",
 }
@@ -175,6 +177,11 @@ end
 --             stars
 --   check     the keep-alive check while it waits for an answer ({ text }:
 --             "You're in Westfall, listed for Duskwood."), or nil
+--   available the player's availability while it's on ({ label: what it's
+--             for }), shown as Start a group's "You're available for …"
+--             strip, or nil
+--   availableCheck the availability's keep-alive check while it waits for
+--             an answer ({ text }), or nil
 --   nudge     the listing the player is being nudged about, or nil
 --   headings  whether the groups' sections carry headings (2+ guilds are
 --             linked); without it the drawer looks as it always has
@@ -266,6 +273,8 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.SLOT, party = facts.party }
     elseif facts.check ~= nil and facts.party ~= nil then
         top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
+    elseif facts.availableCheck ~= nil and facts.party == nil then
+        top = { kind = LfgDrawerModel.AVAILABLE_CHECK, check = facts.availableCheck }
     elseif facts.nudge ~= nil then
         local listing = facts.nudge
         top = { kind = LfgDrawerModel.NUDGE, card = { listing = listing, tiles = LfgDrawerModel.Tiles(listing),
@@ -276,7 +285,7 @@ function Model:Update(facts)
     elseif facts.party ~= nil then
         top = { kind = LfgDrawerModel.PARTY, party = facts.party }
     else
-        top = { kind = LfgDrawerModel.START, player = facts.player or {} }
+        top = { kind = LfgDrawerModel.START, player = facts.player or {}, available = facts.available }
     end
     if top.party ~= nil then
         top.tiles = LfgDrawerModel.Tiles(top.party)
@@ -302,7 +311,8 @@ function Model:Update(facts)
     local party = facts.party
     local full = party ~= nil and party.solo ~= true and type(party.size) == "number"
         and type(party.maxSize) == "number" and party.size >= party.maxSize
-    return { count = #relevant, countMuted = full or nil, glow = glow, flash = facts.check ~= nil or nil,
+    local flash = facts.check ~= nil or (facts.availableCheck ~= nil and facts.party == nil)
+    return { count = #relevant, countMuted = full or nil, glow = glow, flash = flash or nil,
         fresh = fresh, top = top, cards = cards, sections = sections,
         requests = facts.requests or {} }
 end

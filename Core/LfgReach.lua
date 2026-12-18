@@ -1,9 +1,10 @@
 local _, addon = ...
 
 -- Who hears the Guild LFG Board's messages, and what a heard one is.
--- Outgoing, a message always goes to the guild; listings, their ends and
--- Playing parties also go over the Fellowship's channel while 2+ guilds are
--- linked, so every linked guild's board shows them. A listing its leader
+-- Outgoing, a message always goes to the guild; listings, their ends,
+-- Playing parties and availabilities also go over the Fellowship's channel
+-- while 2+ guilds are linked, so every linked guild's board shows them. An
+-- availability reaches partners only when its player shares it. A listing its leader
 -- shares with partners also goes over the Greater Fellowship's public
 -- channel, but only while it's open with room and we have a connected
 -- partner (see Shared, ToPartners); Playing parties never do. Incoming, a
@@ -36,17 +37,23 @@ local LfgReach = {
 }
 addon.LfgReach = LfgReach
 
--- The types that go over the Fellowship's channel too while linked.
+-- The types that go over the Fellowship's channel too while linked:
+-- availability always reaches linked guilds.
 local FELLOWSHIP_TYPES = {
     ["lfg-listing"] = true,
     ["lfg-end"] = true,
     ["lfg-party"] = true,
+    ["lfg-avail"] = true,
+    ["lfg-avail-end"] = true,
 }
 
--- The types partners hear: listings and their ends, never Playing parties.
+-- The types partners hear: listings and their ends, and availabilities
+-- their players share (see AvailabilityToPartners), never Playing parties.
 local GREATER_TYPES = {
     ["lfg-listing"] = true,
     ["lfg-end"] = true,
+    ["lfg-avail"] = true,
+    ["lfg-avail-end"] = true,
 }
 
 -- Where a message of type `messageType` goes: { guild = true, fellowship =
@@ -76,6 +83,25 @@ function LfgReach.ToPartners(messageType, facts, sent)
         return LfgReach.SEND
     end
     if sent == true and FELLOWSHIP_TYPES[messageType] == true then
+        return LfgReach.END
+    end
+    return nil
+end
+
+-- What goes to partners for the player's availability: SEND while it's on
+-- and shared, we've joined the Greater Fellowship and a partner is
+-- connected; END when partners hold it (`sent`) and that's stopped (it
+-- ended, or is no longer shared); else nil. facts: { on = it's on, shared,
+-- joined = the Join switch, connected = how many partner Fellowships are
+-- connected }. Unlike a listing, it never waits for room.
+function LfgReach.AvailabilityToPartners(facts, sent)
+    facts = facts or {}
+    if facts.on == true and facts.shared == true and facts.joined == true and type(facts.connected) == "number"
+        and facts.connected >= 1
+    then
+        return LfgReach.SEND
+    end
+    if sent == true then
         return LfgReach.END
     end
     return nil
@@ -115,9 +141,10 @@ end
 --     naming ours is dropped: our guildmates' messages are heard over the
 --     guild, in order, while the channel's copy may come late. One naming
 --     no guild, or a guild no longer linked, is dropped too.
---   * Over the Greater channel, it's a partner's: a listing or its end,
---     naming a guild of a connected partner Fellowship (never ours, nor a
---     linked one), and not one the player hid. A listing that's full is
+--   * Over the Greater channel, it's a partner's: a listing, an
+--     availability or their ends, naming a guild of a connected partner
+--     Fellowship (never ours, nor a linked one), and not one the player
+--     hid. A listing that's full, or an availability not shared, is
 --     dropped.
 function LfgReach.Classify(message, route, facts)
     facts = facts or {}
@@ -136,6 +163,10 @@ function LfgReach.Classify(message, route, facts)
         if message.t == "lfg-listing" and (type(message.s) ~= "number" or type(message.x) ~= "number"
             or message.s >= message.x)
         then
+            return nil
+        end
+        -- An availability its player didn't share never counts here.
+        if message.t == "lfg-avail" and message.sh ~= true then
             return nil
         end
         return LfgReach.PARTNER, guild

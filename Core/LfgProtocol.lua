@@ -72,6 +72,17 @@ local LfgProtocol = {
     -- p = their partners, ag }? }: whispered to whoever asked. The
     -- presences come too, so the partners show as connected at once.
     TYPE_PARTNERS = "lfg-partners",
+    -- "I'm available" (LfgAvailability). { v, t, d = the dungeons' ids
+    -- (1 to MOST_DUNGEONS)?, an = true for anything in the
+    -- player's level range (exactly one of d and an), no = note?, al = true
+    -- when willing to switch to an alt?, sh = true when partner guilds see
+    -- it?, l = the character's level?, c = its class token?, g = the
+    -- sender's guild? }: the sender's player is available, re-sent every
+    -- HEARTBEAT_SECONDS while it lasts. An add-on that doesn't know the
+    -- type ignores it.
+    TYPE_AVAILABLE = "lfg-avail",
+    -- { v, t, g? }: the sender's availability ended.
+    TYPE_AVAILABLE_END = "lfg-avail-end",
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -80,6 +91,8 @@ local LfgProtocol = {
     TEXT_LETTERS = 60,
     -- The largest party a listing can carry: a raid.
     MOST_PLAYERS = 40,
+    -- The most dungeons one availability names.
+    MOST_DUNGEONS = 20,
     KINDS = { dungeon = true, questing = true, raid = true, other = true },
 }
 addon.LfgProtocol = LfgProtocol
@@ -257,6 +270,28 @@ local CHECKS = {
         end
         return true
     end,
+    [LfgProtocol.TYPE_AVAILABLE] = function(message)
+        if message.an ~= nil then
+            if message.an ~= true or message.d ~= nil then
+                return false
+            end
+        else
+            if type(message.d) ~= "table" or message.d[1] == nil or #message.d > LfgProtocol.MOST_DUNGEONS
+                or not isNames(message.d)
+            then
+                return false
+            end
+        end
+        return (message.no == nil or isShortText(message.no))
+            and (message.al == nil or message.al == true)
+            and (message.sh == nil or message.sh == true)
+            and (message.l == nil or isLevel(message.l))
+            and (message.c == nil or isShortText(message.c))
+            and (message.g == nil or isShortText(message.g))
+    end,
+    [LfgProtocol.TYPE_AVAILABLE_END] = function(message)
+        return message.g == nil or isShortText(message.g)
+    end,
 }
 
 -- Every Guild LFG Board message type, for routing.
@@ -414,6 +449,22 @@ end
 -- `presences` (LfgHandoff.PackPresences), or nil.
 function LfgProtocol.Partners(request, entries, presences)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS, q = request, ls = entries, pr = presences }
+end
+
+-- The sender's availability, carrying `fields` (d, an, no, al, sh, l, c),
+-- as LfgAvailability gives them.
+function LfgProtocol.Available(fields)
+    local message = { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_AVAILABLE }
+    local name, value
+    for name, value in pairs(fields) do
+        message[name] = value
+    end
+    return message
+end
+
+-- The sender's availability ended.
+function LfgProtocol.AvailableEnd()
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_AVAILABLE_END }
 end
 
 -- Whether `message` is a Guild LFG Board message this version understands.

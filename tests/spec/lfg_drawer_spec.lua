@@ -1510,3 +1510,158 @@ test.test("lfg button: a request's line names a partner's guild; the shared icon
     test.assertEqual("2 guilds", addon.Widgets.GuildCount(2))
 end)
 
+
+-- I'm available ---------------------------------------------------------------------
+
+local function press(button)
+    button.scripts.OnClick(button, "LeftButton")
+end
+
+-- `addon`'s player posts I'm available through the drawer's form: Stratholme
+-- (or, with `anything`, anything in range).
+local function postAvailable(addon, anything)
+    local button = addon.lfgButton
+    button:OpenDrawer()
+    press(button.availableButton)
+    test.assertTrue(button:AvailableOpen())
+    local form = button.availableForm
+    if anything then
+        press(form.anything)
+    else
+        local row
+        local _, candidate
+        for _, candidate in ipairs(form.rows) do
+            if candidate.shown and candidate.dungeon and candidate.dungeon.id == "strat" then
+                row = candidate
+            end
+        end
+        test.assertTrue(row ~= nil, "Stratholme is offered at level 60")
+        press(row)
+        test.assertTrue(row.box:IsChecked())
+    end
+    press(form.post)
+end
+
+test.test("Forever I'm available: the form posts it, the drawer shows it, and guildmates hear it", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+    button:OpenDrawer()
+    test.assertTrue(button.availableButton.shown)
+    test.assertEqual("I'm available", button.availableButton.label.text)
+    test.assertFalse(button.drawer.availableStrip.shown)
+
+    -- The form: Share with the Greater Fellowship starts unticked.
+    press(button.availableButton)
+    local form = button.availableForm
+    test.assertFalse(form.share:IsChecked())
+    test.assertFalse(form.anything:IsChecked())
+    -- Nothing picked: it says why.
+    press(form.post)
+    test.assertTrue(button:AvailableOpen())
+    test.assertContains(form.error.text, "pick a dungeon")
+    button:CloseAvailable()
+
+    postAvailable(addon)
+    test.assertFalse(button:AvailableOpen())
+    test.assertTrue(addon.lfgAvailable:IsActive())
+    test.assertTrue(button.drawer.availableStrip.shown)
+    test.assertEqual("You're available for Stratholme", button.drawer.availableText.text)
+    test.assertFalse(button.availableButton.shown)
+
+    fixtures.deliver(channel)
+    local heard = toolAddon.lfgHeardAvailable:List(tool.time)
+    test.assertEqual(1, #heard)
+    test.assertEqual("Hammer Smith", heard[1].name)
+    test.assertEqual("strat", heard[1].dungeons[1])
+    test.assertFalse(heard[1].shared)
+
+    -- Posting again replaces it: still one, now for anything in range.
+    postAvailable(addon, true)
+    test.assertEqual("You're available for " .. addon.LfgAvailability.ANYTHING_TEXT,
+        button.drawer.availableText.text)
+    fixtures.deliver(channel)
+    heard = toolAddon.lfgHeardAvailable:List(tool.time)
+    test.assertEqual(1, #heard)
+    test.assertTrue(heard[1].anything)
+
+    -- Stop ends it for everyone.
+    press(button.stopAvailableButton)
+    test.assertFalse(addon.lfgAvailable:IsActive())
+    test.assertTrue(button.availableButton.shown)
+    fixtures.deliver(channel)
+    test.assertEqual(0, #toolAddon.lfgHeardAvailable:List(tool.time))
+end)
+
+test.test("Forever I'm available ends on joining a party or logging off, and can't start in a party", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+
+    postAvailable(addon)
+    fixtures.deliver(channel)
+    test.assertEqual(1, #toolAddon.lfgHeardAvailable:List(tool.time))
+    hammer.grouped = true
+    fixtures.fire(hammer, "GROUP_ROSTER_UPDATE")
+    test.assertFalse(addon.lfgAvailable:IsActive())
+    fixtures.deliver(channel)
+    test.assertEqual(0, #toolAddon.lfgHeardAvailable:List(tool.time))
+
+    -- In a party, it can't be posted.
+    local posted, why = addon.lfgButton.options.onPostAvailable({ anything = true })
+    test.assertFalse(posted)
+    test.assertEqual("you're in a party", why)
+
+    hammer.grouped = false
+    fixtures.fire(hammer, "GROUP_ROSTER_UPDATE")
+    postAvailable(addon)
+    fixtures.deliver(channel)
+    test.assertEqual(1, #toolAddon.lfgHeardAvailable:List(tool.time))
+    fixtures.fire(tool, "CHAT_MSG_SYSTEM", "Hammer Smith has gone offline.")
+    test.assertEqual(0, #toolAddon.lfgHeardAvailable:List(tool.time))
+end)
+
+test.test("Forever I'm available is re-announced, and asks \"still available?\" on the dungeon cadence", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    postAvailable(addon)
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+
+    -- Heard again each heartbeat, so it never goes stale on guildmates.
+    local step
+    for step = 1, 10 do
+        fixtures.runTimers(hammer, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.runTimers(tool, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.deliver(channel)
+    end
+    test.assertEqual(1, #toolAddon.lfgHeardAvailable:List(tool.time))
+    test.assertEqual(nil, button.view.flash)
+
+    -- An hour in: the check waits, the icon flashing, and it never ends.
+    fixtures.runTimers(hammer, addon.LfgKeepAlive.Interval(addon.LfgKeepAlive.AVAILABLE))
+    test.assertTrue(button.view.flash)
+    button:OpenDrawer()
+    test.assertEqual("availcheck", button.drawer.kind)
+    test.assertEqual("STILL AVAILABLE?", button.drawer.heading.text)
+    test.assertEqual("You're available for Stratholme.", button.drawer.question.text)
+    test.assertEqual("Still available", button.stillButton.label.text)
+    test.assertFalse(button.checkWhoButton.shown)
+    fixtures.runTimers(hammer, 4 * addon.LfgKeepAlive.Interval(addon.LfgKeepAlive.AVAILABLE))
+    test.assertTrue(addon.lfgAvailable:IsActive())
+
+    press(button.stillButton)
+    test.assertEqual(nil, button.view.flash)
+    test.assertTrue(addon.lfgAvailable:IsActive())
+
+    -- Stop on the check ends it.
+    fixtures.runTimers(hammer, addon.LfgKeepAlive.Interval(addon.LfgKeepAlive.AVAILABLE))
+    button:OpenDrawer()
+    press(button.checkStopButton)
+    test.assertFalse(addon.lfgAvailable:IsActive())
+end)
