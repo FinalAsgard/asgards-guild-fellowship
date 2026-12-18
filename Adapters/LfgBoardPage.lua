@@ -183,7 +183,7 @@ Page.__index = Page
 --                 section on top (LfgUpFor.Section's) or nil
 --                 (LfgFillCandidates.List, each with classToken? too)
 --   onInvite      function(row): invites a Find guildmates row's character
---   onUpForInvite function(character): invites an Up for card's character
+--   onUpForInvite function(character, entry): invites an Up for card's character
 --   onLogOver     function(row): opens a whisper to an alt row's online
 --                 character, pre-filled with row.message
 --   onNotLooking  function()
@@ -2163,7 +2163,7 @@ function Page:upForLine(card, index)
     line.text:SetPoint("LEFT", line, "LEFT", 0, 0)
     line:SetScript("OnClick", function(self)
         if self.character ~= nil and owner.options.onUpForInvite ~= nil then
-            owner.options.onUpForInvite(self.character)
+            owner.options.onUpForInvite(self.character, card.entry)
         end
     end)
     card.lines[index] = line

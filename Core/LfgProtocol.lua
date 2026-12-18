@@ -84,6 +84,15 @@ local LfgProtocol = {
     TYPE_AVAILABLE = "lfg-avail",
     -- { v, t, g? }: the sender's availability ended.
     TYPE_AVAILABLE_END = "lfg-avail-end",
+    -- The AGF invite (LfgInvite). { v, t, d = the dungeon's name, n = the
+    -- character invited, r = the role? }: whispered by a leader to an
+    -- available player's online character. An add-on that doesn't know the
+    -- type ignores it.
+    TYPE_INVITE = "lfg-invite",
+    -- { v, t, a = one of INVITE_ANSWERS, n = the character invited }:
+    -- whispered back to the leader.
+    TYPE_INVITE_ANSWER = "lfg-invite-answer",
+    INVITE_ANSWERS = { accepted = true, declined = true },
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -318,6 +327,12 @@ local CHECKS = {
     [LfgProtocol.TYPE_AVAILABLE_END] = function(message)
         return message.g == nil or isShortText(message.g)
     end,
+    [LfgProtocol.TYPE_INVITE] = function(message)
+        return isShortText(message.d) and isShortText(message.n) and (message.r == nil or ROLES[message.r] == true)
+    end,
+    [LfgProtocol.TYPE_INVITE_ANSWER] = function(message)
+        return LfgProtocol.INVITE_ANSWERS[message.a] == true and isShortText(message.n)
+    end,
 }
 
 -- Every Guild LFG Board message type, for routing.
@@ -372,6 +387,17 @@ end
 -- The answer `answer` (invited, declined, expired or roleFilled) to an ask.
 function LfgProtocol.Answer(answer)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ANSWER, a = answer }
+end
+
+-- The AGF invite to join `dungeon` (its name) as character `name`, in
+-- `role` (or nil).
+function LfgProtocol.Invite(dungeon, name, role)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE, d = dungeon, n = name, r = role }
+end
+
+-- The invited player's `answer` (accepted or declined) for character `name`.
+function LfgProtocol.InviteAnswer(answer, name)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE_ANSWER, a = answer, n = name }
 end
 
 -- The answer to "fill the empty slot?": `yes` posts it.

@@ -2050,8 +2050,8 @@ if clientProfile.supported then
         onWhoWhisper = function(row)
             lfgJoin.whoWhisper(row)
         end,
-        onUpForInvite = function(character)
-            lfgJoin.upForInvite(character)
+        onUpForInvite = function(character, entry)
+            lfgJoin.upForInvite(character, entry)
         end,
         onNudgeIgnore = function(listing)
             lfgJoin.replyToNudge(listing, "ignored")
@@ -2174,6 +2174,10 @@ if clientProfile.supported then
         end,
         onAsk = function(listing, role, dungeon)
             lfgJoin.ask(listing, role, dungeon)
+        end,
+        -- The invited player's Accept or Decline on an AGF invite.
+        onInviteAnswer = function(answer)
+            lfgJoin.answerInvite(answer)
         end,
         -- The runner's "choose a dungeon?": one, or still open to any.
         onRunChoose = function(dungeon)
@@ -3223,13 +3227,78 @@ if clientProfile.supported then
             end,
         })
     end
-    -- Invites an Up for character: a plain game invite (a stand-in, never).
-    lfgJoin.upForInvite = function(character)
-        if addon.LfgStandIns.IsStandIn(character.key) then
-            rosterController:Print(tostring(character.name) .. " is a stand-in; no invite was sent.")
+    -- The AGF invite (LfgInvite): sent, and the invited player's prompt.
+    lfgJoin.invites = addon.LfgInvite.Create()
+    -- The invited player's prompt for the drawer ({ text, leader }), or
+    -- nil.
+    lfgJoin.inviteFacts = function()
+        local prompt = lfgJoin.invites:Prompt(client:Timestamp())
+        if prompt == nil then
+            return nil
+        end
+        return { text = addon.LfgInvite.Text(prompt), leader = prompt.leader }
+    end
+    -- The invited player's Accept or Decline (LfgInvite.ACCEPTED or
+    -- DECLINED), whispered to the leader; a stand-in's goes nowhere.
+    lfgJoin.answerInvite = function(answer)
+        local prompt, message = lfgJoin.invites:Answer(answer)
+        if prompt == nil then
             return
         end
-        client:InviteToParty(character.whisper)
+        local accepted = answer == addon.LfgInvite.ACCEPTED
+        if prompt.standIn then
+            rosterController:Print("Stand-in invite " .. (accepted and "accepted" or "declined") ..
+                "; nothing was sent.")
+        elseif not comm:WhisperLfg(message, prompt.sender) then
+            rosterController:Print("Couldn't answer " .. tostring(prompt.leader) .. ". Try whispering them.")
+        elseif accepted then
+            rosterController:Print("You told " .. tostring(prompt.leader) .. " yes; their invite is on its way.")
+        end
+        lfgRefresh()
+    end
+    -- Invites an Up for card's `character` (of `entry`, the player's card)
+    -- with the AGF invite, whispered to the player's character that's
+    -- online, for its first open role and the listed dungeon. A stand-in
+    -- "says yes" at once: its request shows, and nothing is sent.
+    lfgJoin.upForInvite = function(character, entry)
+        local purpose = lfgListing:IsActive() and lfgListing:Purpose() or nil
+        if purpose == nil or purpose.kind ~= "dungeon" then
+            return
+        end
+        local role
+        local index
+        for index = 1, #(character.roles or {}) do
+            if role == nil and character.roles[index].state == addon.LfgUpFor.LIT then
+                role = character.roles[index].role
+            end
+        end
+        role = role or (character.roles and character.roles[1] and character.roles[1].role) or nil
+        local now = client:Timestamp() or 0
+        if addon.LfgStandIns.IsStandIn(character.key) then
+            lfgJoin.requests:Add({ key = character.key, sender = character.whisper, name = character.name,
+                classToken = character.class, level = character.level, role = role, accepted = true,
+                standIn = true }, now)
+            rosterController:Print(tostring(character.name) .. " is a stand-in; they said yes, and nothing was sent.")
+            lfgRefresh()
+            return
+        end
+        -- The player hears it on the character that's online: the one that
+        -- posted, else the one asked for.
+        local to = character.whisper
+        for index = 1, #((entry or {}).characters or {}) do
+            if entry.characters[index].key == entry.key and entry.characters[index].whisper ~= nil then
+                to = entry.characters[index].whisper
+            end
+        end
+        local message = lfgJoin.invites:Send({ from = entry and entry.key or character.key, to = to,
+            name = character.name, whisper = character.whisper, class = character.class, level = character.level,
+            role = role, dungeon = purpose.dungeon.name }, now)
+        if not comm:WhisperLfg(message, to) then
+            rosterController:Print("Couldn't invite " .. tostring(character.name) .. ". Try whispering them.")
+            return
+        end
+        rosterController:Print("Asked " .. tostring(character.name) .. " to join " .. purpose.dungeon.name ..
+            "; you'll hear back here.")
     end
     -- Who might join the player's listing: its line, and LfgWhoMightJoin's
     -- sections. Nil when they're not listed.
@@ -3655,6 +3724,7 @@ if clientProfile.supported then
             check = lfgJoin.check(),
             swap = lfgJoin.swapFacts(),
             runChoice = lfgJoin.runFacts(),
+            invite = lfgJoin.inviteFacts(),
             available = lfgJoin.availableStrip(),
             availableCheck = lfgJoin.availableCheck(),
             -- A group's star: starred friends in it (Top 5 or pinned).
@@ -4330,6 +4400,13 @@ if clientProfile.supported then
             if addon.LfgRun.Offered(clientProfile.id) then
                 lfgJoin.standInRun = addon.LfgStandIns.RunPrompt(current.level, lfgJoin.dungeonCatalog())
             end
+            -- A stand-in leader's AGF invite for this character: answering
+            -- it tells nobody.
+            local fullName = client:GetPlayerFullName()
+            local inviteMessage, inviterKey, inviter = addon.LfgStandIns.Invite(current.level,
+                lfgJoin.dungeonCatalog(), fullName and string.match(fullName, "^[^%-]+") or "you",
+                current.roles and current.roles[1] or nil)
+            lfgJoin.invites:OnInvite(inviteMessage, inviterKey, inviter .. "-StandIn", inviter, now).standIn = true
             rosterController:Print(#listings .. " stand-in listings are on your Guild LFG Board for " ..
                 math.floor(addon.LfgBoard.STALE_SECONDS / 60) .. " minutes, with a stand-in slot question and" ..
                 " Ask to join request." .. (why and (" Left out: " .. why .. ".") or ""))
@@ -4650,8 +4727,8 @@ if clientProfile.supported then
             fillCandidates = function()
                 return lfgJoin.fillCandidates()
             end,
-            onUpForInvite = function(character)
-                lfgJoin.upForInvite(character)
+            onUpForInvite = function(character, entry)
+                lfgJoin.upForInvite(character, entry)
             end,
             demand = function()
                 return lfgJoin.demand()
@@ -4808,6 +4885,47 @@ if clientProfile.supported then
             if lfgListing:IsActive() and senderKey ~= nil and message.li == lfgListing:Instance() then
                 lfgJoin.listingState().replies[senderKey] = message.a
                 lfgRefresh()
+            end
+        elseif message.t == addon.LfgProtocol.TYPE_INVITE then
+            -- A leader's AGF invite, heard only while the player is
+            -- available: the drawer asks. Do Not Disturb declines it
+            -- without a word to the player.
+            if not lfgJoin.available:IsActive() then
+                return
+            end
+            if settings:Get("dnd") == true then
+                comm:WhisperLfg(addon.LfgProtocol.InviteAnswer("declined", message.n), sender)
+                return
+            end
+            lfgJoin.invites:OnInvite(message, senderKey, sender, string.match(sender, "^[^%-]+") or sender, now)
+            client:After(addon.LfgInvite.EXPIRE_SECONDS, lfgRefresh)
+            lfgRefresh()
+            if settings:Get("lfgAskSound") ~= false then
+                client:PlayReadyCheckSound()
+            end
+            if lfgButton ~= nil and lfgButton:IsShowing() and not lfgButton:DrawerOpen() then
+                lfgButton:OpenDrawer()
+            end
+        elseif message.t == addon.LfgProtocol.TYPE_INVITE_ANSWER then
+            -- The answer to the player's AGF invite: yes puts it with the
+            -- requests, for their own click on Invite; no is a polite note.
+            local invite = lfgJoin.invites:OnAnswer(senderKey, message, now)
+            if invite == nil then
+                return
+            end
+            if invite.state == addon.LfgInvite.DECLINED then
+                rosterController:Print(addon.LfgInvite.DeclinedText(invite.name, invite.dungeon))
+                return
+            end
+            lfgJoin.requests:Add({ key = senderKey, sender = invite.whisper or sender, name = invite.name,
+                classToken = invite.class, level = invite.level, role = invite.role, accepted = true }, now)
+            client:After(addon.LfgRequests.EXPIRE_SECONDS, lfgRefresh)
+            lfgRefresh()
+            if settings:Get("lfgAskSound") ~= false then
+                client:PlayReadyCheckSound()
+            end
+            if lfgButton ~= nil and lfgButton:IsShowing() and not lfgButton:DrawerOpen() then
+                lfgButton:OpenDrawer()
             end
         elseif message.t == addon.LfgProtocol.TYPE_ROLE and message.rf == true then
             -- The lister refused the player's latest role request: the
@@ -9676,9 +9794,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif addon.LfgProtocol.TYPES[message.t] ~= nil and message.t ~= addon.LfgProtocol.TYPE_ASK
             and message.t ~= addon.LfgProtocol.TYPE_ANSWER and message.t ~= addon.LfgProtocol.TYPE_ROLE
             and message.t ~= addon.LfgProtocol.TYPE_REPLY and message.t ~= addon.LfgProtocol.TYPE_PARTNERS
+            and message.t ~= addon.LfgProtocol.TYPE_INVITE and message.t ~= addon.LfgProtocol.TYPE_INVITE_ANSWER
         then
-            -- Asks, answers, roles, replies and handed-over partner groups
-            -- are only ever whispered.
+            -- Asks, answers, roles, replies, invites and handed-over partner
+            -- groups are only ever whispered.
             onLfgMessage(message, sender, prefix)
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
@@ -9687,12 +9806,13 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         end
     end, function(message, sender, prefix)
         -- Only guild map updates, Guild LFG
-        -- Board asks and answers, and, to officers who miss the officer
+        -- Board asks and answers, invites, and, to officers who miss the officer
         -- channel, guild log messages are whispered.
         if addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
         elseif message.t == addon.LfgProtocol.TYPE_ASK or message.t == addon.LfgProtocol.TYPE_ANSWER
             or message.t == addon.LfgProtocol.TYPE_ROLE or message.t == addon.LfgProtocol.TYPE_REPLY
+            or message.t == addon.LfgProtocol.TYPE_INVITE or message.t == addon.LfgProtocol.TYPE_INVITE_ANSWER
         then
             onLfgMessage(message, sender, prefix)
         elseif message.t == addon.LfgProtocol.TYPE_PARTNERS then

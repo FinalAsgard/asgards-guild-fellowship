@@ -108,6 +108,8 @@ local LfgButton = {
     CHECK_HEIGHT = 140,
     RUN_CHOOSE_TEXT = "Choose a dungeon",
     RUN_OPEN_TEXT = "Still open to any",
+    -- A request from an AGF invite the player said yes to.
+    ACCEPTED_TEXT = "Said yes",
     SNOOZE_TEXT = "Snooze 30 min",
 }
 addon.LfgButton = LfgButton
@@ -178,7 +180,7 @@ end
 --                   player's listing (LfgWhoMightJoin.Sections), or nil
 --   onWhoWhisper    function(row): whispers `row`'s guildmate, pre-filled
 --                   and unsent, and marks them asked
---   onUpForInvite   function(character): invites an Up for card's character
+--   onUpForInvite   function(character, entry): invites an Up for card's character
 --                   (an LfgUpFor character line)
 --   onStillLooking  function(): the keep-alive check's Still looking
 --   onNudgeIgnore   function(listing): a nudge's Ignore (that listing only)
@@ -198,6 +200,8 @@ end
 --   askDungeons     function(listing) -> the dungeons the current character
 --                   may name asking to join an open run (LfgRun.AskChoices)
 --   onAsk           function(listing, role?, dungeon?): Ask to join
+--   onInviteAnswer  function(answer): "accepted" or "declined", for a
+--                   leader's AGF invite
 --   onRunChoose     function(dungeon?): the runner's "choose a dungeon?"
 --                   answer, a dungeon or nil for still open to any
 --   onWhisper       function(name): whispers someone
@@ -660,6 +664,20 @@ function Button:buildDrawer()
     end)
     self.runOpenButton:SetWidth(half)
     self.runOpenButton:SetPoint("LEFT", self.runChooseButton, "RIGHT", Theme.SPACING.xs, 0)
+    -- A leader's AGF invite: Accept and Decline.
+    local function inviteAnswer(answer)
+        return function()
+            if owner.options.onInviteAnswer ~= nil then
+                owner.options.onInviteAnswer(answer)
+            end
+        end
+    end
+    self.inviteAcceptButton = ui:Button(drawer, "Accept", "primary", inviteAnswer("accepted"))
+    self.inviteAcceptButton:SetWidth(half)
+    self.inviteAcceptButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.inviteDeclineButton = ui:Button(drawer, "Decline", "secondary", inviteAnswer("declined"))
+    self.inviteDeclineButton:SetWidth(half)
+    self.inviteDeclineButton:SetPoint("LEFT", self.inviteAcceptButton, "RIGHT", Theme.SPACING.xs, 0)
 
     -- A nudge: the new group's card, its note, Ask to join as the role the
     -- player would take, then Ignore and Snooze.
@@ -876,6 +894,10 @@ function LfgButton.RequestDetails(request)
     else
         text = "Level " .. tostring(request.level) .. ", wants to join"
     end
+    -- An AGF invite they said yes to: the leader's Invite sends the game's.
+    if request.accepted then
+        text = LfgButton.ACCEPTED_TEXT .. " \194\183 " .. text
+    end
     if type(request.guild) == "string" and request.guild ~= "" then
         text = text .. " \194\183 " .. request.guild
     end
@@ -1009,7 +1031,7 @@ local function asks(kind)
     return kind == addon.LfgDrawerModel.ASK or kind == addon.LfgDrawerModel.GATE
         or kind == addon.LfgDrawerModel.SLOT or kind == addon.LfgDrawerModel.CHECK
         or kind == addon.LfgDrawerModel.AVAILABLE_CHECK or kind == addon.LfgDrawerModel.SWAP
-        or kind == addon.LfgDrawerModel.RUN_CHOICE
+        or kind == addon.LfgDrawerModel.RUN_CHOICE or kind == addon.LfgDrawerModel.INVITE
 end
 
 -- Redraws the drawer from the last view.
@@ -1035,7 +1057,7 @@ function Button:refreshDrawer()
         [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party",
         [addon.LfgDrawerModel.CHECK] = "Still looking?", [addon.LfgDrawerModel.NUDGE] = "New group for you",
         [addon.LfgDrawerModel.AVAILABLE_CHECK] = "Still available?", [addon.LfgDrawerModel.SWAP] = "Swap?",
-        [addon.LfgDrawerModel.RUN_CHOICE] = "Your run" }
+        [addon.LfgDrawerModel.RUN_CHOICE] = "Your run", [addon.LfgDrawerModel.INVITE] = "Invite" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "Guild LFG"))
     drawer.forYou:SetText((view.count or 0) > 0 and (view.count .. " for you") or "")
     local nudge = kind == addon.LfgDrawerModel.NUDGE
@@ -1057,6 +1079,7 @@ function Button:refreshDrawer()
         setShown(self.checkAskButton, false)
         self:showSwap(nil)
         self:showRunChoice(nil)
+        self:showInvite(nil)
         drawer.slot:Hide()
         drawer.groupsLabel:Hide()
         drawer.groupsArea:Hide()
@@ -1071,10 +1094,12 @@ function Button:refreshDrawer()
     local check = kind == addon.LfgDrawerModel.CHECK or availableCheck
     local swap = kind == addon.LfgDrawerModel.SWAP and top.swap or nil
     local runChoice = kind == addon.LfgDrawerModel.RUN_CHOICE and top.runChoice or nil
-    -- Both have their own one row of buttons.
-    local own = swap or runChoice
+    local invite = kind == addon.LfgDrawerModel.INVITE and top.invite or nil
+    -- Each has its own one row of buttons.
+    local own = swap or runChoice or invite
     drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT or swap and swap.text
         or runChoice and runChoice.text
+        or invite and invite.text
         or kind == addon.LfgDrawerModel.GATE and LfgButton.GATE_TEXT or LfgButton.ASK_TEXT)
     setShown(drawer.question, asking)
     setShown(drawer.slotDetails, slot)
@@ -1083,6 +1108,7 @@ function Button:refreshDrawer()
     setShown(self.snoozeButton, asking and not gate and not check and not own)
     self:showSwap(swap)
     self:showRunChoice(runChoice)
+    self:showInvite(invite)
     setShown(self.stillButton, check)
     setShown(self.checkStopButton, check)
     setShown(self.checkWhoButton, check and not availableCheck)
@@ -1145,6 +1171,13 @@ function Button:refreshDrawer()
     drawer.groupsArea:SetHeight(math.max(listed, 1))
     drawer:SetHeight(y + math.max(listed, 16) + pad)
     self:refreshToasts()
+end
+
+-- A leader's AGF invite's buttons for `invite` (the drawer model's), or
+-- none: Accept and Decline.
+function Button:showInvite(invite)
+    setShown(self.inviteAcceptButton, invite ~= nil)
+    setShown(self.inviteDeclineButton, invite ~= nil)
 end
 
 -- The run's "choose a dungeon?" buttons for `runChoice` (the drawer
@@ -1697,7 +1730,7 @@ function Button:upForLine(card, index)
     line.text:SetPoint("LEFT", line, "LEFT", 0, 0)
     line:SetScript("OnClick", function(self)
         if self.character ~= nil and owner.options.onUpForInvite ~= nil then
-            owner.options.onUpForInvite(self.character)
+            owner.options.onUpForInvite(self.character, card.entry)
         end
     end)
     card.lines[index] = line
@@ -2414,7 +2447,8 @@ function Button:refreshNearby()
         drawer.slotDetails, self.listButton, self.notLookingButton, self.snoozeButton, self.stillButton,
         self.checkStopButton, self.checkWhoButton, self.checkAskButton, drawer.nudgeCard, drawer.nudgeNote,
         self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton, self.swapButton, self.swapNotNowButton,
-        self.kickButton, self.swapInviteButton, self.runChooseButton, self.runOpenButton }
+        self.kickButton, self.swapInviteButton, self.runChooseButton, self.runOpenButton,
+        self.inviteAcceptButton, self.inviteDeclineButton }
     local index
     for index = 1, #hidden do
         hidden[index]:Hide()

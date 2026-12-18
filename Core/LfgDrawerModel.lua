@@ -38,6 +38,8 @@ local LfgDrawerModel = {
     SWAP = "swap",
     -- A run's first passenger joined: which dungeon?
     RUN_CHOICE = "runchoice",
+    -- A leader's AGF invite: join as this character?
+    INVITE = "invite",
     -- A nudge: a new group that fits the player.
     NUDGE = "nudge",
 }
@@ -184,6 +186,8 @@ end
 --   swap      the Swap prompt for the group's leader ({ text, state =
 --             LfgSwap.ASK or SWAP, old, new, buttons = LfgSwap's
 --             Buttons }), or nil; it glows orange, as a slot to fill does
+--   invite    a leader's AGF invite waiting for the player's answer ({ text,
+--             leader }), or nil; it glows orange
 --   runChoice the runner's "choose a dungeon?" ({ text, choices = LfgRun's
 --             Choices }), or nil; it glows orange too
 --   available the player's availability while it's on ({ label: what it's
@@ -266,7 +270,7 @@ function Model:Update(facts)
         end
     end
     local glow
-    if facts.slotOpen or facts.swap ~= nil or facts.runChoice ~= nil then
+    if facts.slotOpen or facts.swap ~= nil or facts.runChoice ~= nil or facts.invite ~= nil then
         glow = "orange"
     elseif facts.check ~= nil then
         glow = "gold"
@@ -282,6 +286,8 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.SLOT, party = facts.party }
     elseif facts.swap ~= nil then
         top = { kind = LfgDrawerModel.SWAP, swap = facts.swap }
+    elseif facts.invite ~= nil then
+        top = { kind = LfgDrawerModel.INVITE, invite = facts.invite }
     elseif facts.check ~= nil and facts.party ~= nil then
         top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
     elseif facts.availableCheck ~= nil and facts.party == nil then

@@ -1802,6 +1802,46 @@ test.test("Forever a guildmate available for my dungeon is Up for in Who might j
     end
     card.scripts.OnClick(card)
     card.lines[1].scripts.OnClick(card.lines[1])
+    -- The AGF invite, not the game's: Hammer is asked first.
+    test.assertEqual(nil, invited)
+    fixtures.deliver(channel)
+    local hammerButton = addon.lfgButton
+    test.assertEqual("invite", hammerButton.view.top.kind)
+    test.assertTrue(hammerButton:DrawerOpen())
+    test.assertContains(hammerButton.drawer.question.text, "Join Stratholme as Hammer")
+    test.assertEqual("Accept", hammerButton.inviteAcceptButton.label.text)
+    test.assertTrue(hammerButton.inviteDeclineButton.shown)
+
+    -- Accept: Tool's own click on Invite sends the game's invite.
+    hammerButton.inviteAcceptButton.scripts.OnClick(hammerButton.inviteAcceptButton)
+    test.assertFalse(hammerButton.view.top.kind == "invite")
+    fixtures.deliver(channel)
+    test.assertEqual(nil, invited)
+    test.assertTrue(toolButton:DrawerOpen())
+    test.assertContains(toolButton.toasts[1].details.text, "Said yes")
+    toolButton.toasts[1].invite.scripts.OnClick(toolButton.toasts[1].invite)
     test.assertContains(tostring(invited), "Hammer Smith")
     test.assertTrue(hammer.loggedIn)
+end)
+
+test.test("Forever a guildmate who declines an AGF invite leaves the leader a polite note", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local _, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    postAvailable(addon, false)
+    fixtures.deliver(channel)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    local card = toolButton.upForCards[1]
+    card.scripts.OnClick(card)
+    card.lines[1].scripts.OnClick(card.lines[1])
+    fixtures.deliver(channel)
+
+    addon.lfgButton.inviteDeclineButton.scripts.OnClick(addon.lfgButton.inviteDeclineButton)
+    fixtures.deliver(channel)
+    test.assertContains(table.concat(tool.messages, "\n"), "can't make Stratholme this time. Thanks for asking!")
+    test.assertEqual(0, #toolButton.view.requests)
 end)

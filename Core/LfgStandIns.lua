@@ -234,6 +234,15 @@ function LfgStandIns.RunPrompt(level, dungeons)
     } }
 end
 
+-- A stand-in leader's AGF invite for the player's character `name`, at
+-- `level`, as `role`: to a dungeon that fits, from `dungeons` (a
+-- DungeonCatalog, optional). Returns the message, the leader's key and
+-- their name.
+function LfgStandIns.Invite(level, dungeons, name, role)
+    local dungeon = fittingDungeon(dungeons, type(level) == "number" and level or 1)
+    return addon.LfgProtocol.Invite(dungeon, name, role), LfgStandIns.PREFIX .. "inviter", NAMES[5]
+end
+
 -- A stand-in party for "fill the empty slot?" (LfgDrawerModel's party).
 function LfgStandIns.Party()
     return { kind = "dungeon", label = "Stand-in party", size = 4, maxSize = 5, slotRole = "healer",

@@ -2656,6 +2656,12 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     fixtures.runTimers(world, addon.LfgSwap.KICK_DELAY)
     click(button.swapInviteButton)
     test.assertEqual(nil, invited)
+    -- Then a stand-in leader's AGF invite: answering tells nobody.
+    test.assertEqual("invite", button.view.top.kind)
+    test.assertContains(button.drawer.question.text, "Join ")
+    test.assertContains(button.drawer.question.text, " as Tool")
+    click(button.inviteAcceptButton)
+    test.assertContains(table.concat(world.messages, "\n"), "Stand-in invite accepted; nothing was sent.")
     -- Then the stand-in run's "choose a dungeon?", with its passengers'
     -- picks; choosing changes nothing.
     test.assertEqual("orange", button.view.glow)
@@ -2727,10 +2733,11 @@ test.test("Forever /agfdev lfgtest adds available guildmates, and asks \"still a
     end
     test.assertEqual(1, notes)
     test.assertEqual(1, shared)
-    -- Once the stand-in slot question and Swap prompt are answered, the
+    -- Once the stand-in slot question and Swap prompt and invite are answered, the
     -- check shows.
     click(button.listButton)
     click(button.swapNotNowButton)
+    click(button.inviteDeclineButton)
     test.assertTrue(button.view.flash)
     test.assertEqual("availcheck", button.view.top.kind)
 end)
