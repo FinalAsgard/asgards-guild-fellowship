@@ -46,6 +46,11 @@ local LfgBoardPage = {
     NEARBY_WIDTH = 320,
     NEARBY_ROWS = 40,
     NEARBY_ROW_HEIGHT = 18,
+    -- The demand summary on Relevant Parties: a line per dungeon, at most
+    -- DEMAND_ROWS of them.
+    DEMAND_ROWS = 5,
+    DEMAND_ROW_HEIGHT = 20,
+    DEMAND_TITLE = "Up for a dungeon",
     -- The levels' column left of the names.
     LEVEL_WIDTH = 22,
     -- The role tiles on a large card's right: their width, and each row's
@@ -130,6 +135,8 @@ Page.__index = Page
 --   nearby        function() -> { zone, people = { { name, whisper, level?,
 --                 classToken? } } } of guildmates in the player's zone, or
 --                 nil
+--   demand        function() -> LfgDemand.Lines' for the demand summary atop
+--                 Relevant Parties (none: no summary)
 --   classColor    function(classToken) -> "ffrrggbb" or nil
 --   friendTier    function(name) -> the guildmate's GroupFriends tier, or nil
 -- Every name shown (a card's members, Nearby, History) opens a menu: the
@@ -1116,6 +1123,7 @@ function Page:buildList()
     -- The sections' headings (Fellowship), made on first use.
     self.sectionLabels = {}
     self:buildNearby()
+    self:buildDemand()
     self.largeCards, self.smallCards = {}, {}
     self.historyRows = {}
     self.historyView = addon.LfgHistoryView.Create()
@@ -1179,6 +1187,89 @@ function Page:showNearby(nearby)
     card:SetHeight(height)
     card:ClearAllPoints()
     card:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, 0)
+    card:Show()
+    return height
+end
+
+-- The demand summary card: "Up for a dungeon", then a line per dungeon
+-- (LfgDemand): its name, or "Enough people are up for X — start it?",
+-- then how many players and the roles they cover as icons.
+function Page:buildDemand()
+    local ui, pad = self.ui, Theme.SPACING.m
+    local card = ui:Panel(self.list)
+    card.title = ui:SectionLabel(card, LfgBoardPage.DEMAND_TITLE)
+    card.title:SetPoint("TOPLEFT", card, "TOPLEFT", pad, -pad)
+    card.rows = {}
+    card.more = ui:Text(card, "", "regular", "small", "label")
+    card:Hide()
+    self.demandCard = card
+end
+
+-- Demand line `index`, made on first use: a Button, so an "Enough…" line
+-- opens the editor on its dungeon.
+function Page:demandRow(index)
+    local card, ui, owner = self.demandCard, self.ui, self
+    if card.rows[index] ~= nil then
+        return card.rows[index]
+    end
+    local pad = Theme.SPACING.m
+    local row = ui:frame("Button", card)
+    row:SetHeight(LfgBoardPage.DEMAND_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", card, "TOPLEFT", pad,
+        -(pad + 16 + Theme.SPACING.xs + (index - 1) * LfgBoardPage.DEMAND_ROW_HEIGHT))
+    row:SetPoint("RIGHT", card, "RIGHT", -pad, 0)
+    row.label = ui:Text(row, "", "regular", "body", "text")
+    row.label:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.enough = ui:Text(row, "", "semibold", "body", "green")
+    row.enough:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.right = ui:Text(row, "", "regular", "small", "muted")
+    row.right:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    row:SetScript("OnClick", function(self)
+        local line = self.line
+        if line ~= nil and line.enough and line.dungeon ~= nil and not owner.options.listing:IsActive() then
+            owner:StartEditing("dungeon")
+            owner.draft.dungeon = line.dungeon
+            owner:Refresh()
+        end
+    end)
+    card.rows[index] = row
+    return row
+end
+
+-- Shows the demand card for `lines` (LfgDemand.Lines') at the list's top.
+-- Returns its height.
+function Page:showDemand(lines)
+    local card, pad = self.demandCard, Theme.SPACING.m
+    local shown = math.min(#lines, LfgBoardPage.DEMAND_ROWS)
+    local index
+    for index = 1, math.max(shown, #card.rows) do
+        if index <= shown then
+            local line, row = lines[index], self:demandRow(index)
+            row.line = line
+            row.label:SetText(line.enough and "" or tostring(line.name))
+            row.enough:SetText(line.enough and addon.LfgDemand.EnoughText(line.name) or "")
+            local icons = {}
+            local _, role
+            for _, role in ipairs(addon.LfgDemand.ROLES) do
+                table.insert(icons, addon.Widgets.RoleIcon(role, not line.roles[role]))
+            end
+            row.right:SetText(line.count .. (line.count == 1 and " player " or " players ") .. table.concat(icons, ""))
+            row:Show()
+        else
+            card.rows[index].line = nil
+            card.rows[index]:Hide()
+        end
+    end
+    local top = pad + 16 + Theme.SPACING.xs
+    local more = #lines - shown
+    card.more:ClearAllPoints()
+    card.more:SetPoint("TOPLEFT", card, "TOPLEFT", pad, -top - shown * LfgBoardPage.DEMAND_ROW_HEIGHT)
+    card.more:SetText(more > 0 and ("and " .. more .. " more") or "")
+    local height = top + shown * LfgBoardPage.DEMAND_ROW_HEIGHT + (more > 0 and 16 or 0) + pad
+    card:SetHeight(height)
+    card:ClearAllPoints()
+    card:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, 0)
+    card:SetPoint("RIGHT", self.list, "RIGHT", 0, 0)
     card:Show()
     return height
 end
@@ -1639,6 +1730,7 @@ function Page:refreshTab()
     self.altsLabel:Hide()
     self.playingLabel:Hide()
     self.nearbyCard:Hide()
+    self.demandCard:Hide()
     self.emptyText:Hide()
     local used = { small = 0 }
     local top = 0
@@ -1671,6 +1763,10 @@ function Page:refreshTab()
     end
     local headings = self.options.headings ~= nil and self.options.headings() == true
     if self.tab == "relevant" then
+        local demand = self.options.demand and self.options.demand() or {}
+        if demand[1] ~= nil then
+            top = self:showDemand(demand) + Theme.SPACING.m
+        end
         local sections = addon.LfgReach.Sections(groups.relevant, headings)
         local shown = 0
         local section

@@ -2610,6 +2610,10 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     -- greyed and full ones.
     test.assertTrue(addon.agfWindow:Open("lfg"))
     local current = { level = 60, roles = { "tank", "dps" } }
+    -- The stand-ins who are available give the demand summary lines.
+    addon.lfgPage:ShowTab("relevant")
+    test.assertTrue(addon.lfgPage.demandCard.shown)
+    test.assertTrue(addon.lfgPage.demandCard.rows[1].shown)
     local groups = addon.lfgBoard:Groups(world.time, current, {})
     test.assertEqual(4, #groups.relevant)
     test.assertEqual(2, #groups.other)

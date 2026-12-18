@@ -1271,7 +1271,7 @@ end)
 local function pageWith(groups, overrides)
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgBoardPage.lua",
         "Core/DungeonCatalog.lua", "Core/ZoneCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua",
-        "Core/LfgRun.lua", "Core/LfgFillCandidates.lua", "Core/LfgUpFor.lua", "Core/LfgReach.lua",
+        "Core/LfgRun.lua", "Core/LfgFillCandidates.lua", "Core/LfgUpFor.lua", "Core/LfgDemand.lua", "Core/LfgReach.lua",
         "Core/GroupFriends.lua", "Core/LfgHistoryView.lua")
     local environment = fakeFrames.install({})
     local whispered = {}
@@ -1396,6 +1396,48 @@ test.test("lfg page: the Find guildmates panel replaces the list, with Invite, W
     test.assertTrue(page.tabs.shown)
     test.assertTrue(page.area.shown)
 end)
+
+test.test("lfg page: Relevant Parties opens with the demand summary; an Enough line opens the editor on it",
+    function()
+        local strat = { id = "strat", name = "Stratholme", minLevel = 58, maxLevel = 60 }
+        local lines = {
+            { id = "strat", name = "Stratholme", dungeon = strat, count = 3, enough = true,
+                roles = { tank = true, healer = true, dps = true } },
+            { id = "scholo", name = "Scholomance", count = 1, enough = false,
+                roles = { tank = false, healer = true, dps = false } },
+        }
+        local page = pageWith({ relevant = {}, alts = {}, other = {} }, {
+            demand = function() return lines end,
+        })
+        page:ShowTab("relevant")
+
+        local card = page.demandCard
+        test.assertTrue(card.shown)
+        test.assertEqual("UP FOR A DUNGEON", card.title.text)
+        test.assertEqual("Enough people are up for Stratholme \226\128\148 start it?", card.rows[1].enough.text)
+        test.assertEqual("", card.rows[1].label.text)
+        test.assertContains(card.rows[1].right.text, "3 players ")
+        test.assertEqual("Scholomance", card.rows[2].label.text)
+        test.assertContains(card.rows[2].right.text, "1 player ")
+        -- Uncovered roles' icons are greyed; a covered one isn't.
+        test.assertContains(card.rows[2].right.text, ":110:110:110|t")
+        test.assertFalse(string.find(card.rows[1].right.text, ":110:110:110|t", 1, true) ~= nil)
+        -- The empty text still says there are no groups, under the card.
+        test.assertTrue(page.emptyText.shown)
+
+        -- Not a pop-up: a click on an Enough line opens the editor on it.
+        click(card.rows[2])
+        test.assertFalse(page.editing == true)
+        click(card.rows[1])
+        test.assertTrue(page.editing)
+        test.assertEqual("Stratholme", page.draft.dungeon.name)
+
+        -- Nobody up for anything: no card.
+        lines = {}
+        click(page.cancelButton)
+        page:ShowTab("relevant")
+        test.assertFalse(card.shown)
+    end)
 
 test.test("lfg page: Find guildmates puts Up for on top, a card per player opening to characters to invite",
     function()

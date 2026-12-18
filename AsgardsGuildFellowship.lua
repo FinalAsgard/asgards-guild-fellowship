@@ -3188,6 +3188,28 @@ if clientProfile.supported then
             end,
         })
     end
+    -- The board's demand summary (LfgDemand): who's up for each dungeon,
+    -- from the availabilities heard. None outside a guild.
+    lfgJoin.demand = function()
+        local guild, partition, normalizer = rosterController:QuietContext()
+        if guild == nil then
+            return {}
+        end
+        return addon.LfgDemand.Lines({
+            heard = lfgJoin.heardAvailable:List(client:Timestamp()),
+            partition = partition,
+            members = lfgJoin.members(normalizer),
+            rolesOf = rolesOf,
+            classRoles = function(classToken)
+                return roleCatalog:RolesFor(classToken)
+            end,
+            catalog = lfgJoin.dungeonCatalog(),
+            selfKey = rosterController:SelfKey(),
+            altsOf = function(entry)
+                return addon.LfgStandIns.Alts(entry)
+            end,
+        })
+    end
     -- Invites an Up for character: a plain game invite (a stand-in, never).
     lfgJoin.upForInvite = function(character)
         if addon.LfgStandIns.IsStandIn(character.key) then
@@ -4480,6 +4502,9 @@ if clientProfile.supported then
             end,
             onUpForInvite = function(character)
                 lfgJoin.upForInvite(character)
+            end,
+            demand = function()
+                return lfgJoin.demand()
             end,
             -- A stand-in is never invited.
             onInvite = function(row)

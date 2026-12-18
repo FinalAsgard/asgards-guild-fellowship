@@ -39,6 +39,73 @@ local function names(entry, purpose, catalog)
     return false
 end
 
+-- Character `key`'s name as shown: the live roster's, the saved one's, or
+-- `fallback`, without its realm. `inputs` as LfgUpFor.Section's.
+local function nameIn(inputs, key, fallback)
+    local live = (inputs.members or {})[key]
+    local character = inputs.partition ~= nil and inputs.partition:GetCharacter(key) or nil
+    local name = (live and live.name) or (character and character.name) or fallback or key
+    name = string.match(name, "^([^%-]+)") or name
+    return inputs.display ~= nil and inputs.display(name) or name
+end
+
+-- The characters of availability `entry` (as LfgAvailability's Heard holds
+-- it) that count: the one that posted first, then, when the player is
+-- willing to switch, their alts in the Fellowship (or, for a player the
+-- partition doesn't hold, `inputs.altsOf`'s). Each { key, name, whisper,
+-- class, level, online, roles = the roles it plays }. `inputs` as
+-- LfgUpFor.Section's (partition, members, rolesOf, classRoles, display,
+-- altsOf).
+function LfgUpFor.Characters(inputs, entry)
+    local partition = inputs.partition
+    local members = inputs.members or {}
+    local function characterOf(key, posted)
+        local character = partition ~= nil and partition:GetCharacter(key) or nil
+        local live = members[key]
+        local level, class, roles
+        if character ~= nil then
+            level = (live and live.level) or character.level
+            class = character.class
+            roles = inputs.rolesOf and inputs.rolesOf(key) or nil
+        end
+        if posted then
+            level = entry.level or level
+            class = class or entry.classToken
+        end
+        if roles == nil then
+            roles = inputs.classRoles and inputs.classRoles(class) or {}
+        end
+        return {
+            key = key,
+            name = nameIn(inputs, key, posted and entry.name or nil),
+            whisper = (character and character.name) or (posted and entry.sender) or key,
+            class = class,
+            level = level,
+            online = posted or (live ~= nil and live.online == true),
+            roles = roles,
+        }
+    end
+    local characters = { characterOf(entry.key, true) }
+    local player = entry.player or entry.key
+    local position
+    if entry.alts and partition ~= nil and partition:GetCharacter(entry.key) ~= nil then
+        local keys = partition:CharactersOf(player)
+        for position = 1, #keys do
+            if keys[position] ~= entry.key and partition:IsInGuild(keys[position]) then
+                table.insert(characters, characterOf(keys[position], false))
+            end
+        end
+    elseif entry.alts and inputs.altsOf ~= nil then
+        local alts = inputs.altsOf(entry) or {}
+        for position = 1, #alts do
+            local alt = alts[position]
+            table.insert(characters, { key = alt.key, name = alt.name, whisper = alt.whisper or alt.name,
+                class = alt.class, level = alt.level, online = alt.online == true, roles = alt.roles or {} })
+        end
+    end
+    return characters
+end
+
 -- inputs:
 --   heard      the availabilities heard (LfgAvailability Heard:List), each
 --              { key, player, name, sender, anything, dungeons, alts, note,
@@ -73,16 +140,8 @@ function LfgUpFor.Section(inputs)
         return nil
     end
     local partition = inputs.partition
-    local members = inputs.members or {}
-    local display = inputs.display or function(name)
-        return name
-    end
-    local function nameOf(key, fallback)
-        local live = members[key]
-        local character = partition ~= nil and partition:GetCharacter(key) or nil
-        local name = (live and live.name) or (character and character.name) or fallback or key
-        name = string.match(name, "^([^%-]+)") or name
-        return display(name) or name
+    local function nameOf(key)
+        return nameIn(inputs, key)
     end
     -- The players left out: the player's own, and the party's.
     local excluded = {}
@@ -114,31 +173,6 @@ function LfgUpFor.Section(inputs)
         line.state = (line.inRange and lit) and LfgUpFor.LIT or LfgUpFor.GRAYED
         return line
     end
-    local function characterOf(key, posted, entry)
-        local character = partition ~= nil and partition:GetCharacter(key) or nil
-        local live = members[key]
-        local level, class, roles
-        if character ~= nil then
-            level = (live and live.level) or character.level
-            class = character.class
-            roles = inputs.rolesOf and inputs.rolesOf(key) or nil
-        end
-        if posted then
-            level = entry.level or level
-            class = class or entry.classToken
-        end
-        if roles == nil then
-            roles = inputs.classRoles and inputs.classRoles(class) or {}
-        end
-        return lineOf({
-            key = key,
-            name = nameOf(key, posted and entry.name or nil),
-            whisper = (character and character.name) or (posted and entry.sender) or key,
-            class = class,
-            level = level,
-            online = posted or (live ~= nil and live.online == true),
-        }, roles)
-    end
     local entries = {}
     local seen = {}
     local heard = inputs.heard or {}
@@ -146,23 +180,10 @@ function LfgUpFor.Section(inputs)
         local entry = heard[index]
         local player = entry.player or entry.key
         if not excluded[player] and not seen[player] then
-            local characters = { characterOf(entry.key, true, entry) }
-            if entry.alts and partition ~= nil and partition:GetCharacter(entry.key) ~= nil then
-                local keys = partition:CharactersOf(player)
-                local position
-                for position = 1, #keys do
-                    if keys[position] ~= entry.key and partition:IsInGuild(keys[position]) then
-                        table.insert(characters, characterOf(keys[position], false, entry))
-                    end
-                end
-            elseif entry.alts and inputs.altsOf ~= nil then
-                local alts = inputs.altsOf(entry) or {}
-                local position
-                for position = 1, #alts do
-                    local alt = alts[position]
-                    table.insert(characters, lineOf({ key = alt.key, name = alt.name, whisper = alt.whisper or alt.name,
-                        class = alt.class, level = alt.level, online = alt.online == true }, alt.roles))
-                end
+            local characters = LfgUpFor.Characters(inputs, entry)
+            local position
+            for position = 1, #characters do
+                characters[position] = lineOf(characters[position], characters[position].roles)
             end
             local posting = characters[1]
             table.sort(characters, function(a, b)

@@ -120,6 +120,7 @@ Core/LfgAvailability.lua
 Core/LfgSwap.lua
 Core/LfgRun.lua
 Core/LfgUpFor.lua
+Core/LfgDemand.lua
 Core/LfgNudgePolicy.lua
 Core/ZoneLevels.lua
 Core/MajorCities.lua
