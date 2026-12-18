@@ -469,8 +469,8 @@ function PlayerCards.Character(ui, parent, onRightClick, onRoleToggle)
         else
             card.note:Hide()
         end
-        -- The logged-in character's own roles are toggles; anyone else's
-        -- are text.
+        -- The user's own characters' roles (the logged-in one and its
+        -- account mates) are toggles; anyone else's are text.
         local toggles = onRoleToggle ~= nil and fields.roleToggles or nil
         card.roles:SetText(toggles == nil and (fields.roles or "") or "")
         local count = toggles and #toggles or 0

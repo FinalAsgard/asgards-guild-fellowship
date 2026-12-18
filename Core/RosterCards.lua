@@ -85,11 +85,20 @@ end
 -- discordAlias, location or bio) set to `value` by `author` at `now`, for
 -- `key`'s player. The user's own player's goes in the logged-in
 -- character's name; an officer's for a guildmate (not roles) goes on that
--- player's main. Only an officer sets a Discord ID, their own included.
--- Returns the written card, or nil when `author` may not make the edit.
+-- player's main. Roles are each character's own: `key`'s, when it's the
+-- logged-in character or another this WoW account has logged in on
+-- (partition:OwnCharacters). Only an officer sets a Discord ID, their own
+-- included. Returns the written card, or nil when `author` may not make
+-- the edit.
 function Roster:ProfileEdit(kind, key, value, author, now, isOfficer)
     if kind == addon.CardRules.KIND_DISCORD and not isOfficer(author) then
         return nil
+    end
+    if kind == addon.CardRules.KIND_ROLES and key ~= nil and key ~= author then
+        if self.partition:GetCharacter(key) == nil or not self.partition:IsOwnCharacter(key) then
+            return nil
+        end
+        return self.store:Write(kind, key, value, author, now)
     end
     local subject = author
     local own = self.partition:GetCharacter(author)

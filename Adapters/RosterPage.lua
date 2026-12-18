@@ -295,8 +295,8 @@ function Page:build()
         onAddAlt = function(view)
             owner:OpenAddAlt(view)
         end,
-        onRoleToggle = function(role, on)
-            owner:call("onRoleToggle", role, on)
+        onRoleToggle = function(role, on, _, key)
+            owner:call("onRoleToggle", role, on, key)
             owner:showDetail()
         end,
         -- Your other characters on this computer: linked to this player, or

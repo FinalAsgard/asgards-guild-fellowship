@@ -1084,6 +1084,31 @@ if clientProfile.supported then
         end
         return true
     end
+    -- Character `key`'s roles with `role` turned on or off, written and
+    -- synced at once in its name: true, or nil and why not. On the
+    -- add-on's table: the main chunk has no locals to spare.
+    function addon.setCharacterRole(key, role, enabled)
+        local roles = rolesOf(key)
+        if roles == nil then
+            return nil, "that character isn't in the guild roster yet"
+        end
+        local changed = {}
+        local index
+        for index = 1, #roles do
+            if roles[index] ~= role then
+                table.insert(changed, roles[index])
+            end
+        end
+        if enabled then
+            table.insert(changed, role)
+        end
+        local subject = key ~= rosterController:SelfKey() and key or nil
+        if writeProfileCard("roles", subject, table.concat(addon.RoleCatalog.Ordered(changed), ",")) == nil then
+            return nil, "the server time isn't known yet"
+        end
+        rosterController:Invalidate()
+        return true
+    end
     local ROLE_SETTING_LABELS = {
         tank = "Willing to tank on this character",
         healer = "Willing to heal on this character",
@@ -1113,25 +1138,10 @@ if clientProfile.supported then
                 return false
             end,
             set = function(enabled)
-                local roles = rolesOf(rosterController:SelfKey())
-                if roles == nil then
+                if rolesOf(rosterController:SelfKey()) == nil then
                     return nil, "this character isn't in the guild roster yet"
                 end
-                local changed = {}
-                local index
-                for index = 1, #roles do
-                    if roles[index] ~= role then
-                        table.insert(changed, roles[index])
-                    end
-                end
-                if enabled then
-                    table.insert(changed, role)
-                end
-                if writeProfileCard("roles", nil, table.concat(addon.RoleCatalog.Ordered(changed), ",")) == nil then
-                    return nil, "the server time isn't known yet"
-                end
-                rosterController:Invalidate()
-                return true
+                return addon.setCharacterRole(rosterController:SelfKey(), role, enabled)
             end,
         })
     end
@@ -5941,6 +5951,11 @@ if clientProfile.supported then
             local guild = rosterController:QuietContext()
             return guild and guild.name or nil
         end,
+        -- Both characters' mates cards list each other (AccountMates).
+        sameAccount = function(a, b)
+            local roster = rosterCardsOf()
+            return roster ~= nil and addon.RequestEngine.SameAccount(roster.store, a, b)
+        end,
         compacted = function(card, alongside)
             local roster = rosterCardsOf()
             return roster ~= nil and addon.GuildLog.Compacted(roster.store, card, alongside)
@@ -7928,9 +7943,15 @@ if clientProfile.supported then
                 end
             end,
             -- A role toggle on the logged-in character's card: the role
-            -- setting, saved and synced at once.
-            onRoleToggle = function(role, on)
-                local changed, reason = settings:Set("role_" .. role, on == true)
+            -- setting, saved and synced at once. On another character of
+            -- this WoW account: its roles card, written here in its name.
+            onRoleToggle = function(role, on, key)
+                local changed, reason
+                if key ~= nil and key ~= rosterController:SelfKey() then
+                    changed, reason = addon.setCharacterRole(key, role, on == true)
+                else
+                    changed, reason = settings:Set("role_" .. role, on == true)
+                end
                 if not changed then
                     rosterController:Print("That role wasn't changed: " .. tostring(reason) .. ".")
                 end

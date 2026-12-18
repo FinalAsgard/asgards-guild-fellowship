@@ -2036,12 +2036,37 @@ test.test("roster: your logged-in character's card has role toggles for its clas
     test.assertEqual("dps", table.concat(partition:GetRoles(selfKey), ","), "saved, and what the LFG Board reads")
     test.assertFalse(card.toggles[1].on, "the card shows it")
 
-    -- The alt's card has none.
+    -- An alt this account never logged in on has none.
+    click(page.detail.addAlt)
+    click(page.picker.rows[1])
+    local alt
     for _, candidate in ipairs(page.detail.characterCards) do
         if candidate.shown and candidate.fields and candidate.fields.key ~= selfKey then
             test.assertFalse(candidate.toggles[1] ~= nil and candidate.toggles[1].shown)
+            alt = alt or candidate.fields.key
         end
     end
+    test.assertTrue(alt ~= nil, "Tool Box's player has an alt")
+
+    -- Once it has, the alt's card gets toggles too: a click writes the
+    -- alt's own roles card, signed by the logged-in character.
+    partition:RecordOwnCharacter(alt, world.now or 1)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local altCard
+    for _, candidate in ipairs(page.detail.characterCards) do
+        if candidate.shown and candidate.fields and candidate.fields.key == alt then
+            altCard = candidate
+        end
+    end
+    test.assertTrue(altCard.toggles[1].shown)
+    local first = altCard.toggles[1].role
+    test.assertTrue(altCard.toggles[1].on)
+    click(altCard.toggles[1])
+    local after = table.concat(partition:GetRoles(alt) or {}, ",")
+    test.assertFalse(string.find("," .. after .. ",", "," .. first .. ",", 1, true) ~= nil, first .. " is off")
+    local _, by = partition:GetRolesStamp(alt)
+    test.assertEqual(selfKey, by)
+    test.assertEqual("dps", table.concat(partition:GetRoles(selfKey), ","), "the logged-in character's are untouched")
 end)
 
 test.test("roster: your other characters on this computer can be added as alts or dismissed", function()

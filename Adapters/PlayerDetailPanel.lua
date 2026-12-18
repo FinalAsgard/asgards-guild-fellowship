@@ -195,8 +195,9 @@ end
 --                   automated one), with `note`; the owner saves it and
 --                   shows the view again
 --   onRankSnooze    function(view): the Rank tab's Snooze, likewise
---   onRoleToggle    function(role, on, view): a role toggle on the user's
---                   logged-in character's card (its view has roleToggles)
+--   onRoleToggle    function(role, on, view, key): a role toggle on one of
+--                   the user's own characters' cards (character `key`,
+--                   whose view has roleToggles)
 --   onAdoptOwn      function(key, view) and onDismissOwn(key, view): Add as
 --                   alt and Dismiss on a row of "Your other characters on
 --                   this computer" (view.suggested), on the user's own player
@@ -559,9 +560,9 @@ function PlayerDetailPanel.Create(ui, parent, callbacks)
             end
             local onRoleToggle
             if callbacks.onRoleToggle ~= nil then
-                onRoleToggle = function(_, role, on)
+                onRoleToggle = function(clicked, role, on)
                     if state.view ~= nil then
-                        callbacks.onRoleToggle(role, on, state.view)
+                        callbacks.onRoleToggle(role, on, state.view, clicked.fields and clicked.fields.key or nil)
                     end
                 end
             end

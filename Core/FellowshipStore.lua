@@ -2217,6 +2217,12 @@ function Partition:OwnCharacters()
     return keys
 end
 
+-- Whether this install has logged in on character `key`.
+function Partition:IsOwnCharacter(key)
+    local at = isText(key) and (self.data.ownCharacters or {})[key] or nil
+    return isWholeNumber(at)
+end
+
 -- Stops offering character `key` as one of the player's own, for good.
 function Partition:DismissOwnCharacter(key)
     if not isText(key) then
