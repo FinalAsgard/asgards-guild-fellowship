@@ -66,6 +66,8 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
         minLevel = message.lo,
         maxLevel = message.hi,
         openRoles = message.k == "dungeon" and openRoles or nil,
+        -- A run's range (LfgRun): "all", a highest level, or dungeon ids.
+        runRange = message.k == "run" and message.rr or nil,
         size = message.s,
         maxSize = message.x,
         note = message.no,

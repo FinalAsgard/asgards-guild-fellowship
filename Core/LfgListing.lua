@@ -12,6 +12,8 @@ local _, addon = ...
 --     ZoneLevels range) }
 --   { kind = "raid" }
 --   { kind = "other", text = what it's for }
+--   { kind = "run", range, text, minLevel, maxLevel } (WoW Forever: see
+--     LfgRun.Purpose): a runner and four passenger seats, no roles
 local Protocol = addon.LfgProtocol
 
 local LfgListing = {
@@ -25,7 +27,10 @@ local LfgListing = {
     RAID_SIZE = 40,
     -- A dungeon party's roles: 1 tank, 1 healer, 3 DPS.
     DUNGEON_ROLES = { { role = "tank", count = 1 }, { role = "healer", count = 1 }, { role = "dps", count = 3 } },
-    KIND_LABELS = { dungeon = "Dungeon", questing = "Questing", raid = "Raid", other = "Other" },
+    KIND_LABELS = { dungeon = "Dungeon", questing = "Questing", raid = "Raid", other = "Other", run = "Run" },
+    -- A run's label starts with this, so it's never taken for a group that
+    -- gives XP.
+    RUN_PREFIX = "Run (no XP): ",
 }
 addon.LfgListing = LfgListing
 
@@ -103,6 +108,20 @@ function LfgListing.CleanPurpose(purpose)
             return nil, "say what it's for"
         end
         return { kind = "other", text = text }
+    elseif purpose.kind == "run" then
+        local text = trim(LfgListing.Truncate(trim(purpose.text), LfgListing.PURPOSE_LETTERS))
+        if text == "" or not addon.LfgRun.IsRange(purpose.range) or type(purpose.maxLevel) ~= "number" then
+            return nil, addon.LfgRun.NO_DUNGEONS
+        end
+        local range = purpose.range
+        if type(range) == "table" then
+            range = {}
+            local index
+            for index = 1, #purpose.range do
+                range[index] = purpose.range[index]
+            end
+        end
+        return { kind = "run", range = range, text = text, minLevel = 1, maxLevel = purpose.maxLevel }
     end
     return nil, "choose what it's for"
 end
@@ -114,6 +133,8 @@ function LfgListing.Label(kind, text)
         return "Questing in " .. tostring(text)
     elseif kind == "raid" then
         return text or "Raid"
+    elseif kind == "run" then
+        return LfgListing.RUN_PREFIX .. tostring(text)
     end
     return text
 end
@@ -129,7 +150,7 @@ local function purposeText(purpose)
         return purpose.dungeon.name
     elseif purpose.kind == "questing" then
         return purpose.zone
-    elseif purpose.kind == "other" then
+    elseif purpose.kind == "other" or purpose.kind == "run" then
         return purpose.text
     end
     return nil
@@ -383,6 +404,11 @@ function Listing:Announcement(members, accepts)
     elseif purpose.kind == "questing" then
         fields.lo = purpose.minLevel
         fields.hi = purpose.maxLevel
+    elseif purpose.kind == "run" then
+        -- Anyone below the highest dungeon it covers; the range says which.
+        fields.lo = purpose.minLevel
+        fields.hi = purpose.maxLevel
+        fields.rr = purpose.range
     end
     return fields
 end
@@ -398,7 +424,8 @@ function LfgListing.GuildLine(fields)
         return nil
     end
     local label = LfgListing.Label(fields.k, fields.p)
-    if fields.lo ~= nil and fields.hi ~= nil then
+    -- A run's range is everyone below its top dungeon, not a level band.
+    if fields.lo ~= nil and fields.hi ~= nil and fields.k ~= "run" then
         label = label .. " (" .. fields.lo .. "\226\128\147" .. fields.hi .. ")"
     end
     local wanted = {}

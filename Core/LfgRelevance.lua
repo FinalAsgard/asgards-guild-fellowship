@@ -9,6 +9,8 @@ local _, addon = ...
 --             leader set one
 --   other     the leader set a range and its level fits, and there's room;
 --             with no range, never (it goes to Other Parties)
+--   run       there's a passenger seat and its level is below the highest
+--             dungeon the run covers, whatever its roles (LfgRun.Fits)
 -- A character is { level, roles = the roles it's willing to play }, as for
 -- the current character and each alt. Pure.
 local LfgRelevance = {}
@@ -53,6 +55,8 @@ function LfgRelevance.Fits(listing, character)
         return not hasRange(listing) or levelFits(listing, character.level)
     elseif listing.kind == "other" then
         return hasRange(listing) and levelFits(listing, character.level)
+    elseif listing.kind == "run" then
+        return addon.LfgRun.Fits(listing, character)
     end
     return false
 end

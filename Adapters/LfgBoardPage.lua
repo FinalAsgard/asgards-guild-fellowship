@@ -73,6 +73,12 @@ local LfgBoardPage = {
         { id = "raid", label = "Raid" },
         { id = "other", label = "Other" },
     },
+    -- A run below the top level covers every dungeon up to a level, or
+    -- picked ones.
+    RUN_MODES = {
+        { id = "level", label = "Up to a level" },
+        { id = "pick", label = "Pick dungeons" },
+    },
     EMPTY = {
         relevant = "No relevant groups for you right now.",
         nearby = "No guildmates nearby right now.",
@@ -179,6 +185,14 @@ local function range(minLevel, maxLevel)
         return nil
     end
     return minLevel .. DASH .. maxLevel
+end
+
+-- A listing's levels: its range, or for a run who it's for ("below 60").
+local function listingRange(listing)
+    if listing.kind == "run" then
+        return addon.LfgRun.RangeText(listing.maxLevel)
+    end
+    return range(listing.minLevel, listing.maxLevel)
 end
 
 -- `parts` joined with dots, leaving out the empty ones. Its holes (nil
@@ -379,7 +393,17 @@ function Page:buildEditor(card)
 
     editor.kindLabel = ui:SectionLabel(editor, "What's it for?")
     editor.kindLabel:SetPoint("TOPLEFT", editor, "TOPLEFT", pad, -pad)
-    self.kindSelector = ui:Segmented(editor, LfgBoardPage.KINDS, LfgBoardPage.FIELD_WIDTH, function(id)
+    -- Run is a fifth choice where the client offers runs (WoW Forever).
+    self.runs = self.options.runs and self.options.runs() or nil
+    local kinds = {}
+    local kindIndex
+    for kindIndex = 1, #LfgBoardPage.KINDS do
+        kinds[kindIndex] = LfgBoardPage.KINDS[kindIndex]
+    end
+    if self.runs ~= nil then
+        table.insert(kinds, { id = "run", label = "Run" })
+    end
+    self.kindSelector = ui:Segmented(editor, kinds, LfgBoardPage.FIELD_WIDTH, function(id)
         if owner.draft.kind ~= id then
             -- Each list starts unsearched.
             owner.draft.search = ""
@@ -430,7 +454,9 @@ function Page:buildEditor(card)
         row.range = ui:Text(row, "", "regular", "small", "muted")
         row.range:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.s, 0)
         row:SetScript("OnClick", function(self)
-            if type(self.dungeon) == "table" then
+            if type(self.runDungeon) == "string" then
+                owner:toggleRunDungeon(self.runDungeon)
+            elseif type(self.dungeon) == "table" then
                 owner.draft.dungeon = self.dungeon
                 owner:refreshDungeons()
             elseif type(self.zone) == "table" then
@@ -472,6 +498,32 @@ function Page:buildEditor(card)
         owner.draft.text = text
     end)
     self.otherText:SetPoint("TOPLEFT", fields, "TOPLEFT", 0, 0)
+
+    -- Run (WoW Forever): at the top level, all dungeons; below it, every
+    -- dungeon up to a level (the stepper) or picked ones (the list, each
+    -- with what it costs a passenger). Under it, what the run covers.
+    editor.runAll = ui:Text(fields, addon.LfgRun.ALL_TEXT, "semibold", "body", "text")
+    editor.runAll:SetPoint("TOPLEFT", fields, "TOPLEFT", 0, -Theme.SPACING.xs)
+    self.runMode = ui:Segmented(fields, LfgBoardPage.RUN_MODES, LfgBoardPage.FIELD_WIDTH, function(id)
+        owner.draft.runMode = id
+        owner.draft.search = ""
+        owner.draft.offset = 0
+        owner.search:SetValue("")
+        owner:refreshEditor()
+    end)
+    self.runMode:SetPoint("TOPLEFT", fields, "TOPLEFT", 0, 0)
+    editor.runLevelLabel = ui:Text(fields, "Highest dungeon level", "regular", "body", "text")
+    editor.runLevelLabel:SetPoint("TOPLEFT", self.runMode, "BOTTOMLEFT", 0, -Theme.SPACING.m - 4)
+    self.runStepper = ui:Stepper(fields, { min = 1, max = addon.LfgRun.TOP_LEVELS.forever or 60,
+        onChange = function(value)
+            owner.draft.runMaxLevel = value
+            owner:refreshEditor()
+        end })
+    self.runStepper:SetPoint("LEFT", editor.runLevelLabel, "RIGHT", Theme.SPACING.s, 0)
+    editor.runCovers = ui:Text(fields, "", "regular", "small", "muted")
+    editor.runCovers:SetPoint("BOTTOMLEFT", fields, "BOTTOMLEFT", 0, 0)
+    editor.runCovers:SetWidth(LfgBoardPage.FIELD_WIDTH)
+    editor.runCovers:SetJustifyH("LEFT")
 
     -- The note, the error line and the buttons sit on the right.
     editor.noteLabel = ui:SectionLabel(editor, "Note")
@@ -550,6 +602,18 @@ function Page:StartEditing(kind, wanted)
         offset = 0,
         sharing = self.options.sharing and self.options.sharing() or nil,
     }
+    -- A run starts from the listing's range, else its default highest
+    -- level.
+    local range = purpose and purpose.kind == "run" and purpose.range or nil
+    self.draft.runMode = type(range) == "table" and "pick" or "level"
+    self.draft.runMaxLevel = type(range) == "number" and range or addon.LfgRun.DefaultMaxLevel(self.options.level())
+    self.draft.runDungeons = {}
+    if type(range) == "table" then
+        local index
+        for index = 1, #range do
+            self.draft.runDungeons[index] = range[index]
+        end
+    end
     local shared
     if listing:IsActive() then
         shared = listing:Shared()
@@ -593,6 +657,76 @@ end
 -- is being changed.
 function Page:listed()
     return self.draft.kind == "dungeon" or (self.draft.kind == "questing" and self.draft.pickingZone == true)
+        or self:pickingRun()
+end
+
+-- Whether the draft is a run below the top level picking its dungeons.
+function Page:pickingRun()
+    return self.draft.kind == "run" and self.runs ~= nil and not self:runAtTop() and self.draft.runMode == "pick"
+end
+
+-- Whether the player is at the client's top level: a run covers all
+-- dungeons.
+function Page:runAtTop()
+    return self.runs ~= nil and addon.LfgRun.AtTop(self.runs.client, self.options.level())
+end
+
+-- The draft's run choice, as LfgRun.Purpose takes it.
+function Page:runChoice()
+    local draft = self.draft
+    if draft.runMode == "pick" then
+        return { dungeons = draft.runDungeons }
+    end
+    return { maxLevel = draft.runMaxLevel }
+end
+
+-- Ticks or unticks dungeon `id` for the run.
+function Page:toggleRunDungeon(id)
+    local kept, found = {}, false
+    local index
+    for index = 1, #self.draft.runDungeons do
+        if self.draft.runDungeons[index] == id then
+            found = true
+        else
+            table.insert(kept, self.draft.runDungeons[index])
+        end
+    end
+    if not found then
+        table.insert(kept, id)
+    end
+    self.draft.runDungeons = kept
+    self:refreshEditor()
+end
+
+-- What the run covers, for the line under its fields: "14 dungeons · 12
+-- No XP, 2 Reduced XP", or why there's nothing yet.
+function Page:runCoversText()
+    local level = self.options.level()
+    local purpose, why = addon.LfgRun.Purpose(self.runs.client, level, self:runChoice(), self.options.catalog())
+    if purpose == nil then
+        return "Can't list yet: " .. tostring(why) .. "."
+    end
+    local covered = addon.LfgRun.Covers(purpose.range, self.options.catalog())
+    local counts = {}
+    local index
+    for index = 1, #covered do
+        local label = addon.LfgRun.XpLabel(level, covered[index])
+        if label ~= nil then
+            counts[label] = (counts[label] or 0) + 1
+        end
+    end
+    local parts = {}
+    local _, label
+    for _, label in ipairs({ addon.LfgRun.NO_XP, addon.LfgRun.REDUCED_XP }) do
+        if counts[label] ~= nil then
+            table.insert(parts, counts[label] .. " " .. label)
+        end
+    end
+    local text = #covered .. (#covered == 1 and " dungeon" or " dungeons")
+    if parts[1] ~= nil then
+        text = text .. DOT .. table.concat(parts, ", ")
+    end
+    return text
 end
 
 -- The draft as a purpose to save. Questing carries the chosen zone's game
@@ -607,6 +741,9 @@ function Page:draftPurpose()
             game = zone and zone.minLevel and { minLevel = zone.minLevel, maxLevel = zone.maxLevel } or nil }
     elseif draft.kind == "other" then
         return { kind = "other", text = draft.text }
+    elseif draft.kind == "run" then
+        -- Its range and dungeons are worked out for the runner's level.
+        return { kind = "run", choice = self:runChoice() }
     end
     return { kind = draft.kind }
 end
@@ -719,7 +856,7 @@ function Page:refreshMemberView()
     local listing, view = self:party().listing, self.view
     view.label:SetText(Theme.Label("Your party's listing"))
     view.purpose:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
-    view.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel),
+    view.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), listingRange(listing),
         listing.kind == "raid" and (listing.size .. " players") or (listing.size .. "/" .. listing.maxSize),
         (listing.contact and "contact " or "led by ") .. listing.leader }))
     view.note:SetText(listing.note or "")
@@ -805,7 +942,13 @@ function Page:refreshEditor()
     -- known at all it says so.
     local questing = draft.kind == "questing"
     local unknown = questing and #self:zones().zones == 0
-    local listed = draft.kind == "dungeon" or (questing and draft.pickingZone == true and not unknown)
+    local picking = self:pickingRun()
+    local listed = draft.kind == "dungeon" or (questing and draft.pickingZone == true and not unknown) or picking
+    -- A run's dungeon search sits under its Up to a level / Pick choice.
+    self.search:ClearAllPoints()
+    self.search:SetPoint("TOPLEFT", editor.fields, "TOPLEFT", 0,
+        picking and -(Widgets.BUTTON_HEIGHT + Theme.SPACING.s) or 0)
+    self:refreshRun()
     setShown(self.search, listed)
     if listed then
         self.search.placeholder:SetText(LfgBoardPage.SEARCH_PLACEHOLDERS[draft.kind])
@@ -837,9 +980,76 @@ function Page:refreshEditor()
     self:refreshRoles()
 end
 
+-- A run's fields, shown only for Run: All dungeons at the top level, else
+-- the Up to a level / Pick choice with its stepper or list; and what it
+-- covers.
+function Page:refreshRun()
+    local editor, draft = self.editor, self.draft
+    local run = draft.kind == "run" and self.runs ~= nil
+    local top = run and self:runAtTop()
+    local level = run and not top and draft.runMode ~= "pick"
+    setShown(editor.runAll, run and top)
+    setShown(self.runMode, run and not top)
+    setShown(editor.runLevelLabel, level)
+    setShown(self.runStepper, level)
+    setShown(editor.runCovers, run)
+    if not run then
+        return
+    end
+    if not top then
+        self.runMode:Select(draft.runMode)
+        self.runStepper:SetValue(draft.runMaxLevel)
+    end
+    editor.runCovers:SetText(self:runCoversText())
+end
+
+-- A run's pickable dungeons as list entries, filtered by the search: each
+-- with what it costs a passenger, those picked first in the order shown.
+function Page:runEntries()
+    local level = self.options.level()
+    local wanted = string.lower(string.gsub(self.draft.search or "", "^%s*(.-)%s*$", "%1"))
+    local entries = {}
+    local pickable = addon.LfgRun.Pickable(level, self.options.catalog())
+    local index
+    for index = 1, #pickable do
+        local dungeon = pickable[index]
+        if wanted == "" or string.find(string.lower(dungeon.name), wanted, 1, true) ~= nil then
+            table.insert(entries, { run = dungeon, label = addon.LfgRun.XpLabel(level, dungeon) })
+        end
+    end
+    return entries
+end
+
 -- The dungeon list, or Questing's zone list: what the search finds, those
 -- that fit the player's level first, then the rest under "Other levels".
+-- A run's list is the dungeons it may pick, each ticked green once picked.
 function Page:refreshDungeons()
+    if self:pickingRun() then
+        local entries = self:runEntries()
+        local picked = {}
+        local index
+        for index = 1, #self.draft.runDungeons do
+            picked[self.draft.runDungeons[index]] = true
+        end
+        local shown = #self.dungeonRows - 1
+        local offset = math.max(0, math.min(self.draft.offset or 0, #entries - shown))
+        self.draft.offset = offset
+        for index = 1, #self.dungeonRows do
+            local row, entry = self.dungeonRows[index], index <= shown and entries[index + offset] or nil
+            row.dungeon, row.zone, row.runDungeon = false, false, false
+            if entry == nil then
+                row:Hide()
+            else
+                row.runDungeon = entry.run.id
+                row.label:SetText(entry.run.name)
+                row.label:SetTextColor(Theme.Color("text"))
+                row.range:SetText(entry.label or "")
+                row:SetFill(picked[entry.run.id] and "green" or "surface")
+                row:Show()
+            end
+        end
+        return
+    end
     local questing = self.draft.kind == "questing"
     local catalog = questing and self:zones() or self.options.catalog()
     local fitting, others = catalog:Search(self.draft.search, self.options.level())
@@ -861,7 +1071,7 @@ function Page:refreshDungeons()
     local chosen = questing and self.draft.zone or self.draft.dungeon
     for index = 1, #self.dungeonRows do
         local row, entry = self.dungeonRows[index], entries[index + offset]
-        row.dungeon, row.zone = false, false
+        row.dungeon, row.zone, row.runDungeon = false, false, false
         if entry == nil then
             row:Hide()
         elseif entry.header ~= nil then
@@ -1251,7 +1461,7 @@ function Page:showLarge(card, listing)
     card.listing = listing
     card.purpose:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
     -- A party led from outside the guild names its contact.
-    card.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel),
+    card.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), listingRange(listing),
         sizeText(listing), listing.contact and ("contact " .. listing.leader) or nil }))
     card.guild:SetTag(self:guildTagOf(listing))
     local row
@@ -1344,7 +1554,7 @@ end
 function Page:showSmall(card, listing, greyed)
     card.listing = listing
     card.purpose:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
-    local details = join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel) })
+    local details = join({ addon.LfgListing.KindLabel(listing.kind), listingRange(listing) })
     card.details:SetText(details ~= "" and (details .. DOT) or "")
     -- A party led from outside the guild is named by its contact, whose
     -- class the listing doesn't carry.

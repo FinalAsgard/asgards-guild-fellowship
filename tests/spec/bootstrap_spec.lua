@@ -104,6 +104,7 @@ local MANIFEST_FILES = {
     "Core/LfgKeepAlive.lua",
     "Core/LfgAvailability.lua",
     "Core/LfgSwap.lua",
+    "Core/LfgRun.lua",
     "Core/LfgNudgePolicy.lua",
     "Core/ZoneLevels.lua",
     "Core/MajorCities.lua",

@@ -2671,6 +2671,8 @@ if clientProfile.supported then
             return purpose.dungeon.name
         elseif purpose.kind == "other" then
             return purpose.text
+        elseif purpose.kind == "run" then
+            return addon.LfgListing.Label("run", purpose.text)
         end
         return "a raid"
     end
@@ -3567,6 +3569,16 @@ if clientProfile.supported then
     -- Start a group (or Edit) saved: the listing starts or changes, and the
     -- guild hears it now. Questing is in the zone's level range.
     local function saveListing(purpose, note, shared)
+        -- A run from the editor's choice (WoW Forever): its range and the
+        -- highest dungeon it covers, for the runner's level.
+        if type(purpose) == "table" and purpose.kind == "run" and purpose.range == nil then
+            local built, why = addon.LfgRun.Purpose(clientProfile.id, client:GetPlayerLevel(), purpose.choice,
+                lfgJoin.dungeonCatalog())
+            if built == nil then
+                return false, why
+            end
+            purpose = built
+        end
         -- The chosen zone's game range (`game`), else the party's levels.
         if type(purpose) == "table" and purpose.kind == "questing" then
             local levels = lfgZoneLevels(purpose.game or false)
@@ -3631,6 +3643,9 @@ if clientProfile.supported then
                 maxLevel = listing.maxLevel }
         elseif listing.kind == "other" then
             return { kind = "other", text = listing.purpose }
+        elseif listing.kind == "run" then
+            return { kind = "run", range = listing.runRange, text = listing.purpose, minLevel = listing.minLevel,
+                maxLevel = listing.maxLevel }
         end
         return { kind = "raid" }
     end
@@ -4039,7 +4054,8 @@ if clientProfile.supported then
             local now = client:Timestamp() or 0
             local current, alts = lfgCharacters()
             local listings, why = addon.LfgStandIns.Listings({ level = current.level, alt = alts[1], alts = alts,
-                dungeons = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()) })
+                dungeons = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()),
+                runs = addon.LfgRun.Offered(clientProfile.id) })
             local index
             for index = 1, #listings do
                 lfgBoard:OnListing(listings[index].message, listings[index].key, listings[index].sender, now)
@@ -4241,6 +4257,11 @@ if clientProfile.supported then
             end,
             catalog = function()
                 return addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
+            end,
+            -- Run listings, on WoW Forever only: whether the client offers
+            -- them, and the client, for the editor's range and XP labels.
+            runs = function()
+                return addon.LfgRun.Offered(clientProfile.id) and { client = clientProfile.id } or nil
             end,
             zones = function()
                 return lfgJoin.zones()

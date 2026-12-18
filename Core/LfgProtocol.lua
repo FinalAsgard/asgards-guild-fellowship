@@ -93,7 +93,10 @@ local LfgProtocol = {
     MOST_PLAYERS = 40,
     -- The most dungeons one availability names.
     MOST_DUNGEONS = 20,
-    KINDS = { dungeon = true, questing = true, raid = true, other = true },
+    -- A run (WoW Forever, see LfgRun) also carries rr = its range: "all",
+    -- a highest dungeon level, or the dungeons' ids. An add-on that
+    -- doesn't know the kind drops it.
+    KINDS = { dungeon = true, questing = true, raid = true, other = true, run = true },
 }
 addon.LfgProtocol = LfgProtocol
 
@@ -178,6 +181,15 @@ local function isNames(list)
     return true
 end
 
+-- A run's range: "all", a highest dungeon level, or 1 to MOST_DUNGEONS
+-- dungeon ids.
+local function isRunRange(range)
+    if range == "all" or isLevel(range) then
+        return true
+    end
+    return type(range) == "table" and range[1] ~= nil and #range <= LfgProtocol.MOST_DUNGEONS and isNames(range)
+end
+
 local CHECKS = {
     [LfgProtocol.TYPE_LISTING] = function(message)
         if not LfgProtocol.KINDS[message.k] or not isRange(message) then
@@ -195,6 +207,13 @@ local CHECKS = {
                 return false
             end
         elseif message.r ~= nil then
+            return false
+        end
+        if message.k == "run" then
+            if not isRunRange(message.rr) then
+                return false
+            end
+        elseif message.rr ~= nil then
             return false
         end
         return isCount(message.x, 1, LfgProtocol.MOST_PLAYERS) and isCount(message.s, 1, message.x)
@@ -301,7 +320,7 @@ for type_ in pairs(CHECKS) do
     LfgProtocol.TYPES[type_] = true
 end
 
--- A listing message carrying `fields` (k, p, lo, hi, r, s, x, no, mb, aj, ct),
+-- A listing message carrying `fields` (k, p, lo, hi, r, rr, s, x, no, mb, aj, ct),
 -- as LfgListing's Announcement gives them.
 function LfgProtocol.Listing(fields)
     local message = { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_LISTING }
@@ -405,6 +424,7 @@ function LfgProtocol.Problem(message)
         { "levels", isRange(message) },
         { "purpose", message.k == "raid" and (message.p == nil or isShortText(message.p)) or isShortText(message.p) },
         { "roles", message.k == "dungeon" and isOpenRoles(message.r) or message.k ~= "dungeon" and message.r == nil },
+        { "run", message.k == "run" and isRunRange(message.rr) or message.k ~= "run" and message.rr == nil },
         { "size", isCount(message.x, 1, LfgProtocol.MOST_PLAYERS) and isCount(message.s, 1, message.x) },
         { "members", isMembers(message.mb, message.s) },
         { "note", message.no == nil or isShortText(message.no) },

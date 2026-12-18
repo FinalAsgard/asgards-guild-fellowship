@@ -746,6 +746,107 @@ end
 
 -- The page ------------------------------------------------------------------------
 
+-- Runs (WoW Forever) -------------------------------------------------------------
+
+test.test("Forever a max-level Run covers all dungeons; a guildmate below fits it and asks as usual", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login("Forever", channel, "Tool Box")
+    local zap, zapAddon = login("Forever", channel, "Zap Arcane", 30)
+    fixtures.deliver(channel)
+    local page = openBoard(tool)
+    click(page.startButton)
+    test.assertEqual(5, #page.kindSelector.buttons)
+    test.assertEqual("Run", page.kindSelector.buttons[5].label.text)
+    click(page.kindSelector.buttons[5])
+    test.assertEqual("run", page.kindSelector:Selected())
+    test.assertTrue(page.editor.runAll.shown)
+    test.assertEqual("All dungeons", page.editor.runAll.text)
+    test.assertFalse(page.runMode.shown)
+    test.assertFalse(page.search.shown)
+    test.assertTrue(page.editor.runCovers.shown)
+    test.assertTrue(page:Save())
+
+    local fields = toolAddon.lfgListing:Announcement({ { name = "Tool", level = 60, isPlayer = true } })
+    test.assertEqual("run", fields.k)
+    test.assertEqual("all", fields.rr)
+    test.assertEqual(5, fields.x)
+    fixtures.deliver(channel)
+
+    -- Zap, at 30, sees it among the groups that fit, marked no XP: a
+    -- runner and four empty passenger seats, no roles.
+    local current = { level = 30, roles = { "dps" } }
+    local groups = zapAddon.lfgBoard:Groups(zap.time, current, {})
+    test.assertEqual(1, #groups.relevant)
+    local run = groups.relevant[1]
+    test.assertEqual("Run (no XP): All dungeons", zapAddon.LfgListing.Label(run.kind, run.purpose))
+    local tiles = zapAddon.LfgDrawerModel.Tiles(run)
+    test.assertEqual(5, #tiles)
+    local index
+    for index = 1, #tiles do
+        test.assertEqual("any", tiles[index].role)
+    end
+    test.assertTrue(tiles[1].filled)
+    test.assertFalse(tiles[2].filled)
+
+    -- Asking to join is the usual flow, with no role to pick.
+    local zapPage = openBoard(zap)
+    local card = zapPage.largeCards[1]
+    test.assertEqual(run.id, card.listing.id)
+    test.assertContains(card.details.text, "below 60")
+    click(card.ask)
+    test.assertFalse(zapPage.roleMenu ~= nil and zapPage.roleMenu:IsOpen())
+    test.assertEqual("pending", zapAddon.lfgBoard:Request(run.id, zap.time).state)
+    fixtures.deliver(channel)
+    local request = toolAddon.lfgButton.view.requests[1]
+    test.assertContains(request.name, "Zap")
+    test.assertEqual(nil, request.role, "no role on a run")
+end)
+
+test.test("Forever a Run below max level: up to level − 11 by default, or picked dungeons with XP labels", function()
+    local tool, addon = login("Forever", fixtures.newChannel(), "Tool Box", 49)
+    local page = openBoard(tool)
+    click(page.startButton)
+    click(page.kindSelector.buttons[5])
+    test.assertFalse(page.editor.runAll.shown)
+    test.assertTrue(page.runMode.shown)
+    test.assertEqual("level", page.runMode:Selected())
+    test.assertTrue(page.runStepper.shown)
+    test.assertEqual(38, page.runStepper:GetValue())
+    test.assertContains(page.editor.runCovers.text, "No XP")
+
+    -- Pick dungeons: each row says what it costs a passenger.
+    click(page.runMode.buttons[2])
+    test.assertTrue(page.search.shown)
+    test.assertFalse(page.runStepper.shown)
+    local deadmines
+    local _, row
+    for _, row in ipairs(page.dungeonRows) do
+        if row.shown and row.runDungeon == "dm" then
+            deadmines = row
+        end
+        if row.shown and row.runDungeon then
+            test.assertTrue(row.range.text == "No XP" or row.range.text == "Reduced XP", row.label.text)
+        end
+    end
+    test.assertTrue(deadmines ~= nil)
+    test.assertEqual("No XP", deadmines.range.text)
+    test.assertContains(page.editor.runCovers.text, "pick a dungeon")
+    click(deadmines)
+    test.assertEqual("green", deadmines.fillColor)
+    test.assertEqual("1 dungeon \194\183 1 No XP", page.editor.runCovers.text)
+    test.assertTrue(page:Save())
+    local purpose = addon.lfgListing:Purpose()
+    test.assertEqual("dm", purpose.range[1])
+    test.assertEqual("The Deadmines", purpose.text)
+end)
+
+test.test("Retail never offers a Run", function()
+    local tool = login("Retail", fixtures.newChannel(), "Tool Box")
+    local page = openBoard(tool)
+    click(page.startButton)
+    test.assertEqual(4, #page.kindSelector.buttons)
+end)
+
 test.test("lfg page: the editor shows each kind's fields, and Cancel goes back", function()
     local channel = fixtures.newChannel()
     local tool = login("Forever", channel, "Tool Box")
@@ -1170,7 +1271,7 @@ end)
 local function pageWith(groups, overrides)
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgBoardPage.lua",
         "Core/DungeonCatalog.lua", "Core/ZoneCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua",
-        "Core/LfgFillCandidates.lua", "Core/LfgReach.lua",
+        "Core/LfgRun.lua", "Core/LfgFillCandidates.lua", "Core/LfgReach.lua",
         "Core/GroupFriends.lua", "Core/LfgHistoryView.lua")
     local environment = fakeFrames.install({})
     local whispered = {}

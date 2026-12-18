@@ -907,6 +907,9 @@ end
 
 -- The range, as "17–26", or nil.
 local function rangeText(listing)
+    if listing.kind == "run" and addon.LfgRun ~= nil then
+        return addon.LfgRun.RangeText(listing.maxLevel)
+    end
     if type(listing.minLevel) == "number" and type(listing.maxLevel) == "number" then
         return listing.minLevel .. "\226\128\147" .. listing.maxLevel
     end

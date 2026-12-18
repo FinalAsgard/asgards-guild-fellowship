@@ -91,9 +91,11 @@ end
 --   alts      optional list of every alt ({ level }), which the greyed
 --             listing must not fit
 --   dungeons  optional DungeonCatalog for real dungeon names
+--   runs      true where the client offers runs (LfgRun.Offered)
 -- Returns { { key, sender, message, case } }: a relevant dungeon, a
 -- relevant purpose with a note, a dungeon only the alt fits (when the alt's
--- level allows one), one nothing fits (greyed), a full one, and a raid.
+-- level allows one), one nothing fits (greyed), a full one, a raid, and
+-- with `runs` a run the character fits.
 -- `note` says which case couldn't be made, if any.
 function LfgStandIns.Listings(facts)
     local level = type(facts.level) == "number" and facts.level or 1
@@ -130,6 +132,11 @@ function LfgStandIns.Listings(facts)
     add("full", { k = "dungeon", p = name, lo = lo, hi = hi, r = {}, s = 5, x = 5,
         mb = members(5, level, { "tank", "healer", "dps", "dps", "dps" }) })
     add("raid", { k = "raid", p = "Guild event", s = 12, x = 40, mb = members(12, level) })
+    -- Where the client offers runs (WoW Forever), a run the character fits.
+    if facts.runs then
+        add("run", { k = "run", p = addon.LfgRun.ALL_TEXT, lo = 1, hi = level + 1, rr = addon.LfgRun.ALL, s = 1,
+            x = addon.LfgRun.SEATS + 1, mb = members(1, level + addon.LfgRun.DEFAULT_GAP) })
+    end
     return listings, note
 end
 

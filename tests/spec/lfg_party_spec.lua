@@ -2606,12 +2606,23 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     test.assertEqual("Yes", button.listButton.label.text)
     test.assertContains(button.toasts[1].name.text, "Brightleaf")
     test.assertEqual("Healer, 24", button.toasts[1].details.text)
-    -- The board: relevant (with a note and a raid), greyed and full ones.
+    -- The board: relevant (with a note, a raid and, on Forever, a run),
+    -- greyed and full ones.
     test.assertTrue(addon.agfWindow:Open("lfg"))
     local current = { level = 60, roles = { "tank", "dps" } }
     local groups = addon.lfgBoard:Groups(world.time, current, {})
-    test.assertEqual(3, #groups.relevant)
+    test.assertEqual(4, #groups.relevant)
     test.assertEqual(2, #groups.other)
+    local run
+    local _, relevant
+    for _, relevant in ipairs(groups.relevant) do
+        if relevant.kind == "run" then
+            run = relevant
+        end
+    end
+    test.assertTrue(run ~= nil, "a stand-in run")
+    test.assertEqual("Run (no XP): All dungeons", addon.LfgListing.Label(run.kind, run.purpose))
+    test.assertEqual(5, run.maxSize)
 
     -- Asking a stand-in, answering the request and the slot: nothing goes out.
     local card = addon.lfgPage.largeCards[1]
