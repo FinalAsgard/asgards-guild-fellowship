@@ -164,9 +164,10 @@ end
 -- Stand-in guildmates' availabilities around `level`, from `dungeons` (a
 -- DungeonCatalog, optional): one for a dungeon that fits, one for anything
 -- in range with a note who'd switch to an alt, and one shared with
--- partners. Returns { { key, sender, message } }, as LfgAvailability.Heard
+-- partners. With `listed` (the dungeon id the player is
+-- listed for), one more who named it and would switch to an alt. Returns { { key, sender, message } }, as LfgAvailability.Heard
 -- takes them.
-function LfgStandIns.Availabilities(level, dungeons)
+function LfgStandIns.Availabilities(level, dungeons, listed)
     level = type(level) == "number" and level or 1
     local fitting = dungeons and dungeons:Split(level) or {}
     local list = {}
@@ -181,7 +182,27 @@ function LfgStandIns.Availabilities(level, dungeons)
     end
     add(2, { an = true, no = "need the boots", al = true })
     add(3, { an = true, sh = true })
+    if listed ~= nil and (fitting[1] == nil or fitting[1].id ~= listed) then
+        add(4, { d = { listed }, al = true })
+    end
     return list
+end
+
+-- A willing stand-in's alts, for LfgUpFor (`entry` as LfgAvailability's
+-- Heard holds it): a tank a level up, who fits, and a healer 15 levels up,
+-- who doesn't. None for anyone else.
+function LfgStandIns.Alts(entry)
+    if type(entry) ~= "table" or not entry.alts or not LfgStandIns.IsStandIn(entry.key) then
+        return {}
+    end
+    local level = type(entry.level) == "number" and entry.level or 1
+    local name = entry.name or "Stand-in"
+    return {
+        { key = entry.key .. "alt1", name = name .. "alt", whisper = name .. "alt-StandIn", class = "WARRIOR",
+            level = level + 1, roles = { "tank", "dps" } },
+        { key = entry.key .. "alt2", name = name .. "heals", whisper = name .. "heals-StandIn", class = "PRIEST",
+            level = level + 15, roles = { "healer" } },
+    }
 end
 
 -- A stand-in Ask to join request, for the leader's toast.

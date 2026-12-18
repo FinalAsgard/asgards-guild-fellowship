@@ -97,6 +97,9 @@ local LfgBoardPage = {
     STOP_HINT = "Your party stays together but shows as Playing.",
     FILL_FULL = "Your party has no room",
     FILL_EMPTY = "No guildmates online could fill a slot right now.",
+    -- Find guildmates' Up for cards: a character's line when one's open.
+    UP_FOR_LINE_HEIGHT = 18,
+    UP_FOR_HINT = "Click to see their characters; click a character to invite it",
     CHANGE_ZONE = "Change",
     SHARE_TEXT = "Share with partners",
     CHOOSE_ZONE = "Choose",
@@ -167,9 +170,11 @@ Page.__index = Page
 --                 (how many partner guilds would see it) } while the
 --                 Fellowship has a connected partner, else nil
 --   onAskInGuild  function(line): types `line` into guild chat, unsent
---   fillCandidates function() -> the Find guildmates rows
+--   fillCandidates function() -> the Find guildmates rows, and the Up for
+--                 section on top (LfgUpFor.Section's) or nil
 --                 (LfgFillCandidates.List, each with classToken? too)
 --   onInvite      function(row): invites a Find guildmates row's character
+--   onUpForInvite function(character): invites an Up for card's character
 --   onLogOver     function(row): opens a whisper to an alt row's online
 --                 character, pre-filled with row.message
 --   onNotLooking  function()
@@ -1944,7 +1949,10 @@ function Page:buildFill()
     fill.area, fill.list = area, list
     fill.empty = ui:Text(list, LfgBoardPage.FILL_EMPTY, "regular", "body", "muted")
     fill.empty:SetPoint("TOPLEFT", list, "TOPLEFT", 0, 0)
+    fill.upForLabel = ui:SectionLabel(list, "")
+    fill.upForLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, 0)
     fill.rows = {}
+    self.upForCards = {}
     fill:Hide()
     self.fill = fill
 end
@@ -1958,8 +1966,6 @@ function Page:fillRow(index)
     end
     row = ui:frame("Frame", fill.list)
     row:SetHeight(LfgBoardPage.FILL_ROW_HEIGHT)
-    row:SetPoint("TOPLEFT", fill.list, "TOPLEFT", 0, -(index - 1) * LfgBoardPage.FILL_ROW_HEIGHT)
-    row:SetPoint("RIGHT", fill.list, "RIGHT", 0, 0)
     row.name = ui:Text(row, "", "semibold", "body", "text")
     row.name:SetPoint("LEFT", row, "LEFT", 0, 0)
     -- A starred friend's star, after the name.
@@ -1995,6 +2001,122 @@ function Page:fillRow(index)
     return row
 end
 
+-- Up for card `index` of Find guildmates, made the first time it's needed:
+-- a Button, clicked to show or hide the player's characters, each a line
+-- clicked to invite it.
+function Page:upForCard(index)
+    local fill, ui, owner = self.fill, self.ui, self
+    if self.upForCards[index] ~= nil then
+        return self.upForCards[index]
+    end
+    local card = ui:frame("Button", fill.list)
+    ui:Round(card, Theme.RADIUS.button, "surface", "border")
+    card.name = ui:Text(card, "", "semibold", "body", "text")
+    card.name:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.s, -4)
+    card.details = ui:Text(card, "", "regular", "small", "muted")
+    card.details:SetPoint("LEFT", card.name, "RIGHT", Theme.SPACING.s, 0)
+    card.count = ui:Text(card, "", "regular", "small", "muted")
+    card.count:SetPoint("TOPRIGHT", card, "TOPRIGHT", -Theme.SPACING.s, -6)
+    card:SetScript("OnClick", function(self)
+        if self.entry ~= nil then
+            owner.upForOpen[self.entry.player] = not owner.upForOpen[self.entry.player] or nil
+            owner:layoutFill()
+        end
+    end)
+    ui:Hint(card, LfgBoardPage.UP_FOR_HINT)
+    card.lines = {}
+    self.upForCards[index] = card
+    return card
+end
+
+-- Character line `index` of Up for card `card`, made the first time it's
+-- needed.
+function Page:upForLine(card, index)
+    if card.lines[index] ~= nil then
+        return card.lines[index]
+    end
+    local ui, owner = self.ui, self
+    local line = ui:frame("Button", card)
+    line:SetHeight(LfgBoardPage.UP_FOR_LINE_HEIGHT)
+    line:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.l,
+        -(LfgBoardPage.FILL_ROW_HEIGHT + (index - 1) * LfgBoardPage.UP_FOR_LINE_HEIGHT))
+    line:SetPoint("RIGHT", card, "RIGHT", -Theme.SPACING.s, 0)
+    line.text = ui:Text(line, "", "regular", "small", "text")
+    line.text:SetPoint("LEFT", line, "LEFT", 0, 0)
+    line:SetScript("OnClick", function(self)
+        if self.character ~= nil and owner.options.onUpForInvite ~= nil then
+            owner.options.onUpForInvite(self.character)
+        end
+    end)
+    card.lines[index] = line
+    return line
+end
+
+-- Places Find guildmates' rows: the Up for section first (its cards open
+-- or closed), then the guildmates who could fill a slot.
+function Page:layoutFill()
+    local fill, options = self.fill, self.options
+    local y = 0
+    local upFor = self.fillUpFor
+    local entries = upFor and upFor.entries or {}
+    if upFor ~= nil then
+        fill.upForLabel:SetText(Theme.Label(upFor.title))
+        y = y + 18
+    end
+    setShown(fill.upForLabel, upFor ~= nil)
+    local function colorName(name, class)
+        return colored(name, options.classColor and options.classColor(class) or nil)
+    end
+    local index
+    for index = 1, #entries do
+        local entry, card = entries[index], self:upForCard(index)
+        local open = self.upForOpen[entry.player] == true
+        local characters = entry.characters or {}
+        card.entry = entry
+        card.name:SetText(colorName(tostring(entry.label), entry.best and entry.best.class))
+        card.details:SetText(addon.Widgets.UpForDetails(entry))
+        card.count:SetText(#characters > 1 and (#characters .. " characters") or "")
+        card:SetAlpha(entry.grayed and 0.5 or 1)
+        local shown = open and #characters or 0
+        local position
+        for position = 1, shown do
+            local line = self:upForLine(card, position)
+            line.character = characters[position]
+            line.text:SetText(addon.Widgets.UpForCharacter(characters[position], colorName))
+            line:SetAlpha((characters[position].state == addon.LfgUpFor.GRAYED and not entry.grayed) and 0.45 or 1)
+            line:Show()
+        end
+        for position = shown + 1, #card.lines do
+            card.lines[position].character = nil
+            card.lines[position]:Hide()
+        end
+        local height = LfgBoardPage.FILL_ROW_HEIGHT
+            + (shown > 0 and (shown * LfgBoardPage.UP_FOR_LINE_HEIGHT + 4) or 0)
+        card:SetHeight(height)
+        card:ClearAllPoints()
+        card:SetPoint("TOPLEFT", fill.list, "TOPLEFT", 0, -y)
+        card:SetPoint("RIGHT", fill.list, "RIGHT", 0, 0)
+        card:Show()
+        y = y + height + 4
+    end
+    for index = #entries + 1, #self.upForCards do
+        self.upForCards[index].entry = nil
+        self.upForCards[index]:Hide()
+    end
+    if upFor ~= nil then
+        y = y + Theme.SPACING.s
+    end
+    local candidates = self.fillCandidates or {}
+    for index = 1, #candidates do
+        local row = fill.rows[index]
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", fill.list, "TOPLEFT", 0, -y)
+        row:SetPoint("RIGHT", fill.list, "RIGHT", 0, 0)
+        y = y + LfgBoardPage.FILL_ROW_HEIGHT
+    end
+    fill.list:SetHeight(math.max(1, y))
+end
+
 -- Opens Find guildmates for the player's listing, built from who's online
 -- now; it isn't refreshed while open.
 function Page:OpenFill()
@@ -2004,8 +2126,11 @@ function Page:OpenFill()
         return false
     end
     fill.title:SetText(join({ addon.LfgListing.Label(fields.k, fields.p), range(fields.lo, fields.hi) }))
-    local candidates = options.fillCandidates() or {}
+    local candidates, upFor = options.fillCandidates()
+    candidates = candidates or {}
     self.fillCandidates = candidates
+    self.fillUpFor = (upFor ~= nil and upFor.entries[1] ~= nil) and upFor or nil
+    self.upForOpen = {}
     hideAll(fill.rows)
     local index
     for index = 1, #candidates do
@@ -2029,8 +2154,8 @@ function Page:OpenFill()
         setShown(row.star, candidate.starred == true)
         row:Show()
     end
-    setShown(fill.empty, #candidates == 0)
-    fill.list:SetHeight(math.max(1, #candidates * LfgBoardPage.FILL_ROW_HEIGHT))
+    setShown(fill.empty, #candidates == 0 and self.fillUpFor == nil)
+    self:layoutFill()
     fill.area:SetVerticalScroll(0)
     self.filling = true
     self:Refresh()

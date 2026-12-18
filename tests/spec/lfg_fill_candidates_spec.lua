@@ -157,7 +157,7 @@ end)
 -- giving Who might join's sections for a listing.
 local function whoGuild()
     local addon = test.newAddon("Core/FellowshipStore.lua", "Core/GroupFriends.lua", "Core/LfgRelevance.lua",
-        "Core/LfgFillCandidates.lua", "Core/MajorCities.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua",
+        "Core/LfgFillCandidates.lua", "Core/MajorCities.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgUpFor.lua",
         "Core/LfgWhoMightJoin.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 3, guilds = {} }):Partition(GUILD)
     local function add(key, class, level)
@@ -207,7 +207,7 @@ local function whoGuild()
         for name, value in pairs(extra or {}) do
             inputs[name] = value
         end
-        return addon.LfgWhoMightJoin.Sections(inputs), addon
+        return addon.LfgWhoMightJoin.Sections(inputs), addon, partition
     end
 end
 
@@ -217,7 +217,7 @@ end
 -- partner guild's player (online in Duskwood) the partition happens to know.
 local function linkedWhoGuild()
     local addon = test.newAddon("Core/FellowshipStore.lua", "Core/GroupFriends.lua", "Core/LfgRelevance.lua",
-        "Core/LfgFillCandidates.lua", "Core/MajorCities.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua",
+        "Core/LfgFillCandidates.lua", "Core/MajorCities.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgUpFor.lua",
         "Core/LfgWhoMightJoin.lua")
     local partition = addon.FellowshipStore.Create({ schemaVersion = 3, guilds = {} }):Partition(GUILD)
     local function add(key, class, level, guild)
@@ -309,6 +309,30 @@ test.test("who might join: a dungeon lists those online now, then those on an al
         test.assertEqual(0, #who({ kind = "other", purpose = "Ony first", size = 1, maxSize = 5 }))
         test.assertEqual(0, #who({ kind = "raid", size = 1, maxSize = 40 }))
     end)
+
+test.test("who might join: Up for comes first on a dungeon, and its players aren't repeated below", function()
+    local who = whoGuild()
+    local dungeon = { kind = "dungeon", purpose = "Shadowfang Keep", minLevel = 18, maxLevel = 26, size = 2,
+        maxSize = 5, openRoles = { "tank", "healer" }, label = "Shadowfang Keep" }
+    local _, _, partition = who(dungeon)
+    local upFor = { title = "Up for Shadowfang Keep \194\183 1 player", count = 1,
+        entries = { { player = partition:GetCharacter("bolt").player, label = "Thunderer", name = "Thunderer" } } }
+
+    local sections = who(dungeon, { upFor = upFor })
+    -- Bolt's player is in Up for: neither Bolt nor Hammer, the alt, again.
+    test.assertEqual("Up for Shadowfang Keep \194\183 1 player: Thunderer | Online now: Cleric, Busy (in a group)",
+        sectionText(sections))
+    test.assertEqual("upfor", sections[1].id)
+
+    -- Nobody up for it: no section, and everyone as before.
+    sections = who(dungeon, { upFor = { title = "Up for Shadowfang Keep \194\183 0 players", count = 0,
+        entries = {} } })
+    test.assertEqual("online", sections[1].id)
+    -- A questing listing never has one.
+    sections = who({ kind = "questing", purpose = "Duskwood", minLevel = 20, maxLevel = 30, size = 1, maxSize = 5,
+        label = "Questing in Duskwood" }, { upFor = upFor })
+    test.assertEqual("zone", sections[1].id)
+end)
 
 test.test("who might join: the whisper asks about the group, or to log over to an alt", function()
     local _, addon = whoGuild()({ kind = "other", size = 1, maxSize = 5 })

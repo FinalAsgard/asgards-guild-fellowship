@@ -98,6 +98,9 @@ local LfgButton = {
     WHO_ROWS = 12,
     WHO_NONE_TEXT = "Nobody online fits right now.",
     WHO_OTHER_TEXT = "Who might join is for questing and dungeon groups.",
+    -- An Up for card's characters, one line each when it's open.
+    UP_FOR_LINE_HEIGHT = 18,
+    UP_FOR_HINT = "Click to see their characters; click a character to invite it",
     -- The tags on a row whose guildmate answered a nudge, in the greet
     -- prompts' light blue and light purple. Snoozed reads as Busy.
     REPLY_TAGS = { busy = "|cff4da6ffBusy|r", ignored = "|cffa335eeIgnored|r" },
@@ -173,6 +176,8 @@ end
 --                   player's listing (LfgWhoMightJoin.Sections), or nil
 --   onWhoWhisper    function(row): whispers `row`'s guildmate, pre-filled
 --                   and unsent, and marks them asked
+--   onUpForInvite   function(character): invites an Up for card's character
+--                   (an LfgUpFor character line)
 --   onStillLooking  function(): the keep-alive check's Still looking
 --   onNudgeIgnore   function(listing): a nudge's Ignore (that listing only)
 --   onNudgeSnooze   function(listing): a nudge's Snooze (every nudge, 30
@@ -1455,6 +1460,7 @@ function Button:whoPanel()
     wrapAtWords(who.empty, inner)
     who.labels = {}
     who.rows = {}
+    self.upForCards = {}
     who.more = ui:Text(who, "", "regular", "small", "label")
     who.legend = ui:Text(who, "", "regular", "small", "muted")
     wrapAtWords(who.legend, inner)
@@ -1573,6 +1579,103 @@ function Button:whoDetails(row, sectionId)
     return join(parts)
 end
 
+-- Up for card `index` of the panel, made on first use: a Button, clicked
+-- to show or hide the player's characters, each a line clicked to invite
+-- it.
+function Button:whoCard(index)
+    local who = self.who
+    if self.upForCards[index] ~= nil then
+        return self.upForCards[index]
+    end
+    local ui, owner = self.ui, self
+    local inner = LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m
+    local card = ui:frame("Button", who)
+    card:SetWidth(inner)
+    ui:Round(card, Theme.RADIUS.button, "surface", "border")
+    ui:Shadow(card, Theme.RADIUS.button)
+    card.name = ui:Text(card, "", "semibold", "body", "text")
+    card.name:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.s, -4)
+    card.sub = ui:Text(card, "", "regular", "small", "muted")
+    card.sub:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -2)
+    card.count = ui:Text(card, "", "regular", "small", "muted")
+    card.count:SetPoint("TOPRIGHT", card, "TOPRIGHT", -Theme.SPACING.s, -6)
+    local textWidth = inner - 2 * Theme.SPACING.s - 70
+    card.name:SetWidth(textWidth)
+    card.name:SetJustifyH("LEFT")
+    card.name:SetWordWrap(false)
+    card.sub:SetWidth(textWidth)
+    card.sub:SetJustifyH("LEFT")
+    card.sub:SetWordWrap(false)
+    card:SetScript("OnClick", function(self)
+        if self.entry ~= nil then
+            owner.upForOpen = owner.upForOpen or {}
+            owner.upForOpen[self.entry.player] = not owner.upForOpen[self.entry.player] or nil
+            owner:refreshWho()
+        end
+    end)
+    ui:Hint(card, LfgButton.UP_FOR_HINT)
+    card.lines = {}
+    self.upForCards[index] = card
+    return card
+end
+
+-- Character line `index` of Up for card `card`, made on first use.
+function Button:upForLine(card, index)
+    if card.lines[index] ~= nil then
+        return card.lines[index]
+    end
+    local ui, owner = self.ui, self
+    local line = ui:frame("Button", card)
+    line:SetSize(LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m - 2 * Theme.SPACING.s, LfgButton.UP_FOR_LINE_HEIGHT)
+    line:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.s,
+        -(LfgButton.WHO_ROW_HEIGHT + (index - 1) * LfgButton.UP_FOR_LINE_HEIGHT))
+    line.text = ui:Text(line, "", "regular", "small", "text")
+    line.text:SetPoint("LEFT", line, "LEFT", 0, 0)
+    line:SetScript("OnClick", function(self)
+        if self.character ~= nil and owner.options.onUpForInvite ~= nil then
+            owner.options.onUpForInvite(self.character)
+        end
+    end)
+    card.lines[index] = line
+    return line
+end
+
+-- Draws `entry` (an LfgUpFor entry) on Up for card `index` at `y`; returns
+-- the card's height.
+function Button:drawUpForCard(index, entry, y)
+    local who = self.who
+    local card = self:whoCard(index)
+    local open = self.upForOpen ~= nil and self.upForOpen[entry.player] == true
+    card.entry = entry
+    card:ClearAllPoints()
+    card:SetPoint("TOPLEFT", who, "TOPLEFT", Theme.SPACING.m, -y)
+    card.name:SetText(self:classNamed(tostring(entry.label), entry.best and entry.best.class))
+    card.sub:SetText(addon.Widgets.UpForDetails(entry))
+    local characters = entry.characters or {}
+    card.count:SetText(#characters > 1 and (#characters .. " characters") or "")
+    card:SetAlpha(entry.grayed and 0.5 or 1)
+    local shown = open and #characters or 0
+    local position
+    for position = 1, shown do
+        local character = characters[position]
+        local line = self:upForLine(card, position)
+        line.character = character
+        line.text:SetText(addon.Widgets.UpForCharacter(character, function(name, class)
+            return self:classNamed(name, class)
+        end))
+        line:SetAlpha((character.state == addon.LfgUpFor.GRAYED and not entry.grayed) and 0.45 or 1)
+        line:Show()
+    end
+    for position = shown + 1, #card.lines do
+        card.lines[position].character = nil
+        card.lines[position]:Hide()
+    end
+    local height = LfgButton.WHO_ROW_HEIGHT + (shown > 0 and (shown * LfgButton.UP_FOR_LINE_HEIGHT + 4) or 0)
+    card:SetHeight(height)
+    card:Show()
+    return height
+end
+
 -- Opens Who might join beside the drawer, on the player's listing.
 function Button:OpenWhoMightJoin()
     if self.drawer == nil then
@@ -1616,14 +1719,16 @@ function Button:refreshWho()
     setShown(who.edit, view ~= nil)
     local sections = view and view.sections or {}
     local y = pad + 14 + Theme.SPACING.s + 16 + 2 + 14 + Theme.SPACING.m
-    local used, labels = 0, 0
+    local used, labels, cards = 0, 0, 0
     local hidden = 0
     local index
     for index = 1, #sections do
         local section = sections[index]
         labels = labels + 1
         local label = self:whoLabel(labels)
-        label:SetText(Theme.Label(section.title .. " (" .. #section.rows .. ")"))
+        -- Up for's title counts its players itself.
+        label:SetText(Theme.Label(section.id == addon.LfgWhoMightJoin.UP_FOR and section.title
+            or (section.title .. " (" .. #section.rows .. ")")))
         label:ClearAllPoints()
         label:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
         label:Show()
@@ -1631,8 +1736,11 @@ function Button:refreshWho()
         local position
         for position = 1, #section.rows do
             local entry = section.rows[position]
-            if used >= LfgButton.WHO_ROWS then
+            if used + cards >= LfgButton.WHO_ROWS then
                 hidden = hidden + 1
+            elseif section.id == addon.LfgWhoMightJoin.UP_FOR then
+                cards = cards + 1
+                y = y + self:drawUpForCard(cards, entry, y) + LfgButton.WHO_CARD_GAP
             else
                 used = used + 1
                 local row = self:whoRow(used)
@@ -1662,6 +1770,10 @@ function Button:refreshWho()
         who.rows[index].whisper.row = false
         who.rows[index]:Hide()
     end
+    for index = cards + 1, #self.upForCards do
+        self.upForCards[index].entry = nil
+        self.upForCards[index]:Hide()
+    end
     who.more:ClearAllPoints()
     who.more:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
     who.more:SetText(hidden > 0 and ("and " .. hidden .. " more on the LFG Board") or "")
@@ -1680,7 +1792,7 @@ function Button:refreshWho()
     end
     who.legend:ClearAllPoints()
     who.legend:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
-    who.legend:SetText(LfgButton.TREE_TAG .. " add-on   |cffd9b038*|r friend   greyed: in a group")
+    who.legend:SetText(LfgButton.TREE_TAG .. " add-on   |cffd9b038*|r friend   greyed: in a group or can't fill a slot")
     y = y + 18 + pad
     who:SetHeight(y)
 end

@@ -1271,7 +1271,7 @@ end)
 local function pageWith(groups, overrides)
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgBoardPage.lua",
         "Core/DungeonCatalog.lua", "Core/ZoneCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua",
-        "Core/LfgRun.lua", "Core/LfgFillCandidates.lua", "Core/LfgReach.lua",
+        "Core/LfgRun.lua", "Core/LfgFillCandidates.lua", "Core/LfgUpFor.lua", "Core/LfgReach.lua",
         "Core/GroupFriends.lua", "Core/LfgHistoryView.lua")
     local environment = fakeFrames.install({})
     local whispered = {}
@@ -1396,6 +1396,48 @@ test.test("lfg page: the Find guildmates panel replaces the list, with Invite, W
     test.assertTrue(page.tabs.shown)
     test.assertTrue(page.area.shown)
 end)
+
+test.test("lfg page: Find guildmates puts Up for on top, a card per player opening to characters to invite",
+    function()
+        local invited = {}
+        local hammer = { key = "hammer", name = "Hammer", whisper = "Hammer-Camelot", class = "PALADIN", level = 59,
+            online = false, state = "lit", roles = { { role = "tank", state = "lit" } } }
+        local bolt = { key = "bolt", name = "Bolt", whisper = "Bolt-Camelot", class = "SHAMAN", level = 58,
+            online = true, state = "grayed", roles = { { role = "healer", state = "dimmed" } } }
+        local page = pageWith({ relevant = {}, alts = {}, other = {} }, {
+            fillCandidates = function()
+                return { { key = "zap", name = "Zap", whisper = "Zap-Camelot", level = 60, class = "MAGE",
+                    label = "Zap" } },
+                    { title = "Up for Stratholme \194\183 1 player", count = 1, entries = {
+                        { player = "p1", label = "Thunderer", best = hammer, role = "tank", level = 59,
+                            characters = { bolt, hammer } } } }
+            end,
+            onUpForInvite = function(character) table.insert(invited, character.whisper) end,
+        })
+        page.options.listing:Start({ kind = "dungeon", dungeon = { name = "Stratholme", minLevel = 58,
+            maxLevel = 60 } }, nil, 0)
+        page:Refresh()
+        click(page.listingFindButton)
+
+        test.assertTrue(page.fill.upForLabel.shown)
+        test.assertEqual("UP FOR STRATHOLME \194\183 1 PLAYER", page.fill.upForLabel.text)
+        local card = page.upForCards[1]
+        test.assertEqual("Thunderer", card.name.text)
+        test.assertContains(card.details.text, "Tank \194\183 59")
+        test.assertEqual("2 characters", card.count.text)
+        test.assertFalse(page.fill.empty.shown)
+        test.assertEqual("Zap", page.fill.rows[1].name.text)
+
+        -- Open: Bolt (greyed, no open role) and Hammer; a click invites.
+        card.scripts.OnClick(card)
+        test.assertTrue(card.lines[2].shown)
+        test.assertEqual(0.45, card.lines[1].alpha)
+        test.assertContains(card.lines[2].text.text, "Hammer")
+        card.lines[2].scripts.OnClick(card.lines[2])
+        test.assertEqual("Hammer-Camelot", invited[1])
+        card.scripts.OnClick(card)
+        test.assertFalse(card.lines[1].shown)
+    end)
 
 test.test("lfg page: a large card marks the leader, top friends, members' roles and the game's icon", function()
     local listing = listingOf("dungeon", {

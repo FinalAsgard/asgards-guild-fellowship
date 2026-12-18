@@ -240,7 +240,7 @@ end
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
         "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
-        "Core/LfgFillCandidates.lua", "Core/LfgWhoMightJoin.lua",
+        "Core/LfgFillCandidates.lua", "Core/LfgUpFor.lua", "Core/LfgWhoMightJoin.lua",
         "Core/LfgBoard.lua")
     local environment = fakeFrames.install({})
     environment.GameTooltip = recordingTooltip()
@@ -784,6 +784,70 @@ test.test("lfg button: Who might join lists its sections, greys guildmates in a 
     test.assertFalse(who.rows[1].shown)
     test.assertEqual("Who might join is for questing and dungeon groups.", who.empty.text)
     test.assertTrue(who.empty.shown)
+end)
+
+test.test("lfg button: Up for shows one card per player, opening to its characters, each one invites", function()
+    local button, state = newButton()
+    local invited
+    button.options.onUpForInvite = function(character)
+        invited = character.name
+    end
+    button.options.classColor = function(class) return class == "PALADIN" and "fff58cba" or nil end
+    local bolt = { key = "bolt", name = "Bolt", class = "SHAMAN", level = 22, online = true, state = "lit",
+        roles = { { role = "healer", state = "lit" }, { role = "dps", state = "dimmed" } } }
+    local hammer = { key = "hammer", name = "Hammer", class = "PALADIN", level = 24, online = false, state = "lit",
+        roles = { { role = "tank", state = "lit" } } }
+    local boltalt = { key = "boltalt", name = "Boltalt", class = "PRIEST", level = 30, online = false,
+        state = "grayed", roles = { { role = "healer", state = "lit" } } }
+    state.whoView = { kind = "dungeon", title = "Shadowfang Keep", details = "18\226\128\14726 \194\183 2/5",
+        sections = {
+            { id = "upfor", title = "Up for Shadowfang Keep \194\183 2 players", rows = {
+                { player = "p1", label = "Thunderer", best = bolt, role = "healer", level = 22,
+                    note = "need the boots", characters = { bolt, hammer, boltalt } },
+                { player = "p2", label = "Zap", best = { class = "MAGE" }, level = 22, grayed = true,
+                    characters = { { key = "zap", name = "Zap", class = "MAGE", level = 22, online = true,
+                        state = "grayed", roles = { { role = "dps", state = "dimmed" } } } } },
+            } },
+            { id = "online", title = "Online now", rows = {
+                { key = "c", kind = "online", name = "Cleric", level = 20, className = "Priest", label = "Cleric" },
+            } },
+        } }
+    button:Update(startView())
+    button:OpenDrawer()
+    button:OpenWhoMightJoin()
+    local who = button.who
+
+    -- Its title counts the players itself.
+    test.assertEqual("UP FOR SHADOWFANG KEEP \194\183 2 PLAYERS", who.labels[1].text)
+    test.assertEqual("ONLINE NOW (1)", who.labels[2].text)
+    -- Collapsed: the player, the best fit's role and level, the note.
+    local card = button.upForCards[1]
+    test.assertEqual("Thunderer", card.name.text)
+    test.assertContains(card.sub.text, "Healer \194\183 22 \194\183 \"need the boots\"")
+    test.assertEqual("3 characters", card.count.text)
+    test.assertFalse(card.lines[1] ~= nil and card.lines[1].shown)
+    -- Nobody fits: the whole card greyed.
+    test.assertEqual(0.5, button.upForCards[2].alpha)
+    test.assertEqual(1, card.alpha)
+    test.assertEqual("", button.upForCards[2].count.text)
+    test.assertTrue(who.rows[1].shown)
+
+    -- Open: a line per character, its role icons (a filled one greyed),
+    -- name in class color, level, and offline when it's not on.
+    card.scripts.OnClick(card)
+    test.assertTrue(card.lines[3].shown)
+    test.assertContains(card.lines[1].text.text, "Bolt 22")
+    test.assertContains(card.lines[1].text.text, ":110:110:110|t")
+    test.assertContains(card.lines[2].text.text, "|cfff58cbaHammer|r 24 offline")
+    -- Out of range: greyed.
+    test.assertEqual(0.45, card.lines[3].alpha)
+    test.assertEqual(1, card.lines[2].alpha)
+    -- A click invites that character.
+    card.lines[2].scripts.OnClick(card.lines[2])
+    test.assertEqual("Hammer", invited)
+    -- Click again: closed.
+    card.scripts.OnClick(card)
+    test.assertFalse(card.lines[1].shown)
 end)
 
 test.test("lfg button: Questing or a dungeon from the quick start opens Who might join", function()
@@ -1708,4 +1772,36 @@ test.test("Forever a group you're available for pulses and prints once, even wit
     fixtures.deliver(channel)
     test.assertEqual(1, addon.lfgButton.pulses)
     test.assertEqual(lines, #hammer.messages)
+end)
+
+test.test("Forever a guildmate available for my dungeon is Up for in Who might join, once, and a click invites",
+    function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    postAvailable(addon, false)
+    fixtures.deliver(channel)
+    local invited
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) invited = name end }
+    toolLists(tool)
+    fixtures.deliver(channel)
+
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    local who = toolButton.who
+    test.assertEqual("UP FOR STRATHOLME \194\183 1 PLAYER", who.labels[1].text)
+    local card = toolButton.upForCards[1]
+    test.assertContains(card.name.text, "Hammer")
+    -- Not repeated below.
+    local _, row
+    for _, row in ipairs(who.rows) do
+        if row.shown then
+            test.assertFalse(string.find(row.name.text, "Hammer", 1, true) ~= nil)
+        end
+    end
+    card.scripts.OnClick(card)
+    card.lines[1].scripts.OnClick(card.lines[1])
+    test.assertContains(tostring(invited), "Hammer Smith")
+    test.assertTrue(hammer.loggedIn)
 end)

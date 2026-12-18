@@ -2045,6 +2045,9 @@ if clientProfile.supported then
         onWhoWhisper = function(row)
             lfgJoin.whoWhisper(row)
         end,
+        onUpForInvite = function(character)
+            lfgJoin.upForInvite(character)
+        end,
         onNudgeIgnore = function(listing)
             lfgJoin.replyToNudge(listing, "ignored")
         end,
@@ -3161,6 +3164,38 @@ if clientProfile.supported then
         end
         return grouped
     end
+    -- The "Up for <dungeon>" section (LfgUpFor) for `listing` (as
+    -- LfgWhoMightJoin takes it), from the availabilities heard; nil but for
+    -- a dungeon listing.
+    lfgJoin.upFor = function(listing, partition, normalizer, partyKeys)
+        return addon.LfgUpFor.Section({
+            heard = lfgJoin.heardAvailable:List(client:Timestamp()),
+            partition = partition,
+            members = lfgJoin.members(normalizer),
+            rolesOf = rolesOf,
+            classRoles = function(classToken)
+                return roleCatalog:RolesFor(classToken)
+            end,
+            listing = listing,
+            catalog = lfgJoin.dungeonCatalog(),
+            selfKey = rosterController:SelfKey(),
+            partyKeys = partyKeys,
+            display = function(name)
+                return normalizer:Display(name)
+            end,
+            altsOf = function(entry)
+                return addon.LfgStandIns.Alts(entry)
+            end,
+        })
+    end
+    -- Invites an Up for character: a plain game invite (a stand-in, never).
+    lfgJoin.upForInvite = function(character)
+        if addon.LfgStandIns.IsStandIn(character.key) then
+            rosterController:Print(tostring(character.name) .. " is a stand-in; no invite was sent.")
+            return
+        end
+        client:InviteToParty(character.whisper)
+    end
     -- Who might join the player's listing: its line, and LfgWhoMightJoin's
     -- sections. Nil when they're not listed.
     lfgJoin.whoMightJoin = function()
@@ -3209,6 +3244,7 @@ if clientProfile.supported then
                 replyOf = function(key)
                     return state.replies[key]
                 end,
+                upFor = lfgJoin.upFor(listing, partition, normalizer, partyKeys),
             }),
         }
     end
@@ -3228,8 +3264,8 @@ if clientProfile.supported then
         if fields == nil or guild == nil then
             return {}
         end
-        local listing = { kind = fields.k, minLevel = fields.lo, maxLevel = fields.hi, openRoles = fields.r,
-            size = fields.s, maxSize = fields.x, label = addon.LfgListing.Label(fields.k, fields.p) }
+        local listing = { kind = fields.k, purpose = fields.p, minLevel = fields.lo, maxLevel = fields.hi,
+            openRoles = fields.r, size = fields.s, maxSize = fields.x, label = addon.LfgListing.Label(fields.k, fields.p) }
         local partyKeys = {}
         local members = lfgMembers()
         local index, position
@@ -3237,6 +3273,7 @@ if clientProfile.supported then
             table.insert(partyKeys, lfgKeyOf(members[index]))
         end
         local grouped = lfgJoin.groupedKeys()
+        local upFor = lfgJoin.upFor(listing, partition, normalizer, partyKeys)
         local rows = addon.LfgFillCandidates.List({
             partition = partition,
             members = lfgJoin.members(normalizer),
@@ -3254,6 +3291,7 @@ if clientProfile.supported then
             tierOf = function(key)
                 return lfgFriendTier(key)
             end,
+            skip = addon.LfgUpFor.Players(upFor),
         })
         if lfgJoin.standInCandidates then
             local standIns = addon.LfgStandIns.Candidates(listing)
@@ -3261,7 +3299,7 @@ if clientProfile.supported then
                 table.insert(rows, standIns[index])
             end
         end
-        return rows
+        return rows, upFor
     end
     -- /agf probe lfg: where questing's zone levels come from, and what's on
     -- the board for this character.
@@ -4108,7 +4146,11 @@ if clientProfile.supported then
             lfgJoin.requests:Add(addon.LfgStandIns.Request(), now)
             -- Guildmates who say they're available; and, while the player
             -- is, "still available?" now rather than in an hour.
-            local available = addon.LfgStandIns.Availabilities(current.level, lfgJoin.dungeonCatalog())
+            -- Listed for a dungeon: one more who named it, for Up for.
+            local fields = lfgListing:IsActive() and lfgListing:Announcement(lfgMembers()) or nil
+            local listed = fields ~= nil and fields.k == "dungeon" and lfgJoin.dungeonCatalog():Named(fields.p) or nil
+            local available = addon.LfgStandIns.Availabilities(current.level, lfgJoin.dungeonCatalog(),
+                listed and listed.id or nil)
             for index = 1, #available do
                 lfgJoin.heardAvailable:OnPost(available[index].message, available[index].key, available[index].sender,
                     nil, now)
@@ -4435,6 +4477,9 @@ if clientProfile.supported then
             end,
             fillCandidates = function()
                 return lfgJoin.fillCandidates()
+            end,
+            onUpForInvite = function(character)
+                lfgJoin.upForInvite(character)
             end,
             -- A stand-in is never invited.
             onInvite = function(row)
