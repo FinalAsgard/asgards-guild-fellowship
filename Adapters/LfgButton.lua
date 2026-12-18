@@ -2404,6 +2404,15 @@ function Button:Update(view)
     self:refreshWho()
 end
 
+-- One pulse of the icon's glow, whatever it's glowing (a listing the
+-- player said they're available for). `pulses` counts them.
+function Button:Pulse()
+    self.pulses = (self.pulses or 0) + 1
+    if self.glow ~= nil then
+        self.glow:Pulse()
+    end
+end
+
 -- The rest --------------------------------------------------------------------------
 
 function Button:place()

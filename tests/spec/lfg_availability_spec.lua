@@ -259,3 +259,47 @@ test.test("lfg availability: \"still available?\" comes on the dungeon listing's
         "it waits, never ends")
     test.assertEqual("You're available for The Deadmines.", KeepAlive.AvailableText("The Deadmines"))
 end)
+
+-- New listings for an available player ------------------------------------------
+
+test.test("lfg availability: a listing matches the dungeons named, or anything a character's level fits", function()
+    local addon = load()
+    local Availability = addon.LfgAvailability
+    local catalog = addon.DungeonCatalog.For("forever", nil)
+    local strat = { kind = "dungeon", purpose = "Stratholme", minLevel = 58, maxLevel = 60 }
+    local deadmines = { kind = "dungeon", purpose = "The Deadmines", minLevel = 17, maxLevel = 26 }
+    local named = { dungeons = { "strat" } }
+    test.assertTrue(Availability.Matches(named, strat, { 60 }, catalog))
+    test.assertFalse(Availability.Matches(named, deadmines, { 20 }, catalog))
+
+    local anything = { anything = true }
+    test.assertTrue(Availability.Matches(anything, strat, { 60 }, catalog))
+    test.assertFalse(Availability.Matches(anything, deadmines, { 60 }, catalog))
+    -- An alt's level counts when it's among the levels (willing to switch).
+    test.assertTrue(Availability.Matches(anything, deadmines, { 60, 20 }, catalog))
+    -- Only dungeon listings: availability is for dungeons.
+    test.assertFalse(Availability.Matches(anything, { kind = "questing", purpose = "Duskwood", minLevel = 20,
+        maxLevel = 30 }, { 25 }, catalog))
+    test.assertFalse(Availability.Matches(nil, strat, { 60 }, catalog))
+end)
+
+test.test("lfg availability: each new matching listing is told about once, never those already there", function()
+    local Availability = load().LfgAvailability
+    local watch = Availability.Watch()
+    local old = { id = "tool", listedAt = 100, kind = "dungeon" }
+    local new = { id = "zap", listedAt = 200, kind = "dungeon" }
+    local other = { id = "bolt", listedAt = 210, kind = "dungeon" }
+    watch:Seen({ old })
+    local function matches(listing)
+        return listing.id ~= "bolt"
+    end
+    local fresh = watch:New({ old, new, other }, matches)
+    test.assertEqual(1, #fresh)
+    test.assertEqual("zap", fresh[1].id)
+    -- Heard again on its keep-alive: nothing new.
+    test.assertEqual(0, #watch:New({ old, new, other }, matches))
+    -- Listed again later: a new listing.
+    test.assertEqual(1, #watch:New({ { id = "zap", listedAt = 900, kind = "dungeon" } }, matches))
+    test.assertEqual("Zap's group for Stratholme is looking, and you're available for it.",
+        Availability.NudgeLine({ leader = "Zap", purpose = "Stratholme" }))
+end)

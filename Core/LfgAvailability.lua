@@ -200,6 +200,89 @@ function LfgAvailability.Dungeons(catalog, levels)
     return offered
 end
 
+-- New listings for an available player ---------------------------------------
+--
+-- While the player is available, a new dungeon listing that matches it
+-- pulses the LFG icon and prints one chat line, even when nudges are muted;
+-- each listing once, however often it's heard again.
+
+-- Whether board listing `listing` matches `choice` (an availability):
+-- a dungeon listing for one of its dungeons (by name, from `catalog`), or,
+-- for anything in range, one whose range any of `levels` fits (the
+-- current character's, and its alts' when it's willing to switch).
+function LfgAvailability.Matches(choice, listing, levels, catalog)
+    if type(choice) ~= "table" or type(listing) ~= "table" or listing.kind ~= "dungeon" then
+        return false
+    end
+    if choice.anything then
+        if type(listing.minLevel) ~= "number" or type(listing.maxLevel) ~= "number" then
+            return false
+        end
+        local index
+        for index = 1, #(levels or {}) do
+            local level = levels[index]
+            if type(level) == "number" and level >= listing.minLevel and level <= listing.maxLevel then
+                return true
+            end
+        end
+        return false
+    end
+    local index
+    for index = 1, #(choice.dungeons or {}) do
+        local dungeon = catalog ~= nil and catalog:Get(choice.dungeons[index]) or nil
+        if dungeon ~= nil and dungeon.name == listing.purpose then
+            return true
+        end
+    end
+    return false
+end
+
+local Watch = {}
+Watch.__index = Watch
+
+-- Which listings an available player has been told about.
+function LfgAvailability.Watch()
+    return setmetatable({ seen = {} }, Watch)
+end
+
+-- A listing's key: its leader and when it was first heard, the same on
+-- every keep-alive.
+local function listingKey(listing)
+    return tostring(listing.id) .. "@" .. tostring(listing.listedAt)
+end
+
+-- Marks `listings` as already there (the player just became available:
+-- only new ones count).
+function Watch:Seen(listings)
+    local index
+    for index = 1, #(listings or {}) do
+        self.seen[listingKey(listings[index])] = true
+    end
+end
+
+-- Of `listings`, those `matches(listing)` accepts that weren't told about
+-- yet; each is marked, so it's told once.
+function Watch:New(listings, matches)
+    local fresh = {}
+    local index
+    for index = 1, #(listings or {}) do
+        local listing = listings[index]
+        local key = listingKey(listing)
+        if not self.seen[key] and matches(listing) then
+            self.seen[key] = true
+            table.insert(fresh, listing)
+        end
+    end
+    return fresh
+end
+
+-- The chat line for `listing`: "<Leader>'s group for <Dungeon> is looking,
+-- and you're available for it."
+function LfgAvailability.NudgeLine(listing)
+    return tostring(listing.leader) .. "'s group for " .. tostring(listing.purpose) ..
+        " is looking, and you're available for it."
+end
+
 -- Guildmates' availabilities, as heard -----------------------------------------
 
 local Heard = {}

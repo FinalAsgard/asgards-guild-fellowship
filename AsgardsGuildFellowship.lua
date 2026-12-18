@@ -2896,6 +2896,9 @@ if clientProfile.supported then
         if not posted then
             return false, reason
         end
+        -- Only listings from now on are new to them.
+        lfgJoin.availableWatch = addon.LfgAvailability.Watch()
+        lfgJoin.availableWatch:Seen(lfgBoard:Listings(client:Timestamp()))
         lfgJoin.announceAvailable()
         if not lfgJoin.availableHeartbeat then
             lfgJoin.availableHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgJoin.availableTick)
@@ -2910,6 +2913,42 @@ if clientProfile.supported then
         end
         lfgJoin.availableKeepAlive = nil
         lfgRefresh()
+    end
+    -- While available, each new listing that matches pulses the icon and
+    -- prints one line, even with nudges muted. Returns the set of listing
+    -- ids told about, so the usual new-group line doesn't repeat them.
+    function lfgJoin.nudgeAvailable()
+        local told = {}
+        local choice = lfgJoin.available:Choice()
+        local watch = lfgJoin.availableWatch
+        if choice == nil or watch == nil then
+            return told
+        end
+        local listings = lfgBoard:Listings(client:Timestamp())
+        if listings[1] == nil then
+            return told
+        end
+        local current, alts = lfgCharacters()
+        local levels = { current.level }
+        local index
+        if choice.alts then
+            for index = 1, #alts do
+                table.insert(levels, alts[index].level)
+            end
+        end
+        local catalog = lfgJoin.dungeonCatalog()
+        local fresh = watch:New(listings, function(listing)
+            return addon.LfgAvailability.Matches(choice, listing, levels, catalog)
+        end)
+        for index = 1, #fresh do
+            told[fresh[index].id] = true
+            if lfgButton ~= nil then
+                lfgButton:Pulse()
+            end
+            rosterController:Print(addon.LfgAvailability.NudgeLine(fresh[index]) .. " Type " ..
+                addon.Identity.slashCommand .. " lfg to see it.")
+        end
+        return told
     end
     -- The drawer's strip while it's on ({ label }), or nil.
     function lfgJoin.availableStrip()
@@ -3556,13 +3595,17 @@ if clientProfile.supported then
                 end
             end
         end
+        -- What the player is available for comes first, muted or not.
+        local told = lfgJoin.nudgeAvailable()
         if settings:Get("lfgChatLine") == true then
             local index
             for index = 1, #view.fresh do
                 local listing = view.fresh[index]
-                rosterController:Print("New group for you on the Guild LFG Board: " ..
-                    addon.LfgListing.Label(listing.kind, listing.purpose) .. " (" .. listing.leader .. "). Type " ..
-                    addon.Identity.slashCommand .. " lfg to see it.")
+                if not told[listing.id] then
+                    rosterController:Print("New group for you on the Guild LFG Board: " ..
+                        addon.LfgListing.Label(listing.kind, listing.purpose) .. " (" .. listing.leader .. "). Type " ..
+                        addon.Identity.slashCommand .. " lfg to see it.")
+                end
             end
         end
     end

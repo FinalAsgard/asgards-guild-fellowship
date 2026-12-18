@@ -1665,3 +1665,47 @@ test.test("Forever I'm available is re-announced, and asks \"still available?\" 
     press(button.checkStopButton)
     test.assertFalse(addon.lfgAvailable:IsActive())
 end)
+
+test.test("Forever a group you're available for pulses and prints once, even with nudges muted", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    test.assertTrue(addon.settings:Set("lfgNudgeOpen", false))
+    test.assertTrue(addon.settings:Set("lfgChatLine", false))
+    fixtures.deliver(channel)
+
+    -- Not available: muted means quiet.
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertEqual(0, #hammer.messages)
+    test.assertEqual(nil, addon.lfgButton.pulses)
+    relist(channel, tool)
+    tool.addon.lfgButton.options.onEndListing()
+    fixtures.deliver(channel)
+
+    -- Available for Stratholme: Tool's new listing pulses and prints once.
+    postAvailable(addon)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertEqual(1, addon.lfgButton.pulses)
+    local printed = table.concat(hammer.messages, "\n")
+    test.assertContains(printed, "group for Stratholme is looking, and you're available for it.")
+    local lines = #hammer.messages
+
+    -- Its keep-alives don't nudge again.
+    local step
+    for step = 1, 3 do
+        fixtures.runTimers(tool, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.runTimers(hammer, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.deliver(channel)
+    end
+    test.assertEqual(1, addon.lfgButton.pulses)
+    test.assertEqual(lines, #hammer.messages)
+
+    -- No longer available: the next one is quiet again.
+    addon.lfgButton.options.onStopAvailable()
+    relist(channel, tool)
+    fixtures.deliver(channel)
+    test.assertEqual(1, addon.lfgButton.pulses)
+    test.assertEqual(lines, #hammer.messages)
+end)
