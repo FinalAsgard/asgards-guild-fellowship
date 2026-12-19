@@ -3125,8 +3125,17 @@ if clientProfile.supported then
                 ". Remove them from the group yourself, then press Invite.")
         end
         lfgRefresh()
-        -- Invite lights up once the kick has had its head start.
+        -- Invite lights up once the kick has had its head start, unless the
+        -- game quietly kept them: then Kick is back.
         client:After(addon.LfgSwap.KICK_DELAY, function()
+            local kicked = lfgJoin.swap:Prompt()
+            if kicked == prompt and not prompt.standIn and prompt.kickedAt ~= nil
+                and lfgJoin.groupMemberOf(prompt.old.key) ~= nil
+            then
+                lfgJoin.swap:KickFailed()
+                rosterController:Print(tostring(prompt.old.name) .. " is still in the group. Press Kick again," ..
+                    " or remove them yourself.")
+            end
             lfgRefresh()
         end)
     end
@@ -4165,7 +4174,7 @@ if clientProfile.supported then
         local now = client:Timestamp() or 0
         local inGroup = client:IsInGroup()
         -- Joined a party: no longer available.
-        if inGroup and lfgJoin.available:IsActive() then
+        if lfgJoin.available:IsActive() and addon.LfgAvailability.Ends({ grouped = inGroup }) then
             lfgJoin.endAvailable()
         end
         -- Out of the group: nothing to swap, unless the leader's Kick just

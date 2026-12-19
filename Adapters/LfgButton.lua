@@ -96,6 +96,9 @@ local LfgButton = {
     WHO_ROW_HEIGHT = 38,
     WHO_CARD_GAP = 4,
     WHO_ROWS = 12,
+    -- The sections scroll past this height, so an open Up for card's
+    -- characters stay reachable.
+    WHO_LIST_HEIGHT = 420,
     WHO_NONE_TEXT = "Nobody online fits right now.",
     WHO_OTHER_TEXT = "Who might join is for questing and dungeon groups.",
     -- An Up for card's characters, one line each when it's open.
@@ -1660,12 +1663,15 @@ function Button:whoPanel()
     end)
     who.edit:SetPoint("TOPRIGHT", who, "TOPRIGHT", -Theme.SPACING.xs - 24, -Theme.SPACING.xs)
     ui:Hint(who.edit, "Change it on the LFG Board")
-    who.empty = ui:Text(who, "", "regular", "body", "muted")
+    -- The sections, in a list that scrolls when they're taller than
+    -- WHO_LIST_HEIGHT.
+    who.area, who.list = ui:ScrollList(who, LfgButton.WHO_ROW_HEIGHT, inner)
+    who.empty = ui:Text(who.list, "", "regular", "body", "muted")
     wrapAtWords(who.empty, inner)
     who.labels = {}
     who.rows = {}
     self.upForCards = {}
-    who.more = ui:Text(who, "", "regular", "small", "label")
+    who.more = ui:Text(who.list, "", "regular", "small", "label")
     who.legend = ui:Text(who, "", "regular", "small", "muted")
     wrapAtWords(who.legend, inner)
     who:Hide()
@@ -1677,7 +1683,7 @@ end
 function Button:whoLabel(index)
     local who = self.who
     if who.labels[index] == nil then
-        who.labels[index] = self.ui:SectionLabel(who, "")
+        who.labels[index] = self.ui:SectionLabel(who.list, "")
     end
     return who.labels[index]
 end
@@ -1690,7 +1696,7 @@ function Button:whoRow(index)
     end
     local ui, owner = self.ui, self
     local inner = LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m
-    local row = ui:frame("Frame", who)
+    local row = ui:frame("Frame", who.list)
     row:SetSize(inner, LfgButton.WHO_ROW_HEIGHT)
     -- A small card with a soft shadow.
     ui:Round(row, Theme.RADIUS.button, "surface", "border")
@@ -1793,7 +1799,7 @@ function Button:whoCard(index)
     end
     local ui, owner = self.ui, self
     local inner = LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m
-    local card = ui:frame("Button", who)
+    local card = ui:frame("Button", who.list)
     card:SetWidth(inner)
     ui:Round(card, Theme.RADIUS.button, "surface", "border")
     ui:Shadow(card, Theme.RADIUS.button)
@@ -1854,7 +1860,7 @@ function Button:drawUpForCard(index, entry, y)
     -- A runner's says what a run-through costs.
     card.hint = entry.hint or LfgButton.UP_FOR_HINT
     card:ClearAllPoints()
-    card:SetPoint("TOPLEFT", who, "TOPLEFT", Theme.SPACING.m, -y)
+    card:SetPoint("TOPLEFT", who.list, "TOPLEFT", 0, -y)
     card.name:SetText(self:classNamed(tostring(entry.label), entry.best and entry.best.class))
     card.sub:SetText(addon.Widgets.UpForDetails(entry))
     local characters = entry.characters or {}
@@ -1924,7 +1930,10 @@ function Button:refreshWho()
     who.details:SetText(view and view.details or "")
     setShown(who.edit, view ~= nil)
     local sections = view and view.sections or {}
-    local y = pad + 14 + Theme.SPACING.s + 16 + 2 + 14 + Theme.SPACING.m
+    local top = pad + 14 + Theme.SPACING.s + 16 + 2 + 14 + Theme.SPACING.m
+    local list = who.list
+    -- Laid out on the list, from its top.
+    local y = 0
     local used, labels, cards = 0, 0, 0
     local hidden = 0
     local index
@@ -1936,7 +1945,7 @@ function Button:refreshWho()
         label:SetText(Theme.Label(section.id == addon.LfgWhoMightJoin.UP_FOR and section.title
             or (section.title .. " (" .. #section.rows .. ")")))
         label:ClearAllPoints()
-        label:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+        label:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
         label:Show()
         y = y + 14 + Theme.SPACING.xs
         local position
@@ -1951,7 +1960,7 @@ function Button:refreshWho()
                 used = used + 1
                 local row = self:whoRow(used)
                 row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+                row:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
                 row.name:SetText(self:whoName(entry, section.id))
                 row.sub:SetText(self:whoDetails(entry, section.id))
                 row:SetAlpha(entry.inGroup and 0.5 or 1)
@@ -1981,7 +1990,7 @@ function Button:refreshWho()
         self.upForCards[index]:Hide()
     end
     who.more:ClearAllPoints()
-    who.more:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+    who.more:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
     who.more:SetText(hidden > 0 and ("and " .. hidden .. " more on the LFG Board") or "")
     if hidden > 0 then
         y = y + 16
@@ -1993,14 +2002,23 @@ function Button:refreshWho()
     setShown(who.empty, none)
     if none then
         who.empty:ClearAllPoints()
-        who.empty:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+        who.empty:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
         y = y + 32
     end
+    -- The list as tall as its sections, up to WHO_LIST_HEIGHT; past that
+    -- it scrolls.
+    local shown = math.min(y, LfgButton.WHO_LIST_HEIGHT)
+    list:SetHeight(math.max(1, y))
+    who.area:ClearAllPoints()
+    who.area:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -top)
+    who.area:SetWidth(LfgButton.WHO_WIDTH - 2 * pad)
+    who.area:SetHeight(math.max(1, shown))
+    local most = math.max(0, y - shown)
+    who.area:SetVerticalScroll(math.min(who.area:GetVerticalScroll() or 0, most))
     who.legend:ClearAllPoints()
-    who.legend:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+    who.legend:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -(top + shown))
     who.legend:SetText(LfgButton.TREE_TAG .. " add-on   |cffd9b038*|r friend   greyed: in a group or can't fill a slot")
-    y = y + 18 + pad
-    who:SetHeight(y)
+    who:SetHeight(top + shown + 18 + pad)
 end
 
 -- The quick start ------------------------------------------------------------------

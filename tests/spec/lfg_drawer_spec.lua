@@ -863,6 +863,48 @@ test.test("lfg button: Up for shows one card per player, opening to its characte
     test.assertFalse(card.lines[1].shown)
 end)
 
+test.test("lfg button: open Up for cards taller than the panel scroll, keeping every character reachable", function()
+    local button, state, addon = newButton()
+    local LfgButton = addon.LfgButton
+    local rows = {}
+    local index
+    for index = 1, 4 do
+        local characters = {}
+        local alt
+        for alt = 1, 8 do
+            table.insert(characters, { key = "c" .. index .. "-" .. alt, name = "Alt" .. alt, class = "MAGE",
+                level = 22, online = true, state = "lit", roles = { { role = "dps", state = "lit" } } })
+        end
+        table.insert(rows, { player = "p" .. index, label = "Player" .. index, best = characters[1], role = "dps",
+            level = 22, characters = characters })
+    end
+    state.whoView = { kind = "dungeon", title = "Shadowfang Keep", details = "", sections = {
+        { id = "upfor", title = "Up for Shadowfang Keep", rows = rows } } }
+    button:Update(startView())
+    button:OpenDrawer()
+    button:OpenWhoMightJoin()
+    local who = button.who
+    test.assertEqual(who.list, who.area.scrollChild)
+    for index = 1, 4 do
+        local card = button.upForCards[index]
+        card.scripts.OnClick(card)
+    end
+
+    -- Every character line is drawn on the scrolling list, which is taller
+    -- than the area showing it; the panel stops growing.
+    test.assertTrue(button.upForCards[4].lines[8].shown)
+    test.assertTrue(who.list.height > who.area.height)
+    test.assertEqual(LfgButton.WHO_LIST_HEIGHT, who.area.height)
+    test.assertTrue(who.height < LfgButton.WHO_LIST_HEIGHT + 200)
+
+    -- Closed again: the list fits, and the area shrinks to it.
+    for index = 1, 4 do
+        local card = button.upForCards[index]
+        card.scripts.OnClick(card)
+    end
+    test.assertEqual(who.list.height, who.area.height)
+end)
+
 test.test("lfg button: Questing or a dungeon from the quick start opens Who might join", function()
     local button, state = newButton()
     state.whoView = { kind = "questing", title = "Questing in Duskwood", details = "", sections = {} }

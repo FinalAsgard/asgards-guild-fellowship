@@ -2823,6 +2823,8 @@ test.test("Forever Swap: a member back on their alt asks the leader; Not now lea
     test.assertEqual("Hammer", kicked[1])
     test.assertEqual(false, button.kickButton.active)
     test.assertEqual(false, button.swapInviteButton.active)
+    -- The kick empties the party of two.
+    partyUp(tool, { "Tool Box" }, "Tool Box")
     fixtures.runTimers(tool, addon.LfgSwap.KICK_DELAY)
     test.assertTrue(button.swapInviteButton.active ~= false)
     click(button.swapInviteButton)
@@ -2855,6 +2857,15 @@ test.test("Forever Swap: with the old character gone, Invite is lit; a refused k
     click(button.kickButton)
     test.assertContains(table.concat(tool.messages, "\n"), "didn't let the add-on remove Hammer")
     test.assertTrue(button.kickButton.active ~= false)
+
+    -- The game quietly keeps Hammer: Invite never lights, and Kick is back.
+    tool.environment.UninviteUnit = function() end
+    click(button.kickButton)
+    test.assertEqual(false, button.kickButton.active)
+    fixtures.runTimers(tool, addon.LfgSwap.KICK_DELAY)
+    test.assertContains(table.concat(tool.messages, "\n"), "Hammer is still in the group")
+    test.assertTrue(button.kickButton.active ~= false)
+    test.assertEqual(false, button.swapInviteButton.active)
 end)
 
 test.test("Forever Swap: only the group's leader is asked, and the new one when the leader switched", function()
