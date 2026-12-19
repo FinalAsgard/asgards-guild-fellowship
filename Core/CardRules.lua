@@ -23,7 +23,8 @@ local _, addon = ...
 --                ("" clears it), unique to one player
 --   location     tier 3, where the player is
 --   bio          tier 3, the player's bio
--- Only the character itself writes its roles, and only an officer the
+-- Only the character itself, or one of its account mates (proven by both
+-- mates cards, see AccountMates), writes its roles, and only an officer the
 -- Discord ID (on that player's main). The Discord alias, location and bio
 -- may be written by the character itself or by an officer, for a
 -- guildmate (on that player's main). The player's value is the newest
@@ -88,6 +89,8 @@ local _, addon = ...
 --   origin()       -> the origin card this add-on holds, or nil
 --   isMember(key)  -> whether `key` is a member of our guild (default: yes)
 --   ourGuild()     -> our guild's name, or nil
+--   sameAccount(a, b) -> whether characters `a` and `b` are proven to
+--                     share a WoW account (default: no)
 --
 -- Linked guilds: a fellowship card (FellowshipLinks) whose author isn't a
 -- member of our guild comes from another guild's officer, who can't be
@@ -138,6 +141,8 @@ local CardRules = {
     WRITER_SELF = "self",
     -- That character, or an officer.
     WRITER_SELF_OR_OFFICER = "self or officer",
+    -- That character, or another on its WoW account (`sameAccount`).
+    WRITER_SELF_OR_MATE = "self or mate",
     -- Any guildmate's add-on (a Discord sighting).
     WRITER_ANYONE = "anyone",
     -- The longest Discord member ID or character key a Discord card holds.
@@ -178,7 +183,7 @@ CardRules.KINDS = {
     [CardRules.KIND_ALIAS] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true, roster = true },
     [CardRules.KIND_DECLARED] = { writer = CardRules.WRITER_OFFICER, tier = 1, fellowship = true, roster = true },
     [CardRules.KIND_ORIGIN] = { writer = CardRules.WRITER_OFFICER, tier = 1, roster = true },
-    [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF, tier = 2, fellowship = true, roster = true },
+    [CardRules.KIND_ROLES] = { writer = CardRules.WRITER_SELF_OR_MATE, tier = 2, fellowship = true, roster = true },
     [CardRules.KIND_DISCORD] = { writer = CardRules.WRITER_OFFICER, tier = 2, fellowship = true, roster = true },
     [CardRules.KIND_DISCORD_ALIAS] = { writer = CardRules.WRITER_SELF_OR_OFFICER, tier = 2, fellowship = true,
         roster = true },
@@ -347,6 +352,9 @@ function CardRules.Create(options)
         ourGuild = options.ourGuild or function()
             return nil
         end,
+        sameAccount = options.sameAccount or function()
+            return false
+        end,
         -- Whether a Guild Log entry card is a copy compaction drops, given
         -- the cards that arrived with it (GuildLog.Compacted).
         compacted = options.compacted or function()
@@ -485,6 +493,9 @@ function Rules:Judge(card, alongside)
         return false, CardRules.REFUSED_NOT_SELF
     end
     if writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s and not self.isOfficer(card.a) then
+        return false, CardRules.REFUSED_NOT_SELF
+    end
+    if writer == CardRules.WRITER_SELF_OR_MATE and card.a ~= card.s and not self.sameAccount(card.a, card.s) then
         return false, CardRules.REFUSED_NOT_SELF
     end
     if writer == CardRules.WRITER_REQUESTER and addon.RequestEngine.ParseSubject(card.s) ~= card.a then

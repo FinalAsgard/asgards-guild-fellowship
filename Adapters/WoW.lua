@@ -1373,6 +1373,16 @@ function Client:GetDungeonInstanceName()
     return name
 end
 
+-- What GetInstanceInfo gives, raw, for /agf probe lfg: the instance's name
+-- and type, or nils when the client has no such function.
+function Client:ProbeInstance()
+    local ok, name, instanceType = callFunction(self.environment.GetInstanceInfo)
+    if not ok then
+        return nil, nil
+    end
+    return name, instanceType
+end
+
 -- Whether the player leads their party or raid. False when the client
 -- can't say.
 function Client:IsGroupLeader()
@@ -1439,6 +1449,23 @@ function Client:InviteToParty(name)
         return (callFunction(partyInfo.InviteUnit, name))
     end
     return (callFunction(self.environment.InviteUnit, name))
+end
+
+-- Removes the character `name` from the player's party or raid. A global on
+-- every client (Retail also has it in C_PartyInfo). Returns true when the
+-- client accepted the call. Only ever called from the leader's click.
+function Client:UninviteFromParty(name)
+    if type(name) ~= "string" or name == "" then
+        return false
+    end
+    if type(self.environment.UninviteUnit) == "function" then
+        return (callFunction(self.environment.UninviteUnit, name))
+    end
+    local partyInfo = self.environment.C_PartyInfo
+    if type(partyInfo) == "table" and type(partyInfo.UninviteUnit) == "function" then
+        return (callFunction(partyInfo.UninviteUnit, name))
+    end
+    return false
 end
 
 -- Calls onChange() whenever the party or its assigned roles change.

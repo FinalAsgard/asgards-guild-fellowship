@@ -30,6 +30,8 @@ addon.LfgFillCandidates = LfgFillCandidates
 --   className  optional function(classToken) -> the class as the game
 --              names it
 --   tierOf     optional function(key) -> the character's GroupFriends tier
+--   skip       optional set of Fellowship player ids to leave out (those
+--              already shown in LfgUpFor's Up for section)
 -- Returns rows { key, kind, name, whisper (the saved full name to whisper),
 -- level, class, className?, label (the player's alias or main), inGroup,
 -- starred (a Friend or Top 5, GroupFriends.IsStarred) }.
@@ -62,6 +64,10 @@ function LfgFillCandidates.List(inputs)
     local index
     for index = 1, #(inputs.partyKeys or {}) do
         exclude(inputs.partyKeys[index])
+    end
+    local skipped
+    for skipped in pairs(inputs.skip or {}) do
+        excluded[skipped] = true
     end
     -- Each player's character online now (the first by name, when more
     -- than one is).

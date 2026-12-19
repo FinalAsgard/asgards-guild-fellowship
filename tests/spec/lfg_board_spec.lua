@@ -746,6 +746,121 @@ end
 
 -- The page ------------------------------------------------------------------------
 
+-- Runs (WoW Forever) -------------------------------------------------------------
+
+test.test("Forever a max-level Run covers all dungeons; a guildmate below fits it and asks as usual", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login("Forever", channel, "Tool Box")
+    local zap, zapAddon = login("Forever", channel, "Zap Arcane", 30)
+    fixtures.deliver(channel)
+    local page = openBoard(tool)
+    click(page.startButton)
+    test.assertEqual(5, #page.kindSelector.buttons)
+    test.assertEqual("Run", page.kindSelector.buttons[5].label.text)
+    click(page.kindSelector.buttons[5])
+    test.assertEqual("run", page.kindSelector:Selected())
+    test.assertTrue(page.editor.runAll.shown)
+    test.assertEqual("All dungeons", page.editor.runAll.text)
+    test.assertFalse(page.runMode.shown)
+    test.assertFalse(page.search.shown)
+    test.assertTrue(page.editor.runCovers.shown)
+    test.assertTrue(page:Save())
+
+    local fields = toolAddon.lfgListing:Announcement({ { name = "Tool", level = 60, isPlayer = true } })
+    test.assertEqual("run", fields.k)
+    test.assertEqual("all", fields.rr)
+    test.assertEqual(5, fields.x)
+    fixtures.deliver(channel)
+
+    -- Zap, at 30, sees it among the groups that fit, marked no XP: a
+    -- runner and four empty passenger seats, no roles.
+    local current = { level = 30, roles = { "dps" } }
+    local groups = zapAddon.lfgBoard:Groups(zap.time, current, {})
+    test.assertEqual(1, #groups.relevant)
+    local run = groups.relevant[1]
+    test.assertEqual("Run (no XP): All dungeons", zapAddon.LfgListing.Label(run.kind, run.purpose))
+    local tiles = zapAddon.LfgDrawerModel.Tiles(run)
+    test.assertEqual(5, #tiles)
+    local index
+    for index = 1, #tiles do
+        test.assertEqual("any", tiles[index].role)
+    end
+    test.assertTrue(tiles[1].filled)
+    test.assertFalse(tiles[2].filled)
+
+    -- Asking to join is the usual flow, with no role to pick, and may name
+    -- one of the run's dungeons Zap is below (or any).
+    local zapPage = openBoard(zap)
+    local card = zapPage.largeCards[1]
+    test.assertEqual(run.id, card.listing.id)
+    test.assertContains(card.details.text, "below 60")
+    click(card.ask)
+    test.assertTrue(zapPage.roleMenu:IsOpen())
+    local choices = zapAddon.LfgRun.AskChoices(run, zapAddon.DungeonCatalog.For("forever", nil), 30)
+    test.assertTrue(choices[1] ~= nil)
+    test.assertTrue(30 < choices[1].maxLevel, "only dungeons Zap gains from")
+    test.assertEqual("Ask to join (any dungeon)", zapPage.roleMenu.rows[1].label.text)
+    test.assertEqual("Ask for " .. choices[1].name, zapPage.roleMenu.rows[2].label.text)
+    click(zapPage.roleMenu.rows[2])
+    test.assertEqual("pending", zapAddon.lfgBoard:Request(run.id, zap.time).state)
+    fixtures.deliver(channel)
+    local request = toolAddon.lfgButton.view.requests[1]
+    test.assertContains(request.name, "Zap")
+    test.assertEqual(nil, request.role, "no role on a run")
+    test.assertEqual(choices[1].id, request.dungeon, "Zap's pick")
+end)
+
+test.test("Forever a Run below max level: up to level − 11 by default, or picked dungeons with XP labels", function()
+    local tool, addon = login("Forever", fixtures.newChannel(), "Tool Box", 49)
+    local page = openBoard(tool)
+    click(page.startButton)
+    click(page.kindSelector.buttons[5])
+    test.assertFalse(page.editor.runAll.shown)
+    test.assertTrue(page.runMode.shown)
+    test.assertEqual("level", page.runMode:Selected())
+    test.assertTrue(page.runStepper.shown)
+    test.assertEqual(38, page.runStepper:GetValue())
+    test.assertContains(page.editor.runCovers.text, "No XP")
+
+    -- Pick dungeons: each row says what it costs a passenger.
+    click(page.runMode.buttons[2])
+    test.assertTrue(page.search.shown)
+    test.assertFalse(page.runStepper.shown)
+    local rows = 0
+    local _, row
+    for _, row in ipairs(page.dungeonRows) do
+        rows = rows + (row.shown and 1 or 0)
+    end
+    test.assertTrue(rows <= addon.LfgBoardPage.DUNGEON_ROWS - 3, "room left for the coverage line")
+    type_(page.search, "dead")
+    local deadmines
+    for _, row in ipairs(page.dungeonRows) do
+        if row.shown and row.runDungeon == "dm" then
+            deadmines = row
+        end
+        if row.shown and row.runDungeon then
+            test.assertTrue(row.range.text == "No XP" or row.range.text == "Reduced XP", row.label.text)
+        end
+    end
+    test.assertTrue(deadmines ~= nil)
+    test.assertEqual("No XP", deadmines.range.text)
+    test.assertContains(page.editor.runCovers.text, "pick a dungeon")
+    click(deadmines)
+    test.assertEqual("green", deadmines.fillColor)
+    test.assertEqual("1 dungeon \194\183 1 No XP", page.editor.runCovers.text)
+    test.assertTrue(page:Save())
+    local purpose = addon.lfgListing:Purpose()
+    test.assertEqual("dm", purpose.range[1])
+    test.assertEqual("The Deadmines", purpose.text)
+end)
+
+test.test("Retail never offers a Run", function()
+    local tool = login("Retail", fixtures.newChannel(), "Tool Box")
+    local page = openBoard(tool)
+    click(page.startButton)
+    test.assertEqual(4, #page.kindSelector.buttons)
+end)
+
 test.test("lfg page: the editor shows each kind's fields, and Cancel goes back", function()
     local channel = fixtures.newChannel()
     local tool = login("Forever", channel, "Tool Box")
@@ -1170,7 +1285,7 @@ end)
 local function pageWith(groups, overrides)
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgBoardPage.lua",
         "Core/DungeonCatalog.lua", "Core/ZoneCatalog.lua", "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgRelevance.lua",
-        "Core/LfgFillCandidates.lua", "Core/LfgReach.lua",
+        "Core/LfgRun.lua", "Core/LfgFillCandidates.lua", "Core/LfgUpFor.lua", "Core/LfgDemand.lua", "Core/LfgReach.lua",
         "Core/GroupFriends.lua", "Core/LfgHistoryView.lua")
     local environment = fakeFrames.install({})
     local whispered = {}
@@ -1295,6 +1410,90 @@ test.test("lfg page: the Find guildmates panel replaces the list, with Invite, W
     test.assertTrue(page.tabs.shown)
     test.assertTrue(page.area.shown)
 end)
+
+test.test("lfg page: Relevant Parties opens with the demand summary; an Enough line opens the editor on it",
+    function()
+        local strat = { id = "strat", name = "Stratholme", minLevel = 58, maxLevel = 60 }
+        local lines = {
+            { id = "strat", name = "Stratholme", dungeon = strat, count = 3, enough = true,
+                roles = { tank = true, healer = true, dps = true } },
+            { id = "scholo", name = "Scholomance", count = 1, enough = false,
+                roles = { tank = false, healer = true, dps = false } },
+        }
+        local page = pageWith({ relevant = {}, alts = {}, other = {} }, {
+            demand = function() return lines end,
+        })
+        page:ShowTab("relevant")
+
+        local card = page.demandCard
+        test.assertTrue(card.shown)
+        test.assertEqual("UP FOR A DUNGEON", card.title.text)
+        test.assertEqual("Enough people are up for Stratholme \226\128\148 start it?", card.rows[1].enough.text)
+        test.assertEqual("", card.rows[1].label.text)
+        test.assertContains(card.rows[1].right.text, "3 players ")
+        test.assertEqual("Scholomance", card.rows[2].label.text)
+        test.assertContains(card.rows[2].right.text, "1 player ")
+        -- Uncovered roles' icons are greyed; a covered one isn't.
+        test.assertContains(card.rows[2].right.text, ":110:110:110|t")
+        test.assertFalse(string.find(card.rows[1].right.text, ":110:110:110|t", 1, true) ~= nil)
+        -- The empty text still says there are no groups, under the card.
+        test.assertTrue(page.emptyText.shown)
+
+        -- Not a pop-up: a click on an Enough line opens the editor on it.
+        click(card.rows[2])
+        test.assertFalse(page.editing == true)
+        click(card.rows[1])
+        test.assertTrue(page.editing)
+        test.assertEqual("Stratholme", page.draft.dungeon.name)
+
+        -- Nobody up for anything: no card.
+        lines = {}
+        click(page.cancelButton)
+        page:ShowTab("relevant")
+        test.assertFalse(card.shown)
+    end)
+
+test.test("lfg page: Find guildmates puts Up for on top, a card per player opening to characters to invite",
+    function()
+        local invited = {}
+        local hammer = { key = "hammer", name = "Hammer", whisper = "Hammer-Camelot", class = "PALADIN", level = 59,
+            online = false, state = "lit", roles = { { role = "tank", state = "lit" } } }
+        local bolt = { key = "bolt", name = "Bolt", whisper = "Bolt-Camelot", class = "SHAMAN", level = 58,
+            online = true, state = "grayed", roles = { { role = "healer", state = "dimmed" } } }
+        local page = pageWith({ relevant = {}, alts = {}, other = {} }, {
+            fillCandidates = function()
+                return { { key = "zap", name = "Zap", whisper = "Zap-Camelot", level = 60, class = "MAGE",
+                    label = "Zap" } },
+                    { title = "Up for Stratholme \194\183 1 player", count = 1, entries = {
+                        { player = "p1", label = "Thunderer", best = hammer, role = "tank", level = 59,
+                            characters = { bolt, hammer } } } }
+            end,
+            onUpForInvite = function(character) table.insert(invited, character.whisper) end,
+        })
+        page.options.listing:Start({ kind = "dungeon", dungeon = { name = "Stratholme", minLevel = 58,
+            maxLevel = 60 } }, nil, 0)
+        page:Refresh()
+        click(page.listingFindButton)
+
+        test.assertTrue(page.fill.upForLabel.shown)
+        test.assertEqual("UP FOR STRATHOLME \194\183 1 PLAYER", page.fill.upForLabel.text)
+        local card = page.upForCards[1]
+        test.assertEqual("Thunderer", card.name.text)
+        test.assertContains(card.details.text, "Tank \194\183 59")
+        test.assertEqual("2 characters", card.count.text)
+        test.assertFalse(page.fill.empty.shown)
+        test.assertEqual("Zap", page.fill.rows[1].name.text)
+
+        -- Open: Bolt (greyed, no open role) and Hammer; a click invites.
+        card.scripts.OnClick(card)
+        test.assertTrue(card.lines[2].shown)
+        test.assertEqual(0.45, card.lines[1].alpha)
+        test.assertContains(card.lines[2].text.text, "Hammer")
+        card.lines[2].scripts.OnClick(card.lines[2])
+        test.assertEqual("Hammer-Camelot", invited[1])
+        card.scripts.OnClick(card)
+        test.assertFalse(card.lines[1].shown)
+    end)
 
 test.test("lfg page: a large card marks the leader, top friends, members' roles and the game's icon", function()
     local listing = listingOf("dungeon", {
@@ -2036,12 +2235,47 @@ test.test("roster: your logged-in character's card has role toggles for its clas
     test.assertEqual("dps", table.concat(partition:GetRoles(selfKey), ","), "saved, and what the LFG Board reads")
     test.assertFalse(card.toggles[1].on, "the card shows it")
 
-    -- The alt's card has none.
+    -- An alt this account never logged in on has none.
+    click(page.detail.addAlt)
+    click(page.picker.rows[1])
+    local alt
     for _, candidate in ipairs(page.detail.characterCards) do
         if candidate.shown and candidate.fields and candidate.fields.key ~= selfKey then
             test.assertFalse(candidate.toggles[1] ~= nil and candidate.toggles[1].shown)
+            alt = alt or candidate.fields.key
         end
     end
+    test.assertTrue(alt ~= nil, "Tool Box's player has an alt")
+
+    -- Once it has, the alt's card gets toggles too: a click writes the
+    -- alt's own roles card, signed by the logged-in character.
+    partition:RecordOwnCharacter(alt, world.now or 1)
+    test.assertTrue(addon.agfWindow:OpenProfile())
+    local altCard
+    for _, candidate in ipairs(page.detail.characterCards) do
+        if candidate.shown and candidate.fields and candidate.fields.key == alt then
+            altCard = candidate
+        end
+    end
+    test.assertTrue(altCard.toggles[1].shown)
+    local first = altCard.toggles[1].role
+    test.assertTrue(altCard.toggles[1].on)
+    -- Not until both characters' account-mates cards list each other, as
+    -- guildmates require.
+    click(altCard.toggles[1])
+    test.assertTrue(altCard.toggles[1].on, "no proof yet")
+    local proof = addon.CardStore.Create({})
+    addon.cardSync:Receive({ v = 2, t = "cards", c = {
+        proof:Write("mates", selfKey, alt, selfKey, world.now or 1),
+        proof:Write("mates", alt, selfKey, alt, world.now or 1),
+    } }, "Bolt Thrower")
+    fixtures.runTimers(world)
+    click(altCard.toggles[1])
+    local after = table.concat(partition:GetRoles(alt) or {}, ",")
+    test.assertFalse(string.find("," .. after .. ",", "," .. first .. ",", 1, true) ~= nil, first .. " is off")
+    local _, by = partition:GetRolesStamp(alt)
+    test.assertEqual(selfKey, by)
+    test.assertEqual("dps", table.concat(partition:GetRoles(selfKey), ","), "the logged-in character's are untouched")
 end)
 
 test.test("roster: your other characters on this computer can be added as alts or dismissed", function()
@@ -3020,3 +3254,84 @@ test.test("lfg page: no groups, no Fellowship heading", function()
     test.assertTrue(page.emptyText.shown)
 end)
 
+
+-- Held slots (Accept on an alt) -------------------------------------------------
+
+test.test("lfg listing: a held slot is announced as a member logging over and counts as filled", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    listing:Start({ kind = "dungeon", dungeon = STRAT }, nil, 100, true)
+    local party = { { name = "Tool", classToken = "WARRIOR", level = 60, role = "tank", isPlayer = true },
+        { name = "Zap", classToken = "MAGE", level = 59, role = "dps" } }
+    test.assertTrue(listing:HoldSlot({ name = "Ember", role = "healer", classToken = "PRIEST", level = 59 }))
+    local fields = listing:Announcement(party)
+    test.assertEqual(3, fields.s)
+    test.assertEqual("Ember", fields.mb[3].n)
+    test.assertEqual(true, fields.mb[3].h)
+    test.assertEqual(nil, fields.mb[1].h)
+    test.assertEqual(1, #fields.r)
+    test.assertEqual("dps", fields.r[1], "the healer slot is held")
+    test.assertTrue(addon.LfgProtocol.IsValid(addon.LfgProtocol.Listing(fields)))
+    test.assertEqual(1, #listing:HeldSlots())
+
+    -- Once the alt joins, it's one member, not two.
+    table.insert(party, { name = "Ember", classToken = "PRIEST", level = 59, role = "healer" })
+    fields = listing:Announcement(party)
+    test.assertEqual(3, fields.s)
+    test.assertEqual(nil, fields.mb[3].h)
+
+    table.remove(party, 3)
+    test.assertTrue(listing:ReleaseSlot("Ember"))
+    test.assertFalse(listing:ReleaseSlot("Ember"))
+    fields = listing:Announcement(party)
+    test.assertEqual(2, fields.s)
+    test.assertEqual(2, #fields.r)
+
+    listing:HoldSlot({ name = "Ember", role = "healer" })
+    listing:End()
+    test.assertEqual(0, #listing:HeldSlots())
+end)
+
+test.test("lfg listing: only a dungeon listing holds slots", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    test.assertFalse(listing:HoldSlot({ name = "Ember" }), "not listed")
+    listing:Start({ kind = "other", text = "Gold run" }, nil, 100)
+    test.assertFalse(listing:HoldSlot({ name = "Ember" }))
+    test.assertEqual(1, listing:Announcement({ { name = "Tool", isPlayer = true } }).s)
+end)
+
+test.test("lfg listing: a hold needs a seat left, and another dungeon reopens the held slots", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    listing:Start({ kind = "dungeon", dungeon = STRAT }, nil, 100, true)
+    test.assertTrue(listing:HoldSlot({ name = "Ember" }, 4))
+    test.assertFalse(listing:HoldSlot({ name = "Mend" }, 4), "four members and Ember's hold fill it")
+    test.assertTrue(listing:HoldSlot({ name = "Ember" }, 4), "Ember's again replaces it")
+    test.assertEqual(1, #listing:HeldSlots())
+
+    test.assertTrue(listing:Update({ kind = "dungeon", dungeon = STRAT }, "need boots"))
+    test.assertEqual(1, #listing:HeldSlots(), "a note-only edit keeps it")
+    test.assertTrue(listing:Update({ kind = "dungeon", dungeon = { id = "scholo", name = "Scholomance",
+        minLevel = 58, maxLevel = 60 } }, nil))
+    test.assertEqual(0, #listing:HeldSlots())
+end)
+
+test.test("lfg relevance: a held slot counts as filled on the board", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local message = listingMessage(addon, { r = { "dps" }, s = 3, mb = {
+        { n = "Tool", c = "WARRIOR", l = 60, r = "tank" },
+        { n = "Ember", c = "PRIEST", l = 59, r = "healer", h = true },
+        { n = "Zap", c = "MAGE", l = 59, r = "dps" },
+    } })
+    test.assertTrue(addon.LfgProtocol.IsValid(message))
+    test.assertFalse(addon.LfgProtocol.IsValid(listingMessage(addon, { mb = { { n = "Tool", h = 1 } } })))
+    board:OnListing(message, "tool", "Tool-Camelot", 100)
+    local heard = board:Listings(100)[1]
+    test.assertEqual(true, heard.members[2].holding)
+    test.assertEqual(nil, heard.members[1].holding)
+    test.assertEqual(3, heard.size)
+    test.assertFalse(addon.LfgRelevance.Fits(heard, { level = 59, roles = { "healer" } }))
+    test.assertTrue(addon.LfgRelevance.Fits(heard, { level = 59, roles = { "dps" } }))
+end)

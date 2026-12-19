@@ -116,6 +116,12 @@ Core/LfgListing.lua
 Core/LfgRoleChange.lua
 Core/LfgQuickStart.lua
 Core/LfgKeepAlive.lua
+Core/LfgAvailability.lua
+Core/LfgSwap.lua
+Core/LfgRun.lua
+Core/LfgUpFor.lua
+Core/LfgDemand.lua
+Core/LfgInvite.lua
 Core/LfgNudgePolicy.lua
 Core/ZoneLevels.lua
 Core/MajorCities.lua

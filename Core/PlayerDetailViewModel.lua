@@ -273,9 +273,10 @@ end
 --   color, level, race, classToken, className, isMain, status, roles,
 --   online, note (the live guild note), roleToggles } (the Characters
 --   tab; departed characters are left out). `roleToggles`, only on the user's own player for the
---   character they're logged in on (a character writes only its own
---   roles), is { role, label, on } for each role its class can fill;
---   every other character's roles are read-only text.
+--   character they're logged in on and the others this WoW account has
+--   logged in on (only a character or its account mates write its roles),
+--   is { role, label, on } for each role its class can fill; every other
+--   character's roles are read-only text.
 -- suggested: only on the user's own player, the other characters this
 --   install has logged in on (partition:OwnCharacters) that are in the
 --   guild, outside this player and not dismissed, by name, each { key, name,
@@ -521,7 +522,8 @@ function PlayerDetailViewModel.Build(inputs)
                 roles = row.roles,
                 online = (members[row.key] or {}).online == true,
                 note = (members[row.key] or {}).note,
-                roleToggles = panel.isSelf and row.key == inputs.selfKey
+                roleToggles = panel.isSelf
+                    and (row.key == inputs.selfKey or row.inGuild and partition:IsOwnCharacter(row.key))
                     and roleToggles(inputs.roleCatalog, partition, row.key, token) or nil,
             }
             local guild = partition:GuildOf(row.key)

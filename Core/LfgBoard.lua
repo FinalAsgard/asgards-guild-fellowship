@@ -47,7 +47,8 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     local index
     for index = 1, #message.mb do
         local member = message.mb[index]
-        members[index] = { name = member.n, classToken = member.c, level = member.l, role = member.r }
+        members[index] = { name = member.n, classToken = member.c, level = member.l, role = member.r,
+            holding = member.h == true or nil }
     end
     local openRoles = {}
     for index = 1, #(message.r or {}) do
@@ -66,6 +67,10 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
         minLevel = message.lo,
         maxLevel = message.hi,
         openRoles = message.k == "dungeon" and openRoles or nil,
+        -- A run's range (LfgRun): "all", a highest level, or dungeon ids.
+        runRange = message.k == "run" and message.rr or nil,
+        -- The dungeon its runner chose, by id, or nil while it's open to any.
+        runChosen = message.k == "run" and message.cd or nil,
         size = message.s,
         maxSize = message.x,
         note = message.no,

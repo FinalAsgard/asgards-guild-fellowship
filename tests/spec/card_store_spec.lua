@@ -283,6 +283,38 @@ test.test("a profile card is refused unless its author is its character, or an o
     test.assertEqual(3, rules.KINDS.bio.tier)
 end)
 
+test.test("a roles card is accepted from its character or an account mate, and refused from anyone else", function()
+    local addon = load()
+    local ALT = "wrenchalt-area52"
+    local STRANGER = "hammer-area52"
+    local judge = addon.CardRules.Create({
+        isOfficer = function(key)
+            return key == OFFICER
+        end,
+        now = function()
+            return NOW
+        end,
+        sameAccount = function(a, b)
+            local account = { [MEMBER] = 1, [ALT] = 1, [STRANGER] = 2, [OFFICER] = 3 }
+            return account[a] ~= nil and account[a] == account[b]
+        end,
+    })
+
+    test.assertTrue(judge:Judge(card({ k = "roles", s = ALT, a = ALT, v = "healer" })), "itself")
+    test.assertTrue(judge:Judge(card({ k = "roles", s = ALT, a = MEMBER, v = "tank,healer" })), "an account mate")
+    local ok, why = judge:Judge(card({ k = "roles", s = ALT, a = STRANGER, v = "dps" }))
+    test.assertFalse(ok, "another player")
+    test.assertEqual(addon.CardRules.REFUSED_NOT_SELF, why)
+    test.assertFalse(judge:Judge(card({ k = "roles", s = ALT, a = OFFICER, v = "dps" })), "not even an officer")
+    -- An add-on that can't tell account mates (as older ones can't) refuses
+    -- a mate's card, without an error.
+    ok, why = rules(addon, {}):Judge(card({ k = "roles", s = ALT, a = MEMBER, v = "tank" }))
+    test.assertFalse(ok)
+    test.assertEqual(addon.CardRules.REFUSED_NOT_SELF, why)
+    -- Only roles: a mate still can't write another kind it doesn't own.
+    test.assertFalse(judge:Judge(card({ k = "mates", s = ALT, a = MEMBER, v = ALT })))
+end)
+
 test.test("only an officer writes a Discord ID, but one a character wrote for itself before v1.0 still counts", function()
     local addon = load()
     local rules = addon.CardRules

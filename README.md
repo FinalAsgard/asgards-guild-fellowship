@@ -612,7 +612,7 @@ A small rounded button with a tree sits wherever you drag it (saved per characte
 - A **gold count** in its corner shows how many listed groups the character you're on could join. In a full party it turns gray, so it doesn't pull your eye mid-dungeon.
 - A strong **gold glow** means a group you could join appeared since you last opened the drawer, with one pulse per new group. There's no glow while you're in a party, in combat, in an instance or in [Do Not Disturb](#do-not-disturb). For a chat line too, turn on the new-groups chat line in the LFG settings.
 - A **flashing gold glow** means the add-on is asking whether you're still looking (see [Keep-alive](#keep-alive)). It flashes until you answer.
-- An **orange glow** means someone left your full party (see [Someone leaves](#someone-leaves)).
+- An **orange glow** means the drawer has a question for you: someone left your full party (see [Someone leaves](#someone-leaves)), a member came back on another character (see [Swap](#swap)), a leader invited you, an alt you held a slot for is here (see [Invites and Accept on an alt](#invites-and-accept-on-an-alt)), or your run's first passenger joined (see [Run listings](#run-listings-wow-forever)).
 - **Right-click** it for **Open Guild LFG Board**, **Open Roster**, **Open Friends**, **Show Nearby** and **Hide LFG button**. **Open Roster** and **Open Friends** open the add-on's window on the Guild Roster or Friends, or switch it there if it's open on another page. **Show Nearby** opens the drawer on the guildmates in your zone, one per line with their level, each name a menu to whisper them. Hiding it means "not taking part right now": it stays hidden on that character until you type `/agf lfg` or turn **Show LFG button** back on. Your party is still listed with a best guess, but nothing asks you anything, and guildmates whisper you instead of asking to join.
 
 ### The drawer
@@ -621,7 +621,7 @@ Click the button to slide a small drawer out to its left; click again, or its **
 
 **Your slot** is always on top:
 
-- **Not in a party:** "You're not in a party", your level and zone, and **Start a group**.
+- **Not in a party:** "You're not in a party", your level and zone, **Start a group** and **I'm available** (see [I'm available](#im-available)). While you're available, a "You're available for … **Stop**" strip takes its place.
 - **In a party:** its purpose, level range, size and whether it's **Open to guild** or "not on the board", with its role tiles: a dungeon's Tank, Healer and DPS (open roles in color, filled ones grey), a person tile per player for anything else. Your own tile has a white outline, and hovering a filled tile shows who's in it. A dungeon party shows **Your role: <role>** above its tiles; click it (or your tile) to change your role. A listed party you lead has a pencil (**Edit** on the full board), a person icon (**Who might join**), **Ask in guild** and **Stop looking**; one that isn't listed has **List your party**.
 - **Roles:** click a role tile to change it. The leader (or contact) can change anyone's; a member only their own. The menu offers the roles still open that the member's class plays, and guildmates' boards show the change.
 
@@ -635,14 +635,14 @@ Under it, **Groups for you** lists the groups you could join, a short list that 
 
 Listing a questing or dungeon group opens [Who might join](#who-might-join).
 
-**While you're being asked something** (what your party is for, whether to list a party with players outside the guild, whether to fill an empty slot, or whether you're still looking), the question and its answers take the drawer's place. A questing listing stays in its zone when you move; edit it to change the zone.
+**While you're being asked something** (what your party is for, whether to list a party with players outside the guild, whether to fill an empty slot, whether to swap a member in, whether to join a leader's invite, whether to invite an alt that's here, whether you're still looking or still available, or which dungeon your run is for), the question and its answers take the drawer's place. A questing listing stays in its zone when you move; edit it to change the zone.
 
 ### Who might join
 
 **Who might join** opens beside the drawer after you list a questing or dungeon group, and from the person icon on your party.
 
 - **Questing:** guildmates **In <your zone>**, then **In a city** at the right level. Alts are never suggested.
-- **Dungeon:** guildmates **Online now** on a character that fits, then **Online on an alt** with an alt that fits.
+- **Dungeon:** first **Up for <dungeon> · N players** (see [Up for and the demand summary](#up-for-and-the-demand-summary)), then guildmates **Online now** on a character that fits, then **Online on an alt** with an alt that fits. Players in Up for aren't repeated below.
 - **Other groups and raids:** no suggestions.
 
 Your [friends](#friends) are starred and come first; a tree marks guildmates with the add-on; guildmates already in a group are greyed (known when anyone in their party has the add-on). A guildmate who snoozed your nudge shows **Busy**, one who ignored it **Ignored**. **Whisper** opens the chat box with a line about your group typed in, not sent; then the button reads **Asked** for this listing. For an alt, **Ask** types a request to log over instead.
@@ -667,19 +667,19 @@ At the top is **your party's card**:
 
 - **Solo:** **Start a group**, which lists you as a group of one. Your listing becomes your party's when someone joins, and stays up while you're looking (see [Keep-alive](#keep-alive)).
 - **Leading an unlisted party:** **Your party is Playing**, with **Open to guild** (it lists your party, so guildmates can ask to join). Guildmates see it as [Playing](#playing-parties) meanwhile.
-- **Leading** an open party (or the guild contact of a party whose leader isn't in the guild): **Open to the guild**, your listing as others see it, with **Edit**, **Ask in guild**, **Find guildmates** and **Stop looking** (your party stays together but shows as Playing). **Find guildmates** (while your party is open and has room; greyed out otherwise, and on a Playing party with "Open your party to the guild to find guildmates") opens a list in place of the board: guildmates online now whose level is in your listing's range and, for a dungeon, who play a role still open, each with **Invite** and **Whisper**. Then offline characters that fit, whose player is online on another character, shown as "Bobalt (22 Priest) · alt of Bob, online as Bobmain": their **Whisper** goes to the online character with a request to log over typed in, for you to send or not. You, your other characters and everyone in your party are left out; guildmates already in a listed group are marked "In a group" and listed last. Online guildmates come before alts, and within each your starred friends (a Friend or a Top 5) come first, marked with the star. The drawer has its own list, [Who might join](#who-might-join). The list is built when it opens; **Back** returns to the board. **Edit** opens it in the card: **What's it for?** — **Dungeon** (search the list; dungeons that fit your level come first, and typing finds any dungeon), **Questing** (pick a zone from the list, your current zone chosen to start; zones that fit your level come first, the rest under Other levels, and the listing takes the zone's level range: the game's, else on WoW Forever the add-on's table of zone ranges, else your party's levels 5 either way), **Raid**, or **Other** (your own words) — and a **Note** of up to 60 characters. **Roles in your party** shows each member's role icon by their name; click a name to set their role from the roles still open that their class plays. The leader (or contact) sets anyone's; in someone else's party, **My role** on the party's listing sets your own, and the listing shows it once the leader's add-on hears it. A role set here wins over the game's party menu, and is forgotten when that member leaves. Without one, a member's role is the game's party menu role, then their own role preference, then the first their class plays.
+- **Leading** an open party (or the guild contact of a party whose leader isn't in the guild): **Open to the guild**, your listing as others see it, with **Edit**, **Ask in guild**, **Find guildmates** and **Stop looking** (your party stays together but shows as Playing). **Find guildmates** (while your party is open and has room; greyed out otherwise, and on a Playing party with "Open your party to the guild to find guildmates") opens a list in place of the board: guildmates online now whose level is in your listing's range and, for a dungeon, who play a role still open, each with **Invite** and **Whisper**. Then offline characters that fit, whose player is online on another character, shown as "Bobalt (22 Priest) · alt of Bob, online as Bobmain": their **Whisper** goes to the online character with a request to log over typed in, for you to send or not. You, your other characters and everyone in your party are left out; guildmates already in a listed group are marked "In a group" and listed last. Online guildmates come before alts, and within each your starred friends (a Friend or a Top 5) come first, marked with the star. The drawer has its own list, [Who might join](#who-might-join). The list is built when it opens; **Back** returns to the board. **Edit** opens it in the card: **What's it for?** — **Dungeon** (search the list; dungeons that fit your level come first, and typing finds any dungeon), **Questing** (pick a zone from the list, your current zone chosen to start; zones that fit your level come first, the rest under Other levels, and the listing takes the zone's level range: the game's, else on WoW Forever the add-on's table of zone ranges, else your party's levels 5 either way), **Raid**, **Other** (your own words), or on WoW Forever **Run** (see [Run listings](#run-listings-wow-forever)) — and a **Note** of up to 60 characters. **Roles in your party** shows each member's role icon by their name; click a name to set their role from the roles still open that their class plays. The leader (or contact) sets anyone's; in someone else's party, **My role** on the party's listing sets your own, and the listing shows it once the leader's add-on hears it. A role set here wins over the game's party menu, and is forgotten when that member leaves. Without one, a member's role is the game's party menu role, then their own role preference, then the first their class plays.
 - **In someone else's party:** the listing, read-only.
 
 Below it are four tabs:
 
-- **Relevant Parties · N:** large gold-bordered cards for groups you could join on this character: the purpose, level range and size; the members in class color, each with their role's icon in a dungeon (a crown for the leader, a star for your Top 5 [group friends](#group-friends)); role tiles on the right with their icons (open roles in color, filled ones grey); the note, **Ask to join** and **Whisper**. Then, under **Your alts could join**, small cards with the type, levels and leader (in class color; click to whisper) and a row of small role tiles.
+- **Relevant Parties · N:** at the top, the **Up for a dungeon** [demand summary](#up-for-and-the-demand-summary) when guildmates are available; then large gold-bordered cards for groups you could join on this character: the purpose, level range and size; the members in class color, each with their role's icon in a dungeon (a crown for the leader, a star for your Top 5 [group friends](#group-friends)); role tiles on the right with their icons (open roles in color, filled ones grey); the note, **Ask to join** and **Whisper**. Then, under **Your alts could join**, small cards with the type, levels and leader (in class color; click to whisper) and a row of small role tiles.
 - **Nearby · N:** a **Nearby in <zone>** card listing the guildmates in your zone, one per line, their levels in a column left of their names in class color, for finding people to quest with.
 - **Other Parties · N:** small greyed cards for full groups and groups nothing of yours fits, then under **Playing** the [Playing parties](#playing-parties).
 - **History:** your own recent parties, newest first, 20 at a time with **Show more**: the date, the dungeon when known, and the guildmates, with a star for Top 5 group friends (see [Group history](#group-history)).
 
 Click any name on the board (a card's members, Nearby, History) for a menu with the name at the top and **Whisper** under it. A click anywhere outside the menu closes it.
 
-A dungeon is relevant when your level fits and a role you play (by your [role preferences](#role-preferences)) is open; questing when your level fits the zone and there's room; a raid or other purpose when you fit its level range, or always for a raid with none.
+A dungeon is relevant when your level fits and a role you play (by your [role preferences](#role-preferences)) is open; questing when your level fits the zone and there's room; a raid or other purpose when you fit its level range, or always for a raid with none; a run when there's a passenger seat and you're below its highest dungeon, whatever your roles. A slot [held for someone logging over](#invites-and-accept-on-an-alt) counts as filled.
 
 ### Listing your party
 
@@ -714,6 +714,44 @@ The request shows above the add-on's window and every other window, and a new on
 
 **Ask in guild** on your party's card opens guild chat with a ready-made line, for example **LF healer and 2 DPS for Stratholme (58–60), whisper me!**: the open roles for a dungeon, otherwise how many players you need. Change it as you like and press Enter, or Escape to send nothing. The add-on never posts it for you.
 
+### I'm available
+
+For when you'd happily run a dungeon but don't want to lead. **I'm available** in the drawer (beside **Start a group**) opens a form: tick the dungeons you want (those your characters fit), or **Anything I'm in the level range for**, add an optional note ("need the boots"), and tick **Willing to switch to an alt** if your alts may count too. Your availability always reaches your guild and [linked guilds](#linked-guilds); tick **Share with the Greater Fellowship** (unticked to start) for [partner guilds](#the-greater-fellowship) too.
+
+While you're available, the drawer shows "You're available for … **Stop**". It's one availability per player, not per character, and it ends when you press **Stop**, join any party on any character, or log out. It gets the same "still looking?" check as a dungeon listing (**Still available** / **Stop**), with the LFG button flashing until you answer, and it never ends on its own.
+
+When a new group is listed for a dungeon you're available for (or, for anything in range, one your characters fit), the LFG button pulses and one chat line prints, even with [nudges](#nudges) turned off. Each group tells you once.
+
+### Up for and the demand summary
+
+**Up for <dungeon> · N players** tops [Who might join](#who-might-join) and the board's **Find guildmates** while you're listed for a dungeon. It lists the players available for that dungeon, plus "anything" players with a character in range (an alt only when they're willing to switch). There's one card per **player**, never per character, and the count counts players. A card shows the player's best-fit role and level; click it to see each of their characters with class, level and role icons. A role your party has filled is dimmed; a character out of range or with no open role is grayed out. Click a character to [invite it](#invites-and-accept-on-an-alt).
+
+The board's **Up for a dungeon** card, at the top of Relevant Parties, has one line per dungeon guildmates are available for: how many players and which roles they cover. When a tank, a healer and DPS are among them, the line reads **Enough people are up for <dungeon> — start it?**; click it to open the editor on that dungeon. It stays on the board and never pops up.
+
+[Runners](#run-listings-wow-forever) with a seat left show grayed, last, on Up for cards for the dungeons their run covers ("Run-through, no XP"), and as "· 1 runner" on the demand line of a dungeon players are already up for. Hover either for "Available for a run-through — no XP for your party." Runners never count toward the players or roles, and leave once their run is full or off the board.
+
+### Invites and Accept on an alt
+
+Clicking a character on an Up for card sends that player an invite, not the game's: their drawer opens (with the request sound) on **Join <dungeon> as <character> (<role>)?** with **Accept**, **On an alt** and **Decline**. A player only hears it while they're available; in [Do Not Disturb](#do-not-disturb) it's declined without a word. Unanswered, it goes after 2 minutes.
+
+- **Accept** tells the leader: their drawer shows the request as **Said yes**, and their own click on **Invite** sends the game's invite.
+- **Decline** gives the leader a polite note: "<Name> can't make <dungeon> this time. Thanks for asking!"
+- **On an alt** lists your alts in the dungeon's level range that play the invited role (it's grayed out when none do). Pick one, and the leader holds the slot for it while you log over.
+
+A **held slot** shows the alt's name with **logging over** to everyone: on board cards ("Ember · logging over"), and as a faded role tile in the drawer. Every board and drawer counts it as filled. Five seconds after the alt logs in, the leader's drawer opens on **<Alt> is here — Invite?** with **Invite** (the game's invite, on their click) and **Reopen slot**. The slot stays held until the alt joins. If the alt doesn't log in within 5 minutes, the slot opens again and the leader gets a note. The leader can also right-click the faded tile to reopen it at once.
+
+### Swap
+
+In any party or raid, listed or not: when a member logs out and the same player logs in on another character, whoever leads the group now is asked **<Old> switched to <New>. Swap them in?** with **Swap** and **Not now** (for a member just grabbing something from the bank). **Swap** gives **Kick <Old>**, shown only while the old character is still in the group, and **Invite <New>**, each needing your own click because the game only allows party changes on a click. Invite lights up a couple of seconds after the kick, or at once when the old character is already gone.
+
+### Run listings (WoW Forever)
+
+On WoW Forever, the board's editor has a **Run** kind, for an over-leveled player offering to run guildmates through dungeons for gear. At the top level a run covers **All dungeons**. Below it, choose **Up to a level** (every dungeon up to a level, starting at your level − 11) or **Pick dungeons**. Each dungeon is labeled **No XP** (you're 10 or more levels above its highest level) or **Reduced XP** (10 or more above its lowest, but not its highest). A run's label always starts "Run (no XP):", so nobody mistakes it for a group that gives XP. Retail has no Run kind: its dungeons scale.
+
+A run has you plus 4 passenger seats, with no roles. It's relevant to anyone below its highest dungeon, and passengers use **Ask to join** like any listing, optionally naming the run's dungeon they want. When your first passenger joins, the drawer asks **Choose a dungeon?**, showing each passenger's pick; choose one (the most-picked first), or keep it **Still open to any**. A chosen dungeon is what guildmates' boards show.
+
+Entering one of the run's dungeons takes the run off the board, and entering one while it's still open to any counts as choosing it. A chat line says so; type `/agf lfg` and the board's editor opens with your last run filled in, ready to list the next.
+
 ### Do Not Disturb
 
 Turn on **Do Not Disturb** when you don't want group glows, nudges or requests. It's in three places that always agree: the LFG Board's settings popup, **Do Not Disturb** in the settings, and `/agf dnd`. It applies to every character on your account. While it's on, the LFG button doesn't glow for new groups, [nudges](#nudges) wait, and [Ask to join](#ask-to-join) requests to you are declined automatically.
@@ -722,9 +760,9 @@ The button never glows while you're in a party, in combat or inside an instance 
 
 ### Role preferences
 
-Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), log into that character, click your name at the bottom of the window's sidebar, and click the role on that character's card on the **Characters** tab. Only the roles that character's class can fill are offered, and a change is saved and shared at once. Your other characters, and everyone else's, show their role preferences read-only.
+Each character has its own role preferences: the roles you're willing to play on it. They start as every role its class can fill. To turn one off (say, a paladin you never heal on), click your name at the bottom of the window's sidebar, and click the role on that character's card on the **Characters** tab. You can set the roles of every character on your WoW account that you've logged in on with the add-on, not only the one you're on. Only the roles that character's class can fill are offered, and a change is saved and shared at once. Everyone else's characters show their role preferences read-only.
 
-Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself can set them, not officers or anyone else.
+Your role preferences reach the whole guild through [guild sync](#guild-sync), even while you're on another character or offline. Only the character itself or one of its [account mates](#account-mates) can set them, not officers or anyone else. Older versions of the add-on ignore roles set from an alt until they update.
 
 ### Group history
 
@@ -796,7 +834,7 @@ Your **Discord alias** (your nickname on the guild's Discord server, set with **
 
 ### Roles and Do Not Disturb
 
-The card of the character you're logged in on has a toggle for each role its class can fill (see [Role preferences](#role-preferences)). **Do Not Disturb** is in the LFG Board's settings popup and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
+The card of each character on your account has a toggle for each role its class can fill (see [Role preferences](#role-preferences)). **Do Not Disturb** is in the LFG Board's settings popup and `/agf dnd` (see [Do Not Disturb](#do-not-disturb)).
 
 ## Linked guilds
 
@@ -942,7 +980,7 @@ The production add-on lives in `AsgardsGuildFellowship` (managed by CurseForge) 
 The development build also has testing commands the production build leaves out:
 
 - `/agfdev greettest` shows a greet prompt right away in each look: never grouped with, Grouped, Frequent and Top 5, so you can see them without waiting for a friend to log in. Each tier shows a guildmate really in it when your party history has one, and otherwise another guildmate drawn in that tier's look (chat marks them "stand-in"). **Greet** on a test prompt posts nothing to guild chat and just closes it. `/agfdev greettest hold` shows the Frequent and Top 5 prompts held as in Slow mode, counting down 30 seconds.
-- `/agfdev lfgtest` fills your Guild LFG Board with stand-in listings for every look: relevant ones (one with a note, and a raid), one only an alt of yours fits (when you have an alt far enough from your level), one nothing of yours fits, and a full one. It also glows the LFG button orange with a stand-in **Someone left — fill the empty slot?**, slides out a stand-in Ask to join request, and adds stand-in guildmates (one an alt) to **Find guildmates**. Nothing about the stand-ins is ever sent: asking to join one, **Invite**, **Decline**, **Yes** and **No** only print a line in chat. The stand-in listings leave the board after 5 minutes.
+- `/agfdev lfgtest` fills your Guild LFG Board with stand-in listings for every look: relevant ones (one with a note, and a raid), one only an alt of yours fits (when you have an alt far enough from your level), one nothing of yours fits, and a full one. It also glows the LFG button orange with a stand-in **Someone left — fill the empty slot?**, slides out a stand-in Ask to join request, and adds stand-in guildmates (one an alt) to **Find guildmates**. For this PRD's looks it also adds stand-in available guildmates (Up for cards and the demand summary, with stand-in runners), a group with a slot held for someone logging over, then one after another a stand-in **Swap** prompt, a stand-in leader's invite (its **On an alt** lists your real alts that fit), a stand-in alt's **is here — Invite?**, and on WoW Forever a stand-in run and its **Choose a dungeon?**; while you're available, the "still available?" check shows at once. Nothing about the stand-ins is ever sent: asking to join one, **Invite**, **Decline**, **Yes** and **No** only print a line in chat. The stand-in listings leave the board after 5 minutes.
 - `/agfdev adstest` fills the Recruitment page's **Advertised Zones** tab with stand-in ads (Trade and three zones' General, posted by up to three guildmates, one by someone not known, some **Due** and some not) and a stand-in zone turned off with **Off here**, so you can check the tab while your guild isn't advertising. They show on your screen alone until you reload; nothing is saved or sent, and **Turn back on** just drops the stand-in zone.
 - To test with your production party history, quit WoW, copy `AsgardsGuildFellowship.lua` in `WTF/Account/<ACCOUNT>/SavedVariables/` to `AsgardsGuildFellowshipDev.lua`, and change its first line to `AsgardsGuildFellowshipDevDB = {`.
 

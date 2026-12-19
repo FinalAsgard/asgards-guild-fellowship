@@ -397,6 +397,46 @@ test.test("lfg button: the flashing glow plays a repeating pulse until it's turn
     test.assertFalse(glow.flashing)
 end)
 
+test.test("lfg button: a nudge card puts \"needs <roles>\" on its own line, and grows only when it shows", function()
+    local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Core/LfgReach.lua",
+        "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgBoard.lua", "Core/LfgDrawerModel.lua",
+        "Adapters/LfgButton.lua")
+    local button = addon.LfgButton.Create({ environment = fakeFrames.install({}) }, {
+        frameName = "AgfTestLfgButton",
+        shown = function() return true end,
+        onOpenBoard = function() end,
+    })
+    button:Refresh()
+    local function nudge(listing)
+        button:Update({ count = 1, fresh = {}, top = { kind = "nudge",
+            card = { listing = listing, tiles = addon.LfgDrawerModel.Tiles(listing) } } })
+        button:OpenDrawer()
+        return button.drawer.nudgeCard
+    end
+    local dungeon = { id = "a", kind = "dungeon", purpose = "Stratholme", leader = "Tool", size = 2, maxSize = 5,
+        minLevel = 58, maxLevel = 60, openRoles = { "tank", "healer", "dps" }, acceptsAsk = true,
+        note = "need the boots" }
+
+    -- Three roles needed: the details stay short and the roles get a line.
+    local card = nudge(dungeon)
+    test.assertEqual("Tool \194\183 2/5 \194\183 58\226\128\14760", card.sub.text)
+    test.assertEqual("needs Tank, Healer, DPS", card.needs.text)
+    test.assertTrue(card.needs.shown)
+    local tall = card.height
+    test.assertEqual(addon.LfgButton.CARD_HEIGHT + addon.LfgButton.NEEDS_LINE, tall)
+
+    -- No open roles, or not a dungeon: no empty extra line.
+    dungeon.openRoles = {}
+    card = nudge(dungeon)
+    test.assertFalse(card.needs.shown)
+    test.assertEqual(addon.LfgButton.CARD_HEIGHT, card.height)
+    card = nudge({ id = "b", kind = "questing", purpose = "Questing", leader = "Tool", size = 1, maxSize = 5,
+        acceptsAsk = true })
+    test.assertEqual("Tool \194\183 1/5", card.sub.text)
+    test.assertFalse(card.needs.shown)
+    test.assertEqual(addon.LfgButton.CARD_HEIGHT, card.height)
+end)
+
 test.test("the Dev build's tree is red, the release's green, so one is never taken for the other", function()
     local trees = {}
     local index

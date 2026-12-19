@@ -470,7 +470,8 @@ test.test("player detail view model: Bio and Log are the old player panel's rows
     test.assertEqual("Likes boats", view.bioRows[6].text)
 end)
 
-test.test("player detail view model: only the logged-in character's card gets toggles, for its class's roles", function()
+test.test("player detail view model: the logged-in character and its account mates get toggles, for their class's roles",
+    function()
     local world = setup()
     world.partition:SetRoles(world.keys.Hammer, { "tank" }, 100, world.keys.Hammer)
     local catalog = world.addon.RoleCatalog.For("retail")
@@ -490,8 +491,17 @@ test.test("player detail view model: only the logged-in character's card gets to
     test.assertEqual("Tank", toggles[1].label)
     test.assertTrue(toggles[1].on)
     test.assertFalse(toggles[2].on)
-    test.assertEqual(nil, own.Toolbox.roleToggles, "an alt's roles are read-only")
+    test.assertEqual(nil, own.Toolbox.roleToggles, "an alt this account never logged in on is read-only")
     test.assertEqual(nil, own.Nail.roleToggles)
+
+    -- Once this WoW account has logged in on Nail, her roles are set from
+    -- Hammer too; Toolbox's stay read-only.
+    world.partition:RecordOwnCharacter(world.keys.Nail, 10)
+    own = charactersOf("Toolbox", world.keys.Hammer)
+    test.assertEqual(2, #own.Nail.roleToggles)
+    test.assertEqual("healer", own.Nail.roleToggles[1].role)
+    test.assertEqual(3, #own.Hammer.roleToggles)
+    test.assertEqual(nil, own.Toolbox.roleToggles)
 
     -- Logged in on the priest: only Healer and DPS; her class's roles are
     -- all she's willing to play until she says otherwise.

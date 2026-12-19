@@ -46,8 +46,15 @@ local LfgBoardPage = {
     NEARBY_WIDTH = 320,
     NEARBY_ROWS = 40,
     NEARBY_ROW_HEIGHT = 18,
+    -- The demand summary on Relevant Parties: a line per dungeon, at most
+    -- DEMAND_ROWS of them.
+    DEMAND_ROWS = 5,
+    DEMAND_ROW_HEIGHT = 20,
+    DEMAND_TITLE = "Up for a dungeon",
     -- The levels' column left of the names.
     LEVEL_WIDTH = 22,
+    -- After a member whose slot is held while they log over.
+    HOLDING_TEXT = "logging over",
     -- The role tiles on a large card's right: their width, and each row's
     -- height.
     TILE_BLOCK_WIDTH = 84,
@@ -73,6 +80,12 @@ local LfgBoardPage = {
         { id = "raid", label = "Raid" },
         { id = "other", label = "Other" },
     },
+    -- A run below the top level covers every dungeon up to a level, or
+    -- picked ones.
+    RUN_MODES = {
+        { id = "level", label = "Up to a level" },
+        { id = "pick", label = "Pick dungeons" },
+    },
     EMPTY = {
         relevant = "No relevant groups for you right now.",
         nearby = "No guildmates nearby right now.",
@@ -91,6 +104,9 @@ local LfgBoardPage = {
     STOP_HINT = "Your party stays together but shows as Playing.",
     FILL_FULL = "Your party has no room",
     FILL_EMPTY = "No guildmates online could fill a slot right now.",
+    -- Find guildmates' Up for cards: a character's line when one's open.
+    UP_FOR_LINE_HEIGHT = 18,
+    UP_FOR_HINT = "Click to see their characters; click a character to invite it",
     CHANGE_ZONE = "Change",
     SHARE_TEXT = "Share with partners",
     CHOOSE_ZONE = "Choose",
@@ -121,6 +137,8 @@ Page.__index = Page
 --   nearby        function() -> { zone, people = { { name, whisper, level?,
 --                 classToken? } } } of guildmates in the player's zone, or
 --                 nil
+--   demand        function() -> LfgDemand.Lines' for the demand summary atop
+--                 Relevant Parties (none: no summary)
 --   classColor    function(classToken) -> "ffrrggbb" or nil
 --   friendTier    function(name) -> the guildmate's GroupFriends tier, or nil
 -- Every name shown (a card's members, Nearby, History) opens a menu: the
@@ -138,9 +156,11 @@ Page.__index = Page
 --                 `id`'s listing (LfgBoard:Request), or nil
 --   askRoles      function(listing) -> the open roles the current
 --                 character can ask to join a dungeon listing as
---   onAsk         function(listing, role?): Ask to join, as the current
---                 character
---   party         function() -> { inParty, isLeader, listing? (the party's
+--   askDungeons   function(listing) -> the dungeons the current character
+--                 may name asking to join an open run (LfgRun.AskChoices)
+--   onAsk         function(listing, role?, dungeon?): Ask to join, as the
+--                 current character
+--   party        function() -> { inParty, isLeader, listing? (the party's
 --                 listing on the board, when someone else leads it) }
 --   partyRoles    function() -> the members for Roles in your party, each
 --                 { key, name, classToken?, role, isPlayer?, whisper? }
@@ -161,9 +181,11 @@ Page.__index = Page
 --                 (how many partner guilds would see it) } while the
 --                 Fellowship has a connected partner, else nil
 --   onAskInGuild  function(line): types `line` into guild chat, unsent
---   fillCandidates function() -> the Find guildmates rows
+--   fillCandidates function() -> the Find guildmates rows, and the Up for
+--                 section on top (LfgUpFor.Section's) or nil
 --                 (LfgFillCandidates.List, each with classToken? too)
 --   onInvite      function(row): invites a Find guildmates row's character
+--   onUpForInvite function(character, entry): invites an Up for card's character
 --   onLogOver     function(row): opens a whisper to an alt row's online
 --                 character, pre-filled with row.message
 --   onNotLooking  function()
@@ -179,6 +201,14 @@ local function range(minLevel, maxLevel)
         return nil
     end
     return minLevel .. DASH .. maxLevel
+end
+
+-- A listing's levels: its range, or for a run who it's for ("below 60").
+local function listingRange(listing)
+    if listing.kind == "run" then
+        return addon.LfgRun.RangeText(listing.maxLevel)
+    end
+    return range(listing.minLevel, listing.maxLevel)
 end
 
 -- `parts` joined with dots, leaving out the empty ones. Its holes (nil
@@ -379,7 +409,17 @@ function Page:buildEditor(card)
 
     editor.kindLabel = ui:SectionLabel(editor, "What's it for?")
     editor.kindLabel:SetPoint("TOPLEFT", editor, "TOPLEFT", pad, -pad)
-    self.kindSelector = ui:Segmented(editor, LfgBoardPage.KINDS, LfgBoardPage.FIELD_WIDTH, function(id)
+    -- Run is a fifth choice where the client offers runs (WoW Forever).
+    self.runs = self.options.runs and self.options.runs() or nil
+    local kinds = {}
+    local kindIndex
+    for kindIndex = 1, #LfgBoardPage.KINDS do
+        kinds[kindIndex] = LfgBoardPage.KINDS[kindIndex]
+    end
+    if self.runs ~= nil then
+        table.insert(kinds, { id = "run", label = "Run" })
+    end
+    self.kindSelector = ui:Segmented(editor, kinds, LfgBoardPage.FIELD_WIDTH, function(id)
         if owner.draft.kind ~= id then
             -- Each list starts unsearched.
             owner.draft.search = ""
@@ -430,7 +470,10 @@ function Page:buildEditor(card)
         row.range = ui:Text(row, "", "regular", "small", "muted")
         row.range:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.s, 0)
         row:SetScript("OnClick", function(self)
-            if type(self.dungeon) == "table" then
+            -- The Dungeon Finder's ids are numbers, the static table's text.
+            if type(self.runDungeon) == "string" or type(self.runDungeon) == "number" then
+                owner:toggleRunDungeon(self.runDungeon)
+            elseif type(self.dungeon) == "table" then
                 owner.draft.dungeon = self.dungeon
                 owner:refreshDungeons()
             elseif type(self.zone) == "table" then
@@ -472,6 +515,32 @@ function Page:buildEditor(card)
         owner.draft.text = text
     end)
     self.otherText:SetPoint("TOPLEFT", fields, "TOPLEFT", 0, 0)
+
+    -- Run (WoW Forever): at the top level, all dungeons; below it, every
+    -- dungeon up to a level (the stepper) or picked ones (the list, each
+    -- with what it costs a passenger). Under it, what the run covers.
+    editor.runAll = ui:Text(fields, addon.LfgRun.ALL_TEXT, "semibold", "body", "text")
+    editor.runAll:SetPoint("TOPLEFT", fields, "TOPLEFT", 0, -Theme.SPACING.xs)
+    self.runMode = ui:Segmented(fields, LfgBoardPage.RUN_MODES, LfgBoardPage.FIELD_WIDTH, function(id)
+        owner.draft.runMode = id
+        owner.draft.search = ""
+        owner.draft.offset = 0
+        owner.search:SetValue("")
+        owner:refreshEditor()
+    end)
+    self.runMode:SetPoint("TOPLEFT", fields, "TOPLEFT", 0, 0)
+    editor.runLevelLabel = ui:Text(fields, "Highest dungeon level", "regular", "body", "text")
+    editor.runLevelLabel:SetPoint("TOPLEFT", self.runMode, "BOTTOMLEFT", 0, -Theme.SPACING.m - 4)
+    self.runStepper = ui:Stepper(fields, { min = 1, max = addon.LfgRun.TOP_LEVELS.forever or 60,
+        onChange = function(value)
+            owner.draft.runMaxLevel = value
+            owner:refreshEditor()
+        end })
+    self.runStepper:SetPoint("LEFT", editor.runLevelLabel, "RIGHT", Theme.SPACING.s, 0)
+    editor.runCovers = ui:Text(fields, "", "regular", "small", "muted")
+    editor.runCovers:SetPoint("BOTTOMLEFT", fields, "BOTTOMLEFT", 0, 0)
+    editor.runCovers:SetWidth(LfgBoardPage.FIELD_WIDTH)
+    editor.runCovers:SetJustifyH("LEFT")
 
     -- The note, the error line and the buttons sit on the right.
     editor.noteLabel = ui:SectionLabel(editor, "Note")
@@ -540,6 +609,10 @@ end
 function Page:StartEditing(kind, wanted)
     local listing = self.options.listing
     local purpose = listing:IsActive() and listing:Purpose() or nil
+    -- A run that just ended: the next one starts from it.
+    if purpose == nil and kind == nil and self.runs ~= nil and listing.LastRun ~= nil then
+        purpose = listing:LastRun()
+    end
     self.draft = {
         kind = kind or purpose and purpose.kind or "dungeon",
         dungeon = purpose and purpose.dungeon or nil,
@@ -550,6 +623,18 @@ function Page:StartEditing(kind, wanted)
         offset = 0,
         sharing = self.options.sharing and self.options.sharing() or nil,
     }
+    -- A run starts from the listing's range, else its default highest
+    -- level.
+    local range = purpose and purpose.kind == "run" and purpose.range or nil
+    self.draft.runMode = type(range) == "table" and "pick" or "level"
+    self.draft.runMaxLevel = type(range) == "number" and range or addon.LfgRun.DefaultMaxLevel(self.options.level())
+    self.draft.runDungeons = {}
+    if type(range) == "table" then
+        local index
+        for index = 1, #range do
+            self.draft.runDungeons[index] = range[index]
+        end
+    end
     local shared
     if listing:IsActive() then
         shared = listing:Shared()
@@ -593,6 +678,76 @@ end
 -- is being changed.
 function Page:listed()
     return self.draft.kind == "dungeon" or (self.draft.kind == "questing" and self.draft.pickingZone == true)
+        or self:pickingRun()
+end
+
+-- Whether the draft is a run below the top level picking its dungeons.
+function Page:pickingRun()
+    return self.draft.kind == "run" and self.runs ~= nil and not self:runAtTop() and self.draft.runMode == "pick"
+end
+
+-- Whether the player is at the client's top level: a run covers all
+-- dungeons.
+function Page:runAtTop()
+    return self.runs ~= nil and addon.LfgRun.AtTop(self.runs.client, self.options.level())
+end
+
+-- The draft's run choice, as LfgRun.Purpose takes it.
+function Page:runChoice()
+    local draft = self.draft
+    if draft.runMode == "pick" then
+        return { dungeons = draft.runDungeons }
+    end
+    return { maxLevel = draft.runMaxLevel }
+end
+
+-- Ticks or unticks dungeon `id` for the run.
+function Page:toggleRunDungeon(id)
+    local kept, found = {}, false
+    local index
+    for index = 1, #self.draft.runDungeons do
+        if self.draft.runDungeons[index] == id then
+            found = true
+        else
+            table.insert(kept, self.draft.runDungeons[index])
+        end
+    end
+    if not found then
+        table.insert(kept, id)
+    end
+    self.draft.runDungeons = kept
+    self:refreshEditor()
+end
+
+-- What the run covers, for the line under its fields: "14 dungeons · 12
+-- No XP, 2 Reduced XP", or why there's nothing yet.
+function Page:runCoversText()
+    local level = self.options.level()
+    local purpose, why = addon.LfgRun.Purpose(self.runs.client, level, self:runChoice(), self.options.catalog())
+    if purpose == nil then
+        return "Can't list yet: " .. tostring(why) .. "."
+    end
+    local covered = addon.LfgRun.Covers(purpose.range, self.options.catalog())
+    local counts = {}
+    local index
+    for index = 1, #covered do
+        local label = addon.LfgRun.XpLabel(level, covered[index])
+        if label ~= nil then
+            counts[label] = (counts[label] or 0) + 1
+        end
+    end
+    local parts = {}
+    local _, label
+    for _, label in ipairs({ addon.LfgRun.NO_XP, addon.LfgRun.REDUCED_XP }) do
+        if counts[label] ~= nil then
+            table.insert(parts, counts[label] .. " " .. label)
+        end
+    end
+    local text = #covered .. (#covered == 1 and " dungeon" or " dungeons")
+    if parts[1] ~= nil then
+        text = text .. DOT .. table.concat(parts, ", ")
+    end
+    return text
 end
 
 -- The draft as a purpose to save. Questing carries the chosen zone's game
@@ -607,6 +762,9 @@ function Page:draftPurpose()
             game = zone and zone.minLevel and { minLevel = zone.minLevel, maxLevel = zone.maxLevel } or nil }
     elseif draft.kind == "other" then
         return { kind = "other", text = draft.text }
+    elseif draft.kind == "run" then
+        -- Its range and dungeons are worked out for the runner's level.
+        return { kind = "run", choice = self:runChoice() }
     end
     return { kind = draft.kind }
 end
@@ -719,7 +877,7 @@ function Page:refreshMemberView()
     local listing, view = self:party().listing, self.view
     view.label:SetText(Theme.Label("Your party's listing"))
     view.purpose:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
-    view.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel),
+    view.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), listingRange(listing),
         listing.kind == "raid" and (listing.size .. " players") or (listing.size .. "/" .. listing.maxSize),
         (listing.contact and "contact " or "led by ") .. listing.leader }))
     view.note:SetText(listing.note or "")
@@ -805,7 +963,13 @@ function Page:refreshEditor()
     -- known at all it says so.
     local questing = draft.kind == "questing"
     local unknown = questing and #self:zones().zones == 0
-    local listed = draft.kind == "dungeon" or (questing and draft.pickingZone == true and not unknown)
+    local picking = self:pickingRun()
+    local listed = draft.kind == "dungeon" or (questing and draft.pickingZone == true and not unknown) or picking
+    -- A run's dungeon search sits under its Up to a level / Pick choice.
+    self.search:ClearAllPoints()
+    self.search:SetPoint("TOPLEFT", editor.fields, "TOPLEFT", 0,
+        picking and -(Widgets.BUTTON_HEIGHT + Theme.SPACING.s) or 0)
+    self:refreshRun()
     setShown(self.search, listed)
     if listed then
         self.search.placeholder:SetText(LfgBoardPage.SEARCH_PLACEHOLDERS[draft.kind])
@@ -837,9 +1001,78 @@ function Page:refreshEditor()
     self:refreshRoles()
 end
 
+-- A run's fields, shown only for Run: All dungeons at the top level, else
+-- the Up to a level / Pick choice with its stepper or list; and what it
+-- covers.
+function Page:refreshRun()
+    local editor, draft = self.editor, self.draft
+    local run = draft.kind == "run" and self.runs ~= nil
+    local top = run and self:runAtTop()
+    local level = run and not top and draft.runMode ~= "pick"
+    setShown(editor.runAll, run and top)
+    setShown(self.runMode, run and not top)
+    setShown(editor.runLevelLabel, level)
+    setShown(self.runStepper, level)
+    setShown(editor.runCovers, run)
+    if not run then
+        return
+    end
+    if not top then
+        self.runMode:Select(draft.runMode)
+        self.runStepper:SetValue(draft.runMaxLevel)
+    end
+    editor.runCovers:SetText(self:runCoversText())
+end
+
+-- A run's pickable dungeons as list entries, filtered by the search: each
+-- with what it costs a passenger, those picked first in the order shown.
+function Page:runEntries()
+    local level = self.options.level()
+    local wanted = string.lower(string.gsub(self.draft.search or "", "^%s*(.-)%s*$", "%1"))
+    local entries = {}
+    local pickable = addon.LfgRun.Pickable(level, self.options.catalog())
+    local index
+    for index = 1, #pickable do
+        local dungeon = pickable[index]
+        if wanted == "" or string.find(string.lower(dungeon.name), wanted, 1, true) ~= nil then
+            table.insert(entries, { run = dungeon, label = addon.LfgRun.XpLabel(level, dungeon) })
+        end
+    end
+    return entries
+end
+
 -- The dungeon list, or Questing's zone list: what the search finds, those
 -- that fit the player's level first, then the rest under "Other levels".
+-- A run's list is the dungeons it may pick, each ticked green once picked.
 function Page:refreshDungeons()
+    if self:pickingRun() then
+        local entries = self:runEntries()
+        local picked = {}
+        local index
+        for index = 1, #self.draft.runDungeons do
+            picked[self.draft.runDungeons[index]] = true
+        end
+        -- Under the Up to a level / Pick choice, with room left below for
+        -- the coverage line.
+        local shown = #self.dungeonRows - 3
+        local offset = math.max(0, math.min(self.draft.offset or 0, #entries - shown))
+        self.draft.offset = offset
+        for index = 1, #self.dungeonRows do
+            local row, entry = self.dungeonRows[index], index <= shown and entries[index + offset] or nil
+            row.dungeon, row.zone, row.runDungeon = false, false, false
+            if entry == nil then
+                row:Hide()
+            else
+                row.runDungeon = entry.run.id
+                row.label:SetText(entry.run.name)
+                row.label:SetTextColor(Theme.Color("text"))
+                row.range:SetText(entry.label or "")
+                row:SetFill(picked[entry.run.id] and "green" or "surface")
+                row:Show()
+            end
+        end
+        return
+    end
     local questing = self.draft.kind == "questing"
     local catalog = questing and self:zones() or self.options.catalog()
     local fitting, others = catalog:Search(self.draft.search, self.options.level())
@@ -861,7 +1094,7 @@ function Page:refreshDungeons()
     local chosen = questing and self.draft.zone or self.draft.dungeon
     for index = 1, #self.dungeonRows do
         local row, entry = self.dungeonRows[index], entries[index + offset]
-        row.dungeon, row.zone = false, false
+        row.dungeon, row.zone, row.runDungeon = false, false, false
         if entry == nil then
             row:Hide()
         elseif entry.header ~= nil then
@@ -901,6 +1134,7 @@ function Page:buildList()
     -- The sections' headings (Fellowship), made on first use.
     self.sectionLabels = {}
     self:buildNearby()
+    self:buildDemand()
     self.largeCards, self.smallCards = {}, {}
     self.historyRows = {}
     self.historyView = addon.LfgHistoryView.Create()
@@ -964,6 +1198,96 @@ function Page:showNearby(nearby)
     card:SetHeight(height)
     card:ClearAllPoints()
     card:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, 0)
+    card:Show()
+    return height
+end
+
+-- The demand summary card: "Up for a dungeon", then a line per dungeon
+-- (LfgDemand): its name, or "Enough people are up for X — start it?",
+-- then how many players and the roles they cover as icons.
+function Page:buildDemand()
+    local ui, pad = self.ui, Theme.SPACING.m
+    local card = ui:Panel(self.list)
+    card.title = ui:SectionLabel(card, LfgBoardPage.DEMAND_TITLE)
+    card.title:SetPoint("TOPLEFT", card, "TOPLEFT", pad, -pad)
+    card.rows = {}
+    card.more = ui:Text(card, "", "regular", "small", "label")
+    card:Hide()
+    self.demandCard = card
+end
+
+-- Demand line `index`, made on first use: a Button, so an "Enough…" line
+-- opens the editor on its dungeon.
+function Page:demandRow(index)
+    local card, ui, owner = self.demandCard, self.ui, self
+    if card.rows[index] ~= nil then
+        return card.rows[index]
+    end
+    local pad = Theme.SPACING.m
+    local row = ui:frame("Button", card)
+    row:SetHeight(LfgBoardPage.DEMAND_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", card, "TOPLEFT", pad,
+        -(pad + 16 + Theme.SPACING.xs + (index - 1) * LfgBoardPage.DEMAND_ROW_HEIGHT))
+    row:SetPoint("RIGHT", card, "RIGHT", -pad, 0)
+    row.label = ui:Text(row, "", "regular", "body", "text")
+    row.label:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.enough = ui:Text(row, "", "semibold", "body", "green")
+    row.enough:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.right = ui:Text(row, "", "regular", "small", "muted")
+    row.right:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    -- A line with runners says what a run-through costs (its `hint`).
+    ui:Hint(row, nil)
+    row:SetScript("OnClick", function(self)
+        local line = self.line
+        if line ~= nil and line.enough and line.dungeon ~= nil and not owner.options.listing:IsActive() then
+            owner:StartEditing("dungeon")
+            owner.draft.dungeon = line.dungeon
+            owner:Refresh()
+        end
+    end)
+    card.rows[index] = row
+    return row
+end
+
+-- Shows the demand card for `lines` (LfgDemand.Lines') at the list's top.
+-- Returns its height.
+function Page:showDemand(lines)
+    local card, pad = self.demandCard, Theme.SPACING.m
+    local shown = math.min(#lines, LfgBoardPage.DEMAND_ROWS)
+    local index
+    for index = 1, math.max(shown, #card.rows) do
+        if index <= shown then
+            local line, row = lines[index], self:demandRow(index)
+            row.line = line
+            row.label:SetText(line.enough and "" or tostring(line.name))
+            row.enough:SetText(line.enough and addon.LfgDemand.EnoughText(line.name) or "")
+            local icons = {}
+            local _, role
+            for _, role in ipairs(addon.LfgDemand.ROLES) do
+                table.insert(icons, addon.Widgets.RoleIcon(role, not line.roles[role]))
+            end
+            -- Runners show apart, and grayed: they never count as players.
+            local runners = (line.runners or 0) > 0 and (" \194\183 |cff9d9d9d" .. line.runners ..
+                (line.runners == 1 and " runner" or " runners") .. "|r ") or ""
+            row.right:SetText(line.count .. (line.count == 1 and " player " or " players ") .. table.concat(icons, "") ..
+                runners)
+            row.hint = (line.runners or 0) > 0 and addon.LfgUpFor.RUNNER_TEXT or nil
+            row:Show()
+        else
+            card.rows[index].line = nil
+            card.rows[index]:Hide()
+        end
+    end
+    local top = pad + 16 + Theme.SPACING.xs
+    local more = #lines - shown
+    card.more:ClearAllPoints()
+    card.more:SetPoint("TOPLEFT", card, "TOPLEFT", pad, -top - shown * LfgBoardPage.DEMAND_ROW_HEIGHT)
+    card.more:SetText(more > 0 and ("and " .. more .. " more") or "")
+    local height = top + shown * LfgBoardPage.DEMAND_ROW_HEIGHT + (more > 0 and 16 or 0) + pad
+    card:SetHeight(height)
+    card:ClearAllPoints()
+    card:SetPoint("TOPLEFT", self.list, "TOPLEFT", 0, 0)
+    card:SetPoint("RIGHT", self.list, "RIGHT", 0, 0)
     card:Show()
     return height
 end
@@ -1251,7 +1575,7 @@ function Page:showLarge(card, listing)
     card.listing = listing
     card.purpose:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
     -- A party led from outside the guild names its contact.
-    card.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel),
+    card.details:SetText(join({ addon.LfgListing.KindLabel(listing.kind), listingRange(listing),
         sizeText(listing), listing.contact and ("contact " .. listing.leader) or nil }))
     card.guild:SetTag(self:guildTagOf(listing))
     local row
@@ -1262,7 +1586,9 @@ function Page:showLarge(card, listing)
         else
             local leader = row == 1
             self:showName(line, {
-                text = colored(member.name, options.classColor(member.classToken)),
+                -- A slot held while they log over says so.
+                text = colored(member.name, options.classColor(member.classToken))
+                    .. (member.holding and (" |cff9d9d9d\194\183 " .. LfgBoardPage.HOLDING_TEXT .. "|r") or ""),
                 -- The leader by the name they listed from, unless they're
                 -- outside the guild and the contact speaks for the party.
                 whisper = leader and not listing.contact and listing.sender or member.name,
@@ -1344,7 +1670,7 @@ end
 function Page:showSmall(card, listing, greyed)
     card.listing = listing
     card.purpose:SetText(addon.LfgListing.Label(listing.kind, listing.purpose))
-    local details = join({ addon.LfgListing.KindLabel(listing.kind), range(listing.minLevel, listing.maxLevel) })
+    local details = join({ addon.LfgListing.KindLabel(listing.kind), listingRange(listing) })
     card.details:SetText(details ~= "" and (details .. DOT) or "")
     -- A party led from outside the guild is named by its contact, whose
     -- class the listing doesn't carry.
@@ -1424,6 +1750,7 @@ function Page:refreshTab()
     self.altsLabel:Hide()
     self.playingLabel:Hide()
     self.nearbyCard:Hide()
+    self.demandCard:Hide()
     self.emptyText:Hide()
     local used = { small = 0 }
     local top = 0
@@ -1456,6 +1783,10 @@ function Page:refreshTab()
     end
     local headings = self.options.headings ~= nil and self.options.headings() == true
     if self.tab == "relevant" then
+        local demand = self.options.demand and self.options.demand() or {}
+        if demand[1] ~= nil then
+            top = self:showDemand(demand) + Theme.SPACING.m
+        end
         local sections = addon.LfgReach.Sections(groups.relevant, headings)
         local shown = 0
         local section
@@ -1667,9 +1998,25 @@ end
 
 -- Ask to join `listing` (shown on `card`) as the current character: a
 -- dungeon's ask picks one open role the character can play, from a menu
--- when there's a choice; other kinds carry no role.
+-- when there's a choice; other kinds carry no role. An open run's may name
+-- one of its dungeons, from a menu.
 function Page:ask(anchor, listing, card)
     if type(listing) ~= "table" or not listing.acceptsAsk then
+        return
+    end
+    local dungeons = self.options.askDungeons and self.options.askDungeons(listing) or {}
+    if dungeons[1] ~= nil then
+        self.roleMenu = self.roleMenu or self.ui:ContextMenu(self.content)
+        self.roleMenuFor = { card = card, id = listing.id, listedAt = listing.listedAt }
+        local owner = self
+        self.roleMenu:Open(anchor, addon.LfgRun.AskItems(dungeons, function(dungeon)
+            owner.roleMenuFor = nil
+            -- Only while that run still takes asks.
+            local now = owner:listingNow(listing.id)
+            if now ~= nil and now.listedAt == listing.listedAt and now.acceptsAsk then
+                owner.options.onAsk(now, nil, dungeon)
+            end
+        end))
         return
     end
     if listing.kind ~= "dungeon" then
@@ -1734,7 +2081,10 @@ function Page:buildFill()
     fill.area, fill.list = area, list
     fill.empty = ui:Text(list, LfgBoardPage.FILL_EMPTY, "regular", "body", "muted")
     fill.empty:SetPoint("TOPLEFT", list, "TOPLEFT", 0, 0)
+    fill.upForLabel = ui:SectionLabel(list, "")
+    fill.upForLabel:SetPoint("TOPLEFT", list, "TOPLEFT", 0, 0)
     fill.rows = {}
+    self.upForCards = {}
     fill:Hide()
     self.fill = fill
 end
@@ -1748,8 +2098,6 @@ function Page:fillRow(index)
     end
     row = ui:frame("Frame", fill.list)
     row:SetHeight(LfgBoardPage.FILL_ROW_HEIGHT)
-    row:SetPoint("TOPLEFT", fill.list, "TOPLEFT", 0, -(index - 1) * LfgBoardPage.FILL_ROW_HEIGHT)
-    row:SetPoint("RIGHT", fill.list, "RIGHT", 0, 0)
     row.name = ui:Text(row, "", "semibold", "body", "text")
     row.name:SetPoint("LEFT", row, "LEFT", 0, 0)
     -- A starred friend's star, after the name.
@@ -1785,6 +2133,123 @@ function Page:fillRow(index)
     return row
 end
 
+-- Up for card `index` of Find guildmates, made the first time it's needed:
+-- a Button, clicked to show or hide the player's characters, each a line
+-- clicked to invite it.
+function Page:upForCard(index)
+    local fill, ui, owner = self.fill, self.ui, self
+    if self.upForCards[index] ~= nil then
+        return self.upForCards[index]
+    end
+    local card = ui:frame("Button", fill.list)
+    ui:Round(card, Theme.RADIUS.button, "surface", "border")
+    card.name = ui:Text(card, "", "semibold", "body", "text")
+    card.name:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.s, -4)
+    card.details = ui:Text(card, "", "regular", "small", "muted")
+    card.details:SetPoint("LEFT", card.name, "RIGHT", Theme.SPACING.s, 0)
+    card.count = ui:Text(card, "", "regular", "small", "muted")
+    card.count:SetPoint("TOPRIGHT", card, "TOPRIGHT", -Theme.SPACING.s, -6)
+    card:SetScript("OnClick", function(self)
+        if self.entry ~= nil then
+            owner.upForOpen[self.entry.player] = not owner.upForOpen[self.entry.player] or nil
+            owner:layoutFill()
+        end
+    end)
+    ui:Hint(card, LfgBoardPage.UP_FOR_HINT)
+    card.lines = {}
+    self.upForCards[index] = card
+    return card
+end
+
+-- Character line `index` of Up for card `card`, made the first time it's
+-- needed.
+function Page:upForLine(card, index)
+    if card.lines[index] ~= nil then
+        return card.lines[index]
+    end
+    local ui, owner = self.ui, self
+    local line = ui:frame("Button", card)
+    line:SetHeight(LfgBoardPage.UP_FOR_LINE_HEIGHT)
+    line:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.l,
+        -(LfgBoardPage.FILL_ROW_HEIGHT + (index - 1) * LfgBoardPage.UP_FOR_LINE_HEIGHT))
+    line:SetPoint("RIGHT", card, "RIGHT", -Theme.SPACING.s, 0)
+    line.text = ui:Text(line, "", "regular", "small", "text")
+    line.text:SetPoint("LEFT", line, "LEFT", 0, 0)
+    line:SetScript("OnClick", function(self)
+        if self.character ~= nil and owner.options.onUpForInvite ~= nil then
+            owner.options.onUpForInvite(self.character, card.entry)
+        end
+    end)
+    card.lines[index] = line
+    return line
+end
+
+-- Places Find guildmates' rows: the Up for section first (its cards open
+-- or closed), then the guildmates who could fill a slot.
+function Page:layoutFill()
+    local fill, options = self.fill, self.options
+    local y = 0
+    local upFor = self.fillUpFor
+    local entries = upFor and upFor.entries or {}
+    if upFor ~= nil then
+        fill.upForLabel:SetText(Theme.Label(upFor.title))
+        y = y + 18
+    end
+    setShown(fill.upForLabel, upFor ~= nil)
+    local function colorName(name, class)
+        return colored(name, options.classColor and options.classColor(class) or nil)
+    end
+    local index
+    for index = 1, #entries do
+        local entry, card = entries[index], self:upForCard(index)
+        local open = self.upForOpen[entry.player] == true
+        local characters = entry.characters or {}
+        card.entry = entry
+        card.hint = entry.hint or LfgBoardPage.UP_FOR_HINT
+        card.name:SetText(colorName(tostring(entry.label), entry.best and entry.best.class))
+        card.details:SetText(addon.Widgets.UpForDetails(entry))
+        card.count:SetText(#characters > 1 and (#characters .. " characters") or "")
+        card:SetAlpha(entry.grayed and 0.5 or 1)
+        local shown = open and #characters or 0
+        local position
+        for position = 1, shown do
+            local line = self:upForLine(card, position)
+            line.character = characters[position]
+            line.text:SetText(addon.Widgets.UpForCharacter(characters[position], colorName))
+            line:SetAlpha((characters[position].state == addon.LfgUpFor.GRAYED and not entry.grayed) and 0.45 or 1)
+            line:Show()
+        end
+        for position = shown + 1, #card.lines do
+            card.lines[position].character = nil
+            card.lines[position]:Hide()
+        end
+        local height = LfgBoardPage.FILL_ROW_HEIGHT
+            + (shown > 0 and (shown * LfgBoardPage.UP_FOR_LINE_HEIGHT + 4) or 0)
+        card:SetHeight(height)
+        card:ClearAllPoints()
+        card:SetPoint("TOPLEFT", fill.list, "TOPLEFT", 0, -y)
+        card:SetPoint("RIGHT", fill.list, "RIGHT", 0, 0)
+        card:Show()
+        y = y + height + 4
+    end
+    for index = #entries + 1, #self.upForCards do
+        self.upForCards[index].entry = nil
+        self.upForCards[index]:Hide()
+    end
+    if upFor ~= nil then
+        y = y + Theme.SPACING.s
+    end
+    local candidates = self.fillCandidates or {}
+    for index = 1, #candidates do
+        local row = fill.rows[index]
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", fill.list, "TOPLEFT", 0, -y)
+        row:SetPoint("RIGHT", fill.list, "RIGHT", 0, 0)
+        y = y + LfgBoardPage.FILL_ROW_HEIGHT
+    end
+    fill.list:SetHeight(math.max(1, y))
+end
+
 -- Opens Find guildmates for the player's listing, built from who's online
 -- now; it isn't refreshed while open.
 function Page:OpenFill()
@@ -1794,8 +2259,11 @@ function Page:OpenFill()
         return false
     end
     fill.title:SetText(join({ addon.LfgListing.Label(fields.k, fields.p), range(fields.lo, fields.hi) }))
-    local candidates = options.fillCandidates() or {}
+    local candidates, upFor = options.fillCandidates()
+    candidates = candidates or {}
     self.fillCandidates = candidates
+    self.fillUpFor = (upFor ~= nil and upFor.entries[1] ~= nil) and upFor or nil
+    self.upForOpen = {}
     hideAll(fill.rows)
     local index
     for index = 1, #candidates do
@@ -1819,8 +2287,8 @@ function Page:OpenFill()
         setShown(row.star, candidate.starred == true)
         row:Show()
     end
-    setShown(fill.empty, #candidates == 0)
-    fill.list:SetHeight(math.max(1, #candidates * LfgBoardPage.FILL_ROW_HEIGHT))
+    setShown(fill.empty, #candidates == 0 and self.fillUpFor == nil)
+    self:layoutFill()
     fill.area:SetVerticalScroll(0)
     self.filling = true
     self:Refresh()

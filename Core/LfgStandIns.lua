@@ -91,9 +91,11 @@ end
 --   alts      optional list of every alt ({ level }), which the greyed
 --             listing must not fit
 --   dungeons  optional DungeonCatalog for real dungeon names
+--   runs      true where the client offers runs (LfgRun.Offered)
 -- Returns { { key, sender, message, case } }: a relevant dungeon, a
 -- relevant purpose with a note, a dungeon only the alt fits (when the alt's
--- level allows one), one nothing fits (greyed), a full one, and a raid.
+-- level allows one), one nothing fits (greyed), a full one, a raid, and
+-- with `runs` a run the character fits.
 -- `note` says which case couldn't be made, if any.
 function LfgStandIns.Listings(facts)
     local level = type(facts.level) == "number" and facts.level or 1
@@ -106,8 +108,11 @@ function LfgStandIns.Listings(facts)
             message = addon.LfgProtocol.Listing(fields) })
     end
     local name, lo, hi = fittingDungeon(facts.dungeons, level)
+    -- Its second member is a slot held while they log over.
+    local relevant = members(2, level, { "dps", "dps" })
+    relevant[2].h = true
     add("relevant", { k = "dungeon", p = name, lo = lo, hi = hi, r = { "tank", "healer", "dps" }, s = 2, x = 5,
-        mb = members(2, level, { "dps", "dps" }) })
+        mb = relevant })
     add("note", { k = "other", p = "Gold run", lo = clamp(level - 5), hi = clamp(level + 5), s = 3, x = 5,
         no = "3 bosses down, 2 to go", mb = members(3, level) })
     local note
@@ -130,6 +135,20 @@ function LfgStandIns.Listings(facts)
     add("full", { k = "dungeon", p = name, lo = lo, hi = hi, r = {}, s = 5, x = 5,
         mb = members(5, level, { "tank", "healer", "dps", "dps", "dps" }) })
     add("raid", { k = "raid", p = "Guild event", s = 12, x = 40, mb = members(12, level) })
+    -- Where the client offers runs (WoW Forever), a run the character fits.
+    -- One is open to any; one has a passenger and its runner chose the
+    -- dungeon the character fits.
+    if facts.runs then
+        add("run", { k = "run", p = addon.LfgRun.ALL_TEXT, lo = 1, hi = level + 1, rr = addon.LfgRun.ALL, s = 1,
+            x = addon.LfgRun.SEATS + 1, mb = members(1, level + addon.LfgRun.DEFAULT_GAP) })
+        local fitting = facts.dungeons and facts.dungeons:Split(level) or {}
+        if fitting[1] ~= nil then
+            local runner = members(2, level + addon.LfgRun.DEFAULT_GAP)
+            runner[2].l = level
+            add("runchosen", { k = "run", p = fitting[1].name, lo = 1, hi = math.max(fitting[1].maxLevel, level + 1),
+                rr = addon.LfgRun.ALL, cd = fitting[1].id, s = 2, x = addon.LfgRun.SEATS + 1, mb = runner })
+        end
+    end
     return listings, note
 end
 
@@ -154,10 +173,83 @@ function LfgStandIns.Candidates(listing)
     return rows
 end
 
+-- Stand-in guildmates' availabilities around `level`, from `dungeons` (a
+-- DungeonCatalog, optional): one for a dungeon that fits, one for anything
+-- in range with a note who'd switch to an alt, and one shared with
+-- partners. With `listed` (the dungeon id the player is
+-- listed for), one more who named it and would switch to an alt. Returns { { key, sender, message } }, as LfgAvailability.Heard
+-- takes them.
+function LfgStandIns.Availabilities(level, dungeons, listed)
+    level = type(level) == "number" and level or 1
+    local fitting = dungeons and dungeons:Split(level) or {}
+    local list = {}
+    local function add(slot, fields)
+        fields.l = level
+        fields.c = CLASSES[slot]
+        table.insert(list, { key = LfgStandIns.PREFIX .. "avail" .. #list + 1, sender = NAMES[slot] .. "-StandIn",
+            message = addon.LfgProtocol.Available(fields) })
+    end
+    if fitting[1] ~= nil then
+        add(1, { d = { fitting[1].id } })
+    end
+    add(2, { an = true, no = "need the boots", al = true })
+    add(3, { an = true, sh = true })
+    if listed ~= nil and (fitting[1] == nil or fitting[1].id ~= listed) then
+        add(4, { d = { listed }, al = true })
+    end
+    return list
+end
+
+-- A willing stand-in's alts, for LfgUpFor (`entry` as LfgAvailability's
+-- Heard holds it): a tank a level down, who fits (even at the level cap),
+-- and a healer 15 levels up, who doesn't. None for anyone else.
+function LfgStandIns.Alts(entry)
+    if type(entry) ~= "table" or not entry.alts or not LfgStandIns.IsStandIn(entry.key) then
+        return {}
+    end
+    local level = type(entry.level) == "number" and entry.level or 1
+    local name = entry.name or "Stand-in"
+    return {
+        { key = entry.key .. "alt1", name = name .. "alt", whisper = name .. "alt-StandIn", class = "WARRIOR",
+            level = math.max(1, level - 1), roles = { "tank", "dps" } },
+        { key = entry.key .. "alt2", name = name .. "heals", whisper = name .. "heals-StandIn", class = "PRIEST",
+            level = level + 15, roles = { "healer" } },
+    }
+end
+
 -- A stand-in Ask to join request, for the leader's toast.
 function LfgStandIns.Request()
     return { key = LfgStandIns.PREFIX .. "asker", sender = "Brightleaf-StandIn", name = "Brightleaf",
         classToken = "PRIEST", level = 24, role = "healer", standIn = true }
+end
+
+-- A stand-in run's "choose a dungeon?" for a runner at `level`: { range,
+-- passengers }, one passenger who picked a dungeon the run covers and one
+-- who didn't (LfgRun.AskText and Choices take them).
+function LfgStandIns.RunPrompt(level, dungeons)
+    level = type(level) == "number" and level or 1
+    local range = addon.LfgRun.AtTop("forever", level) and addon.LfgRun.ALL or addon.LfgRun.DefaultMaxLevel(level)
+    local covered = addon.LfgRun.Covers(range, dungeons)
+    local passengerLevel = covered[1] ~= nil and math.max(1, covered[1].minLevel) or 1
+    return { range = range, passengers = {
+        { name = NAMES[2], level = passengerLevel, pick = covered[1] and covered[1].id or nil },
+        { name = NAMES[3], level = passengerLevel },
+    } }
+end
+
+-- A stand-in leader's AGF invite for the player's character `name`, at
+-- `level`, as `role`: to a dungeon that fits, from `dungeons` (a
+-- DungeonCatalog, optional). Returns the message, the leader's key and
+-- their name.
+function LfgStandIns.Invite(level, dungeons, name, role)
+    local dungeon, lo, hi = fittingDungeon(dungeons, type(level) == "number" and level or 1)
+    return addon.LfgProtocol.Invite(dungeon, name, role, lo, hi), LfgStandIns.PREFIX .. "inviter", NAMES[5]
+end
+
+-- A stand-in slot held for an alt logging over, as `role` (DPS when nil),
+-- for LfgInvite.AddHold: never announced, never invited.
+function LfgStandIns.Hold(role)
+    return { alt = NAMES[6], name = NAMES[6], role = role or "dps", standIn = true }
 end
 
 -- A stand-in party for "fill the empty slot?" (LfgDrawerModel's party).

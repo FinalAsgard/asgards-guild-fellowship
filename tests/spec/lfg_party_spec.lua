@@ -2606,13 +2606,50 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     test.assertEqual("Yes", button.listButton.label.text)
     test.assertContains(button.toasts[1].name.text, "Brightleaf")
     test.assertEqual("Healer, 24", button.toasts[1].details.text)
-    -- The board: relevant (with a note and a raid), greyed and full ones.
+    -- The board: relevant (with a note, a raid and, on Forever, a run),
+    -- greyed and full ones.
     test.assertTrue(addon.agfWindow:Open("lfg"))
     local current = { level = 60, roles = { "tank", "dps" } }
+    -- The stand-ins who are available give the demand summary lines.
+    addon.lfgPage:ShowTab("relevant")
+    test.assertTrue(addon.lfgPage.demandCard.shown)
+    test.assertTrue(addon.lfgPage.demandCard.rows[1].shown)
+    -- The stand-in runs show apart on it, grayed, with what a run-through costs.
+    test.assertContains(addon.lfgPage.demandCard.rows[1].right.text, "runner")
+    test.assertEqual(addon.LfgUpFor.RUNNER_TEXT, addon.lfgPage.demandCard.rows[1].hint)
     local groups = addon.lfgBoard:Groups(world.time, current, {})
-    test.assertEqual(3, #groups.relevant)
+    test.assertEqual(5, #groups.relevant)
     test.assertEqual(2, #groups.other)
+    local run, chosen
+    local _, relevant
+    for _, relevant in ipairs(groups.relevant) do
+        if relevant.kind == "run" and relevant.runChosen == nil then
+            run = relevant
+        elseif relevant.kind == "run" then
+            chosen = relevant
+        end
+    end
+    test.assertTrue(run ~= nil, "a stand-in run")
+    test.assertEqual("Run (no XP): All dungeons", addon.LfgListing.Label(run.kind, run.purpose))
+    test.assertEqual(5, run.maxSize)
+    -- And one whose runner chose the dungeon: the board names it.
+    test.assertTrue(chosen ~= nil, "a stand-in run with its dungeon chosen")
+    test.assertEqual(addon.DungeonCatalog.For("forever", nil):Get(chosen.runChosen).name, chosen.purpose)
+    test.assertEqual(2, chosen.size)
 
+    -- One stand-in group holds a slot for someone logging over.
+    do
+        local holding = false
+        local _, large, line
+        for _, large in ipairs(addon.lfgPage.largeCards) do
+            for _, line in ipairs(large.members or {}) do
+                if line.shown and string.find(tostring(line.name.text), "logging over", 1, true) then
+                    holding = true
+                end
+            end
+        end
+        test.assertTrue(holding, "a held slot shows on the board")
+    end
     -- Asking a stand-in, answering the request and the slot: nothing goes out.
     local card = addon.lfgPage.largeCards[1]
     click(card.ask)
@@ -2623,7 +2660,49 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     click(button.toasts[1].invite)
     test.assertEqual(nil, invited)
     click(button.listButton)
+    -- Then the stand-in Swap prompt: Swap, Kick and Invite remove and
+    -- invite nobody.
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertEqual("Tankard switched to Tankardalt. Swap them in?", button.drawer.question.text)
+    click(button.swapButton)
+    test.assertEqual("Kick Tankard", button.kickButton.label.text)
+    click(button.kickButton)
+    test.assertContains(table.concat(world.messages, "\n"), "Tankard is a stand-in; nobody was removed.")
+    fixtures.runTimers(world, addon.LfgSwap.KICK_DELAY)
+    click(button.swapInviteButton)
+    test.assertEqual(nil, invited)
+    -- Then a stand-in leader's AGF invite: answering tells nobody.
+    test.assertEqual("invite", button.view.top.kind)
+    test.assertContains(button.drawer.question.text, "Join ")
+    test.assertContains(button.drawer.question.text, " as Tool")
+    click(button.inviteAcceptButton)
+    test.assertContains(table.concat(world.messages, "\n"), "Stand-in invite accepted; nothing was sent.")
+    -- Then the stand-in run's "choose a dungeon?", with its passengers'
+    -- picks; choosing changes nothing.
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("runchoice", button.view.top.kind)
+    test.assertContains(button.drawer.question.text, "Brightleaf joined your run. Choose a dungeon?")
+    test.assertContains(button.drawer.question.text, "Emberly: any")
+    test.assertTrue(button.runChooseButton.shown)
+    test.assertTrue(button.runOpenButton.shown)
+    test.assertEqual("Still open to any", button.runOpenButton.label.text)
+    click(button.runChooseButton)
+    test.assertTrue(button.menu:IsOpen())
+    test.assertContains(button.menu.rows[1].label.text, "1 pick")
+    click(button.menu.rows[1])
+    test.assertContains(table.concat(world.messages, "\n"), "Stand-in run: you chose")
+    test.assertFalse(addon.lfgListing:IsActive())
     test.assertEqual(nil, button.view.glow)
+    -- Then, 5 seconds in, a stand-in alt is here for the slot held for it:
+    -- Invite invites nobody.
+    fixtures.runTimers(world, addon.LfgInvite.ARRIVAL_SECONDS)
+    test.assertEqual("arrival", button.view.top.kind)
+    test.assertEqual("Moonfur is here \226\128\148 Invite?", button.drawer.question.text)
+    click(button.arrivalInviteButton)
+    test.assertContains(table.concat(world.messages, "\n"), "Moonfur is a stand-in; no invite was sent.")
+    test.assertEqual(nil, invited)
+    test.assertFalse(button.view.top.kind == "arrival")
     -- Not even once the stand-ins' requests would expire. (Guild sync
     -- goes on as usual.)
     -- Find guildmates shows stand-in guildmates too, never invited.
@@ -2658,6 +2737,192 @@ test.test("Forever the release build has no lfgtest command", function()
     fixtures.slash(world, "help")
 
     test.assertFalse(string.find(table.concat(world.messages, "\n"), "lfgtest", 1, true) ~= nil)
+end)
+
+test.test("Forever /agfdev lfgtest adds available guildmates, and asks \"still available?\" now", function()
+    local world, addon = login(fixtures.newChannel(), "Tool Box", "AsgardsGuildFellowshipDev")
+    local button = addon.lfgButton
+    local posted = button.options.onPostAvailable({ anything = true })
+    test.assertTrue(posted)
+
+    fixtures.slash(world, "lfgtest")
+
+    local heard = addon.lfgHeardAvailable:List(world.time)
+    test.assertEqual(3, #heard)
+    test.assertTrue(addon.LfgStandIns.IsStandIn(heard[1].key))
+    local notes, shared = 0, 0
+    local _, entry
+    for _, entry in ipairs(heard) do
+        notes = notes + (entry.note ~= nil and 1 or 0)
+        shared = shared + (entry.shared and 1 or 0)
+    end
+    test.assertEqual(1, notes)
+    test.assertEqual(1, shared)
+    -- Once the stand-in slot question and Swap prompt and invite are answered, the
+    -- check shows.
+    click(button.listButton)
+    click(button.swapNotNowButton)
+    click(button.inviteDeclineButton)
+    test.assertTrue(button.view.flash)
+    test.assertEqual("availcheck", button.view.top.kind)
+end)
+
+-- The Swap prompt ----------------------------------------------------------------------
+
+-- On `addon`, Zap Arcane becomes Hammer Smith's alt (one player).
+local function zapIsHammersAlt(addon)
+    local _, partition, normalizer = addon.rosterController:QuietContext()
+    local hammer = partition:GetCharacter(normalizer:Key("Hammer Smith"))
+    local service = addon.PlayerService.Create(partition, { normalizer = normalizer })
+    test.assertTrue(service:SetMainPlayer(normalizer:Key("Zap Arcane"), hammer.player))
+end
+
+local function offline(world, name)
+    fixtures.fire(world, "CHAT_MSG_SYSTEM", name .. " has gone offline.")
+end
+
+local function online(world, name)
+    fixtures.fire(world, "CHAT_MSG_SYSTEM", "|Hplayer:" .. name .. "|h[" .. name .. "]|h has come online.")
+end
+
+test.test("Forever Swap: a member back on their alt asks the leader; Not now leaves the group be", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    local button = addon.lfgButton
+    local kicked, invited = {}, {}
+    tool.environment.UninviteUnit = function(name) table.insert(kicked, name) end
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) table.insert(invited, name) end }
+
+    -- The same character back: nothing.
+    offline(tool, "Hammer Smith")
+    online(tool, "Hammer Smith")
+    test.assertFalse(button.view.top.kind == "swap")
+
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    test.assertTrue(button:DrawerOpen())
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertEqual("orange", button.view.glow)
+    test.assertContains(button.drawer.question.text, "Hammer switched to Zap")
+    test.assertTrue(button.swapButton.shown and button.swapNotNowButton.shown)
+
+    click(button.swapNotNowButton)
+    test.assertFalse(button.view.top.kind == "swap")
+    test.assertEqual(0, #kicked + #invited)
+
+    -- Again, and Swap: Kick while Hammer's still in the group, then Invite.
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    test.assertTrue(button.kickButton.shown)
+    test.assertEqual("Kick Hammer", button.kickButton.label.text)
+    test.assertTrue(button.kickButton.active ~= false)
+    test.assertEqual(false, button.swapInviteButton.active)
+    click(button.kickButton)
+    test.assertEqual("Hammer", kicked[1])
+    test.assertEqual(false, button.kickButton.active)
+    test.assertEqual(false, button.swapInviteButton.active)
+    -- The kick empties the party of two.
+    partyUp(tool, { "Tool Box" }, "Tool Box")
+    fixtures.runTimers(tool, addon.LfgSwap.KICK_DELAY)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+    click(button.swapInviteButton)
+    test.assertEqual("Zap Arcane", invited[1])
+    test.assertFalse(button.view.top.kind == "swap")
+end)
+
+test.test("Forever Swap: with the old character gone, Invite is lit; a refused kick stays usable", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    local button = addon.lfgButton
+
+    -- Hammer is already out of the group when Zap logs in.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Tool Box")
+    offline(tool, "Hammer Smith")
+    partyUp(tool, { "Tool Box", "Stranger Danger" }, "Tool Box")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    test.assertFalse(button.kickButton.shown)
+    test.assertTrue(button.swapInviteButton.shown)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+    click(button.swapNotNowButton)
+
+    -- The game refuses the kick: the add-on says so, and Kick stays usable.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Tool Box")
+    tool.environment.UninviteUnit = function() error("blocked") end
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    click(button.kickButton)
+    test.assertContains(table.concat(tool.messages, "\n"), "didn't let the add-on remove Hammer")
+    test.assertTrue(button.kickButton.active ~= false)
+
+    -- The game quietly keeps Hammer: Invite never lights, and Kick is back.
+    tool.environment.UninviteUnit = function() end
+    click(button.kickButton)
+    test.assertEqual(false, button.kickButton.active)
+    fixtures.runTimers(tool, addon.LfgSwap.KICK_DELAY)
+    test.assertContains(table.concat(tool.messages, "\n"), "Hammer is still in the group")
+    test.assertTrue(button.kickButton.active ~= false)
+    test.assertEqual(false, button.swapInviteButton.active)
+end)
+
+test.test("Forever Swap: a refused kick in a party of two still ends on Invite once the leader removes them", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    local button = addon.lfgButton
+    local invited = {}
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) table.insert(invited, name) end }
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+
+    -- Quietly kept, then removed by hand: the party of two is gone, the
+    -- prompt isn't, and Invite is lit.
+    tool.environment.UninviteUnit = function() end
+    click(button.kickButton)
+    fixtures.runTimers(tool, addon.LfgSwap.KICK_DELAY)
+    test.assertContains(table.concat(tool.messages, "\n"), "Hammer is still in the group")
+    partyUp(tool, { "Tool Box" }, "Tool Box")
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertFalse(button.kickButton.shown)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+    click(button.swapInviteButton)
+    test.assertEqual("Zap Arcane", invited[1])
+
+    -- The same after a kick the game refused outright.
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    tool.environment.UninviteUnit = function() error("blocked") end
+    click(button.kickButton)
+    partyUp(tool, { "Tool Box" }, "Tool Box")
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+end)
+
+test.test("Forever Swap: only the group's leader is asked, and the new one when the leader switched", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    local button = addon.lfgButton
+
+    -- Hammer leads; Tool's add-on sees the switch but doesn't ask.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Hammer Smith")
+    offline(tool, "Hammer Smith")
+    -- Hammer logged out: the game hands the lead to Tool.
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Tool Box")
+    online(tool, "Zap Arcane")
+    test.assertEqual("swap", button.view.top.kind)
+
+    -- Had Tool not been handed the lead, nothing would show.
+    click(button.swapNotNowButton)
+    partyUp(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Stranger Danger")
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    test.assertFalse(button.view.top.kind == "swap")
 end)
 
 -- Playing parties --------------------------------------------------------------------
@@ -2803,4 +3068,250 @@ test.test("Forever only a party with a guildmate in it, led by the player, shows
     local parties = zapAddon.lfgBoard:Parties(zap.time)
     test.assertEqual(1, #parties)
     test.assertEqual("Tool Box", parties[1].leader)
+end)
+
+-- Run listings: picks, choosing the dungeon, dropping off ----------------------------
+
+test.test("Forever a run's passenger names a dungeon; the runner chooses it; entering it drops the run", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local zap, zapAddon = login(channel, "Zap Arcane")
+    zap.playerLevel = 30
+    -- Tool, at 60, lists a run of all dungeons.
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing("run")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    fixtures.deliver(channel)
+
+    -- Zap asks for a dungeon from the run's list.
+    test.assertTrue(zapAddon.agfWindow:Open("lfg"))
+    zapAddon.lfgPage:ShowTab("relevant")
+    local card = zapAddon.lfgPage.largeCards[1]
+    test.assertEqual("run", card.listing.kind)
+    click(card.ask)
+    local menu = zapAddon.lfgPage.roleMenu
+    test.assertTrue(menu:IsOpen())
+    local pick = zapAddon.LfgRun.AskChoices(card.listing, zapAddon.DungeonCatalog.For("forever", nil), 30)[2]
+    click(menu.rows[3])
+    fixtures.deliver(channel)
+    local request = toolAddon.lfgButton.view.requests[1]
+    test.assertEqual(pick.id, request.dungeon)
+
+    -- Tool invites; Zap joins: the runner is asked, with Zap's pick shown.
+    tool.environment.C_PartyInfo = { InviteUnit = function() end }
+    click(toolAddon.lfgButton.toasts[1].invite)
+    partyUp(tool, { "Tool Box", "Zap Arcane" }, "Tool Box")
+    local button = toolAddon.lfgButton
+    test.assertEqual("runchoice", button.view.top.kind)
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("Zap joined your run. Choose a dungeon?\nZap: " .. pick.name, button.drawer.question.text)
+    click(button.runChooseButton)
+    test.assertEqual(pick.name .. " \194\183 1 pick", button.menu.rows[1].label.text)
+    click(button.menu.rows[1])
+    test.assertEqual(pick.id, toolAddon.lfgListing:RunChosen().id)
+    test.assertFalse(button.view.top.kind == "runchoice", "answered")
+    fixtures.deliver(channel)
+
+    -- The board names the chosen dungeon, and offers no more picks.
+    local heard = zapAddon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual(pick.id, heard.runChosen)
+    test.assertEqual(pick.name, heard.purpose)
+    test.assertEqual(0, #zapAddon.LfgRun.AskChoices(heard, zapAddon.DungeonCatalog.For("forever", nil), 30))
+
+    -- Entering it ends the run, and the board drops it.
+    tool.environment.GetInstanceInfo = function()
+        return pick.name, "party"
+    end
+    fixtures.fire(tool, "ZONE_CHANGED_NEW_AREA")
+    test.assertFalse(toolAddon.lfgListing:IsActive())
+    test.assertContains(table.concat(tool.messages, "\n"), "Your run is off the Guild LFG Board: you entered " ..
+        pick.name)
+    fixtures.deliver(channel)
+    test.assertEqual(nil, zapAddon.lfgBoard:Listings(zap.time)[1])
+
+    -- Relisting starts from that run, open again.
+    toolAddon.lfgPage:StartEditing()
+    test.assertEqual("run", toolAddon.lfgPage.draft.kind)
+    test.assertTrue(toolAddon.lfgPage:Save())
+    test.assertTrue(toolAddon.lfgListing:IsActive())
+    test.assertEqual("all", toolAddon.lfgListing:Purpose().range)
+    test.assertFalse(toolAddon.lfgListing:RunAnswered())
+end)
+
+test.test("Forever a run still open to any ends in whichever of its dungeons the runner enters, found by zone", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, hammerAddon = login(channel, "Hammer Smith")
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing("run")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    click(toolAddon.lfgButton.runOpenButton)
+    test.assertTrue(toolAddon.lfgListing:RunAnswered())
+    test.assertEqual(nil, toolAddon.lfgListing:RunChosen())
+
+    -- A city zone: nothing. Then a dungeon the client doesn't call a party
+    -- instance: the zone's name is the fallback.
+    fixtures.fire(tool, "ZONE_CHANGED_NEW_AREA")
+    test.assertTrue(toolAddon.lfgListing:IsActive())
+    tool.inInstance = "raid"
+    tool.zone = { name = "Stratholme", mapID = tool.zone.mapID }
+    fixtures.fire(tool, "ZONE_CHANGED_NEW_AREA")
+    test.assertFalse(toolAddon.lfgListing:IsActive())
+    fixtures.deliver(channel)
+    test.assertEqual(nil, hammerAddon.lfgBoard:Listings(hammer.time)[1])
+
+    -- The probe says where the dungeon came from.
+    fixtures.slash(tool, "probe lfg")
+    test.assertContains(table.concat(tool.messages, "\n"), "Dungeon here: Stratholme, from the zone's name")
+end)
+
+-- Accept on an alt ---------------------------------------------------------------
+
+-- Tool lists Stratholme; Hammer (Zap is their alt), available for it, is
+-- invited as a DPS, and accepts on Zap. Returns the worlds.
+local function holdForZap()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, hammerAddon = login(channel, "Hammer Smith")
+    local zap, zapAddon = login(channel, "Zap Arcane")
+    fixtures.deliver(channel)
+    zapIsHammersAlt(hammerAddon)
+    hammerAddon.lfgButton.options.onPostAvailable({ dungeons = { "strat" } })
+    fixtures.deliver(channel)
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing()
+    toolAddon.lfgPage.draft.dungeon = toolAddon.DungeonCatalog.For("forever", nil):Get("strat")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    fixtures.deliver(channel)
+    local _, _, normalizer = toolAddon.rosterController:QuietContext()
+    local key = normalizer:Key("Hammer Smith")
+    local character = { key = key, name = "Hammer Smith", whisper = "Hammer Smith", class = "PALADIN", level = 60,
+        roles = { { role = "dps", state = toolAddon.LfgUpFor.LIT } } }
+    toolAddon.lfgButton.options.onUpForInvite(character, { key = key, characters = { character } })
+    fixtures.deliver(channel)
+
+    local button = hammerAddon.lfgButton
+    test.assertEqual("invite", button.view.top.kind)
+    test.assertEqual("On an alt", button.inviteAltButton.label.text)
+    test.assertTrue(button.inviteAltButton.shown)
+    test.assertTrue(button.inviteAltButton.active ~= false)
+    click(button.inviteAltButton)
+    test.assertEqual("Zap Arcane \194\183 60", button.menu.rows[1].label.text)
+    test.assertEqual(nil, button.menu.rows[2] and button.menu.rows[2].shown and button.menu.rows[2].label.text)
+    click(button.menu.rows[1])
+    test.assertFalse(button.view.top.kind == "invite")
+    test.assertContains(table.concat(hammer.messages, "\n"), "to hold your slot while you log over to Zap Arcane")
+    fixtures.deliver(channel)
+    return channel, tool, toolAddon, zap, zapAddon
+end
+
+test.test("Forever an invite to an available player on Do Not Disturb is declined, and the leader hears it", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, hammerAddon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    hammerAddon.lfgButton.options.onPostAvailable({ dungeons = { "strat" } })
+    test.assertTrue(hammerAddon.settings:Set("dnd", true))
+    fixtures.deliver(channel)
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing()
+    toolAddon.lfgPage.draft.dungeon = toolAddon.DungeonCatalog.For("forever", nil):Get("strat")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    fixtures.deliver(channel)
+    local _, _, normalizer = toolAddon.rosterController:QuietContext()
+    local key = normalizer:Key("Hammer Smith")
+    local character = { key = key, name = "Hammer Smith", whisper = "Hammer Smith", class = "PALADIN", level = 60,
+        roles = { { role = "dps", state = toolAddon.LfgUpFor.LIT } } }
+    toolAddon.lfgButton.options.onUpForInvite(character, { key = key, characters = { character } })
+    fixtures.deliver(channel)
+    fixtures.deliver(channel)
+    test.assertFalse(hammerAddon.lfgButton.view.top ~= nil and hammerAddon.lfgButton.view.top.kind == "invite")
+    test.assertContains(table.concat(tool.messages, "\n"), "Hammer Smith can't make Stratholme this time.")
+    test.assertTrue(hammer ~= nil)
+end)
+
+-- The held tile on the leader's drawer, or nil.
+local function heldTile(addon)
+    local tiles = addon.lfgButton.view.top.tiles or {}
+    local index
+    for index = 1, #tiles do
+        if tiles[index].holding then
+            return tiles[index]
+        end
+    end
+    return nil
+end
+
+test.test("Forever Accept on an alt holds the slot on every board; once the alt is here, the leader invites it",
+    function()
+    local channel, tool, toolAddon, zap, zapAddon = holdForZap()
+    local invited = {}
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) table.insert(invited, name) end }
+    test.assertContains(table.concat(tool.messages, "\n"),
+        "is logging over to Zap Arcane; the DPS slot is held for 5 minutes.")
+    test.assertEqual("Zap Arcane", heldTile(toolAddon).who)
+    local listing = zapAddon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual(2, listing.size)
+    test.assertEqual(true, listing.members[2].holding)
+    test.assertEqual("Zap Arcane", listing.members[2].name)
+
+    -- Zap logs in: 5 seconds later Tool is asked, and their click invites.
+    online(tool, "Zap Arcane")
+    test.assertFalse(toolAddon.lfgButton.view.top.kind == "arrival")
+    fixtures.runTimers(tool, toolAddon.LfgInvite.ARRIVAL_SECONDS)
+    local button = toolAddon.lfgButton
+    test.assertEqual("arrival", button.view.top.kind)
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("Zap Arcane is here \226\128\148 Invite?", button.drawer.question.text)
+    test.assertEqual(0, #invited)
+    click(button.arrivalInviteButton)
+    test.assertContains(tostring(invited[1]), "Zap Arcane")
+    test.assertFalse(button.view.top.kind == "arrival")
+    -- Still held until Zap joins.
+    test.assertTrue(heldTile(toolAddon) ~= nil)
+    fixtures.deliver(channel)
+end)
+
+test.test("Forever a held slot reopens after 5 minutes with a note to the leader", function()
+    local channel, tool, toolAddon, zap, zapAddon = holdForZap()
+    fixtures.runTimers(tool, toolAddon.LfgInvite.HOLD_SECONDS - 10)
+    test.assertTrue(heldTile(toolAddon) ~= nil)
+    fixtures.runTimers(tool, 11)
+    test.assertContains(table.concat(tool.messages, "\n"),
+        "Zap Arcane didn't log in within 5 minutes, so their slot is open again.")
+    test.assertEqual(nil, heldTile(toolAddon))
+    fixtures.deliver(channel)
+    local listing = zapAddon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual(1, listing.size)
+end)
+
+test.test("Forever the leader's right-click on a held slot reopens it", function()
+    local channel, tool, toolAddon, zap, zapAddon = holdForZap()
+    local button = toolAddon.lfgButton
+    button:OpenDrawer()
+    local slot
+    local _, candidate
+    for _, candidate in ipairs(button.drawer.slot.tileSlots) do
+        if candidate.shown and candidate.data ~= nil and candidate.data.holding then
+            slot = candidate
+        end
+    end
+    test.assertTrue(slot ~= nil, "the held slot shows")
+    local tile = slot.tiles[slot.data.role] or slot.tiles.any
+    test.assertEqual(0.5, tile.alpha)
+    local tooltip = {}
+    function tooltip.SetOwner() end
+    function tooltip.SetText(self, text) self.text = text end
+    function tooltip.Show() end
+    function tooltip.Hide() end
+    button.environment.GameTooltip = tooltip
+    tile.scripts.OnEnter(tile)
+    test.assertContains(tostring(tooltip.text), "Zap Arcane \194\183 DPS \194\183 logging over")
+    test.assertContains(tostring(tooltip.text), "Right-click to reopen the slot")
+    tile.scripts.OnMouseUp(tile, "RightButton")
+    test.assertContains(table.concat(tool.messages, "\n"), "Reopened the slot held for Zap Arcane.")
+    test.assertEqual(nil, heldTile(toolAddon))
+    fixtures.deliver(channel)
+    test.assertEqual(1, zapAddon.lfgBoard:Listings(zap.time)[1].size)
 end)
