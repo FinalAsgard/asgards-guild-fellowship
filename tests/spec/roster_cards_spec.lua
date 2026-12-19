@@ -88,6 +88,9 @@ local function newAddOn(addon, name, options)
         now = function()
             return node.clock
         end,
+        sameAccount = function(a, b)
+            return addon.RequestEngine.SameAccount(node.store, a, b)
+        end,
     })
     node.sync = addon.CardSync.Create({
         comm = {
@@ -546,6 +549,54 @@ test.test("the player shows the newest profile value across its characters, and 
     local forged = addon.CardStore.Create({}):Write("bio", KITT, "forged", BONNIE, NOW + 11)
     member.sync:Receive({ v = 2, t = "cards", c = { forged } }, "Bonnie")
     test.assertEqual(nil, member.partition:PlayerProfileText(playerId, "bio"))
+end)
+
+test.test("an alt's roles set from another character on its account reach guildmates; the newest card wins", function()
+    local addon = load()
+    local member = newAddOn(addon, "Wrench")
+    local kitts = newAddOn(addon, "Kitt")
+    local nodes = { member, kitts }
+    local function isOfficer(key)
+        return key == OFFICER
+    end
+    -- Kitt's WoW account has logged in on Kitt and Michael, and each says so.
+    kitts.partition:RecordOwnCharacter(KITT, NOW - 100)
+    kitts.partition:RecordOwnCharacter(MICHAEL, NOW - 50)
+    -- Until both characters' account-mates cards list each other,
+    -- guildmates would refuse it, so it isn't written.
+    test.assertEqual(nil, kitts.roster:ProfileEdit("roles", MICHAEL, "tank", KITT, NOW - 45, isOfficer))
+    kitts.sync:Send({ addon.AccountMates.Publish(kitts.partition, kitts.store, MICHAEL, NOW - 50) })
+    test.assertEqual(nil, kitts.roster:ProfileEdit("roles", MICHAEL, "tank", KITT, NOW - 45, isOfficer),
+        "only Michael's card says so")
+    kitts.sync:Send({ addon.AccountMates.Publish(kitts.partition, kitts.store, KITT, NOW - 40) })
+    deliverAll(nodes)
+
+    -- On Kitt, Michael's roles: in Michael's name, signed by Kitt.
+    local card = kitts.roster:ProfileEdit("roles", MICHAEL, "tank,healer", KITT, NOW, isOfficer)
+    test.assertEqual(MICHAEL, card.s)
+    test.assertEqual(KITT, card.a)
+    kitts.sync:Send({ card })
+    deliverAll(nodes)
+    test.assertEqual("tank,healer", table.concat(member.partition:GetRoles(MICHAEL), ","))
+    local at, by = member.partition:GetRolesStamp(MICHAEL)
+    test.assertEqual(NOW, at)
+    test.assertEqual(KITT, by)
+
+    -- Michael's own later card wins, and a mate's older one doesn't undo it.
+    member.clock, kitts.clock = NOW + 10, NOW + 10
+    kitts.sync:Send({ kitts.roster:ProfileEdit("roles", nil, "dps", MICHAEL, NOW + 10, isOfficer) })
+    deliverAll(nodes)
+    test.assertEqual("dps", table.concat(member.partition:GetRoles(MICHAEL), ","))
+    local stale = addon.CardStore.Create({}):Write("roles", MICHAEL, "tank", KITT, NOW + 5)
+    member.sync:Receive({ v = 2, t = "cards", c = { stale } }, "Kitt")
+    test.assertEqual("dps", table.concat(member.partition:GetRoles(MICHAEL), ","))
+
+    -- Nobody off the account sets them: Bonnie's add-on won't write it, and
+    -- a card she forged is refused.
+    test.assertEqual(nil, member.roster:ProfileEdit("roles", MICHAEL, "tank", BONNIE, NOW + 11, isOfficer))
+    local forged = addon.CardStore.Create({}):Write("roles", MICHAEL, "tank", BONNIE, NOW + 11)
+    member.sync:Receive({ v = 2, t = "cards", c = { forged } }, "Bonnie")
+    test.assertEqual("dps", table.concat(member.partition:GetRoles(MICHAEL), ","))
 end)
 
 -- Guild notes as requests -------------------------------------------------------------

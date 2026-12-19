@@ -54,10 +54,62 @@ local Widgets = {
     HOLD_REPEAT = 0.08,
     SLIDER_HEIGHT = 16,
     ROLE_LABELS = { tank = "Tank", healer = "Healer", dps = "DPS" },
+    -- A runner on an Up for card: offering a run-through, no XP.
+    RUN_THROUGH_TEXT = "Run-through, no XP",
     -- Each role's icon (a Theme.TEXTURES name); "any" is a person.
     ROLE_ICONS = { tank = "shield", healer = "cross", dps = "sword", any = "person" },
 }
 addon.Widgets = Widgets
+
+-- `role`'s icon inline in text, greyed when `dimmed` (a role the party
+-- has filled); "" for an unknown role.
+function Widgets.RoleIcon(role, dimmed)
+    local name = Widgets.ROLE_ICONS[role]
+    if name == nil or addon.Theme == nil then
+        return ""
+    end
+    return "|T" .. addon.Theme.TEXTURES[name] .. (dimmed and ":12:12:0:0:64:64:0:64:0:64:110:110:110|t" or ":12|t")
+end
+
+-- An Up for card's second line (an LfgUpFor entry): the best fit's role
+-- icon and name, its level, and the player's note.
+function Widgets.UpForDetails(entry)
+    local parts = {}
+    -- A runner (Run listing): no role, just that it's a run-through.
+    if entry.runner then
+        table.insert(parts, Widgets.RUN_THROUGH_TEXT)
+    end
+    if entry.role ~= nil then
+        table.insert(parts, Widgets.RoleIcon(entry.role) .. " " .. (Widgets.ROLE_LABELS[entry.role] or entry.role))
+    end
+    if entry.level ~= nil then
+        table.insert(parts, tostring(entry.level))
+    end
+    if entry.note ~= nil then
+        table.insert(parts, "\"" .. entry.note .. "\"")
+    end
+    return table.concat(parts, " \194\183 ")
+end
+
+-- A character's line on an Up for card (an LfgUpFor character): its role
+-- icons, a filled role's greyed, then its name (as `colorName(name,
+-- class)` gives it), level, and "offline" when it's not on.
+function Widgets.UpForCharacter(character, colorName)
+    local icons = {}
+    local index
+    for index = 1, #(character.roles or {}) do
+        local role = character.roles[index]
+        table.insert(icons, Widgets.RoleIcon(role.role, role.state == "dimmed"))
+    end
+    local parts = { table.concat(icons, ""), colorName(tostring(character.name), character.class) }
+    if character.level ~= nil then
+        table.insert(parts, tostring(character.level))
+    end
+    if not character.online then
+        table.insert(parts, "offline")
+    end
+    return table.concat(parts, " ")
+end
 
 local function toRGB(color)
     return tonumber(string.sub(color, 1, 2), 16) / 255, tonumber(string.sub(color, 3, 4), 16) / 255,

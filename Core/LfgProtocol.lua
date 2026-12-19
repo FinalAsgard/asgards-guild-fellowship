@@ -13,7 +13,8 @@ local LfgProtocol = {
     -- { v, t, k = purpose kind, p = purpose text?, lo, hi = level range?,
     -- r = open roles (dungeon only), s = size, x = most players, no = note?,
     -- mb = the members, each { n = name, c = class token?, l = level?,
-    -- r = role? }, aj = accepts Ask to join, ct = true when the sender is
+    -- r = role?, h = true for a slot held while they log over? }, aj =
+    -- accepts Ask to join, ct = true when the sender is
     -- the contact for a party whose leader isn't in the guild, li = which
     -- of the sender's listings it is?, g = the sender's guild? }: the
     -- sender's party listing, re-sent every HEARTBEAT_SECONDS while it
@@ -38,7 +39,8 @@ local LfgProtocol = {
     -- guildmates stop being asked about it.
     TYPE_CONTACT = "lfg-contact",
     -- { v, t, r = the role asked for (dungeon only)?, l = level, c = class
-    -- token?, g = the sender's guild? }: whispered to a listing's leader,
+    -- token?, g = the sender's guild?, d = the dungeon wanted (an open run
+    -- only, one of its dungeons' ids)? }: whispered to a listing's leader,
     -- asking to join it as the sender's current character. The guild lets
     -- a linked or partner guild's player ask.
     TYPE_ASK = "lfg-ask",
@@ -72,6 +74,35 @@ local LfgProtocol = {
     -- p = their partners, ag }? }: whispered to whoever asked. The
     -- presences come too, so the partners show as connected at once.
     TYPE_PARTNERS = "lfg-partners",
+    -- "I'm available" (LfgAvailability). { v, t, d = the dungeons' ids
+    -- (1 to MOST_DUNGEONS)?, an = true for anything in the
+    -- player's level range (exactly one of d and an), no = note?, al = true
+    -- when willing to switch to an alt?, sh = true when partner guilds see
+    -- it?, l = the character's level?, c = its class token?, g = the
+    -- sender's guild? }: the sender's player is available, re-sent every
+    -- HEARTBEAT_SECONDS while it lasts. An add-on that doesn't know the
+    -- type ignores it.
+    TYPE_AVAILABLE = "lfg-avail",
+    -- { v, t, g? }: the sender's availability ended.
+    TYPE_AVAILABLE_END = "lfg-avail-end",
+    -- The AGF invite (LfgInvite). { v, t, d = the dungeon's name, n = the
+    -- character invited, r = the role?, lo, hi = the dungeon's levels?, i =
+    -- the invite's number, echoed by its answer or hold }:
+    -- whispered by a leader to an available player's online character. An
+    -- add-on that doesn't know the type ignores it.
+    TYPE_INVITE = "lfg-invite",
+    -- { v, t, a = one of INVITE_ANSWERS, n = the character invited, i? }:
+    -- whispered back to the leader.
+    TYPE_INVITE_ANSWER = "lfg-invite-answer",
+    INVITE_ANSWERS = { accepted = true, declined = true },
+    -- { v, t, n = the character invited, a = the alt they're logging over
+    -- to, r = its role?, c = its class token?, l = its level?, i? }: whispered
+    -- back to the leader for Accept on an alt. The leader holds the slot
+    -- for the alt (a listing's member with h = true) until it arrives.
+    TYPE_HOLD = "lfg-hold",
+    -- { v, t, a = the alt }: whispered by the leader to the alt when they
+    -- reopen the slot held for it.
+    TYPE_RELEASE = "lfg-release",
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -80,7 +111,13 @@ local LfgProtocol = {
     TEXT_LETTERS = 60,
     -- The largest party a listing can carry: a raid.
     MOST_PLAYERS = 40,
-    KINDS = { dungeon = true, questing = true, raid = true, other = true },
+    -- The most dungeons one availability names.
+    MOST_DUNGEONS = 20,
+    -- A run (WoW Forever, see LfgRun) also carries rr = its range: "all",
+    -- a highest dungeon level, or the dungeons' ids; once the runner
+    -- chooses one, cd = its id (and p names it). An add-on that doesn't know
+    -- the kind drops it.
+    KINDS = { dungeon = true, questing = true, raid = true, other = true, run = true },
 }
 addon.LfgProtocol = LfgProtocol
 
@@ -129,6 +166,7 @@ local function isMember(member)
         and (member.c == nil or isText(member.c))
         and (member.l == nil or isLevel(member.l))
         and (member.r == nil or ROLES[member.r] == true)
+        and (member.h == nil or member.h == true)
 end
 
 local function isMembers(members, size)
@@ -165,6 +203,33 @@ local function isNames(list)
     return true
 end
 
+-- A dungeon id: the Dungeon Finder's number, or the static table's text.
+local function isDungeonId(value)
+    return isShortText(value) or isCount(value, 1, math.huge)
+end
+
+-- 1 to MOST_DUNGEONS dungeon ids.
+local function isDungeonIds(list)
+    if type(list) ~= "table" or list[1] == nil or #list > LfgProtocol.MOST_DUNGEONS then
+        return false
+    end
+    local index
+    for index = 1, #list do
+        if not isDungeonId(list[index]) then
+            return false
+        end
+    end
+    return true
+end
+
+-- A run's range: "all", a highest dungeon level, or dungeon ids.
+local function isRunRange(range)
+    if range == "all" or isLevel(range) then
+        return true
+    end
+    return isDungeonIds(range)
+end
+
 local CHECKS = {
     [LfgProtocol.TYPE_LISTING] = function(message)
         if not LfgProtocol.KINDS[message.k] or not isRange(message) then
@@ -182,6 +247,17 @@ local CHECKS = {
                 return false
             end
         elseif message.r ~= nil then
+            return false
+        end
+        if message.k == "run" then
+            if not isRunRange(message.rr) then
+                return false
+            end
+        elseif message.rr ~= nil then
+            return false
+        end
+        -- A run's chosen dungeon, by id.
+        if message.cd ~= nil and (message.k ~= "run" or not isDungeonId(message.cd)) then
             return false
         end
         return isCount(message.x, 1, LfgProtocol.MOST_PLAYERS) and isCount(message.s, 1, message.x)
@@ -205,6 +281,7 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_ASK] = function(message)
         return (message.r == nil or ROLES[message.r] == true) and isLevel(message.l)
+            and (message.d == nil or isDungeonId(message.d))
             and (message.c == nil or isShortText(message.c))
             and (message.g == nil or isShortText(message.g))
     end,
@@ -257,6 +334,42 @@ local CHECKS = {
         end
         return true
     end,
+    [LfgProtocol.TYPE_AVAILABLE] = function(message)
+        if message.an ~= nil then
+            if message.an ~= true or message.d ~= nil then
+                return false
+            end
+        else
+            if not isDungeonIds(message.d) then
+                return false
+            end
+        end
+        return (message.no == nil or isShortText(message.no))
+            and (message.al == nil or message.al == true)
+            and (message.sh == nil or message.sh == true)
+            and (message.l == nil or isLevel(message.l))
+            and (message.c == nil or isShortText(message.c))
+            and (message.g == nil or isShortText(message.g))
+    end,
+    [LfgProtocol.TYPE_AVAILABLE_END] = function(message)
+        return message.g == nil or isShortText(message.g)
+    end,
+    [LfgProtocol.TYPE_INVITE] = function(message)
+        return isShortText(message.d) and isShortText(message.n) and (message.r == nil or ROLES[message.r] == true)
+            and isRange(message) and (message.i == nil or isLevel(message.i))
+    end,
+    [LfgProtocol.TYPE_INVITE_ANSWER] = function(message)
+        return LfgProtocol.INVITE_ANSWERS[message.a] == true and isShortText(message.n)
+            and (message.i == nil or isLevel(message.i))
+    end,
+    [LfgProtocol.TYPE_HOLD] = function(message)
+        return isShortText(message.n) and isShortText(message.a) and (message.r == nil or ROLES[message.r] == true)
+            and (message.c == nil or isShortText(message.c)) and (message.l == nil or isLevel(message.l))
+            and (message.i == nil or isLevel(message.i))
+    end,
+    [LfgProtocol.TYPE_RELEASE] = function(message)
+        return isShortText(message.a)
+    end,
 }
 
 -- Every Guild LFG Board message type, for routing.
@@ -266,7 +379,7 @@ for type_ in pairs(CHECKS) do
     LfgProtocol.TYPES[type_] = true
 end
 
--- A listing message carrying `fields` (k, p, lo, hi, r, s, x, no, mb, aj, ct),
+-- A listing message carrying `fields` (k, p, lo, hi, r, rr, s, x, no, mb, aj, ct),
 -- as LfgListing's Announcement gives them.
 function LfgProtocol.Listing(fields)
     local message = { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_LISTING }
@@ -301,14 +414,42 @@ function LfgProtocol.Contact(leaderName)
 end
 
 -- Asking to join as `role` (a dungeon's; nil otherwise), at `level`, as a
--- `classToken`, from `guild` (the asker's guild's name, or nil).
-function LfgProtocol.Ask(role, level, classToken, guild)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken, g = guild }
+-- `classToken`, from `guild` (the asker's guild's name, or nil), for
+-- `dungeon` (an open run's dungeon id, or nil).
+function LfgProtocol.Ask(role, level, classToken, guild, dungeon)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ASK, r = role, l = level, c = classToken, g = guild,
+        d = dungeon }
 end
 
 -- The answer `answer` (invited, declined, expired or roleFilled) to an ask.
 function LfgProtocol.Answer(answer)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ANSWER, a = answer }
+end
+
+-- The AGF invite to join `dungeon` (its name) as character `name`, in
+-- `role` (or nil), with the dungeon's levels (`low` and `high`, or nil);
+-- `id` numbers it, so its answer can't be taken for a later one's.
+function LfgProtocol.Invite(dungeon, name, role, low, high, id)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE, d = dungeon, n = name, r = role, lo = low,
+        hi = high, i = id }
+end
+
+-- The invited player's `answer` (accepted or declined) for character
+-- `name`, to the invite numbered `id`.
+function LfgProtocol.InviteAnswer(answer, name, id)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE_ANSWER, a = answer, n = name, i = id }
+end
+
+-- Accept on an alt: the invite (numbered `id`) for character `name` taken
+-- by `alt` ({ name, role?, classToken?, level? }).
+function LfgProtocol.Hold(name, alt, id)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_HOLD, n = name, a = alt.name, r = alt.role,
+        c = alt.classToken, l = alt.level, i = id }
+end
+
+-- The slot held for `alt` (its name) was reopened.
+function LfgProtocol.Release(alt)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_RELEASE, a = alt }
 end
 
 -- The answer to "fill the empty slot?": `yes` posts it.
@@ -370,6 +511,8 @@ function LfgProtocol.Problem(message)
         { "levels", isRange(message) },
         { "purpose", message.k == "raid" and (message.p == nil or isShortText(message.p)) or isShortText(message.p) },
         { "roles", message.k == "dungeon" and isOpenRoles(message.r) or message.k ~= "dungeon" and message.r == nil },
+        { "run", message.k == "run" and isRunRange(message.rr) or message.k ~= "run" and message.rr == nil },
+        { "chosen", message.cd == nil or message.k == "run" and isShortText(message.cd) },
         { "size", isCount(message.x, 1, LfgProtocol.MOST_PLAYERS) and isCount(message.s, 1, message.x) },
         { "members", isMembers(message.mb, message.s) },
         { "note", message.no == nil or isShortText(message.no) },
@@ -414,6 +557,22 @@ end
 -- `presences` (LfgHandoff.PackPresences), or nil.
 function LfgProtocol.Partners(request, entries, presences)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_PARTNERS, q = request, ls = entries, pr = presences }
+end
+
+-- The sender's availability, carrying `fields` (d, an, no, al, sh, l, c),
+-- as LfgAvailability gives them.
+function LfgProtocol.Available(fields)
+    local message = { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_AVAILABLE }
+    local name, value
+    for name, value in pairs(fields) do
+        message[name] = value
+    end
+    return message
+end
+
+-- The sender's availability ended.
+function LfgProtocol.AvailableEnd()
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_AVAILABLE_END }
 end
 
 -- Whether `message` is a Guild LFG Board message this version understands.

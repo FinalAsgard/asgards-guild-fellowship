@@ -5,10 +5,14 @@ local _, addon = ...
 -- once the leader has left the zone it's listed for; a dungeon, raid or
 -- other listing asks every OCCASIONAL_SECONDS wherever they are. The
 -- question waits until it's answered (the LFG icon flashes): the listing
--- never ends on its own. Pure: the listing, times and zones are handed in.
+-- never ends on its own. A player's availability (LfgAvailability, kind
+-- AVAILABLE) is asked "still available?" as a dungeon listing is. Pure: the
+-- listing, times and zones are handed in.
 local LfgKeepAlive = {
     QUESTING_SECONDS = 30 * 60,
     OCCASIONAL_SECONDS = 60 * 60,
+    -- An availability's kind, for Interval and Due.
+    AVAILABLE = "available",
 }
 addon.LfgKeepAlive = LfgKeepAlive
 
@@ -21,7 +25,8 @@ function LfgKeepAlive.Interval(kind)
 end
 
 -- Whether a check is due. facts:
---   kind        the listing's kind ("questing", "dungeon", "raid", "other")
+--   kind        the listing's kind ("questing", "dungeon", "raid", "other"),
+--               or AVAILABLE
 --   listedZone  a questing listing's zone
 --   zone        the zone the leader is in now, or nil when unknown
 --   since       when the listing started, or the last check was answered
@@ -48,4 +53,9 @@ function LfgKeepAlive.Text(zone, label)
         return "You're in " .. zone .. ", listed for " .. tostring(label) .. "."
     end
     return "You're listed for " .. tostring(label) .. "."
+end
+
+-- The availability check's line: "You're available for The Deadmines."
+function LfgKeepAlive.AvailableText(label)
+    return "You're available for " .. tostring(label) .. "."
 end

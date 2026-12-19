@@ -3,12 +3,14 @@ local _, addon = ...
 -- Who might join the player's listed group, in sections, from
 -- LfgFillCandidates' guildmates who fit it. Questing: those in the
 -- listing's zone, then those idling in a major city at the right level;
--- never alts. Dungeon: those online now on a character that fits, then
--- those online on another with an alt that fits. Other groups (and raids):
--- no sections, since nothing says who'd fit. Within a section, friends
+-- never alts. Dungeon: an Up for section (LfgUpFor) of those who said
+-- they're available for it, then those online now on a character that
+-- fits, then those online on another with an alt that fits. Other groups
+-- (and raids): no sections, since nothing says who'd fit. Within a section, friends
 -- come first and guildmates already in a group last. Pure: the guild's
 -- facts are handed in.
 local LfgWhoMightJoin = {
+    UP_FOR = "upfor",
     IN_ZONE = "zone",
     CITY = "city",
     ONLINE = "online",
@@ -44,9 +46,12 @@ end
 --   asked     set of the row keys already whispered for this listing
 --   replyOf   optional function(key) -> BUSY, IGNORED or nil: what they
 --             answered a nudge for this listing
+--   upFor     optional: LfgUpFor.Section's for a dungeon listing; its
+--             players come first, in their own section, and aren't repeated
 -- Returns the sections, each { id, title, rows }: LfgFillCandidates' rows
 -- with `zone` (where they are), `roles` (what they play), `hasAddon`,
--- `asked` and `reply`. Empty sections are left out.
+-- `asked` and `reply`. Empty sections are left out. An Up for section
+-- (id UP_FOR) is { id, title, rows = LfgUpFor's entries }.
 function LfgWhoMightJoin.Sections(inputs)
     local listing = inputs.listing or {}
     local kind = listing.kind
@@ -55,7 +60,9 @@ function LfgWhoMightJoin.Sections(inputs)
     end
     local members = inputs.members or {}
     local asked = inputs.asked or {}
-    local candidates = addon.LfgFillCandidates.List(inputs)
+    local upFor = kind == "dungeon" and inputs.upFor or nil
+    local candidates = addon.LfgFillCandidates.List(setmetatable({ skip = addon.LfgUpFor.Players(upFor) },
+        { __index = inputs }))
     local sections
     if kind == "questing" then
         local range = rangeText(listing)
@@ -101,6 +108,9 @@ function LfgWhoMightJoin.Sections(inputs)
             table.sort(sections[index].rows, bySection)
             table.insert(kept, sections[index])
         end
+    end
+    if upFor ~= nil and upFor.entries[1] ~= nil then
+        table.insert(kept, 1, { id = LfgWhoMightJoin.UP_FOR, title = upFor.title, rows = upFor.entries })
     end
     return kept
 end

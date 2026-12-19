@@ -12,6 +12,8 @@ local _, addon = ...
 --     ZoneLevels range) }
 --   { kind = "raid" }
 --   { kind = "other", text = what it's for }
+--   { kind = "run", range, text, minLevel, maxLevel } (WoW Forever: see
+--     LfgRun.Purpose): a runner and four passenger seats, no roles
 local Protocol = addon.LfgProtocol
 
 local LfgListing = {
@@ -25,7 +27,10 @@ local LfgListing = {
     RAID_SIZE = 40,
     -- A dungeon party's roles: 1 tank, 1 healer, 3 DPS.
     DUNGEON_ROLES = { { role = "tank", count = 1 }, { role = "healer", count = 1 }, { role = "dps", count = 3 } },
-    KIND_LABELS = { dungeon = "Dungeon", questing = "Questing", raid = "Raid", other = "Other" },
+    KIND_LABELS = { dungeon = "Dungeon", questing = "Questing", raid = "Raid", other = "Other", run = "Run" },
+    -- A run's label starts with this, so it's never taken for a group that
+    -- gives XP.
+    RUN_PREFIX = "Run (no XP): ",
 }
 addon.LfgListing = LfgListing
 
@@ -103,6 +108,20 @@ function LfgListing.CleanPurpose(purpose)
             return nil, "say what it's for"
         end
         return { kind = "other", text = text }
+    elseif purpose.kind == "run" then
+        local text = trim(LfgListing.Truncate(trim(purpose.text), LfgListing.PURPOSE_LETTERS))
+        if text == "" or not addon.LfgRun.IsRange(purpose.range) or type(purpose.maxLevel) ~= "number" then
+            return nil, addon.LfgRun.NO_DUNGEONS
+        end
+        local range = purpose.range
+        if type(range) == "table" then
+            range = {}
+            local index
+            for index = 1, #purpose.range do
+                range[index] = purpose.range[index]
+            end
+        end
+        return { kind = "run", range = range, text = text, minLevel = 1, maxLevel = purpose.maxLevel }
     end
     return nil, "choose what it's for"
 end
@@ -114,6 +133,8 @@ function LfgListing.Label(kind, text)
         return "Questing in " .. tostring(text)
     elseif kind == "raid" then
         return text or "Raid"
+    elseif kind == "run" then
+        return LfgListing.RUN_PREFIX .. tostring(text)
     end
     return text
 end
@@ -129,7 +150,7 @@ local function purposeText(purpose)
         return purpose.dungeon.name
     elseif purpose.kind == "questing" then
         return purpose.zone
-    elseif purpose.kind == "other" then
+    elseif purpose.kind == "other" or purpose.kind == "run" then
         return purpose.text
     end
     return nil
@@ -153,6 +174,13 @@ function Listing:Start(purpose, note, now, party, guessed)
     self.guessed = guessed == true
     self.held = nil
     self.openRole = nil
+    self.heldSlots = {}
+    self.held = nil
+    self.openRole = nil
+    -- A run's chosen dungeon, and whether the runner answered "choose a
+    -- dungeon?" (chose one or kept it open).
+    self.runChosen = nil
+    self.runAnswered = nil
     -- Shared with partners or not: set once it's listed (SetShared).
     self.shared = nil
     return true
@@ -234,6 +262,64 @@ function Listing:Post(role)
     self.openRole = role
 end
 
+-- Holds a dungeon listing's slot for `hold` ({ name, role?, classToken?,
+-- level? }), a player logging over to that character: it's announced as a
+-- member marked h (logging over), so every board counts the slot filled.
+-- A new hold for the same name replaces the last. With `members` (the
+-- party's size), only while a seat is left. True when held.
+function Listing:HoldSlot(hold, members)
+    if not self.active or self.purpose.kind ~= "dungeon" or type(hold) ~= "table" or type(hold.name) ~= "string" then
+        return false
+    end
+    self:ReleaseSlot(hold.name)
+    if type(members) == "number" and members + #self.heldSlots >= LfgListing.PARTY_SIZE then
+        return false
+    end
+    table.insert(self.heldSlots, { name = hold.name, role = hold.role, classToken = hold.classToken,
+        level = hold.level })
+    return true
+end
+
+-- Reopens the slot held for `name`. True when one was held.
+function Listing:ReleaseSlot(name)
+    local index
+    for index = #(self.heldSlots or {}), 1, -1 do
+        if self.heldSlots[index].name == name then
+            table.remove(self.heldSlots, index)
+            return true
+        end
+    end
+    return false
+end
+
+-- The slots held, each { name, role?, classToken?, level? }.
+function Listing:HeldSlots()
+    return self.active and self.heldSlots or {}
+end
+
+-- `members` with the held slots after them, each marked holding, up to a
+-- full party. A held character already in the party isn't added twice.
+local function withHeldSlots(members, heldSlots)
+    if heldSlots == nil or heldSlots[1] == nil then
+        return members
+    end
+    local present = {}
+    local all = {}
+    local index
+    for index = 1, #members do
+        present[members[index].name] = true
+        all[index] = members[index]
+    end
+    for index = 1, #heldSlots do
+        local hold = heldSlots[index]
+        if not present[hold.name] and #all < LfgListing.PARTY_SIZE then
+            table.insert(all, { name = hold.name, role = hold.role, classToken = hold.classToken, level = hold.level,
+                holding = true })
+        end
+    end
+    return all
+end
+
 -- `members` (each { key, classToken, chosen?, assignedRole?, role?, ... })
 -- with each one's dungeon role: the one chosen on the board (by the party's
 -- lister, or the member for themself), else the game's (set in the game's
@@ -256,6 +342,33 @@ function LfgListing.FillRoles(members, rolesFor)
     return filled
 end
 
+-- Whether two run ranges are the same: equal, or the same dungeon ids in
+-- any order.
+local function sameRange(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    if #a ~= #b then
+        return false
+    end
+    local inA = {}
+    local index
+    for index = 1, #a do
+        inA[a[index]] = true
+    end
+    for index = 1, #b do
+        if not inA[b[index]] then
+            return false
+        end
+    end
+    return true
+end
+
+-- The dungeon a purpose lists, for a dungeon listing; else nil.
+local function listedDungeon(purpose)
+    return purpose.kind == "dungeon" and purpose.dungeon ~= nil and purpose.dungeon.id or nil
+end
+
 -- Changes a live listing's purpose and note. True, or false and why not.
 function Listing:Update(purpose, note)
     if not self.active then
@@ -264,6 +377,15 @@ function Listing:Update(purpose, note)
     local cleaned, reason = LfgListing.CleanPurpose(purpose)
     if cleaned == nil then
         return false, reason
+    end
+    -- A run edited into a new range is open again.
+    if cleaned.kind ~= "run" or self.purpose.kind ~= "run" or not sameRange(cleaned.range, self.purpose.range) then
+        self.runChosen = nil
+        self.runAnswered = nil
+    end
+    -- Slots held for another dungeon reopen.
+    if listedDungeon(cleaned) == nil or listedDungeon(cleaned) ~= listedDungeon(self.purpose) then
+        self.heldSlots = {}
     end
     self.purpose = cleaned
     self.note = cleanNote(note)
@@ -274,17 +396,52 @@ end
 
 -- Takes the listing off the board (Not looking, or it expired).
 function Listing:End()
+    -- A run is kept, so the runner can list the next one in a click.
+    if self.purpose ~= nil and self.purpose.kind == "run" then
+        self.lastRun = self.purpose
+    end
+    self.runChosen = nil
+    self.runAnswered = nil
     self.active = false
     self.purpose = nil
     self.note = nil
     self.startedAt = nil
     self.held = nil
     self.openRole = nil
+    self.heldSlots = {}
     self.shared = nil
 end
 
 function Listing:IsActive()
     return self.active == true
+end
+
+-- The runner chose dungeon `dungeon` ({ id, name, minLevel, maxLevel },
+-- one the run covers) for their run, or kept it open to any (nil). The
+-- board then shows the chosen one. False when not listed for a run.
+function Listing:ChooseRun(dungeon)
+    if not self.active or self.purpose.kind ~= "run" then
+        return false
+    end
+    self.runChosen = dungeon
+    self.runAnswered = true
+    return true
+end
+
+-- The run's chosen dungeon, or nil while it's open to any.
+function Listing:RunChosen()
+    return self.active and self.runChosen or nil
+end
+
+-- Whether the runner answered "choose a dungeon?".
+function Listing:RunAnswered()
+    return self.active and self.runAnswered == true
+end
+
+-- The last run the player listed, after it ended (for listing the next
+-- one), or nil.
+function Listing:LastRun()
+    return self.lastRun
 end
 
 function Listing:Purpose()
@@ -351,6 +508,10 @@ function Listing:Announcement(members, accepts)
             members = self.held
         end
     end
+    -- Held slots count as filled.
+    if self.purpose.kind == "dungeon" then
+        members = withHeldSlots(members, self.heldSlots)
+    end
     if self.held == nil and #members ~= LfgListing.PARTY_SIZE - 1 then
         self.openRole = nil
     end
@@ -359,7 +520,8 @@ function Listing:Announcement(members, accepts)
     local index
     for index = 1, #members do
         local member = members[index]
-        listed[index] = { n = member.name, c = member.classToken, l = member.level, r = member.role }
+        listed[index] = { n = member.name, c = member.classToken, l = member.level, r = member.role,
+            h = member.holding == true or nil }
     end
     local fields = {
         k = purpose.kind,
@@ -383,6 +545,19 @@ function Listing:Announcement(members, accepts)
     elseif purpose.kind == "questing" then
         fields.lo = purpose.minLevel
         fields.hi = purpose.maxLevel
+    elseif purpose.kind == "run" then
+        -- Anyone below the highest dungeon it covers; the range says which.
+        fields.lo = purpose.minLevel
+        fields.hi = purpose.maxLevel
+        fields.rr = purpose.range
+        -- Chosen: the board names that dungeon, and it's for anyone below
+        -- it.
+        local chosen = self.runChosen
+        if chosen ~= nil then
+            fields.p = LfgListing.Truncate(chosen.name, Protocol.TEXT_LETTERS)
+            fields.hi = chosen.maxLevel
+            fields.cd = chosen.id
+        end
     end
     return fields
 end
@@ -398,7 +573,8 @@ function LfgListing.GuildLine(fields)
         return nil
     end
     local label = LfgListing.Label(fields.k, fields.p)
-    if fields.lo ~= nil and fields.hi ~= nil then
+    -- A run's range is everyone below its top dungeon, not a level band.
+    if fields.lo ~= nil and fields.hi ~= nil and fields.k ~= "run" then
         label = label .. " (" .. fields.lo .. "\226\128\147" .. fields.hi .. ")"
     end
     local wanted = {}

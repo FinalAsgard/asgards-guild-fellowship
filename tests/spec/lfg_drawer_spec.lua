@@ -16,6 +16,19 @@ local function groups(...)
     return { relevant = { ... }, alts = {}, other = {} }
 end
 
+test.test("lfg drawer model: the still-available check glows and flashes, for a solo lister too", function()
+    local Model = newModel()
+    local model = Model.Create()
+    local check = { text = "Still available?" }
+    local view = model:Update({ groups = groups(), availableCheck = check })
+    test.assertEqual("gold", view.glow)
+    test.assertTrue(view.flash)
+    test.assertEqual(Model.AVAILABLE_CHECK, view.top.kind)
+    view = model:Update({ groups = groups(), availableCheck = check, party = { solo = true, size = 1 } })
+    test.assertEqual("gold", view.glow)
+    test.assertEqual(Model.AVAILABLE_CHECK, view.top.kind)
+end)
+
 test.test("lfg drawer model: the count is the relevant groups, in a party too", function()
     local model = newModel().Create()
 
@@ -240,7 +253,7 @@ end
 local function newButton()
     local addon = test.newAddon("Adapters/Theme.lua", "Adapters/Widgets.lua", "Adapters/LfgButton.lua",
         "Core/LfgProtocol.lua", "Core/LfgListing.lua", "Core/LfgReach.lua", "Core/LfgDrawerModel.lua", "Core/LfgQuickStart.lua",
-        "Core/LfgFillCandidates.lua", "Core/LfgWhoMightJoin.lua",
+        "Core/LfgFillCandidates.lua", "Core/LfgUpFor.lua", "Core/LfgWhoMightJoin.lua",
         "Core/LfgBoard.lua")
     local environment = fakeFrames.install({})
     environment.GameTooltip = recordingTooltip()
@@ -786,6 +799,112 @@ test.test("lfg button: Who might join lists its sections, greys guildmates in a 
     test.assertTrue(who.empty.shown)
 end)
 
+test.test("lfg button: Up for shows one card per player, opening to its characters, each one invites", function()
+    local button, state = newButton()
+    local invited
+    button.options.onUpForInvite = function(character)
+        invited = character.name
+    end
+    button.options.classColor = function(class) return class == "PALADIN" and "fff58cba" or nil end
+    local bolt = { key = "bolt", name = "Bolt", class = "SHAMAN", level = 22, online = true, state = "lit",
+        roles = { { role = "healer", state = "lit" }, { role = "dps", state = "dimmed" } } }
+    local hammer = { key = "hammer", name = "Hammer", class = "PALADIN", level = 24, online = false, state = "lit",
+        roles = { { role = "tank", state = "lit" } } }
+    local boltalt = { key = "boltalt", name = "Boltalt", class = "PRIEST", level = 30, online = false,
+        state = "grayed", roles = { { role = "healer", state = "lit" } } }
+    state.whoView = { kind = "dungeon", title = "Shadowfang Keep", details = "18\226\128\14726 \194\183 2/5",
+        sections = {
+            { id = "upfor", title = "Up for Shadowfang Keep \194\183 2 players", rows = {
+                { player = "p1", label = "Thunderer", best = bolt, role = "healer", level = 22,
+                    note = "need the boots", characters = { bolt, hammer, boltalt } },
+                { player = "p2", label = "Zap", best = { class = "MAGE" }, level = 22, grayed = true,
+                    characters = { { key = "zap", name = "Zap", class = "MAGE", level = 22, online = true,
+                        state = "grayed", roles = { { role = "dps", state = "dimmed" } } } } },
+            } },
+            { id = "online", title = "Online now", rows = {
+                { key = "c", kind = "online", name = "Cleric", level = 20, className = "Priest", label = "Cleric" },
+            } },
+        } }
+    button:Update(startView())
+    button:OpenDrawer()
+    button:OpenWhoMightJoin()
+    local who = button.who
+
+    -- Its title counts the players itself.
+    test.assertEqual("UP FOR SHADOWFANG KEEP \194\183 2 PLAYERS", who.labels[1].text)
+    test.assertEqual("ONLINE NOW (1)", who.labels[2].text)
+    -- Collapsed: the player, the best fit's role and level, the note.
+    local card = button.upForCards[1]
+    test.assertEqual("Thunderer", card.name.text)
+    test.assertContains(card.sub.text, "Healer \194\183 22 \194\183 \"need the boots\"")
+    test.assertEqual("3 characters", card.count.text)
+    test.assertFalse(card.lines[1] ~= nil and card.lines[1].shown)
+    -- Nobody fits: the whole card greyed.
+    test.assertEqual(0.5, button.upForCards[2].alpha)
+    test.assertEqual(1, card.alpha)
+    test.assertEqual("", button.upForCards[2].count.text)
+    test.assertTrue(who.rows[1].shown)
+
+    -- Open: a line per character, its role icons (a filled one greyed),
+    -- name in class color, level, and offline when it's not on.
+    card.scripts.OnClick(card)
+    test.assertTrue(card.lines[3].shown)
+    test.assertContains(card.lines[1].text.text, "Bolt 22")
+    test.assertContains(card.lines[1].text.text, ":110:110:110|t")
+    test.assertContains(card.lines[2].text.text, "|cfff58cbaHammer|r 24 offline")
+    -- Out of range: greyed.
+    test.assertEqual(0.45, card.lines[3].alpha)
+    test.assertEqual(1, card.lines[2].alpha)
+    -- A click invites that character.
+    card.lines[2].scripts.OnClick(card.lines[2])
+    test.assertEqual("Hammer", invited)
+    -- Click again: closed.
+    card.scripts.OnClick(card)
+    test.assertFalse(card.lines[1].shown)
+end)
+
+test.test("lfg button: open Up for cards taller than the panel scroll, keeping every character reachable", function()
+    local button, state, addon = newButton()
+    local LfgButton = addon.LfgButton
+    local rows = {}
+    local index
+    for index = 1, 4 do
+        local characters = {}
+        local alt
+        for alt = 1, 8 do
+            table.insert(characters, { key = "c" .. index .. "-" .. alt, name = "Alt" .. alt, class = "MAGE",
+                level = 22, online = true, state = "lit", roles = { { role = "dps", state = "lit" } } })
+        end
+        table.insert(rows, { player = "p" .. index, label = "Player" .. index, best = characters[1], role = "dps",
+            level = 22, characters = characters })
+    end
+    state.whoView = { kind = "dungeon", title = "Shadowfang Keep", details = "", sections = {
+        { id = "upfor", title = "Up for Shadowfang Keep", rows = rows } } }
+    button:Update(startView())
+    button:OpenDrawer()
+    button:OpenWhoMightJoin()
+    local who = button.who
+    test.assertEqual(who.list, who.area.scrollChild)
+    for index = 1, 4 do
+        local card = button.upForCards[index]
+        card.scripts.OnClick(card)
+    end
+
+    -- Every character line is drawn on the scrolling list, which is taller
+    -- than the area showing it; the panel stops growing.
+    test.assertTrue(button.upForCards[4].lines[8].shown)
+    test.assertTrue(who.list.height > who.area.height)
+    test.assertEqual(LfgButton.WHO_LIST_HEIGHT, who.area.height)
+    test.assertTrue(who.height < LfgButton.WHO_LIST_HEIGHT + 200)
+
+    -- Closed again: the list fits, and the area shrinks to it.
+    for index = 1, 4 do
+        local card = button.upForCards[index]
+        card.scripts.OnClick(card)
+    end
+    test.assertEqual(who.list.height, who.area.height)
+end)
+
 test.test("lfg button: Questing or a dungeon from the quick start opens Who might join", function()
     local button, state = newButton()
     state.whoView = { kind = "questing", title = "Questing in Duskwood", details = "", sections = {} }
@@ -1034,7 +1153,10 @@ test.test("Forever a new group that fits opens the drawer with a sound, once; Ig
     test.assertTrue(button:DrawerOpen())
     test.assertEqual("NEW GROUP FOR YOU", button.drawer.heading.text)
     test.assertEqual("Stratholme", button.drawer.nudgeCard.name.text)
-    test.assertContains(button.drawer.nudgeCard.sub.text, "needs")
+    -- The details, then "needs <roles>" on a line of its own.
+    test.assertEqual("Tool Box \194\183 1/5 \194\183 58\226\128\14760", button.drawer.nudgeCard.sub.text)
+    test.assertContains(button.drawer.nudgeCard.needs.text, "needs ")
+    test.assertTrue(button.drawer.nudgeCard.needs.shown)
     test.assertContains(button.nudgeAskButton.label.text, "Ask to join as ")
     test.assertEqual("Snooze 30 min", button.nudgeSnoozeButton.label.text)
     -- The whisper chime, once.
@@ -1507,3 +1629,280 @@ test.test("lfg button: a request's line names a partner's guild; the shared icon
     test.assertEqual("2 guilds", addon.Widgets.GuildCount(2))
 end)
 
+
+-- I'm available ---------------------------------------------------------------------
+
+local function press(button)
+    button.scripts.OnClick(button, "LeftButton")
+end
+
+-- `addon`'s player posts I'm available through the drawer's form: Stratholme
+-- (or, with `anything`, anything in range).
+local function postAvailable(addon, anything)
+    local button = addon.lfgButton
+    button:OpenDrawer()
+    -- I'm available, or once posted, the strip's pencil.
+    local opener = button.availableButton.shown and button.availableButton or button.editAvailableButton
+    test.assertTrue(opener.shown and button.drawer.shown, "a visible way into the form")
+    press(opener)
+    test.assertTrue(button:AvailableOpen())
+    local form = button.availableForm
+    if anything then
+        press(form.anything)
+    else
+        local row
+        local _, candidate
+        for _, candidate in ipairs(form.rows) do
+            if candidate.shown and candidate.dungeon and candidate.dungeon.id == "strat" then
+                row = candidate
+            end
+        end
+        test.assertTrue(row ~= nil, "Stratholme is offered at level 60")
+        press(row)
+        test.assertTrue(row.box:IsChecked())
+    end
+    press(form.post)
+end
+
+test.test("Forever I'm available: the form posts it, the drawer shows it, and guildmates hear it", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+    button:OpenDrawer()
+    test.assertTrue(button.availableButton.shown)
+    test.assertEqual("I'm available", button.availableButton.label.text)
+    test.assertFalse(button.drawer.availableStrip.shown)
+
+    -- The form: Share with the Greater Fellowship starts unticked.
+    press(button.availableButton)
+    local form = button.availableForm
+    test.assertFalse(form.share:IsChecked())
+    test.assertFalse(form.anything:IsChecked())
+    -- Nothing picked: it says why.
+    press(form.post)
+    test.assertTrue(button:AvailableOpen())
+    test.assertContains(form.error.text, "pick a dungeon")
+    button:CloseAvailable()
+
+    postAvailable(addon)
+    test.assertFalse(button:AvailableOpen())
+    test.assertTrue(addon.lfgAvailable:IsActive())
+    test.assertTrue(button.drawer.availableStrip.shown)
+    test.assertEqual("You're available for Stratholme", button.drawer.availableText.text)
+    test.assertFalse(button.availableButton.shown)
+
+    fixtures.deliver(channel)
+    local heard = toolAddon.lfgHeardAvailable:List(tool.time)
+    test.assertEqual(1, #heard)
+    test.assertEqual("Hammer Smith", heard[1].name)
+    test.assertEqual("strat", heard[1].dungeons[1])
+    test.assertFalse(heard[1].shared)
+
+    -- Posting again replaces it: still one, now for anything in range.
+    postAvailable(addon, true)
+    test.assertEqual("You're available for " .. addon.LfgAvailability.ANYTHING_TEXT,
+        button.drawer.availableText.text)
+    fixtures.deliver(channel)
+    heard = toolAddon.lfgHeardAvailable:List(tool.time)
+    test.assertEqual(1, #heard)
+    test.assertTrue(heard[1].anything)
+
+    -- Stop ends it for everyone.
+    press(button.stopAvailableButton)
+    test.assertFalse(addon.lfgAvailable:IsActive())
+    test.assertTrue(button.availableButton.shown)
+    fixtures.deliver(channel)
+    test.assertEqual(0, #toolAddon.lfgHeardAvailable:List(tool.time))
+end)
+
+test.test("Forever I'm available ends on joining a party or logging off, and can't start in a party", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+
+    postAvailable(addon)
+    fixtures.deliver(channel)
+    test.assertEqual(1, #toolAddon.lfgHeardAvailable:List(tool.time))
+    hammer.grouped = true
+    fixtures.fire(hammer, "GROUP_ROSTER_UPDATE")
+    test.assertFalse(addon.lfgAvailable:IsActive())
+    fixtures.deliver(channel)
+    test.assertEqual(0, #toolAddon.lfgHeardAvailable:List(tool.time))
+
+    -- In a party, it can't be posted.
+    local posted, why = addon.lfgButton.options.onPostAvailable({ anything = true })
+    test.assertFalse(posted)
+    test.assertEqual("you're in a party", why)
+
+    hammer.grouped = false
+    fixtures.fire(hammer, "GROUP_ROSTER_UPDATE")
+    postAvailable(addon)
+    fixtures.deliver(channel)
+    test.assertEqual(1, #toolAddon.lfgHeardAvailable:List(tool.time))
+    fixtures.fire(tool, "CHAT_MSG_SYSTEM", "Hammer Smith has gone offline.")
+    test.assertEqual(0, #toolAddon.lfgHeardAvailable:List(tool.time))
+end)
+
+test.test("Forever I'm available is re-announced, and asks \"still available?\" on the dungeon cadence", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    postAvailable(addon)
+    fixtures.deliver(channel)
+    local button = addon.lfgButton
+
+    -- Heard again each heartbeat, so it never goes stale on guildmates.
+    local step
+    for step = 1, 10 do
+        fixtures.runTimers(hammer, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.runTimers(tool, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.deliver(channel)
+    end
+    test.assertEqual(1, #toolAddon.lfgHeardAvailable:List(tool.time))
+    test.assertEqual(nil, button.view.flash)
+
+    -- An hour in: the check waits, the icon flashing, and it never ends.
+    fixtures.runTimers(hammer, addon.LfgKeepAlive.Interval(addon.LfgKeepAlive.AVAILABLE))
+    test.assertTrue(button.view.flash)
+    button:OpenDrawer()
+    test.assertEqual("availcheck", button.drawer.kind)
+    test.assertEqual("STILL AVAILABLE?", button.drawer.heading.text)
+    test.assertEqual("You're available for Stratholme.", button.drawer.question.text)
+    test.assertEqual("Still available", button.stillButton.label.text)
+    test.assertFalse(button.checkWhoButton.shown)
+    fixtures.runTimers(hammer, 4 * addon.LfgKeepAlive.Interval(addon.LfgKeepAlive.AVAILABLE))
+    test.assertTrue(addon.lfgAvailable:IsActive())
+
+    press(button.stillButton)
+    test.assertEqual(nil, button.view.flash)
+    test.assertTrue(addon.lfgAvailable:IsActive())
+
+    -- Stop on the check ends it.
+    fixtures.runTimers(hammer, addon.LfgKeepAlive.Interval(addon.LfgKeepAlive.AVAILABLE))
+    button:OpenDrawer()
+    press(button.checkStopButton)
+    test.assertFalse(addon.lfgAvailable:IsActive())
+end)
+
+test.test("Forever a group you're available for pulses and prints once, even with nudges muted", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    test.assertTrue(addon.settings:Set("lfgNudgeOpen", false))
+    test.assertTrue(addon.settings:Set("lfgChatLine", false))
+    fixtures.deliver(channel)
+
+    -- Not available: muted means quiet.
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertEqual(0, #hammer.messages)
+    test.assertEqual(nil, addon.lfgButton.pulses)
+    relist(channel, tool)
+    tool.addon.lfgButton.options.onEndListing()
+    fixtures.deliver(channel)
+
+    -- Available for Stratholme: Tool's new listing pulses and prints once.
+    postAvailable(addon)
+    addon.lfgButton:CloseDrawer()
+    toolLists(tool)
+    fixtures.deliver(channel)
+    test.assertEqual(1, addon.lfgButton.pulses)
+    test.assertEqual("gold", addon.lfgButton.glow.color, "it glows, so the pulse shows")
+    test.assertTrue(addon.lfgButton.glow.texture.shown)
+    local printed = table.concat(hammer.messages, "\n")
+    test.assertContains(printed, "group for Stratholme is looking, and you're available for it.")
+    local lines = #hammer.messages
+
+    -- Its keep-alives don't nudge again.
+    local step
+    for step = 1, 3 do
+        fixtures.runTimers(tool, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.runTimers(hammer, addon.LfgProtocol.HEARTBEAT_SECONDS)
+        fixtures.deliver(channel)
+    end
+    test.assertEqual(1, addon.lfgButton.pulses)
+    test.assertEqual(lines, #hammer.messages)
+
+    -- No longer available: the next one is quiet again.
+    addon.lfgButton.options.onStopAvailable()
+    relist(channel, tool)
+    fixtures.deliver(channel)
+    test.assertEqual(1, addon.lfgButton.pulses)
+    test.assertEqual(lines, #hammer.messages)
+end)
+
+test.test("Forever a guildmate available for my dungeon is Up for in Who might join, once, and a click invites",
+    function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    postAvailable(addon, false)
+    fixtures.deliver(channel)
+    local invited
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) invited = name end }
+    toolLists(tool)
+    fixtures.deliver(channel)
+
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    local who = toolButton.who
+    test.assertEqual("UP FOR STRATHOLME \194\183 1 PLAYER", who.labels[1].text)
+    local card = toolButton.upForCards[1]
+    test.assertContains(card.name.text, "Hammer")
+    -- Not repeated below.
+    local _, row
+    for _, row in ipairs(who.rows) do
+        if row.shown then
+            test.assertFalse(string.find(row.name.text, "Hammer", 1, true) ~= nil)
+        end
+    end
+    card.scripts.OnClick(card)
+    card.lines[1].scripts.OnClick(card.lines[1])
+    -- The AGF invite, not the game's: Hammer is asked first.
+    test.assertEqual(nil, invited)
+    fixtures.deliver(channel)
+    local hammerButton = addon.lfgButton
+    test.assertEqual("invite", hammerButton.view.top.kind)
+    test.assertTrue(hammerButton:DrawerOpen())
+    test.assertContains(hammerButton.drawer.question.text, "Join Stratholme as Hammer")
+    test.assertEqual("Accept", hammerButton.inviteAcceptButton.label.text)
+    test.assertTrue(hammerButton.inviteDeclineButton.shown)
+
+    -- Accept: Tool's own click on Invite sends the game's invite.
+    hammerButton.inviteAcceptButton.scripts.OnClick(hammerButton.inviteAcceptButton)
+    test.assertFalse(hammerButton.view.top.kind == "invite")
+    fixtures.deliver(channel)
+    test.assertEqual(nil, invited)
+    test.assertTrue(toolButton:DrawerOpen())
+    test.assertContains(toolButton.toasts[1].details.text, "Said yes")
+    toolButton.toasts[1].invite.scripts.OnClick(toolButton.toasts[1].invite)
+    test.assertContains(tostring(invited), "Hammer Smith")
+    test.assertTrue(hammer.loggedIn)
+end)
+
+test.test("Forever a guildmate who declines an AGF invite leaves the leader a polite note", function()
+    local channel = fixtures.newChannel()
+    local tool = login(channel, "Tool Box")
+    local _, addon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    postAvailable(addon, false)
+    fixtures.deliver(channel)
+    toolLists(tool)
+    fixtures.deliver(channel)
+    local toolButton = tool.addon.lfgButton
+    toolButton:OpenWhoMightJoin()
+    local card = toolButton.upForCards[1]
+    card.scripts.OnClick(card)
+    card.lines[1].scripts.OnClick(card.lines[1])
+    fixtures.deliver(channel)
+
+    addon.lfgButton.inviteDeclineButton.scripts.OnClick(addon.lfgButton.inviteDeclineButton)
+    fixtures.deliver(channel)
+    test.assertContains(table.concat(tool.messages, "\n"), "can't make Stratholme this time. Thanks for asking!")
+    test.assertEqual(0, #toolButton.view.requests)
+end)

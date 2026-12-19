@@ -46,6 +46,8 @@ local LfgButton = {
     -- Groups for you: each card's height and role tiles, the gap between
     -- cards, and the list's height (one card and a peek of the next).
     CARD_HEIGHT = 64,
+    -- The nudge card's "needs <roles>" line, under its details.
+    NEEDS_LINE = 14,
     CARD_TILE = 20,
     CARD_GAP = 6,
     LIST_HEIGHT = 100,
@@ -54,6 +56,12 @@ local LfgButton = {
     FADE_HEIGHT = 24,
     ASK_WIDTH = 78,
     STAR_SIZE = 11,
+    -- I'm available: the button, the strip's Stop, and the form's dungeon
+    -- list (AVAILABLE_ROWS rows show; more scroll).
+    AVAILABLE_TEXT = "I'm available",
+    STOP_AVAILABLE_WIDTH = 44,
+    AVAILABLE_ROWS = 8,
+    AVAILABLE_ROW_HEIGHT = 22,
     NONE_TEXT = "No groups for you right now",
     SOLO_TEXT = "You're not in a party",
     ASK_GUILD_TEXT = "Ask in guild",
@@ -88,13 +96,31 @@ local LfgButton = {
     WHO_ROW_HEIGHT = 38,
     WHO_CARD_GAP = 4,
     WHO_ROWS = 12,
+    -- The sections scroll past this height, so an open Up for card's
+    -- characters stay reachable.
+    WHO_LIST_HEIGHT = 420,
     WHO_NONE_TEXT = "Nobody online fits right now.",
     WHO_OTHER_TEXT = "Who might join is for questing and dungeon groups.",
+    -- An Up for card's characters, one line each when it's open.
+    UP_FOR_LINE_HEIGHT = 18,
+    UP_FOR_HINT = "Click to see their characters; click a character to invite it",
     -- The tags on a row whose guildmate answered a nudge, in the greet
     -- prompts' light blue and light purple. Snoozed reads as Busy.
     REPLY_TAGS = { busy = "|cff4da6ffBusy|r", ignored = "|cffa335eeIgnored|r" },
     TREE_TAG = "|T" .. Theme.TEXTURES.tree .. ":12|t",
     CHECK_HEIGHT = 140,
+    RUN_CHOOSE_TEXT = "Choose a dungeon",
+    RUN_OPEN_TEXT = "Still open to any",
+    -- A request from an AGF invite the player said yes to.
+    ACCEPTED_TEXT = "Said yes",
+    -- Accept on an alt, and its hint when no alt fits.
+    ALT_TEXT = "On an alt",
+    ALT_HINT = "Accept on an alt: pick one to log over to",
+    NO_ALT_HINT = "None of your alts is in range and plays that role",
+    -- A slot held while someone logs over.
+    HOLDING_TEXT = "logging over",
+    RELEASE_HINT = "Right-click to reopen the slot",
+    REOPEN_TEXT = "Reopen slot",
     SNOOZE_TEXT = "Snooze 30 min",
 }
 addon.LfgButton = LfgButton
@@ -165,6 +191,8 @@ end
 --                   player's listing (LfgWhoMightJoin.Sections), or nil
 --   onWhoWhisper    function(row): whispers `row`'s guildmate, pre-filled
 --                   and unsent, and marks them asked
+--   onUpForInvite   function(character, entry): invites an Up for card's character
+--                   (an LfgUpFor character line)
 --   onStillLooking  function(): the keep-alive check's Still looking
 --   onNudgeIgnore   function(listing): a nudge's Ignore (that listing only)
 --   onNudgeSnooze   function(listing): a nudge's Snooze (every nudge, 30
@@ -180,7 +208,18 @@ end
 --                   zone, or nil; the menu's Show Nearby lists them
 --   askRoles        function(listing) -> the open roles the current
 --                   character can ask to join a dungeon listing as
---   onAsk           function(listing, role?): Ask to join
+--   askDungeons     function(listing) -> the dungeons the current character
+--                   may name asking to join an open run (LfgRun.AskChoices)
+--   onAsk           function(listing, role?, dungeon?): Ask to join
+--   onInviteAnswer  function(answer, alt?): "accepted" or "declined", for a
+--                   leader's AGF invite; accepted with `alt` (one of the
+--                   invite's `alts`) for Accept on an alt
+--   onArrival       function(action): "invite" or "reopen", for "<Alt> is
+--                   here — Invite?"
+--   onReleaseHold   function(name): the leader right-clicked the slot held
+--                   for `name`
+--   onRunChoose     function(dungeon?): the runner's "choose a dungeon?"
+--                   answer, a dungeon or nil for still open to any
 --   onWhisper       function(name): whispers someone
 --   onHideGuild     function(guild): hides a partner guild's groups (a
 --                   partner group's right-click menu)
@@ -293,13 +332,30 @@ function Button:tileSlot(parent, size, onClick)
         tile:SetScript("OnEnter", function(self)
             if slot.data ~= nil and slot.data.filled and slot.data.who ~= nil then
                 local role = addon.Widgets.ROLE_LABELS[slot.data.role]
-                owner:tooltip(self, slot.data.who .. (role and (" \194\183 " .. role) or ""))
+                local text = slot.data.who .. (role and (" \194\183 " .. role) or "")
+                if slot.data.holding then
+                    text = text .. " \194\183 " .. LfgButton.HOLDING_TEXT
+                    if slot.data.member ~= nil and slot.data.member.ownHold then
+                        text = text .. "\n" .. LfgButton.RELEASE_HINT
+                    end
+                end
+                owner:tooltip(self, text)
             end
         end)
         tile:SetScript("OnLeave", function()
             owner:tooltip(nil, nil)
         end)
-        tile:SetScript("OnMouseUp", function()
+        tile:SetScript("OnMouseUp", function(_, mouseButton)
+            -- The leader's right-click on a slot they hold reopens it.
+            local data = slot.data
+            if mouseButton == "RightButton" and data ~= nil and data.holding and data.member ~= nil
+                and data.member.ownHold
+            then
+                if owner.options.onReleaseHold ~= nil then
+                    owner.options.onReleaseHold(data.who)
+                end
+                return
+            end
             if onClick ~= nil then
                 onClick(slot)
             end
@@ -323,6 +379,9 @@ function Button:tileSlot(parent, size, onClick)
             tile.icon:SetVertexColor(Theme.Color("white"))
         end
         tile.you = data.you == true
+        -- Held while they log over: filled, but faded.
+        tile:SetAlpha(data.holding and 0.5 or 1)
+        tile.holding = data.holding == true
         tile:Show()
         slot.glow:SetGlow(data.you and "white" or nil)
         slot:Show()
@@ -387,7 +446,38 @@ function Button:buildDrawer()
         owner:OpenQuickStart()
     end)
     self.startButton:SetWidth(104)
-    self.startButton:SetPoint("RIGHT", slot, "RIGHT", -Theme.SPACING.s, 0)
+    self.startButton:SetPoint("TOPRIGHT", slot, "TOPRIGHT", -Theme.SPACING.s,
+        -(LfgButton.START_HEIGHT - addon.Widgets.BUTTON_HEIGHT) / 2)
+    -- I'm available: the form, under Start a group; while available, a
+    -- strip saying what for, with Stop.
+    self.availableButton = ui:Button(slot, LfgButton.AVAILABLE_TEXT, "secondary", function()
+        owner:OpenAvailable()
+    end)
+    self.availableButton:SetPoint("TOPLEFT", slot, "TOPLEFT", Theme.SPACING.s, -LfgButton.START_HEIGHT)
+    self.availableButton:SetPoint("RIGHT", slot, "RIGHT", -Theme.SPACING.s, 0)
+    drawer.availableStrip = ui:Panel(slot, { fill = "raised" })
+    drawer.availableStrip:SetHeight(addon.Widgets.BUTTON_HEIGHT)
+    drawer.availableStrip:SetPoint("TOPLEFT", slot, "TOPLEFT", Theme.SPACING.s, -LfgButton.START_HEIGHT)
+    drawer.availableStrip:SetPoint("RIGHT", slot, "RIGHT", -Theme.SPACING.s, 0)
+    self.stopAvailableButton = ui:TextButton(drawer.availableStrip, "Stop", LfgButton.STOP_AVAILABLE_WIDTH, function()
+        if owner.options.onStopAvailable ~= nil then
+            owner.options.onStopAvailable()
+        end
+    end)
+    self.stopAvailableButton:SetPoint("RIGHT", drawer.availableStrip, "RIGHT", -Theme.SPACING.xs, 0)
+    ui:Hint(self.stopAvailableButton, "Guildmates stop seeing you as available.")
+    -- The pencil: the form again, filled in, to change what's posted.
+    self.editAvailableButton = ui:IconButton(drawer.availableStrip, Theme.TEXTURES.pencil, 18, function()
+        owner:OpenAvailable()
+    end)
+    self.editAvailableButton:SetPoint("RIGHT", self.stopAvailableButton, "LEFT", -Theme.SPACING.xs, 0)
+    ui:Hint(self.editAvailableButton, "Change what you're available for")
+    drawer.availableText = ui:Text(drawer.availableStrip, "", "regular", "small", "text")
+    drawer.availableText:SetPoint("LEFT", drawer.availableStrip, "LEFT", Theme.SPACING.s, 0)
+    drawer.availableText:SetPoint("RIGHT", self.editAvailableButton, "LEFT", -Theme.SPACING.xs, 0)
+    drawer.availableText:SetJustifyH("LEFT")
+    drawer.availableText:SetWordWrap(false)
+    drawer.availableStrip:Hide()
     -- Edit (the pencil): the full board's editor on the listing.
     self.editListingButton = ui:IconButton(slot, Theme.TEXTURES.pencil, 22, function()
         owner:CloseDrawer()
@@ -519,16 +609,27 @@ function Button:buildDrawer()
     -- join and Ask in guild, two by two. Who might join and Ask in guild
     -- answer it too: whoever's filling the group is still looking.
     local half = (inner - Theme.SPACING.xs) / 2
+    -- The availability's check uses the first two: Still available and
+    -- Stop.
     self.stillButton = ui:Button(drawer, "Still looking", "primary", function()
-        if owner.options.onStillLooking ~= nil then
+        if drawer.kind == addon.LfgDrawerModel.AVAILABLE_CHECK then
+            if owner.options.onStillAvailable ~= nil then
+                owner.options.onStillAvailable()
+            end
+        elseif owner.options.onStillLooking ~= nil then
             owner.options.onStillLooking()
         end
     end)
     self.stillButton:SetWidth(half)
     self.stillButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     self.checkStopButton = ui:Button(drawer, LfgButton.STOP_TEXT, "secondary", function()
+        local availability = drawer.kind == addon.LfgDrawerModel.AVAILABLE_CHECK
         owner:CloseDrawer()
-        if owner.options.onEndListing ~= nil then
+        if availability then
+            if owner.options.onStopAvailable ~= nil then
+                owner.options.onStopAvailable()
+            end
+        elseif owner.options.onEndListing ~= nil then
             owner.options.onEndListing()
         end
     end)
@@ -553,6 +654,107 @@ function Button:buildDrawer()
     end)
     self.checkAskButton:SetWidth(half)
     self.checkAskButton:SetPoint("LEFT", self.checkWhoButton, "RIGHT", Theme.SPACING.xs, 0)
+    -- The Swap prompt: Swap and Not now, then Kick <Old> and Invite <New>,
+    -- in the same place, each on the leader's own click.
+    local function swapAction(name)
+        return function()
+            if owner.options[name] ~= nil then
+                owner.options[name]()
+            end
+        end
+    end
+    self.swapButton = ui:Button(drawer, "Swap", "primary", swapAction("onSwap"))
+    self.swapButton:SetWidth(half)
+    self.swapButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.swapNotNowButton = ui:Button(drawer, "Not now", "secondary", function()
+        owner:CloseDrawer(true)
+        if owner.options.onSwapNotNow ~= nil then
+            owner.options.onSwapNotNow()
+        end
+    end)
+    self.swapNotNowButton:SetWidth(half)
+    self.swapNotNowButton:SetPoint("LEFT", self.swapButton, "RIGHT", Theme.SPACING.xs, 0)
+    self.kickButton = ui:Button(drawer, "Kick", "secondary", swapAction("onSwapKick"))
+    self.kickButton:SetWidth(half)
+    self.kickButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.swapInviteButton = ui:Button(drawer, "Invite", "primary", swapAction("onSwapInvite"))
+    self.swapInviteButton:SetWidth(half)
+    -- A run's "choose a dungeon?": a menu of its dungeons (the most picked
+    -- first), and Still open to any.
+    self.runChooseButton = ui:Button(drawer, LfgButton.RUN_CHOOSE_TEXT, "primary", function(button)
+        local choices = owner.runChoices or {}
+        local items = {}
+        local index
+        for index = 1, #choices do
+            local dungeon = choices[index].dungeon
+            items[index] = { label = choices[index].label, onClick = function()
+                if owner.options.onRunChoose ~= nil then
+                    owner.options.onRunChoose(dungeon)
+                end
+            end }
+        end
+        if items[1] ~= nil then
+            owner.menu:Open(button, items)
+        end
+    end)
+    self.runChooseButton:SetWidth(half)
+    self.runChooseButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.runOpenButton = ui:Button(drawer, LfgButton.RUN_OPEN_TEXT, "secondary", function()
+        if owner.options.onRunChoose ~= nil then
+            owner.options.onRunChoose(nil)
+        end
+    end)
+    self.runOpenButton:SetWidth(half)
+    self.runOpenButton:SetPoint("LEFT", self.runChooseButton, "RIGHT", Theme.SPACING.xs, 0)
+    -- A leader's AGF invite: Accept, Accept on an alt (a menu of the alts
+    -- that fit) and Decline.
+    local function inviteAnswer(answer)
+        return function()
+            if owner.options.onInviteAnswer ~= nil then
+                owner.options.onInviteAnswer(answer)
+            end
+        end
+    end
+    local third = (inner - 2 * Theme.SPACING.xs) / 3
+    self.inviteAcceptButton = ui:Button(drawer, "Accept", "primary", inviteAnswer("accepted"))
+    self.inviteAcceptButton:SetWidth(third)
+    self.inviteAcceptButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.inviteAltButton = ui:Button(drawer, LfgButton.ALT_TEXT, "secondary", function(button)
+        local alts = owner.inviteAlts or {}
+        local items = {}
+        local index
+        for index = 1, #alts do
+            local alt = alts[index].alt
+            items[index] = { label = alts[index].label, onClick = function()
+                if owner.options.onInviteAnswer ~= nil then
+                    owner.options.onInviteAnswer("accepted", alt)
+                end
+            end }
+        end
+        if items[1] ~= nil then
+            owner.menu:Open(button, items)
+        end
+    end)
+    self.inviteAltButton:SetWidth(third)
+    self.inviteAltButton:SetPoint("LEFT", self.inviteAcceptButton, "RIGHT", Theme.SPACING.xs, 0)
+    ui:Hint(self.inviteAltButton, LfgButton.ALT_HINT)
+    self.inviteDeclineButton = ui:Button(drawer, "Decline", "secondary", inviteAnswer("declined"))
+    self.inviteDeclineButton:SetWidth(third)
+    self.inviteDeclineButton:SetPoint("LEFT", self.inviteAltButton, "RIGHT", Theme.SPACING.xs, 0)
+    -- "<Alt> is here — Invite?": Invite, and Reopen slot.
+    local function arrival(action)
+        return function()
+            if owner.options.onArrival ~= nil then
+                owner.options.onArrival(action)
+            end
+        end
+    end
+    self.arrivalInviteButton = ui:Button(drawer, "Invite", "primary", arrival("invite"))
+    self.arrivalInviteButton:SetWidth(half)
+    self.arrivalInviteButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.arrivalReopenButton = ui:Button(drawer, LfgButton.REOPEN_TEXT, "secondary", arrival("reopen"))
+    self.arrivalReopenButton:SetWidth(half)
+    self.arrivalReopenButton:SetPoint("LEFT", self.arrivalInviteButton, "RIGHT", Theme.SPACING.xs, 0)
 
     -- A nudge: the new group's card, its note, Ask to join as the role the
     -- player would take, then Ignore and Snooze.
@@ -560,12 +762,31 @@ function Button:buildDrawer()
     drawer.nudgeCard:SetPoint("TOPLEFT", drawer.heading, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     drawer.nudgeCard:SetWidth(inner)
     drawer.nudgeCard.ask:Hide()
+    -- "needs <roles>" gets its own line, so it never runs off the card.
+    drawer.nudgeCard.needs = ui:Text(drawer.nudgeCard, "", "regular", "small", "muted")
+    drawer.nudgeCard.needs:SetPoint("TOPLEFT", drawer.nudgeCard.sub, "BOTTOMLEFT", 0, -2)
+    drawer.nudgeCard.needs:SetWidth(inner - 3 * Theme.SPACING.s - 24)
+    drawer.nudgeCard.needs:SetJustifyH("LEFT")
+    drawer.nudgeCard.needs:SetWordWrap(false)
     drawer.nudgeNote = ui:Text(drawer, "", "italic", "small", "muted")
     drawer.nudgeNote:SetPoint("TOPLEFT", drawer.nudgeCard, "BOTTOMLEFT", 0, -Theme.SPACING.s)
     wrapAtWords(drawer.nudgeNote, inner)
     self.nudgeAskButton = ui:Button(drawer, "Ask to join", "primary", function(button)
         local listing, role = button.listing, button.role
         if not listing then
+            return
+        end
+        -- An open run: any dungeon, or one of its own, as on its card.
+        local dungeons = listing.acceptsAsk and listing.kind == "run" and owner.options.askDungeons
+            and owner.options.askDungeons(listing) or {}
+        if dungeons[1] ~= nil then
+            owner.menu:Open(button, addon.LfgRun.AskItems(dungeons, function(dungeon)
+                owner:CloseDrawer(true)
+                owner.options.onAsk(listing, nil, dungeon)
+                if owner.options.onNudgeDone ~= nil then
+                    owner.options.onNudgeDone()
+                end
+            end))
             return
         end
         owner:CloseDrawer(true)
@@ -763,6 +984,10 @@ function LfgButton.RequestDetails(request)
     else
         text = "Level " .. tostring(request.level) .. ", wants to join"
     end
+    -- An AGF invite they said yes to: the leader's Invite sends the game's.
+    if request.accepted then
+        text = LfgButton.ACCEPTED_TEXT .. " \194\183 " .. text
+    end
     if type(request.guild) == "string" and request.guild ~= "" then
         text = text .. " \194\183 " .. request.guild
     end
@@ -792,14 +1017,23 @@ function Button:refreshToasts()
 end
 
 -- Ask to join `listing`: a dungeon's asks pick one open role the current
--- character can play (from a menu when there's a choice). A leader who
--- takes no asks is whispered instead.
+-- character can play (from a menu when there's a choice); an open run's may
+-- name one of its dungeons. A leader who takes no asks is whispered
+-- instead.
 function Button:askOrWhisper(anchor, listing)
     if type(listing) ~= "table" then
         return
     end
     if not listing.acceptsAsk then
         self.options.onWhisper(listing.sender)
+        return
+    end
+    -- An open run: any dungeon, or one of its own.
+    local dungeons = self.options.askDungeons and self.options.askDungeons(listing) or {}
+    if dungeons[1] ~= nil then
+        self.menu:Open(anchor, addon.LfgRun.AskItems(dungeons, function(dungeon)
+            self.options.onAsk(listing, nil, dungeon)
+        end))
         return
     end
     if listing.kind ~= "dungeon" then
@@ -832,6 +1066,9 @@ end
 
 -- The range, as "17–26", or nil.
 local function rangeText(listing)
+    if listing.kind == "run" and addon.LfgRun ~= nil then
+        return addon.LfgRun.RangeText(listing.maxLevel)
+    end
     if type(listing.minLevel) == "number" and type(listing.maxLevel) == "number" then
         return listing.minLevel .. "\226\128\147" .. listing.maxLevel
     end
@@ -883,6 +1120,9 @@ end
 local function asks(kind)
     return kind == addon.LfgDrawerModel.ASK or kind == addon.LfgDrawerModel.GATE
         or kind == addon.LfgDrawerModel.SLOT or kind == addon.LfgDrawerModel.CHECK
+        or kind == addon.LfgDrawerModel.AVAILABLE_CHECK or kind == addon.LfgDrawerModel.SWAP
+        or kind == addon.LfgDrawerModel.RUN_CHOICE or kind == addon.LfgDrawerModel.INVITE
+        or kind == addon.LfgDrawerModel.ARRIVAL
 end
 
 -- Redraws the drawer from the last view.
@@ -906,7 +1146,10 @@ function Button:refreshDrawer()
     local headings = { [addon.LfgDrawerModel.PARTY] = top.party ~= nil and top.party.solo and "Open to the guild"
         or "Your party", [addon.LfgDrawerModel.ASK] = "Open to the guild?",
         [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party",
-        [addon.LfgDrawerModel.CHECK] = "Still looking?", [addon.LfgDrawerModel.NUDGE] = "New group for you" }
+        [addon.LfgDrawerModel.CHECK] = "Still looking?", [addon.LfgDrawerModel.NUDGE] = "New group for you",
+        [addon.LfgDrawerModel.AVAILABLE_CHECK] = "Still available?", [addon.LfgDrawerModel.SWAP] = "Swap?",
+        [addon.LfgDrawerModel.RUN_CHOICE] = "Your run", [addon.LfgDrawerModel.INVITE] = "Invite",
+        [addon.LfgDrawerModel.ARRIVAL] = "Your party" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "Guild LFG"))
     drawer.forYou:SetText((view.count or 0) > 0 and (view.count .. " for you") or "")
     local nudge = kind == addon.LfgDrawerModel.NUDGE
@@ -926,6 +1169,10 @@ function Button:refreshDrawer()
         setShown(self.checkStopButton, false)
         setShown(self.checkWhoButton, false)
         setShown(self.checkAskButton, false)
+        self:showSwap(nil)
+        self:showRunChoice(nil)
+        self:showInvite(nil)
+        self:showArrival(nil)
         drawer.slot:Hide()
         drawer.groupsLabel:Hide()
         drawer.groupsArea:Hide()
@@ -936,19 +1183,36 @@ function Button:refreshDrawer()
     end
     -- Asking whether to list a party with outsiders, or to fill an empty
     -- slot, is a plain yes or no.
-    local check = kind == addon.LfgDrawerModel.CHECK
-    drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT
+    local availableCheck = kind == addon.LfgDrawerModel.AVAILABLE_CHECK
+    local check = kind == addon.LfgDrawerModel.CHECK or availableCheck
+    local swap = kind == addon.LfgDrawerModel.SWAP and top.swap or nil
+    local runChoice = kind == addon.LfgDrawerModel.RUN_CHOICE and top.runChoice or nil
+    local invite = kind == addon.LfgDrawerModel.INVITE and top.invite or nil
+    local arrival = kind == addon.LfgDrawerModel.ARRIVAL and top.arrival or nil
+    -- Each has its own one row of buttons.
+    local own = swap or runChoice or invite or arrival
+    drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT or swap and swap.text
+        or runChoice and runChoice.text
+        or invite and invite.text
+        or arrival and arrival.text
         or kind == addon.LfgDrawerModel.GATE and LfgButton.GATE_TEXT or LfgButton.ASK_TEXT)
     setShown(drawer.question, asking)
     setShown(drawer.slotDetails, slot)
-    setShown(self.listButton, asking and not check)
-    setShown(self.notLookingButton, asking and not check)
-    setShown(self.snoozeButton, asking and not gate and not check)
+    setShown(self.listButton, asking and not check and not own)
+    setShown(self.notLookingButton, asking and not check and not own)
+    setShown(self.snoozeButton, asking and not gate and not check and not own)
+    self:showSwap(swap)
+    self:showRunChoice(runChoice)
+    self:showInvite(invite)
+    self:showArrival(arrival)
     setShown(self.stillButton, check)
     setShown(self.checkStopButton, check)
-    setShown(self.checkWhoButton, check)
-    setShown(self.checkAskButton, check)
-    if check then
+    setShown(self.checkWhoButton, check and not availableCheck)
+    setShown(self.checkAskButton, check and not availableCheck)
+    if availableCheck then
+        self.stillButton:SetLabel("Still available")
+        self.checkStopButton:SetLabel("Stop")
+    elseif check then
         local line = top.party and top.party.guildLine or nil
         self.checkAskButton.line = line
         self.checkAskButton:SetActive(line ~= nil)
@@ -976,8 +1240,13 @@ function Button:refreshDrawer()
     if asking then
         drawer.empty:Hide()
         drawer.fade:Hide()
-        drawer:SetHeight((check and LfgButton.CHECK_HEIGHT or LfgButton.DRAWER_HEIGHTS[kind])
-            + extraHeight(drawer.question, 2))
+        -- The availability's check, the Swap prompt and the run's choice have
+        -- one row of buttons, not two.
+        local height = (check or own) and LfgButton.CHECK_HEIGHT or LfgButton.DRAWER_HEIGHTS[kind]
+        if availableCheck or own then
+            height = height - addon.Widgets.BUTTON_HEIGHT - Theme.SPACING.xs
+        end
+        drawer:SetHeight(height + extraHeight(drawer.question, 2))
         self:refreshToasts()
         return
     end
@@ -1000,6 +1269,73 @@ function Button:refreshDrawer()
     self:refreshToasts()
 end
 
+-- A leader's AGF invite's buttons for `invite` (the drawer model's), or
+-- none: Accept and Decline.
+function Button:showInvite(invite)
+    self.inviteAlts = invite ~= nil and invite.alts or nil
+    setShown(self.inviteAcceptButton, invite ~= nil)
+    setShown(self.inviteAltButton, invite ~= nil)
+    setShown(self.inviteDeclineButton, invite ~= nil)
+    if invite ~= nil then
+        local any = (invite.alts or {})[1] ~= nil
+        self.inviteAltButton:SetActive(any)
+        self.inviteAltButton.hint = any and LfgButton.ALT_HINT or LfgButton.NO_ALT_HINT
+    end
+end
+
+-- "<Alt> is here — Invite?"'s buttons for `arrival` (the drawer model's),
+-- or none: Invite and Reopen slot.
+function Button:showArrival(arrival)
+    setShown(self.arrivalInviteButton, arrival ~= nil)
+    setShown(self.arrivalReopenButton, arrival ~= nil)
+end
+
+-- The run's "choose a dungeon?" buttons for `runChoice` (the drawer
+-- model's), or none: Choose a dungeon (its menu lists `runChoice.choices`)
+-- and Still open to any.
+function Button:showRunChoice(runChoice)
+    self.runChoices = runChoice ~= nil and runChoice.choices or nil
+    setShown(self.runChooseButton, runChoice ~= nil)
+    setShown(self.runOpenButton, runChoice ~= nil)
+    if runChoice ~= nil then
+        self.runChooseButton:SetLabel(LfgButton.RUN_CHOOSE_TEXT)
+        self.runChooseButton:SetActive((runChoice.choices or {})[1] ~= nil)
+        self.runOpenButton:SetLabel(LfgButton.RUN_OPEN_TEXT)
+    end
+end
+
+-- The Swap prompt's buttons for `swap` (the drawer model's), or none: Swap
+-- and Not now while it asks, then Kick <Old> (only while they're in the
+-- group, grayed once clicked) and Invite <New> (lit once the kick has had
+-- its head start, or at once with the old character gone).
+function Button:showSwap(swap)
+    local asking = swap ~= nil and swap.state == addon.LfgSwap.ASK
+    local swapping = swap ~= nil and not asking
+    setShown(self.swapButton, asking)
+    setShown(self.swapNotNowButton, asking)
+    if asking then
+        self.swapButton:SetLabel("Swap")
+        self.swapNotNowButton:SetLabel("Not now")
+    end
+    local buttons = swapping and swap.buttons or nil
+    local kick = buttons ~= nil and buttons.kick.shown
+    setShown(self.kickButton, kick)
+    setShown(self.swapInviteButton, swapping)
+    if not swapping then
+        return
+    end
+    self.swapInviteButton:ClearAllPoints()
+    if kick then
+        self.kickButton:SetLabel("Kick " .. tostring(swap.old.name))
+        self.kickButton:SetActive(buttons.kick.active)
+        self.swapInviteButton:SetPoint("LEFT", self.kickButton, "RIGHT", Theme.SPACING.xs, 0)
+    else
+        self.swapInviteButton:SetPoint("TOPLEFT", self.drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    end
+    self.swapInviteButton:SetLabel("Invite " .. tostring(swap.new.name))
+    self.swapInviteButton:SetActive(buttons ~= nil and buttons.invite.active)
+end
+
 -- The nudge from `card` (LfgDrawerModel's): the group, its note, and Ask
 -- to join as the role the player would take (the first open one they
 -- play), or Whisper when the leader takes no asks.
@@ -1008,7 +1344,12 @@ function Button:refreshNudge(card)
     local listing = card.listing
     self:fillCard(drawer.nudgeCard, card)
     drawer.nudgeCard.ask:Hide()
-    drawer.nudgeCard.sub:SetText(join({ listing.leader, sizeText(listing), rangeText(listing), needs(listing) }))
+    local wanted = needs(listing)
+    drawer.nudgeCard.needs:SetText(wanted or "")
+    setShown(drawer.nudgeCard.needs, wanted ~= nil)
+    -- The role tiles sit at the card's foot, so they move down with it.
+    local cardHeight = LfgButton.CARD_HEIGHT + (wanted ~= nil and LfgButton.NEEDS_LINE or 0)
+    drawer.nudgeCard:SetHeight(cardHeight)
     local note = type(listing.note) == "string" and listing.note ~= "" and ("\"" .. listing.note .. "\"") or ""
     drawer.nudgeNote:SetText(note)
     local role
@@ -1030,7 +1371,7 @@ function Button:refreshNudge(card)
     self.nudgeIgnoreButton:SetLabel("Ignore")
     self.nudgeSnoozeButton:SetLabel(LfgButton.SNOOZE_TEXT)
     local pad = Theme.SPACING.m
-    local y = pad + 14 + Theme.SPACING.s + LfgButton.CARD_HEIGHT + Theme.SPACING.s
+    local y = pad + 14 + Theme.SPACING.s + cardHeight + Theme.SPACING.s
     if note ~= "" then
         y = y + 14 + Theme.SPACING.s
     end
@@ -1062,6 +1403,9 @@ function Button:refreshSlot(top)
     local canList = party ~= nil and not listed and party.canList == true
     setShown(self.listPartyButton, canList)
     self.listPartyRaid = canList and party.kind == "raid"
+    local available = party == nil and top.available or nil
+    setShown(self.availableButton, party == nil and available == nil)
+    setShown(drawer.availableStrip, available ~= nil)
     if party == nil then
         local player = top.player or {}
         drawer.party:SetText(LfgButton.SOLO_TEXT)
@@ -1069,8 +1413,14 @@ function Button:refreshSlot(top)
         showTiles(slot.tileSlots, {})
         setShown(self.myRoleButton, false)
         self.startButton:SetLabel("Start a group")
-        slot:SetHeight(LfgButton.START_HEIGHT)
-        return LfgButton.START_HEIGHT
+        if available ~= nil then
+            drawer.availableText:SetText("You're available for " .. tostring(available.label))
+        else
+            self.availableButton:SetLabel(LfgButton.AVAILABLE_TEXT)
+        end
+        local height = LfgButton.START_HEIGHT + addon.Widgets.BUTTON_HEIGHT + pad
+        slot:SetHeight(height)
+        return height
     end
     drawer.party:SetText(party.label or "Playing")
     local state = listed and "Open to guild" or "not on the board"
@@ -1313,11 +1663,15 @@ function Button:whoPanel()
     end)
     who.edit:SetPoint("TOPRIGHT", who, "TOPRIGHT", -Theme.SPACING.xs - 24, -Theme.SPACING.xs)
     ui:Hint(who.edit, "Change it on the LFG Board")
-    who.empty = ui:Text(who, "", "regular", "body", "muted")
+    -- The sections, in a list that scrolls when they're taller than
+    -- WHO_LIST_HEIGHT.
+    who.area, who.list = ui:ScrollList(who, LfgButton.WHO_ROW_HEIGHT, inner)
+    who.empty = ui:Text(who.list, "", "regular", "body", "muted")
     wrapAtWords(who.empty, inner)
     who.labels = {}
     who.rows = {}
-    who.more = ui:Text(who, "", "regular", "small", "label")
+    self.upForCards = {}
+    who.more = ui:Text(who.list, "", "regular", "small", "label")
     who.legend = ui:Text(who, "", "regular", "small", "muted")
     wrapAtWords(who.legend, inner)
     who:Hide()
@@ -1329,7 +1683,7 @@ end
 function Button:whoLabel(index)
     local who = self.who
     if who.labels[index] == nil then
-        who.labels[index] = self.ui:SectionLabel(who, "")
+        who.labels[index] = self.ui:SectionLabel(who.list, "")
     end
     return who.labels[index]
 end
@@ -1342,7 +1696,7 @@ function Button:whoRow(index)
     end
     local ui, owner = self.ui, self
     local inner = LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m
-    local row = ui:frame("Frame", who)
+    local row = ui:frame("Frame", who.list)
     row:SetSize(inner, LfgButton.WHO_ROW_HEIGHT)
     -- A small card with a soft shadow.
     ui:Round(row, Theme.RADIUS.button, "surface", "border")
@@ -1435,6 +1789,105 @@ function Button:whoDetails(row, sectionId)
     return join(parts)
 end
 
+-- Up for card `index` of the panel, made on first use: a Button, clicked
+-- to show or hide the player's characters, each a line clicked to invite
+-- it.
+function Button:whoCard(index)
+    local who = self.who
+    if self.upForCards[index] ~= nil then
+        return self.upForCards[index]
+    end
+    local ui, owner = self.ui, self
+    local inner = LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m
+    local card = ui:frame("Button", who.list)
+    card:SetWidth(inner)
+    ui:Round(card, Theme.RADIUS.button, "surface", "border")
+    ui:Shadow(card, Theme.RADIUS.button)
+    card.name = ui:Text(card, "", "semibold", "body", "text")
+    card.name:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.s, -4)
+    card.sub = ui:Text(card, "", "regular", "small", "muted")
+    card.sub:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -2)
+    card.count = ui:Text(card, "", "regular", "small", "muted")
+    card.count:SetPoint("TOPRIGHT", card, "TOPRIGHT", -Theme.SPACING.s, -6)
+    local textWidth = inner - 2 * Theme.SPACING.s - 70
+    card.name:SetWidth(textWidth)
+    card.name:SetJustifyH("LEFT")
+    card.name:SetWordWrap(false)
+    card.sub:SetWidth(textWidth)
+    card.sub:SetJustifyH("LEFT")
+    card.sub:SetWordWrap(false)
+    card:SetScript("OnClick", function(self)
+        if self.entry ~= nil then
+            owner.upForOpen = owner.upForOpen or {}
+            owner.upForOpen[self.entry.player] = not owner.upForOpen[self.entry.player] or nil
+            owner:refreshWho()
+        end
+    end)
+    ui:Hint(card, LfgButton.UP_FOR_HINT)
+    card.lines = {}
+    self.upForCards[index] = card
+    return card
+end
+
+-- Character line `index` of Up for card `card`, made on first use.
+function Button:upForLine(card, index)
+    if card.lines[index] ~= nil then
+        return card.lines[index]
+    end
+    local ui, owner = self.ui, self
+    local line = ui:frame("Button", card)
+    line:SetSize(LfgButton.WHO_WIDTH - 2 * Theme.SPACING.m - 2 * Theme.SPACING.s, LfgButton.UP_FOR_LINE_HEIGHT)
+    line:SetPoint("TOPLEFT", card, "TOPLEFT", Theme.SPACING.s,
+        -(LfgButton.WHO_ROW_HEIGHT + (index - 1) * LfgButton.UP_FOR_LINE_HEIGHT))
+    line.text = ui:Text(line, "", "regular", "small", "text")
+    line.text:SetPoint("LEFT", line, "LEFT", 0, 0)
+    line:SetScript("OnClick", function(self)
+        if self.character ~= nil and owner.options.onUpForInvite ~= nil then
+            owner.options.onUpForInvite(self.character, card.entry)
+        end
+    end)
+    card.lines[index] = line
+    return line
+end
+
+-- Draws `entry` (an LfgUpFor entry) on Up for card `index` at `y`; returns
+-- the card's height.
+function Button:drawUpForCard(index, entry, y)
+    local who = self.who
+    local card = self:whoCard(index)
+    local open = self.upForOpen ~= nil and self.upForOpen[entry.player] == true
+    card.entry = entry
+    -- A runner's says what a run-through costs.
+    card.hint = entry.hint or LfgButton.UP_FOR_HINT
+    card:ClearAllPoints()
+    card:SetPoint("TOPLEFT", who.list, "TOPLEFT", 0, -y)
+    card.name:SetText(self:classNamed(tostring(entry.label), entry.best and entry.best.class))
+    card.sub:SetText(addon.Widgets.UpForDetails(entry))
+    local characters = entry.characters or {}
+    card.count:SetText(#characters > 1 and (#characters .. " characters") or "")
+    card:SetAlpha(entry.grayed and 0.5 or 1)
+    local shown = open and #characters or 0
+    local position
+    for position = 1, shown do
+        local character = characters[position]
+        local line = self:upForLine(card, position)
+        line.character = character
+        line.text:SetText(addon.Widgets.UpForCharacter(character, function(name, class)
+            return self:classNamed(name, class)
+        end))
+        line:SetAlpha((character.state == addon.LfgUpFor.GRAYED and not entry.grayed) and 0.45 or 1)
+        line:Show()
+    end
+    for position = shown + 1, #card.lines do
+        card.lines[position].character = nil
+        card.lines[position]:Hide()
+    end
+    local height = LfgButton.WHO_ROW_HEIGHT + (shown > 0 and (shown * LfgButton.UP_FOR_LINE_HEIGHT + 4) or 0)
+    card:SetHeight(height)
+    card:Show()
+    return height
+end
+
 -- Opens Who might join beside the drawer, on the player's listing.
 function Button:OpenWhoMightJoin()
     if self.drawer == nil then
@@ -1442,6 +1895,7 @@ function Button:OpenWhoMightJoin()
     end
     local who = self:whoPanel()
     self:CloseQuickStart()
+    self:CloseAvailable()
     who:ClearAllPoints()
     if self:DrawerOpen() then
         who:SetPoint("TOPRIGHT", self.drawer, "TOPLEFT", -LfgButton.DRAWER_GAP, 0)
@@ -1476,29 +1930,37 @@ function Button:refreshWho()
     who.details:SetText(view and view.details or "")
     setShown(who.edit, view ~= nil)
     local sections = view and view.sections or {}
-    local y = pad + 14 + Theme.SPACING.s + 16 + 2 + 14 + Theme.SPACING.m
-    local used, labels = 0, 0
+    local top = pad + 14 + Theme.SPACING.s + 16 + 2 + 14 + Theme.SPACING.m
+    local list = who.list
+    -- Laid out on the list, from its top.
+    local y = 0
+    local used, labels, cards = 0, 0, 0
     local hidden = 0
     local index
     for index = 1, #sections do
         local section = sections[index]
         labels = labels + 1
         local label = self:whoLabel(labels)
-        label:SetText(Theme.Label(section.title .. " (" .. #section.rows .. ")"))
+        -- Up for's title counts its players itself.
+        label:SetText(Theme.Label(section.id == addon.LfgWhoMightJoin.UP_FOR and section.title
+            or (section.title .. " (" .. #section.rows .. ")")))
         label:ClearAllPoints()
-        label:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+        label:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
         label:Show()
         y = y + 14 + Theme.SPACING.xs
         local position
         for position = 1, #section.rows do
             local entry = section.rows[position]
-            if used >= LfgButton.WHO_ROWS then
+            if used + cards >= LfgButton.WHO_ROWS then
                 hidden = hidden + 1
+            elseif section.id == addon.LfgWhoMightJoin.UP_FOR then
+                cards = cards + 1
+                y = y + self:drawUpForCard(cards, entry, y) + LfgButton.WHO_CARD_GAP
             else
                 used = used + 1
                 local row = self:whoRow(used)
                 row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+                row:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
                 row.name:SetText(self:whoName(entry, section.id))
                 row.sub:SetText(self:whoDetails(entry, section.id))
                 row:SetAlpha(entry.inGroup and 0.5 or 1)
@@ -1523,8 +1985,12 @@ function Button:refreshWho()
         who.rows[index].whisper.row = false
         who.rows[index]:Hide()
     end
+    for index = cards + 1, #self.upForCards do
+        self.upForCards[index].entry = nil
+        self.upForCards[index]:Hide()
+    end
     who.more:ClearAllPoints()
-    who.more:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+    who.more:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
     who.more:SetText(hidden > 0 and ("and " .. hidden .. " more on the LFG Board") or "")
     if hidden > 0 then
         y = y + 16
@@ -1536,14 +2002,23 @@ function Button:refreshWho()
     setShown(who.empty, none)
     if none then
         who.empty:ClearAllPoints()
-        who.empty:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
+        who.empty:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
         y = y + 32
     end
+    -- The list as tall as its sections, up to WHO_LIST_HEIGHT; past that
+    -- it scrolls.
+    local shown = math.min(y, LfgButton.WHO_LIST_HEIGHT)
+    list:SetHeight(math.max(1, y))
+    who.area:ClearAllPoints()
+    who.area:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -top)
+    who.area:SetWidth(LfgButton.WHO_WIDTH - 2 * pad)
+    who.area:SetHeight(math.max(1, shown))
+    local most = math.max(0, y - shown)
+    who.area:SetVerticalScroll(math.min(who.area:GetVerticalScroll() or 0, most))
     who.legend:ClearAllPoints()
-    who.legend:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -y)
-    who.legend:SetText(LfgButton.TREE_TAG .. " add-on   |cffd9b038*|r friend   greyed: in a group")
-    y = y + 18 + pad
-    who:SetHeight(y)
+    who.legend:SetPoint("TOPLEFT", who, "TOPLEFT", pad, -(top + shown))
+    who.legend:SetText(LfgButton.TREE_TAG .. " add-on   |cffd9b038*|r friend   greyed: in a group or can't fill a slot")
+    who:SetHeight(top + shown + 18 + pad)
 end
 
 -- The quick start ------------------------------------------------------------------
@@ -1688,6 +2163,7 @@ function Button:OpenQuickStart()
     if self.drawer == nil then
         return
     end
+    self:CloseAvailable()
     local quick = self:quickStartPanel()
     self.quickChoices = self.options.quickStart and self.options.quickStart() or {}
     self.quickSharing = self.options.sharing and self.options.sharing() or nil
@@ -1832,6 +2308,236 @@ function Button:quickList(purpose, reason)
     return false
 end
 
+-- I'm available's form, beside the drawer: anything in range or chosen
+-- dungeons (those the player's characters fit), a note, Willing to switch
+-- to an alt and Share with the Greater Fellowship (unticked to start), then
+-- the button that posts it. Made on first use.
+function Button:availablePanel()
+    if self.availableForm ~= nil then
+        return self.availableForm
+    end
+    local ui, owner = self.ui, self
+    local pad = Theme.SPACING.m
+    local width = LfgButton.DRAWER_WIDTH
+    local inner = width - 2 * pad
+    local form = ui:Panel(self.environment.UIParent, { fill = "background" })
+    form:SetFrameStrata("HIGH")
+    form:SetWidth(width)
+    form:SetClampedToScreen(true)
+    form:EnableMouse(true)
+    form.heading = ui:SectionLabel(form, LfgButton.AVAILABLE_TEXT)
+    form.heading:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -pad)
+    form.close = ui:IconButton(form, Theme.TEXTURES.close, 20, function()
+        owner:CloseAvailable()
+    end)
+    form.close:SetPoint("TOPRIGHT", form, "TOPRIGHT", -Theme.SPACING.xs, -Theme.SPACING.xs)
+    -- A tick with its words on the right.
+    local function tick(text, onChange)
+        local box = ui:CheckBox(form, onChange)
+        box.label = ui:Text(form, text, "regular", "body", "text")
+        box.label:SetPoint("LEFT", box, "RIGHT", Theme.SPACING.s, 0)
+        return box
+    end
+    local y = pad + 14 + Theme.SPACING.s
+    form.anything = tick("Anything I'm in the level range for", function(wanted)
+        owner.availableDraft.anything = wanted
+        if wanted then
+            owner.availableDraft.dungeons = {}
+        end
+        owner:showAvailableDraft()
+    end)
+    form.anything:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    y = y + addon.Widgets.CHECK_SIZE + Theme.SPACING.m
+    form.dungeonsLabel = ui:SectionLabel(form, "Or these dungeons")
+    form.dungeonsLabel:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    y = y + 14 + Theme.SPACING.xs
+    local listHeight = LfgButton.AVAILABLE_ROWS * LfgButton.AVAILABLE_ROW_HEIGHT
+    form.area, form.list = ui:ScrollList(form, LfgButton.AVAILABLE_ROW_HEIGHT, inner)
+    form.area:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    form.area:SetSize(inner, listHeight)
+    form.none = ui:Text(form, "No dungeons fit your characters' levels.", "regular", "small", "muted")
+    form.none:SetPoint("TOPLEFT", form.area, "TOPLEFT", 0, -Theme.SPACING.xs)
+    form.rows = {}
+    y = y + listHeight + Theme.SPACING.m
+    form.noteLabel = ui:SectionLabel(form, "Note")
+    form.noteLabel:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    y = y + 14 + Theme.SPACING.xs
+    form.note = ui:TextInput(form, inner, addon.LfgProtocol.TEXT_LETTERS, function(text)
+        owner.availableDraft.note = text
+    end)
+    form.note:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    y = y + addon.Widgets.INPUT_HEIGHT + Theme.SPACING.m
+    form.alts = tick("Willing to switch to an alt", function(wanted)
+        owner.availableDraft.alts = wanted
+        form.alts:SetChecked(wanted)
+    end)
+    form.alts:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    y = y + addon.Widgets.CHECK_SIZE + Theme.SPACING.s
+    form.share = tick("Share with the Greater Fellowship", function(wanted)
+        owner.availableDraft.share = wanted
+        form.share:SetChecked(wanted)
+    end)
+    form.share:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    ui:Hint(form.share, "Linked guilds always see it; partner guilds only when this is ticked.")
+    y = y + addon.Widgets.CHECK_SIZE + Theme.SPACING.m
+    form.post = ui:Button(form, LfgButton.AVAILABLE_TEXT, "primary", function()
+        owner:postAvailable()
+    end)
+    form.post:SetPoint("TOPLEFT", form, "TOPLEFT", pad, -y)
+    form.post:SetWidth(inner)
+    y = y + addon.Widgets.BUTTON_HEIGHT
+    -- Why it couldn't post.
+    form.error = ui:Text(form, "", "regular", "small", "red")
+    form.error:SetPoint("TOPLEFT", form.post, "BOTTOMLEFT", 0, -Theme.SPACING.xs)
+    wrapAtWords(form.error, inner)
+    form.baseHeight = y + pad
+    form:SetHeight(form.baseHeight)
+    form:Hide()
+    self.availableForm = form
+    return form
+end
+
+-- The form's `index`th dungeon row, made on first use: a tick, the
+-- dungeon's name and its range; a click anywhere on it ticks it.
+function Button:availableRow(index)
+    local form = self.availableForm
+    local row = form.rows[index]
+    if row ~= nil then
+        return row
+    end
+    local ui, owner = self.ui, self
+    local inner = LfgButton.DRAWER_WIDTH - 2 * Theme.SPACING.m
+    row = ui:frame("Button", form.list)
+    row:SetSize(inner, LfgButton.AVAILABLE_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", form.list, "TOPLEFT", 0, -(index - 1) * LfgButton.AVAILABLE_ROW_HEIGHT)
+    local function toggle()
+        if row.dungeon then
+            owner:toggleAvailableDungeon(row.dungeon.id)
+        end
+    end
+    row.box = ui:CheckBox(row, toggle)
+    row.box:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.name = ui:Text(row, "", "regular", "body", "text")
+    row.name:SetPoint("LEFT", row.box, "RIGHT", Theme.SPACING.s, 0)
+    row.range = ui:Text(row, "", "regular", "small", "muted")
+    row.range:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.xs, 0)
+    row:SetScript("OnClick", toggle)
+    form.rows[index] = row
+    return row
+end
+
+-- Ticks or unticks dungeon `id` in the draft; a dungeon picked means not
+-- "anything".
+function Button:toggleAvailableDungeon(id)
+    local draft = self.availableDraft
+    local kept, found = {}, false
+    local index
+    for index = 1, #draft.dungeons do
+        if draft.dungeons[index] == id then
+            found = true
+        else
+            table.insert(kept, draft.dungeons[index])
+        end
+    end
+    if not found then
+        table.insert(kept, id)
+        draft.anything = false
+    end
+    draft.dungeons = kept
+    self:showAvailableDraft()
+end
+
+-- Shows the draft on the form: the ticks, and the dungeon rows ticked.
+function Button:showAvailableDraft()
+    local form, draft = self.availableForm, self.availableDraft
+    form.anything:SetChecked(draft.anything)
+    form.alts:SetChecked(draft.alts)
+    form.share:SetChecked(draft.share)
+    local picked = {}
+    local index
+    for index = 1, #draft.dungeons do
+        picked[draft.dungeons[index]] = true
+    end
+    local dungeons = self.availableDungeons or {}
+    for index = 1, math.max(#dungeons, #form.rows) do
+        local dungeon = dungeons[index]
+        if dungeon ~= nil then
+            local row = self:availableRow(index)
+            row.dungeon = dungeon
+            row.name:SetText(dungeon.name)
+            row.range:SetText(rangeText(dungeon) or "")
+            row.box:SetChecked(picked[dungeon.id] == true)
+            row:Show()
+        else
+            form.rows[index].dungeon = false
+            form.rows[index]:Hide()
+        end
+    end
+    form.list:SetHeight(math.max(#dungeons * LfgButton.AVAILABLE_ROW_HEIGHT, 1))
+    setShown(form.none, dungeons[1] == nil)
+end
+
+-- Opens I'm available's form beside the drawer, filled with the player's
+-- availability when it's on (posting again replaces it).
+function Button:OpenAvailable()
+    if self.drawer == nil then
+        return
+    end
+    self:CloseQuickStart()
+    local form = self:availablePanel()
+    local facts = self.options.availableForm and self.options.availableForm() or {}
+    self.availableDungeons = facts.dungeons or {}
+    local current = facts.current or {}
+    local dungeons = {}
+    local index
+    for index = 1, #(current.dungeons or {}) do
+        dungeons[index] = current.dungeons[index]
+    end
+    self.availableDraft = { anything = current.anything == true, dungeons = dungeons, note = current.note or "",
+        alts = current.alts == true, share = current.share == true }
+    form.note:SetValue(self.availableDraft.note)
+    form.error:SetText("")
+    form:SetHeight(form.baseHeight)
+    form.area:SetVerticalScroll(0)
+    self:showAvailableDraft()
+    form:ClearAllPoints()
+    if self:DrawerOpen() then
+        form:SetPoint("TOPRIGHT", self.drawer, "TOPLEFT", -LfgButton.DRAWER_GAP, 0)
+    else
+        form:SetPoint("TOPRIGHT", self.button, "TOPLEFT", -LfgButton.DRAWER_GAP, 0)
+    end
+    form:Show()
+    self.availableOpen = true
+end
+
+function Button:CloseAvailable()
+    self.availableOpen = false
+    if self.availableForm ~= nil then
+        self.availableForm:Hide()
+    end
+end
+
+function Button:AvailableOpen()
+    return self.availableOpen == true
+end
+
+-- Posts the form's draft: the form closes, or says why it couldn't.
+function Button:postAvailable()
+    local draft = self.availableDraft
+    local posted, reason = false, nil
+    if self.options.onPostAvailable ~= nil then
+        posted, reason = self.options.onPostAvailable({ anything = draft.anything, dungeons = draft.dungeons,
+            note = draft.note, alts = draft.alts, share = draft.share })
+    end
+    if posted then
+        self:CloseAvailable()
+        return true
+    end
+    self.availableForm.error:SetText("Can't post: " .. tostring(reason) .. ".")
+    self.availableForm:SetHeight(self.availableForm.baseHeight + 16)
+    return false
+end
+
 -- A new nudge: the drawer opens on it, leaving Show Nearby.
 function Button:ShowNudge()
     if self.drawer == nil then
@@ -1868,7 +2574,10 @@ function Button:refreshNearby()
     local hidden = { drawer.slot, drawer.groupsLabel, drawer.groupsArea, drawer.fade, drawer.empty, drawer.question,
         drawer.slotDetails, self.listButton, self.notLookingButton, self.snoozeButton, self.stillButton,
         self.checkStopButton, self.checkWhoButton, self.checkAskButton, drawer.nudgeCard, drawer.nudgeNote,
-        self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton }
+        self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton, self.swapButton, self.swapNotNowButton,
+        self.kickButton, self.swapInviteButton, self.runChooseButton, self.runOpenButton,
+        self.inviteAcceptButton, self.inviteAltButton, self.inviteDeclineButton, self.arrivalInviteButton,
+        self.arrivalReopenButton }
     local index
     for index = 1, #hidden do
         hidden[index]:Hide()
@@ -1963,6 +2672,11 @@ function Button:OpenDrawer()
         return
     end
     self.drawerOpen = true
+    -- Seen: a matching group's glow goes.
+    if self.matchGlow then
+        self.matchGlow = nil
+        self.glow:SetGlow(self.view and self.view.glow or nil)
+    end
     self:anchorDrawer()
     self:refreshDrawer()
     self.drawer:Show()
@@ -1988,8 +2702,9 @@ function Button:CloseDrawer(answered)
         self.nameMenu:Close()
         self.roleMenu:Close()
     end
-    -- The quick start and Who might join go with it.
+    -- The quick start, I'm available's form and Who might join go with it.
     self:CloseQuickStart()
+    self:CloseAvailable()
     self:CloseWhoMightJoin()
     if self.drawer ~= nil then
         self.drawer:Hide()
@@ -2017,7 +2732,9 @@ function Button:Update(view)
     end
     self.count:SetCount(view.count)
     self.count:SetMuted(view.countMuted == true)
-    self.glow:SetGlow(view.glow)
+    -- A group matching the player's availability glows until the drawer
+    -- opens, even where the usual glow is off.
+    self.glow:SetGlow(view.glow or (self.matchGlow and "gold") or nil)
     -- The keep-alive check flashes the icon until it's answered.
     if (view.flash == true) ~= (self.glow.flashing == true) then
         self.glow:Flash(view.flash == true)
@@ -2031,6 +2748,19 @@ function Button:Update(view)
     self:refreshDrawer()
     self:freshQuickChoices()
     self:refreshWho()
+end
+
+-- One pulse of the icon's glow, whatever it's glowing (a listing the
+-- player said they're available for). `pulses` counts them.
+function Button:Pulse()
+    self.pulses = (self.pulses or 0) + 1
+    if self.glow ~= nil then
+        if self.glow.color == nil and not self:DrawerOpen() then
+            self.matchGlow = true
+            self.glow:SetGlow("gold")
+        end
+        self.glow:Pulse()
+    end
 end
 
 -- The rest --------------------------------------------------------------------------
