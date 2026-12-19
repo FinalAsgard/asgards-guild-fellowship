@@ -100,11 +100,20 @@ function Swap:Kicked(now)
     end
 end
 
--- The game refused the Kick: it's usable again.
+-- The game refused the Kick: it's usable again. The swap stays under way
+-- (Pending), so the leader removing them by hand still ends on Invite.
 function Swap:KickFailed()
     if self.prompt ~= nil then
         self.prompt.kickedAt = nil
+        self.prompt.kickTried = true
     end
+end
+
+-- Whether the leader has started removing the old character (a Kick went
+-- through, or was tried): the prompt outlasts a party of two going solo.
+function Swap:Pending()
+    local prompt = self.prompt
+    return prompt ~= nil and (prompt.kickedAt ~= nil or prompt.kickTried == true)
 end
 
 -- The leader's Invite went through: done.

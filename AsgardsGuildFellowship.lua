@@ -3089,7 +3089,7 @@ if clientProfile.supported then
         if client:IsInGroup() then
             return client:IsGroupLeader() == true
         end
-        return prompt ~= nil and prompt.kickedAt ~= nil
+        return prompt ~= nil and prompt == lfgJoin.swap:Prompt() and lfgJoin.swap:Pending()
     end
     -- The drawer's prompt, for the group's leader only, or nil.
     function lfgJoin.swapFacts()
@@ -3121,6 +3121,7 @@ if clientProfile.supported then
         else
             -- Best guess: the game lets the leader's click remove them. If it
             -- doesn't, Kick stays, and the leader can do it themselves.
+            swap:KickFailed()
             rosterController:Print("The game didn't let the add-on remove " .. tostring(prompt.old.name) ..
                 ". Remove them from the group yourself, then press Invite.")
         end
@@ -4180,7 +4181,7 @@ if clientProfile.supported then
         -- Out of the group: nothing to swap, unless the leader's Kick just
         -- emptied a party of two and Invite is still to come.
         local prompt = lfgJoin.swap:Prompt() or {}
-        if not inGroup and not prompt.standIn and prompt.kickedAt == nil then
+        if not inGroup and not prompt.standIn and not lfgJoin.swap:Pending() then
             lfgJoin.swap:Forget()
         end
         local leaderKey

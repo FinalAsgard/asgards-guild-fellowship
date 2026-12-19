@@ -2868,6 +2868,42 @@ test.test("Forever Swap: with the old character gone, Invite is lit; a refused k
     test.assertEqual(false, button.swapInviteButton.active)
 end)
 
+test.test("Forever Swap: a refused kick in a party of two still ends on Invite once the leader removes them", function()
+    local tool, addon = login(fixtures.newChannel(), "Tool Box")
+    zapIsHammersAlt(addon)
+    local button = addon.lfgButton
+    local invited = {}
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) table.insert(invited, name) end }
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+
+    -- Quietly kept, then removed by hand: the party of two is gone, the
+    -- prompt isn't, and Invite is lit.
+    tool.environment.UninviteUnit = function() end
+    click(button.kickButton)
+    fixtures.runTimers(tool, addon.LfgSwap.KICK_DELAY)
+    test.assertContains(table.concat(tool.messages, "\n"), "Hammer is still in the group")
+    partyUp(tool, { "Tool Box" }, "Tool Box")
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertFalse(button.kickButton.shown)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+    click(button.swapInviteButton)
+    test.assertEqual("Zap Arcane", invited[1])
+
+    -- The same after a kick the game refused outright.
+    partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    offline(tool, "Hammer Smith")
+    online(tool, "Zap Arcane")
+    click(button.swapButton)
+    tool.environment.UninviteUnit = function() error("blocked") end
+    click(button.kickButton)
+    partyUp(tool, { "Tool Box" }, "Tool Box")
+    test.assertEqual("swap", button.view.top.kind)
+    test.assertTrue(button.swapInviteButton.active ~= false)
+end)
+
 test.test("Forever Swap: only the group's leader is asked, and the new one when the leader switched", function()
     local tool, addon = login(fixtures.newChannel(), "Tool Box")
     zapIsHammersAlt(addon)
