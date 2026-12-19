@@ -86,16 +86,17 @@ local LfgProtocol = {
     -- { v, t, g? }: the sender's availability ended.
     TYPE_AVAILABLE_END = "lfg-avail-end",
     -- The AGF invite (LfgInvite). { v, t, d = the dungeon's name, n = the
-    -- character invited, r = the role?, lo, hi = the dungeon's levels? }:
+    -- character invited, r = the role?, lo, hi = the dungeon's levels?, i =
+    -- the invite's number, echoed by its answer or hold }:
     -- whispered by a leader to an available player's online character. An
     -- add-on that doesn't know the type ignores it.
     TYPE_INVITE = "lfg-invite",
-    -- { v, t, a = one of INVITE_ANSWERS, n = the character invited }:
+    -- { v, t, a = one of INVITE_ANSWERS, n = the character invited, i? }:
     -- whispered back to the leader.
     TYPE_INVITE_ANSWER = "lfg-invite-answer",
     INVITE_ANSWERS = { accepted = true, declined = true },
     -- { v, t, n = the character invited, a = the alt they're logging over
-    -- to, r = its role?, c = its class token?, l = its level? }: whispered
+    -- to, r = its role?, c = its class token?, l = its level?, i? }: whispered
     -- back to the leader for Accept on an alt. The leader holds the slot
     -- for the alt (a listing's member with h = true) until it arrives.
     TYPE_HOLD = "lfg-hold",
@@ -202,13 +203,31 @@ local function isNames(list)
     return true
 end
 
--- A run's range: "all", a highest dungeon level, or 1 to MOST_DUNGEONS
--- dungeon ids.
+-- A dungeon id: the Dungeon Finder's number, or the static table's text.
+local function isDungeonId(value)
+    return isShortText(value) or isCount(value, 1, math.huge)
+end
+
+-- 1 to MOST_DUNGEONS dungeon ids.
+local function isDungeonIds(list)
+    if type(list) ~= "table" or list[1] == nil or #list > LfgProtocol.MOST_DUNGEONS then
+        return false
+    end
+    local index
+    for index = 1, #list do
+        if not isDungeonId(list[index]) then
+            return false
+        end
+    end
+    return true
+end
+
+-- A run's range: "all", a highest dungeon level, or dungeon ids.
 local function isRunRange(range)
     if range == "all" or isLevel(range) then
         return true
     end
-    return type(range) == "table" and range[1] ~= nil and #range <= LfgProtocol.MOST_DUNGEONS and isNames(range)
+    return isDungeonIds(range)
 end
 
 local CHECKS = {
@@ -238,7 +257,7 @@ local CHECKS = {
             return false
         end
         -- A run's chosen dungeon, by id.
-        if message.cd ~= nil and (message.k ~= "run" or not isShortText(message.cd)) then
+        if message.cd ~= nil and (message.k ~= "run" or not isDungeonId(message.cd)) then
             return false
         end
         return isCount(message.x, 1, LfgProtocol.MOST_PLAYERS) and isCount(message.s, 1, message.x)
@@ -262,7 +281,7 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_ASK] = function(message)
         return (message.r == nil or ROLES[message.r] == true) and isLevel(message.l)
-            and (message.d == nil or isShortText(message.d))
+            and (message.d == nil or isDungeonId(message.d))
             and (message.c == nil or isShortText(message.c))
             and (message.g == nil or isShortText(message.g))
     end,
@@ -321,9 +340,7 @@ local CHECKS = {
                 return false
             end
         else
-            if type(message.d) ~= "table" or message.d[1] == nil or #message.d > LfgProtocol.MOST_DUNGEONS
-                or not isNames(message.d)
-            then
+            if not isDungeonIds(message.d) then
                 return false
             end
         end
@@ -339,14 +356,16 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_INVITE] = function(message)
         return isShortText(message.d) and isShortText(message.n) and (message.r == nil or ROLES[message.r] == true)
-            and isRange(message)
+            and isRange(message) and (message.i == nil or isLevel(message.i))
     end,
     [LfgProtocol.TYPE_INVITE_ANSWER] = function(message)
         return LfgProtocol.INVITE_ANSWERS[message.a] == true and isShortText(message.n)
+            and (message.i == nil or isLevel(message.i))
     end,
     [LfgProtocol.TYPE_HOLD] = function(message)
         return isShortText(message.n) and isShortText(message.a) and (message.r == nil or ROLES[message.r] == true)
             and (message.c == nil or isShortText(message.c)) and (message.l == nil or isLevel(message.l))
+            and (message.i == nil or isLevel(message.i))
     end,
     [LfgProtocol.TYPE_RELEASE] = function(message)
         return isShortText(message.a)
@@ -408,22 +427,24 @@ function LfgProtocol.Answer(answer)
 end
 
 -- The AGF invite to join `dungeon` (its name) as character `name`, in
--- `role` (or nil), with the dungeon's levels (`low` and `high`, or nil).
-function LfgProtocol.Invite(dungeon, name, role, low, high)
+-- `role` (or nil), with the dungeon's levels (`low` and `high`, or nil);
+-- `id` numbers it, so its answer can't be taken for a later one's.
+function LfgProtocol.Invite(dungeon, name, role, low, high, id)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE, d = dungeon, n = name, r = role, lo = low,
-        hi = high }
+        hi = high, i = id }
 end
 
--- The invited player's `answer` (accepted or declined) for character `name`.
-function LfgProtocol.InviteAnswer(answer, name)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE_ANSWER, a = answer, n = name }
+-- The invited player's `answer` (accepted or declined) for character
+-- `name`, to the invite numbered `id`.
+function LfgProtocol.InviteAnswer(answer, name, id)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE_ANSWER, a = answer, n = name, i = id }
 end
 
--- Accept on an alt: the invite for character `name` taken by `alt` ({
--- name, role?, classToken?, level? }).
-function LfgProtocol.Hold(name, alt)
+-- Accept on an alt: the invite (numbered `id`) for character `name` taken
+-- by `alt` ({ name, role?, classToken?, level? }).
+function LfgProtocol.Hold(name, alt, id)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_HOLD, n = name, a = alt.name, r = alt.role,
-        c = alt.classToken, l = alt.level }
+        c = alt.classToken, l = alt.level, i = id }
 end
 
 -- The slot held for `alt` (its name) was reopened.

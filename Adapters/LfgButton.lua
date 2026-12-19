@@ -463,9 +463,15 @@ function Button:buildDrawer()
     end)
     self.stopAvailableButton:SetPoint("RIGHT", drawer.availableStrip, "RIGHT", -Theme.SPACING.xs, 0)
     ui:Hint(self.stopAvailableButton, "Guildmates stop seeing you as available.")
+    -- The pencil: the form again, filled in, to change what's posted.
+    self.editAvailableButton = ui:IconButton(drawer.availableStrip, Theme.TEXTURES.pencil, 18, function()
+        owner:OpenAvailable()
+    end)
+    self.editAvailableButton:SetPoint("RIGHT", self.stopAvailableButton, "LEFT", -Theme.SPACING.xs, 0)
+    ui:Hint(self.editAvailableButton, "Change what you're available for")
     drawer.availableText = ui:Text(drawer.availableStrip, "", "regular", "small", "text")
     drawer.availableText:SetPoint("LEFT", drawer.availableStrip, "LEFT", Theme.SPACING.s, 0)
-    drawer.availableText:SetPoint("RIGHT", self.stopAvailableButton, "LEFT", -Theme.SPACING.xs, 0)
+    drawer.availableText:SetPoint("RIGHT", self.editAvailableButton, "LEFT", -Theme.SPACING.xs, 0)
     drawer.availableText:SetJustifyH("LEFT")
     drawer.availableText:SetWordWrap(false)
     drawer.availableStrip:Hide()
@@ -765,6 +771,19 @@ function Button:buildDrawer()
     self.nudgeAskButton = ui:Button(drawer, "Ask to join", "primary", function(button)
         local listing, role = button.listing, button.role
         if not listing then
+            return
+        end
+        -- An open run: any dungeon, or one of its own, as on its card.
+        local dungeons = listing.acceptsAsk and listing.kind == "run" and owner.options.askDungeons
+            and owner.options.askDungeons(listing) or {}
+        if dungeons[1] ~= nil then
+            owner.menu:Open(button, addon.LfgRun.AskItems(dungeons, function(dungeon)
+                owner:CloseDrawer(true)
+                owner.options.onAsk(listing, nil, dungeon)
+                if owner.options.onNudgeDone ~= nil then
+                    owner.options.onNudgeDone()
+                end
+            end))
             return
         end
         owner:CloseDrawer(true)
@@ -2126,6 +2145,7 @@ function Button:OpenQuickStart()
     if self.drawer == nil then
         return
     end
+    self:CloseAvailable()
     local quick = self:quickStartPanel()
     self.quickChoices = self.options.quickStart and self.options.quickStart() or {}
     self.quickSharing = self.options.sharing and self.options.sharing() or nil
@@ -2634,6 +2654,11 @@ function Button:OpenDrawer()
         return
     end
     self.drawerOpen = true
+    -- Seen: a matching group's glow goes.
+    if self.matchGlow then
+        self.matchGlow = nil
+        self.glow:SetGlow(self.view and self.view.glow or nil)
+    end
     self:anchorDrawer()
     self:refreshDrawer()
     self.drawer:Show()
@@ -2689,7 +2714,9 @@ function Button:Update(view)
     end
     self.count:SetCount(view.count)
     self.count:SetMuted(view.countMuted == true)
-    self.glow:SetGlow(view.glow)
+    -- A group matching the player's availability glows until the drawer
+    -- opens, even where the usual glow is off.
+    self.glow:SetGlow(view.glow or (self.matchGlow and "gold") or nil)
     -- The keep-alive check flashes the icon until it's answered.
     if (view.flash == true) ~= (self.glow.flashing == true) then
         self.glow:Flash(view.flash == true)
@@ -2710,6 +2737,10 @@ end
 function Button:Pulse()
     self.pulses = (self.pulses or 0) + 1
     if self.glow ~= nil then
+        if self.glow.color == nil and not self:DrawerOpen() then
+            self.matchGlow = true
+            self.glow:SetGlow("gold")
+        end
         self.glow:Pulse()
     end
 end

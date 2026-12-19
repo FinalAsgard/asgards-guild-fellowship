@@ -66,7 +66,7 @@ function LfgDemand.Lines(inputs)
     local index
     for index = 1, #heard do
         local entry = heard[index]
-        local player = entry.player or entry.key
+        local player = addon.LfgUpFor.PlayerOf(entry, partition)
         if player ~= selfPlayer and not seen[player] then
             seen[player] = true
             local named = {}
@@ -74,7 +74,7 @@ function LfgDemand.Lines(inputs)
             for position = 1, #(entry.dungeons or {}) do
                 named[entry.dungeons[position]] = true
             end
-            table.insert(players, { entry = entry, named = named,
+            table.insert(players, { entry = entry, player = player, named = named,
                 characters = addon.LfgUpFor.Characters(inputs, entry) })
         end
     end
@@ -83,6 +83,7 @@ function LfgDemand.Lines(inputs)
     for index = 1, #catalog.dungeons do
         local dungeon = catalog.dungeons[index]
         local covers = {}
+        local here = {}
         local roles = { tank = false, healer = false, dps = false }
         local position
         for position = 1, #players do
@@ -102,17 +103,18 @@ function LfgDemand.Lines(inputs)
             end
             if player.named[dungeon.id] or (player.entry.anything and inRange) then
                 table.insert(covers, cover)
+                here[player.player] = true
                 local _, name
                 for _, name in ipairs(LfgDemand.ROLES) do
                     roles[name] = roles[name] or cover[name] == true
                 end
             end
         end
-        -- Runners whose run covers it, apart from the players.
+        -- Runners whose run covers it, apart from the players up for it.
         local runners = 0
         for position = 1, #(inputs.runners or {}) do
             local runner = inputs.runners[position]
-            if runner.covers[dungeon.id] and runner.player ~= selfPlayer and not seen[runner.player] then
+            if runner.covers[dungeon.id] and runner.player ~= selfPlayer and not here[runner.player] then
                 runners = runners + 1
             end
         end

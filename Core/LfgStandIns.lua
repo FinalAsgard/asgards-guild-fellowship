@@ -201,8 +201,8 @@ function LfgStandIns.Availabilities(level, dungeons, listed)
 end
 
 -- A willing stand-in's alts, for LfgUpFor (`entry` as LfgAvailability's
--- Heard holds it): a tank a level up, who fits, and a healer 15 levels up,
--- who doesn't. None for anyone else.
+-- Heard holds it): a tank a level down, who fits (even at the level cap),
+-- and a healer 15 levels up, who doesn't. None for anyone else.
 function LfgStandIns.Alts(entry)
     if type(entry) ~= "table" or not entry.alts or not LfgStandIns.IsStandIn(entry.key) then
         return {}
@@ -211,7 +211,7 @@ function LfgStandIns.Alts(entry)
     local name = entry.name or "Stand-in"
     return {
         { key = entry.key .. "alt1", name = name .. "alt", whisper = name .. "alt-StandIn", class = "WARRIOR",
-            level = level + 1, roles = { "tank", "dps" } },
+            level = math.max(1, level - 1), roles = { "tank", "dps" } },
         { key = entry.key .. "alt2", name = name .. "heals", whisper = name .. "heals-StandIn", class = "PRIEST",
             level = level + 15, roles = { "healer" } },
     }

@@ -3154,7 +3154,7 @@ local function holdForZap()
     test.assertEqual(nil, button.menu.rows[2] and button.menu.rows[2].shown and button.menu.rows[2].label.text)
     click(button.menu.rows[1])
     test.assertFalse(button.view.top.kind == "invite")
-    test.assertContains(table.concat(hammer.messages, "\n"), "logging over to Zap Arcane")
+    test.assertContains(table.concat(hammer.messages, "\n"), "to hold your slot while you log over to Zap Arcane")
     fixtures.deliver(channel)
     return channel, tool, toolAddon, zap, zapAddon
 end

@@ -25,7 +25,7 @@ local Invites = {}
 Invites.__index = Invites
 
 function LfgInvite.Create()
-    return setmetatable({ sent = {}, prompt = nil, holds = {} }, Invites)
+    return setmetatable({ sent = {}, prompt = nil, holds = {}, count = 0 }, Invites)
 end
 
 local function roleLabel(role)
@@ -59,10 +59,19 @@ function LfgInvite.ArrivalText(hold)
     return tostring(hold.alt) .. " is here \226\128\148 Invite?"
 end
 
--- The leader's note when a hold runs out.
+-- The leader's note when a hold runs out: the alt didn't log in, or (once
+-- it had) didn't join.
 function LfgInvite.ExpiredText(hold)
-    return tostring(hold.alt) .. " didn't log in within " .. math.floor(LfgInvite.HOLD_SECONDS / 60) ..
+    local missed = hold.arrivedAt ~= nil and " didn't join within " or " didn't log in within "
+    return tostring(hold.alt) .. missed .. math.floor(LfgInvite.HOLD_SECONDS / 60) ..
         " minutes, so their slot is open again."
+end
+
+-- Whether `alt` ({ level, role }) fits `prompt`'s role and levels.
+local function fits(alt, prompt)
+    return type(alt.level) == "number" and (prompt.minLevel == nil or alt.level >= prompt.minLevel)
+        and (prompt.maxLevel == nil or alt.level <= prompt.maxLevel)
+        and (prompt.role == nil or alt.role == prompt.role)
 end
 
 -- Accept on an alt's choices: the `alts` ({ name, level, roles?, ... })
@@ -94,18 +103,22 @@ end
 -- that's online, which hears it; to = its full name, to whisper; name =
 -- the character asked for; whisper = that character's full name, for the
 -- game's invite; class?; level?; role?; dungeon = the dungeon's name }) at
--- `now`. A new invite to the same player replaces the last. Returns the
--- message to whisper to `invite.to`.
+-- `now`. A new invite to the same player replaces the last, and an answer
+-- to the last is then ignored. Returns the message to whisper to
+-- `invite.to`.
 function Invites:Send(invite, now)
     local kept = {}
     local name, value
     for name, value in pairs(invite) do
         kept[name] = value
     end
+    self.count = self.count + 1
+    kept.id = self.count
     kept.state = LfgInvite.SENT
     kept.sentAt = now
     self.sent[invite.from] = kept
-    return addon.LfgProtocol.Invite(invite.dungeon, invite.name, invite.role, invite.minLevel, invite.maxLevel)
+    return addon.LfgProtocol.Invite(invite.dungeon, invite.name, invite.role, invite.minLevel, invite.maxLevel,
+        kept.id)
 end
 
 -- Leader: the invite waiting on the player whose online character is
@@ -121,11 +134,11 @@ end
 
 -- Leader: `from` answered (`message`, an LfgProtocol invite answer) at
 -- `now`. Returns the invite, with its state ACCEPTED or DECLINED, and
--- forgets it; nil when nothing waits on them or it names another
--- character.
+-- forgets it; nil when nothing waits on them or it answers another
+-- invite.
 function Invites:OnAnswer(from, message, now)
     local invite = self:Sent(from, now)
-    if invite == nil or message.n ~= invite.name then
+    if invite == nil or message.n ~= invite.name or message.i ~= invite.id then
         return nil
     end
     self.sent[from] = nil
@@ -138,8 +151,16 @@ end
 -- any invite still waiting. Returns the prompt.
 function Invites:OnInvite(message, from, sender, leader, now)
     self.prompt = { from = from, sender = sender, leader = leader, dungeon = message.d, character = message.n,
-        role = message.r, minLevel = message.lo, maxLevel = message.hi, receivedAt = now }
+        role = message.r, minLevel = message.lo, maxLevel = message.hi, id = message.i, receivedAt = now }
     return self.prompt
+end
+
+-- Invited player: an answer to `prompt` that couldn't be sent leaves it
+-- waiting again, unless another invite came since.
+function Invites:Restore(prompt)
+    if self.prompt == nil then
+        self.prompt = prompt
+    end
 end
 
 -- Invited player: the invite waiting for an answer, or nil (one left too
@@ -165,29 +186,30 @@ function Invites:Answer(answer)
     end
     self.prompt = nil
     local reply = answer == LfgInvite.ACCEPTED and LfgInvite.ACCEPTED or LfgInvite.DECLINED
-    return prompt, addon.LfgProtocol.InviteAnswer(reply, prompt.character)
+    return prompt, addon.LfgProtocol.InviteAnswer(reply, prompt.character, prompt.id)
 end
 
 -- Invited player: Accept on an alt, logging over to `alt` (one of
 -- AltChoices'). Returns the prompt and the hold message to whisper to its
--- `sender`, or nil when nothing waits.
+-- `sender`, or nil when nothing waits or `alt` doesn't fit it (a menu left
+-- open from an earlier invite), which leaves the prompt waiting.
 function Invites:AnswerAlt(alt)
     local prompt = self.prompt
-    if prompt == nil or type(alt) ~= "table" or alt.name == nil then
+    if prompt == nil or type(alt) ~= "table" or alt.name == nil or not fits(alt, prompt) then
         return nil
     end
     self.prompt = nil
-    return prompt, addon.LfgProtocol.Hold(prompt.character, { name = alt.name, role = alt.role or prompt.role,
-        classToken = alt.classToken, level = alt.level })
+    return prompt, addon.LfgProtocol.Hold(prompt.character, { name = alt.name, role = prompt.role,
+        classToken = alt.classToken, level = alt.level }, prompt.id)
 end
 
 -- Leader: `from` took the invite on an alt (`message`, an LfgProtocol
 -- hold) at `now`. The slot is held for the alt: returns the hold (the
 -- invite's fields, with alt, role, class, level and heldAt), or nil when
--- nothing waits on them or it names another character.
+-- nothing waits on them or it's for another invite.
 function Invites:OnHold(from, message, now)
     local invite = self:Sent(from, now)
-    if invite == nil or message.n ~= invite.name then
+    if invite == nil or message.n ~= invite.name or message.i ~= invite.id then
         return nil
     end
     self.sent[from] = nil
@@ -258,6 +280,12 @@ function Invites:ClearHolds()
     self.holds = {}
 end
 
+-- Leader: forgets every invite still waiting (the listing ended), so a
+-- late answer can't land on the next listing.
+function Invites:ClearSent()
+    self.sent = {}
+end
+
 -- Leader: `alt` logged in at `now`. Returns its hold, or nil.
 function Invites:Arrived(alt, now)
     local hold = self:Hold(alt)
@@ -267,8 +295,19 @@ function Invites:Arrived(alt, now)
     return hold
 end
 
+-- Leader: `alt` logged out; its slot stays held, and its next login starts
+-- the wait again. Returns its hold, or nil.
+function Invites:Left(alt)
+    local hold = self:Hold(alt)
+    if hold ~= nil then
+        hold.arrivedAt, hold.invitedAt = nil, nil
+    end
+    return hold
+end
+
 -- Leader: the hold whose alt logged in at least ARRIVAL_SECONDS before
--- `now` and isn't invited yet, for "<Alt> is here — Invite?", or nil.
+-- `now` and isn't invited yet, for "<Alt> is here — Invite?", or nil (one
+-- run out isn't, though it's still to be reopened).
 function Invites:Arrival(now)
     local holds = self:Holds()
     local index
@@ -276,6 +315,7 @@ function Invites:Arrival(now)
         local hold = holds[index]
         if hold.arrivedAt ~= nil and hold.invitedAt == nil and type(now) == "number"
             and now - hold.arrivedAt >= LfgInvite.ARRIVAL_SECONDS
+            and now - hold.heldAt < LfgInvite.HOLD_SECONDS
         then
             return hold
         end

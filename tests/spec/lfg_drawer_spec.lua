@@ -16,6 +16,19 @@ local function groups(...)
     return { relevant = { ... }, alts = {}, other = {} }
 end
 
+test.test("lfg drawer model: the still-available check glows and flashes, for a solo lister too", function()
+    local Model = newModel()
+    local model = Model.Create()
+    local check = { text = "Still available?" }
+    local view = model:Update({ groups = groups(), availableCheck = check })
+    test.assertEqual("gold", view.glow)
+    test.assertTrue(view.flash)
+    test.assertEqual(Model.AVAILABLE_CHECK, view.top.kind)
+    view = model:Update({ groups = groups(), availableCheck = check, party = { solo = true, size = 1 } })
+    test.assertEqual("gold", view.glow)
+    test.assertEqual(Model.AVAILABLE_CHECK, view.top.kind)
+end)
+
 test.test("lfg drawer model: the count is the relevant groups, in a party too", function()
     local model = newModel().Create()
 
@@ -1586,7 +1599,10 @@ end
 local function postAvailable(addon, anything)
     local button = addon.lfgButton
     button:OpenDrawer()
-    press(button.availableButton)
+    -- I'm available, or once posted, the strip's pencil.
+    local opener = button.availableButton.shown and button.availableButton or button.editAvailableButton
+    test.assertTrue(opener.shown and button.drawer.shown, "a visible way into the form")
+    press(opener)
     test.assertTrue(button:AvailableOpen())
     local form = button.availableForm
     if anything then
@@ -1749,9 +1765,12 @@ test.test("Forever a group you're available for pulses and prints once, even wit
 
     -- Available for Stratholme: Tool's new listing pulses and prints once.
     postAvailable(addon)
+    addon.lfgButton:CloseDrawer()
     toolLists(tool)
     fixtures.deliver(channel)
     test.assertEqual(1, addon.lfgButton.pulses)
+    test.assertEqual("gold", addon.lfgButton.glow.color, "it glows, so the pulse shows")
+    test.assertTrue(addon.lfgButton.glow.texture.shown)
     local printed = table.concat(hammer.messages, "\n")
     test.assertContains(printed, "group for Stratholme is looking, and you're available for it.")
     local lines = #hammer.messages

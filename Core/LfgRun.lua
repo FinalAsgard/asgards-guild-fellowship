@@ -25,6 +25,7 @@ local LfgRun = {
     TOP_LEVELS = { forever = 60 },
     ALL_TEXT = "All dungeons",
     NO_DUNGEONS = "pick a dungeon you're far enough above",
+    TOO_MANY = "pick 20 dungeons or fewer, or use Up to a level",
 }
 addon.LfgRun = LfgRun
 
@@ -72,7 +73,9 @@ local function isIds(list)
     end
     local index
     for index = 1, #list do
-        if type(list[index]) ~= "string" or list[index] == "" then
+        -- The Dungeon Finder's ids are numbers, the static table's text.
+        local id = list[index]
+        if (type(id) ~= "string" or id == "") and type(id) ~= "number" then
             return false
         end
     end
@@ -179,6 +182,10 @@ function LfgRun.Purpose(clientId, level, choice, catalog)
         if not isIds(choice.dungeons) then
             return nil, LfgRun.NO_DUNGEONS
         end
+        -- No more than a listing carries.
+        if #choice.dungeons > addon.LfgProtocol.MOST_DUNGEONS then
+            return nil, LfgRun.TOO_MANY
+        end
         range = choice.dungeons
     else
         range = type(choice.maxLevel) == "number" and math.floor(choice.maxLevel) or LfgRun.DefaultMaxLevel(level)
@@ -217,7 +224,7 @@ LfgRun.ANY_PICK = "any"
 -- The covered dungeon `id` from `range`, or nil when the run doesn't cover
 -- it.
 function LfgRun.Covered(range, catalog, id)
-    if type(id) ~= "string" then
+    if id == nil then
         return nil
     end
     local covered = LfgRun.Covers(range, catalog)

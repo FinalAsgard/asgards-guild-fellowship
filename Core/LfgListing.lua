@@ -265,12 +265,16 @@ end
 -- Holds a dungeon listing's slot for `hold` ({ name, role?, classToken?,
 -- level? }), a player logging over to that character: it's announced as a
 -- member marked h (logging over), so every board counts the slot filled.
--- A new hold for the same name replaces the last. True when held.
-function Listing:HoldSlot(hold)
+-- A new hold for the same name replaces the last. With `members` (the
+-- party's size), only while a seat is left. True when held.
+function Listing:HoldSlot(hold, members)
     if not self.active or self.purpose.kind ~= "dungeon" or type(hold) ~= "table" or type(hold.name) ~= "string" then
         return false
     end
     self:ReleaseSlot(hold.name)
+    if type(members) == "number" and members + #self.heldSlots >= LfgListing.PARTY_SIZE then
+        return false
+    end
     table.insert(self.heldSlots, { name = hold.name, role = hold.role, classToken = hold.classToken,
         level = hold.level })
     return true
@@ -338,7 +342,8 @@ function LfgListing.FillRoles(members, rolesFor)
     return filled
 end
 
--- Whether two run ranges are the same: equal, or the same dungeon ids.
+-- Whether two run ranges are the same: equal, or the same dungeon ids in
+-- any order.
 local function sameRange(a, b)
     if type(a) ~= "table" or type(b) ~= "table" then
         return a == b
@@ -346,13 +351,22 @@ local function sameRange(a, b)
     if #a ~= #b then
         return false
     end
+    local inA = {}
     local index
     for index = 1, #a do
-        if a[index] ~= b[index] then
+        inA[a[index]] = true
+    end
+    for index = 1, #b do
+        if not inA[b[index]] then
             return false
         end
     end
     return true
+end
+
+-- The dungeon a purpose lists, for a dungeon listing; else nil.
+local function listedDungeon(purpose)
+    return purpose.kind == "dungeon" and purpose.dungeon ~= nil and purpose.dungeon.id or nil
 end
 
 -- Changes a live listing's purpose and note. True, or false and why not.
@@ -368,6 +382,10 @@ function Listing:Update(purpose, note)
     if cleaned.kind ~= "run" or self.purpose.kind ~= "run" or not sameRange(cleaned.range, self.purpose.range) then
         self.runChosen = nil
         self.runAnswered = nil
+    end
+    -- Slots held for another dungeon reopen.
+    if listedDungeon(cleaned) == nil or listedDungeon(cleaned) ~= listedDungeon(self.purpose) then
+        self.heldSlots = {}
     end
     self.purpose = cleaned
     self.note = cleanNote(note)

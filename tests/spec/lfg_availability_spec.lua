@@ -184,7 +184,10 @@ test.test("lfg availability: its messages are checked, and bad shapes or other v
     test.assertFalse(valid({ an = false }))
     test.assertFalse(valid({ d = {} }))
     test.assertFalse(valid({ d = "dm" }))
-    test.assertFalse(valid({ d = { "dm", 4 } }))
+    test.assertTrue(valid({ d = { 798, 1001 } }), "the Dungeon Finder's ids are numbers")
+    test.assertFalse(valid({ d = { "dm", 0 } }))
+    test.assertFalse(valid({ d = { "dm", 4.5 } }))
+    test.assertFalse(valid({ d = { "dm", true } }))
     local many = {}
     local index
     for index = 1, Protocol.MOST_DUNGEONS + 1 do

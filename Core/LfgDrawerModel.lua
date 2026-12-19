@@ -278,7 +278,7 @@ function Model:Update(facts)
         or facts.arrival ~= nil
     then
         glow = "orange"
-    elseif facts.check ~= nil then
+    elseif facts.check ~= nil or (facts.availableCheck ~= nil and not inParty) then
         glow = "gold"
     elseif not hidden and next(self.unseen) ~= nil then
         glow = "gold"
@@ -298,7 +298,7 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.ARRIVAL, arrival = facts.arrival }
     elseif facts.check ~= nil and facts.party ~= nil then
         top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
-    elseif facts.availableCheck ~= nil and facts.party == nil then
+    elseif facts.availableCheck ~= nil and not inParty then
         top = { kind = LfgDrawerModel.AVAILABLE_CHECK, check = facts.availableCheck }
     elseif facts.runChoice ~= nil then
         top = { kind = LfgDrawerModel.RUN_CHOICE, runChoice = facts.runChoice }
@@ -338,7 +338,7 @@ function Model:Update(facts)
     local party = facts.party
     local full = party ~= nil and party.solo ~= true and type(party.size) == "number"
         and type(party.maxSize) == "number" and party.size >= party.maxSize
-    local flash = facts.check ~= nil or (facts.availableCheck ~= nil and facts.party == nil)
+    local flash = facts.check ~= nil or (facts.availableCheck ~= nil and not inParty)
     return { count = #relevant, countMuted = full or nil, glow = glow, flash = flash or nil,
         fresh = fresh, top = top, cards = cards, sections = sections,
         requests = facts.requests or {} }

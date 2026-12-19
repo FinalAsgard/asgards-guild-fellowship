@@ -190,6 +190,60 @@ test.test("lfg invite: the leader can reopen a held slot", function()
     test.assertEqual(nil, leader:Hold("Ember"))
 end)
 
+test.test("lfg invite: an answer to an earlier invite isn't taken for the one that replaced it", function()
+    local Invite = load().LfgInvite
+    local leader, player = Invite.Create(), Invite.Create()
+    player:OnInvite(leader:Send(strat58(), 100), "tool", "Tool-Camelot", "Tool", 100)
+    local _, tankAnswer = player:Answer(Invite.ACCEPTED)
+    local healer = strat58()
+    healer.role = "healer"
+    player:OnInvite(leader:Send(healer, 105), "tool", "Tool-Camelot", "Tool", 105)
+    test.assertEqual(nil, leader:OnAnswer("bolt", tankAnswer, 110), "the tank answer")
+    test.assertEqual("healer", leader:Sent("bolt", 110).role, "the healer invite still waits")
+    local _, healerHold = player:AnswerAlt({ name = "Mend", level = 59, role = "healer" })
+    test.assertEqual("healer", leader:OnHold("bolt", healerHold, 111).role)
+end)
+
+test.test("lfg invite: an alt that doesn't fit the invite is refused, and the invite waits", function()
+    local Invite = load().LfgInvite
+    local leader, player = Invite.Create(), Invite.Create()
+    player:OnInvite(leader:Send(strat58(), 100), "tool", "Tool-Camelot", "Tool", 100)
+    test.assertEqual(nil, player:AnswerAlt({ name = "Mend", level = 59, role = "healer" }), "another role")
+    test.assertEqual(nil, player:AnswerAlt({ name = "Sprout", level = 30, role = "tank" }), "out of range")
+    test.assertTrue(player:Prompt(101) ~= nil)
+end)
+
+test.test("lfg invite: an answer that couldn't be sent leaves the invite waiting", function()
+    local Invite = load().LfgInvite
+    local leader, player = Invite.Create(), Invite.Create()
+    player:OnInvite(leader:Send(strat58(), 100), "tool", "Tool-Camelot", "Tool", 100)
+    local prompt = player:Answer(Invite.ACCEPTED)
+    player:Restore(prompt)
+    test.assertEqual(prompt, player:Prompt(101))
+    -- Not over a newer invite.
+    player:Answer(Invite.ACCEPTED)
+    local newer = player:OnInvite(leader:Send(strat58(), 102), "tool", "Tool-Camelot", "Tool", 102)
+    player:Restore(prompt)
+    test.assertEqual(newer, player:Prompt(103))
+end)
+
+test.test("lfg invite: an alt that logs out waits again, and a run-out hold isn't offered", function()
+    local Invite = load().LfgInvite
+    local leader = Invite.Create()
+    leader:AddHold({ alt = "Ember", role = "tank" }, 100)
+    leader:Arrived("Ember", 110)
+    leader:Left("Ember")
+    test.assertEqual(nil, leader:Arrival(200), "logged out")
+    test.assertTrue(leader:Hold("Ember") ~= nil, "still held")
+    leader:Arrived("Ember", 250)
+    test.assertEqual(nil, leader:Arrival(254))
+    test.assertEqual("Ember", leader:Arrival(255).alt)
+    test.assertEqual(nil, leader:Arrival(100 + Invite.HOLD_SECONDS), "run out")
+    -- Here, but never joined: said so.
+    test.assertEqual("Ember didn't join within 5 minutes, so their slot is open again.",
+        Invite.ExpiredText(leader:Expired(100 + Invite.HOLD_SECONDS)[1]))
+end)
+
 test.test("lfg invite: hold and release are versioned messages; bad shapes are dropped", function()
     local Protocol = load().LfgProtocol
     test.assertTrue(Protocol.IsValid(Protocol.Hold("Hammer", { name = "Ember" })))

@@ -124,8 +124,12 @@ test.test("lfg run: the listing's run kind has a runner and 4 passenger seats, n
     message.rr = nil
     test.assertFalse(addon.LfgProtocol.IsValid(message))
     test.assertEqual("bad run", addon.LfgProtocol.Problem(message))
-    message.rr = { "dm", 3 }
+    message.rr = { "dm", 3.5 }
     test.assertFalse(addon.LfgProtocol.IsValid(message))
+    message.rr = { 798, 1001 }
+    message.cd = 798
+    test.assertTrue(addon.LfgProtocol.IsValid(message), "the Dungeon Finder's ids are numbers")
+    message.cd = nil
     message.rr = "all"
     test.assertTrue(addon.LfgProtocol.IsValid(message))
     message.k, message.rr = "other", 38
@@ -134,6 +138,15 @@ test.test("lfg run: the listing's run kind has a runner and 4 passenger seats, n
     local ok, why = Listing.Create():Start({ kind = "run", range = {}, text = "x", maxLevel = 10 }, nil, 0)
     test.assertFalse(ok)
     test.assertEqual(Run.NO_DUNGEONS, why)
+    -- No more picks than a listing carries.
+    local many = {}
+    local index
+    for index = 1, addon.LfgProtocol.MOST_DUNGEONS + 1 do
+        many[index] = "dm"
+    end
+    local none, tooMany = Run.Purpose("forever", 49, { dungeons = many }, catalog(addon))
+    test.assertEqual(nil, none)
+    test.assertEqual(Run.TOO_MANY, tooMany)
 end)
 
 test.test("lfg run: anyone below the highest dungeon it covers fits a run, whatever their roles", function()
@@ -178,8 +191,10 @@ test.test("lfg run: a passenger may name one of an open run's dungeons they're b
     local ask = Protocol.Ask(nil, 20, "MAGE", nil, "dm")
     test.assertEqual("dm", ask.d)
     test.assertTrue(Protocol.IsValid(ask))
-    ask.d = 3
+    ask.d = 0
     test.assertFalse(Protocol.IsValid(ask))
+    ask.d = 798
+    test.assertTrue(Protocol.IsValid(ask), "the Dungeon Finder's ids are numbers")
     test.assertTrue(Protocol.IsValid(Protocol.Ask(nil, 20, "MAGE")))
 end)
 
@@ -229,13 +244,16 @@ test.test("lfg run: on the first passenger the runner chooses a dungeon, seeing 
     test.assertEqual("dm", board:Get("tool", 0).runChosen)
     test.assertEqual("Run (no XP): The Deadmines", Listing.Label(fields.k, fields.p))
     -- Only a run carries a chosen dungeon, and it must be an id.
-    message.cd = 7
+    message.cd = 7.5
     test.assertEqual("bad chosen", addon.LfgProtocol.Problem(message))
 
     -- Editing the note keeps the choice; a new range opens it again.
     test.assertTrue(listing:Update(Run.Purpose("forever", 49, { dungeons = { "rfc", "dm", "sfk" } }, dungeons),
         "boots"))
     test.assertEqual("dm", listing:RunChosen().id)
+    test.assertTrue(listing:Update(Run.Purpose("forever", 49, { dungeons = { "rfc", "sfk", "dm" } }, dungeons),
+        "boots"))
+    test.assertEqual("dm", listing:RunChosen().id, "the same dungeons in another order")
     test.assertTrue(listing:Update(Run.Purpose("forever", 49, {}, dungeons), nil))
     test.assertEqual(nil, listing:RunChosen())
     test.assertFalse(listing:RunAnswered())

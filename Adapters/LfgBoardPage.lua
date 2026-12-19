@@ -1051,7 +1051,9 @@ function Page:refreshDungeons()
         for index = 1, #self.draft.runDungeons do
             picked[self.draft.runDungeons[index]] = true
         end
-        local shown = #self.dungeonRows - 1
+        -- Under the Up to a level / Pick choice, with room left below for
+        -- the coverage line.
+        local shown = #self.dungeonRows - 3
         local offset = math.max(0, math.min(self.draft.offset or 0, #entries - shown))
         self.draft.offset = offset
         for index = 1, #self.dungeonRows do

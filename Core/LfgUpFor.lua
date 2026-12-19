@@ -44,12 +44,28 @@ function LfgUpFor.Runners(listings, catalog, partition)
                 end
             end
             local character = partition ~= nil and partition:GetCharacter(listing.id) or nil
-            local runner = (listing.members or {})[1] or {}
+            -- The lister's own member: a contact may list for the party's
+            -- leader, who comes first.
+            local members = listing.members or {}
+            local runner = members[1] or {}
+            local position
+            for position = 1, #members do
+                if members[position].name == listing.leader then
+                    runner = members[position]
+                end
+            end
             table.insert(runners, { key = listing.id, player = character ~= nil and character.player or listing.id,
                 name = listing.leader, class = runner.classToken, level = runner.level, covers = covers })
         end
     end
     return runners
+end
+
+-- Availability `entry`'s player as the roster stands now (a link may have
+-- moved its character since it posted), else the one it posted as.
+function LfgUpFor.PlayerOf(entry, partition)
+    local character = partition ~= nil and partition:GetCharacter(entry.key) or nil
+    return character ~= nil and character.player or entry.player or entry.key
 end
 
 -- "Up for Shadowfang Keep · 3 players".
@@ -122,7 +138,7 @@ function LfgUpFor.Characters(inputs, entry)
         }
     end
     local characters = { characterOf(entry.key, true) }
-    local player = entry.player or entry.key
+    local player = LfgUpFor.PlayerOf(entry, partition)
     local position
     if entry.alts and partition ~= nil and partition:GetCharacter(entry.key) ~= nil then
         local keys = partition:CharactersOf(player)
@@ -217,7 +233,7 @@ function LfgUpFor.Section(inputs)
     local heard = inputs.heard or {}
     for index = 1, #heard do
         local entry = heard[index]
-        local player = entry.player or entry.key
+        local player = LfgUpFor.PlayerOf(entry, partition)
         if not excluded[player] and not seen[player] then
             local characters = LfgUpFor.Characters(inputs, entry)
             local position

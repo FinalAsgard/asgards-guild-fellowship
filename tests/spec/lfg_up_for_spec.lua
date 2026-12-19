@@ -260,7 +260,9 @@ test.test("up for stand-ins: one more who named the listed dungeon, and a willin
 
     local alts = StandIns.Alts({ key = listed[#listed].key, name = "Quickstep", alts = true, level = 22 })
     test.assertEqual(2, #alts)
-    test.assertEqual(23, alts[1].level)
+    test.assertEqual(21, alts[1].level, "a level down, so it fits at the level cap too")
+    test.assertEqual(59, StandIns.Alts({ key = listed[#listed].key, name = "Quickstep", alts = true,
+        level = 60 })[1].level)
     test.assertEqual("tank", alts[1].roles[1])
     test.assertEqual(37, alts[2].level)
     -- Not willing, or not a stand-in: none.

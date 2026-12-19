@@ -826,8 +826,14 @@ test.test("Forever a Run below max level: up to level − 11 by default, or pick
     click(page.runMode.buttons[2])
     test.assertTrue(page.search.shown)
     test.assertFalse(page.runStepper.shown)
-    local deadmines
+    local rows = 0
     local _, row
+    for _, row in ipairs(page.dungeonRows) do
+        rows = rows + (row.shown and 1 or 0)
+    end
+    test.assertTrue(rows <= addon.LfgBoardPage.DUNGEON_ROWS - 3, "room left for the coverage line")
+    type_(page.search, "dead")
+    local deadmines
     for _, row in ipairs(page.dungeonRows) do
         if row.shown and row.runDungeon == "dm" then
             deadmines = row
@@ -2254,6 +2260,16 @@ test.test("roster: your logged-in character's card has role toggles for its clas
     test.assertTrue(altCard.toggles[1].shown)
     local first = altCard.toggles[1].role
     test.assertTrue(altCard.toggles[1].on)
+    -- Not until both characters' account-mates cards list each other, as
+    -- guildmates require.
+    click(altCard.toggles[1])
+    test.assertTrue(altCard.toggles[1].on, "no proof yet")
+    local proof = addon.CardStore.Create({})
+    addon.cardSync:Receive({ v = 2, t = "cards", c = {
+        proof:Write("mates", selfKey, alt, selfKey, world.now or 1),
+        proof:Write("mates", alt, selfKey, alt, world.now or 1),
+    } }, "Bolt Thrower")
+    fixtures.runTimers(world)
     click(altCard.toggles[1])
     local after = table.concat(partition:GetRoles(alt) or {}, ",")
     test.assertFalse(string.find("," .. after .. ",", "," .. first .. ",", 1, true) ~= nil, first .. " is off")
@@ -3283,6 +3299,22 @@ test.test("lfg listing: only a dungeon listing holds slots", function()
     listing:Start({ kind = "other", text = "Gold run" }, nil, 100)
     test.assertFalse(listing:HoldSlot({ name = "Ember" }))
     test.assertEqual(1, listing:Announcement({ { name = "Tool", isPlayer = true } }).s)
+end)
+
+test.test("lfg listing: a hold needs a seat left, and another dungeon reopens the held slots", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    listing:Start({ kind = "dungeon", dungeon = STRAT }, nil, 100, true)
+    test.assertTrue(listing:HoldSlot({ name = "Ember" }, 4))
+    test.assertFalse(listing:HoldSlot({ name = "Mend" }, 4), "four members and Ember's hold fill it")
+    test.assertTrue(listing:HoldSlot({ name = "Ember" }, 4), "Ember's again replaces it")
+    test.assertEqual(1, #listing:HeldSlots())
+
+    test.assertTrue(listing:Update({ kind = "dungeon", dungeon = STRAT }, "need boots"))
+    test.assertEqual(1, #listing:HeldSlots(), "a note-only edit keeps it")
+    test.assertTrue(listing:Update({ kind = "dungeon", dungeon = { id = "scholo", name = "Scholomance",
+        minLevel = 58, maxLevel = 60 } }, nil))
+    test.assertEqual(0, #listing:HeldSlots())
 end)
 
 test.test("lfg relevance: a held slot counts as filled on the board", function()

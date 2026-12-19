@@ -562,7 +562,12 @@ test.test("an alt's roles set from another character on its account reach guildm
     -- Kitt's WoW account has logged in on Kitt and Michael, and each says so.
     kitts.partition:RecordOwnCharacter(KITT, NOW - 100)
     kitts.partition:RecordOwnCharacter(MICHAEL, NOW - 50)
+    -- Until both characters' account-mates cards list each other,
+    -- guildmates would refuse it, so it isn't written.
+    test.assertEqual(nil, kitts.roster:ProfileEdit("roles", MICHAEL, "tank", KITT, NOW - 45, isOfficer))
     kitts.sync:Send({ addon.AccountMates.Publish(kitts.partition, kitts.store, MICHAEL, NOW - 50) })
+    test.assertEqual(nil, kitts.roster:ProfileEdit("roles", MICHAEL, "tank", KITT, NOW - 45, isOfficer),
+        "only Michael's card says so")
     kitts.sync:Send({ addon.AccountMates.Publish(kitts.partition, kitts.store, KITT, NOW - 40) })
     deliverAll(nodes)
 

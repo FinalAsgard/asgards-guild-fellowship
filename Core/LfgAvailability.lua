@@ -245,10 +245,11 @@ function LfgAvailability.Watch()
     return setmetatable({ seen = {} }, Watch)
 end
 
--- A listing's key: its leader and when it was first heard, the same on
--- every keep-alive.
+-- A listing's key: its leader and the instance it announces (the same
+-- after a gap that dropped it from the board), else when it was first
+-- heard (an older sender's).
 local function listingKey(listing)
-    return tostring(listing.id) .. "@" .. tostring(listing.listedAt)
+    return tostring(listing.id) .. "@" .. tostring(listing.instance or listing.listedAt)
 end
 
 -- Marks `listings` as already there (the player just became available:
