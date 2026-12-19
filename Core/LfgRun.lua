@@ -26,6 +26,7 @@ local LfgRun = {
     ALL_TEXT = "All dungeons",
     NO_DUNGEONS = "pick a dungeon you're far enough above",
     TOO_MANY = "pick 20 dungeons or fewer, or use Up to a level",
+    TOO_HIGH = "that level takes in dungeons you're not 10 levels above yet",
 }
 addon.LfgRun = LfgRun
 
@@ -193,6 +194,15 @@ function LfgRun.Purpose(clientId, level, choice, catalog)
     local covered = LfgRun.Covers(range, catalog)
     if covered[1] == nil then
         return nil, LfgRun.NO_DUNGEONS
+    end
+    -- Below the top level, only dungeons the runner is far enough above.
+    if range ~= LfgRun.ALL then
+        local index
+        for index = 1, #covered do
+            if not LfgRun.Offers(level, covered[index]) then
+                return nil, LfgRun.TOO_HIGH
+            end
+        end
     end
     local text = addon.LfgListing.Truncate(LfgRun.Describe(range, catalog), addon.LfgProtocol.TEXT_LETTERS)
     return { kind = "run", range = range, text = text, minLevel = 1, maxLevel = LfgRun.TopLevel(covered) }

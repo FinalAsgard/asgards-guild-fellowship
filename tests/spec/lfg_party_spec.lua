@@ -3159,6 +3159,31 @@ local function holdForZap()
     return channel, tool, toolAddon, zap, zapAddon
 end
 
+test.test("Forever an invite to an available player on Do Not Disturb is declined, and the leader hears it", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, hammerAddon = login(channel, "Hammer Smith")
+    fixtures.deliver(channel)
+    hammerAddon.lfgButton.options.onPostAvailable({ dungeons = { "strat" } })
+    test.assertTrue(hammerAddon.settings:Set("dnd", true))
+    fixtures.deliver(channel)
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing()
+    toolAddon.lfgPage.draft.dungeon = toolAddon.DungeonCatalog.For("forever", nil):Get("strat")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    fixtures.deliver(channel)
+    local _, _, normalizer = toolAddon.rosterController:QuietContext()
+    local key = normalizer:Key("Hammer Smith")
+    local character = { key = key, name = "Hammer Smith", whisper = "Hammer Smith", class = "PALADIN", level = 60,
+        roles = { { role = "dps", state = toolAddon.LfgUpFor.LIT } } }
+    toolAddon.lfgButton.options.onUpForInvite(character, { key = key, characters = { character } })
+    fixtures.deliver(channel)
+    fixtures.deliver(channel)
+    test.assertFalse(hammerAddon.lfgButton.view.top ~= nil and hammerAddon.lfgButton.view.top.kind == "invite")
+    test.assertContains(table.concat(tool.messages, "\n"), "Hammer Smith can't make Stratholme this time.")
+    test.assertTrue(hammer ~= nil)
+end)
+
 -- The held tile on the leader's drawer, or nil.
 local function heldTile(addon)
     local tiles = addon.lfgButton.view.top.tiles or {}

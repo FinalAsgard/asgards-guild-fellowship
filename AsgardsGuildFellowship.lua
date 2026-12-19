@@ -2886,6 +2886,8 @@ if clientProfile.supported then
             end
             return
         end
+        -- The latest choice wins: an older post still waiting is dropped.
+        lfgJoin.availableWaiting = nil
         comm:BroadcastLfg(message)
         if addon.LfgReach.Outgoing(message.t, lfgJoin.linked()).fellowship then
             comm:BroadcastChannel(message, addon.Comm.PRIORITY_NORMAL)
@@ -5151,7 +5153,7 @@ if clientProfile.supported then
                 return
             end
             if settings:Get("dnd") == true then
-                comm:WhisperLfg(addon.LfgProtocol.InviteAnswer("declined", message.n), sender)
+                comm:WhisperLfg(addon.LfgProtocol.InviteAnswer("declined", message.n, message.i), sender)
                 return
             end
             lfgJoin.invites:OnInvite(message, senderKey, sender, string.match(sender, "^[^%-]+") or sender, now)

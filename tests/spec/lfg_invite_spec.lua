@@ -202,6 +202,10 @@ test.test("lfg invite: an answer to an earlier invite isn't taken for the one th
     test.assertEqual("healer", leader:Sent("bolt", 110).role, "the healer invite still waits")
     local _, healerHold = player:AnswerAlt({ name = "Mend", level = 59, role = "healer" })
     test.assertEqual("healer", leader:OnHold("bolt", healerHold, 111).role)
+
+    -- After a reload, numbering starts again from the time, past any old one.
+    local reloaded = Invite.Create()
+    test.assertTrue(reloaded:Send(strat58(), 5000).i > 2, "not 1 again")
 end)
 
 test.test("lfg invite: an alt that doesn't fit the invite is refused, and the invite waits", function()

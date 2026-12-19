@@ -112,7 +112,9 @@ function Invites:Send(invite, now)
     for name, value in pairs(invite) do
         kept[name] = value
     end
-    self.count = self.count + 1
+    -- Counted up from the time, so an answer to an invite sent before a
+    -- reload can't match a new one.
+    self.count = math.max(self.count + 1, type(now) == "number" and math.floor(now) or 0)
     kept.id = self.count
     kept.state = LfgInvite.SENT
     kept.sentAt = now

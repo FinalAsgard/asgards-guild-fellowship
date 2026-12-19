@@ -147,6 +147,10 @@ test.test("lfg run: the listing's run kind has a runner and 4 passenger seats, n
     local none, tooMany = Run.Purpose("forever", 49, { dungeons = many }, catalog(addon))
     test.assertEqual(nil, none)
     test.assertEqual(Run.TOO_MANY, tooMany)
+    -- Up to a level takes in only dungeons the runner is 10 levels above.
+    local high, tooHigh = Run.Purpose("forever", 49, { maxLevel = 60 }, catalog(addon))
+    test.assertEqual(nil, high)
+    test.assertEqual(Run.TOO_HIGH, tooHigh)
 end)
 
 test.test("lfg run: anyone below the highest dungeon it covers fits a run, whatever their roles", function()

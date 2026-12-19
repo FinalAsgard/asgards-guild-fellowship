@@ -470,7 +470,8 @@ function Page:buildEditor(card)
         row.range = ui:Text(row, "", "regular", "small", "muted")
         row.range:SetPoint("RIGHT", row, "RIGHT", -Theme.SPACING.s, 0)
         row:SetScript("OnClick", function(self)
-            if type(self.runDungeon) == "string" then
+            -- The Dungeon Finder's ids are numbers, the static table's text.
+            if type(self.runDungeon) == "string" or type(self.runDungeon) == "number" then
                 owner:toggleRunDungeon(self.runDungeon)
             elseif type(self.dungeon) == "table" then
                 owner.draft.dungeon = self.dungeon
