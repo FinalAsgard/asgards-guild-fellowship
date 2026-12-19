@@ -108,8 +108,11 @@ function LfgStandIns.Listings(facts)
             message = addon.LfgProtocol.Listing(fields) })
     end
     local name, lo, hi = fittingDungeon(facts.dungeons, level)
+    -- Its second member is a slot held while they log over.
+    local relevant = members(2, level, { "dps", "dps" })
+    relevant[2].h = true
     add("relevant", { k = "dungeon", p = name, lo = lo, hi = hi, r = { "tank", "healer", "dps" }, s = 2, x = 5,
-        mb = members(2, level, { "dps", "dps" }) })
+        mb = relevant })
     add("note", { k = "other", p = "Gold run", lo = clamp(level - 5), hi = clamp(level + 5), s = 3, x = 5,
         no = "3 bosses down, 2 to go", mb = members(3, level) })
     local note
@@ -239,8 +242,14 @@ end
 -- DungeonCatalog, optional). Returns the message, the leader's key and
 -- their name.
 function LfgStandIns.Invite(level, dungeons, name, role)
-    local dungeon = fittingDungeon(dungeons, type(level) == "number" and level or 1)
-    return addon.LfgProtocol.Invite(dungeon, name, role), LfgStandIns.PREFIX .. "inviter", NAMES[5]
+    local dungeon, lo, hi = fittingDungeon(dungeons, type(level) == "number" and level or 1)
+    return addon.LfgProtocol.Invite(dungeon, name, role, lo, hi), LfgStandIns.PREFIX .. "inviter", NAMES[5]
+end
+
+-- A stand-in slot held for an alt logging over, as `role` (DPS when nil),
+-- for LfgInvite.AddHold: never announced, never invited.
+function LfgStandIns.Hold(role)
+    return { alt = NAMES[6], name = NAMES[6], role = role or "dps", standIn = true }
 end
 
 -- A stand-in party for "fill the empty slot?" (LfgDrawerModel's party).

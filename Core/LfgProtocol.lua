@@ -13,7 +13,8 @@ local LfgProtocol = {
     -- { v, t, k = purpose kind, p = purpose text?, lo, hi = level range?,
     -- r = open roles (dungeon only), s = size, x = most players, no = note?,
     -- mb = the members, each { n = name, c = class token?, l = level?,
-    -- r = role? }, aj = accepts Ask to join, ct = true when the sender is
+    -- r = role?, h = true for a slot held while they log over? }, aj =
+    -- accepts Ask to join, ct = true when the sender is
     -- the contact for a party whose leader isn't in the guild, li = which
     -- of the sender's listings it is?, g = the sender's guild? }: the
     -- sender's party listing, re-sent every HEARTBEAT_SECONDS while it
@@ -85,14 +86,22 @@ local LfgProtocol = {
     -- { v, t, g? }: the sender's availability ended.
     TYPE_AVAILABLE_END = "lfg-avail-end",
     -- The AGF invite (LfgInvite). { v, t, d = the dungeon's name, n = the
-    -- character invited, r = the role? }: whispered by a leader to an
-    -- available player's online character. An add-on that doesn't know the
-    -- type ignores it.
+    -- character invited, r = the role?, lo, hi = the dungeon's levels? }:
+    -- whispered by a leader to an available player's online character. An
+    -- add-on that doesn't know the type ignores it.
     TYPE_INVITE = "lfg-invite",
     -- { v, t, a = one of INVITE_ANSWERS, n = the character invited }:
     -- whispered back to the leader.
     TYPE_INVITE_ANSWER = "lfg-invite-answer",
     INVITE_ANSWERS = { accepted = true, declined = true },
+    -- { v, t, n = the character invited, a = the alt they're logging over
+    -- to, r = its role?, c = its class token?, l = its level? }: whispered
+    -- back to the leader for Accept on an alt. The leader holds the slot
+    -- for the alt (a listing's member with h = true) until it arrives.
+    TYPE_HOLD = "lfg-hold",
+    -- { v, t, a = the alt }: whispered by the leader to the alt when they
+    -- reopen the slot held for it.
+    TYPE_RELEASE = "lfg-release",
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -156,6 +165,7 @@ local function isMember(member)
         and (member.c == nil or isText(member.c))
         and (member.l == nil or isLevel(member.l))
         and (member.r == nil or ROLES[member.r] == true)
+        and (member.h == nil or member.h == true)
 end
 
 local function isMembers(members, size)
@@ -329,9 +339,17 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_INVITE] = function(message)
         return isShortText(message.d) and isShortText(message.n) and (message.r == nil or ROLES[message.r] == true)
+            and isRange(message)
     end,
     [LfgProtocol.TYPE_INVITE_ANSWER] = function(message)
         return LfgProtocol.INVITE_ANSWERS[message.a] == true and isShortText(message.n)
+    end,
+    [LfgProtocol.TYPE_HOLD] = function(message)
+        return isShortText(message.n) and isShortText(message.a) and (message.r == nil or ROLES[message.r] == true)
+            and (message.c == nil or isShortText(message.c)) and (message.l == nil or isLevel(message.l))
+    end,
+    [LfgProtocol.TYPE_RELEASE] = function(message)
+        return isShortText(message.a)
     end,
 }
 
@@ -390,14 +408,27 @@ function LfgProtocol.Answer(answer)
 end
 
 -- The AGF invite to join `dungeon` (its name) as character `name`, in
--- `role` (or nil).
-function LfgProtocol.Invite(dungeon, name, role)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE, d = dungeon, n = name, r = role }
+-- `role` (or nil), with the dungeon's levels (`low` and `high`, or nil).
+function LfgProtocol.Invite(dungeon, name, role, low, high)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE, d = dungeon, n = name, r = role, lo = low,
+        hi = high }
 end
 
 -- The invited player's `answer` (accepted or declined) for character `name`.
 function LfgProtocol.InviteAnswer(answer, name)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_INVITE_ANSWER, a = answer, n = name }
+end
+
+-- Accept on an alt: the invite for character `name` taken by `alt` ({
+-- name, role?, classToken?, level? }).
+function LfgProtocol.Hold(name, alt)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_HOLD, n = name, a = alt.name, r = alt.role,
+        c = alt.classToken, l = alt.level }
+end
+
+-- The slot held for `alt` (its name) was reopened.
+function LfgProtocol.Release(alt)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_RELEASE, a = alt }
 end
 
 -- The answer to "fill the empty slot?": `yes` posts it.

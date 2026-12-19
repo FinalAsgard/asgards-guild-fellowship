@@ -53,6 +53,8 @@ local LfgBoardPage = {
     DEMAND_TITLE = "Up for a dungeon",
     -- The levels' column left of the names.
     LEVEL_WIDTH = 22,
+    -- After a member whose slot is held while they log over.
+    HOLDING_TEXT = "logging over",
     -- The role tiles on a large card's right: their width, and each row's
     -- height.
     TILE_BLOCK_WIDTH = 84,
@@ -1581,7 +1583,9 @@ function Page:showLarge(card, listing)
         else
             local leader = row == 1
             self:showName(line, {
-                text = colored(member.name, options.classColor(member.classToken)),
+                -- A slot held while they log over says so.
+                text = colored(member.name, options.classColor(member.classToken))
+                    .. (member.holding and (" |cff9d9d9d\194\183 " .. LfgBoardPage.HOLDING_TEXT .. "|r") or ""),
                 -- The leader by the name they listed from, unless they're
                 -- outside the guild and the contact speaks for the party.
                 whisper = leader and not listing.contact and listing.sender or member.name,

@@ -47,7 +47,8 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     local index
     for index = 1, #message.mb do
         local member = message.mb[index]
-        members[index] = { name = member.n, classToken = member.c, level = member.l, role = member.r }
+        members[index] = { name = member.n, classToken = member.c, level = member.l, role = member.r,
+            holding = member.h == true or nil }
     end
     local openRoles = {}
     for index = 1, #(message.r or {}) do

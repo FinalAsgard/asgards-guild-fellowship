@@ -86,4 +86,120 @@ test.test("lfg invite: the invite and its answer are versioned messages; bad sha
     local message = Protocol.Invite("Stratholme", "Hammer", "tank")
     message.v = 2
     test.assertFalse(Protocol.IsValid(message))
+    test.assertTrue(Protocol.IsValid(Protocol.Invite("Stratholme", "Hammer", "tank", 58, 60)))
+    test.assertFalse(Protocol.IsValid(Protocol.Invite("Stratholme", "Hammer", "tank", 60, 58)))
+end)
+
+local function strat58()
+    local invite = strat()
+    invite.minLevel, invite.maxLevel = 58, 60
+    return invite
+end
+
+test.test("lfg invite: Accept on an alt lists only alts in range that play the invited role", function()
+    local Invite = load().LfgInvite
+    local alts = {
+        { name = "Ember", level = 59, roles = { "tank", "dps" }, classToken = "WARRIOR" },
+        { name = "Sprout", level = 30, roles = { "tank" } },
+        { name = "Mend", level = 60, roles = { "healer" } },
+        { name = "Shield", level = 58, roles = { "tank" } },
+    }
+    local choices = Invite.AltChoices(alts, "tank", 58, 60)
+    test.assertEqual(2, #choices)
+    test.assertEqual("Ember", choices[1].name)
+    test.assertEqual("tank", choices[1].role)
+    test.assertEqual("WARRIOR", choices[1].classToken)
+    test.assertEqual("Shield", choices[2].name)
+    test.assertEqual(0, #Invite.AltChoices({}, "tank", 58, 60))
+
+    -- The prompt carries the dungeon's levels from the invite.
+    local leader, player = Invite.Create(), Invite.Create()
+    local prompt = player:OnInvite(leader:Send(strat58(), 100), "bolt", "Tool-Camelot", "Tool", 100)
+    test.assertEqual(58, prompt.minLevel)
+    test.assertEqual(60, prompt.maxLevel)
+end)
+
+test.test("lfg invite: Accept on an alt holds the slot for the alt, shown by the alt's name", function()
+    local addon = load()
+    local Invite, Protocol = addon.LfgInvite, addon.LfgProtocol
+    local leader, player = Invite.Create(), Invite.Create()
+    player:OnInvite(leader:Send(strat58(), 100), "tool", "Tool-Camelot", "Tool", 100)
+    local prompt, hold = player:AnswerAlt({ name = "Ember", level = 59, role = "tank", classToken = "WARRIOR" })
+    test.assertEqual("Tool-Camelot", prompt.sender)
+    test.assertEqual(Protocol.TYPE_HOLD, hold.t)
+    test.assertTrue(Protocol.IsValid(hold))
+    test.assertEqual(nil, player:Prompt(110), "answered")
+
+    local held = leader:OnHold("bolt", hold, 110)
+    test.assertEqual("Ember", held.alt)
+    test.assertEqual("Hammer", held.name)
+    test.assertEqual("tank", held.role)
+    test.assertEqual(59, held.altLevel)
+    test.assertEqual(held, leader:Hold("Ember"))
+    test.assertEqual(1, #leader:Holds())
+    test.assertEqual(nil, leader:Sent("bolt", 110), "the invite became the hold")
+    test.assertEqual("Hammer is logging over to Ember; the Tank slot is held for 5 minutes.", Invite.HeldText(held))
+    test.assertEqual(nil, leader:OnHold("bolt", hold, 111), "held once")
+    test.assertEqual(nil, Invite.Create():OnHold("bolt", hold, 110), "nothing was sent")
+end)
+
+test.test("lfg invite: a hold reopens after 5 minutes", function()
+    local Invite = load().LfgInvite
+    local leader, player = Invite.Create(), Invite.Create()
+    player:OnInvite(leader:Send(strat58(), 100), "tool", "Tool-Camelot", "Tool", 100)
+    local _, hold = player:AnswerAlt({ name = "Ember", level = 59, role = "tank" })
+    leader:OnHold("bolt", hold, 100)
+    test.assertEqual(0, #leader:Expired(100 + Invite.HOLD_SECONDS - 1))
+    test.assertTrue(leader:Hold("Ember") ~= nil)
+    local expired = leader:Expired(100 + Invite.HOLD_SECONDS)
+    test.assertEqual(1, #expired)
+    test.assertEqual("Ember", expired[1].alt)
+    test.assertEqual(nil, leader:Hold("Ember"))
+    test.assertEqual("Ember didn't log in within 5 minutes, so their slot is open again.",
+        Invite.ExpiredText(expired[1]))
+end)
+
+test.test("lfg invite: the leader is asked to invite the alt 5 seconds after it logs in", function()
+    local Invite = load().LfgInvite
+    local leader, player = Invite.Create(), Invite.Create()
+    player:OnInvite(leader:Send(strat58(), 100), "tool", "Tool-Camelot", "Tool", 100)
+    local _, hold = player:AnswerAlt({ name = "Ember", level = 59, role = "tank" })
+    leader:OnHold("bolt", hold, 100)
+    test.assertEqual(nil, leader:Arrival(200), "not logged in yet")
+    test.assertEqual(nil, leader:Arrived("Someone", 150), "nothing held for them")
+    leader:Arrived("Ember", 150)
+    test.assertEqual(nil, leader:Arrival(150 + Invite.ARRIVAL_SECONDS - 1))
+    local arrival = leader:Arrival(150 + Invite.ARRIVAL_SECONDS)
+    test.assertEqual("Ember", arrival.alt)
+    test.assertEqual("Ember is here \226\128\148 Invite?", Invite.ArrivalText(arrival))
+    -- Invited: no more asking, but the slot stays held until they join.
+    leader:Invited("Ember", 160)
+    test.assertEqual(nil, leader:Arrival(170))
+    test.assertTrue(leader:Hold("Ember") ~= nil)
+end)
+
+test.test("lfg invite: the leader can reopen a held slot", function()
+    local Invite = load().LfgInvite
+    local leader = Invite.Create()
+    leader:AddHold({ alt = "Ember", role = "dps", standIn = true }, 100)
+    test.assertEqual("Ember", leader:Release("Ember").alt)
+    test.assertEqual(nil, leader:Release("Ember"))
+    test.assertEqual(0, #leader:Holds())
+    leader:AddHold({ alt = "Ember" }, 100)
+    leader:ClearHolds()
+    test.assertEqual(nil, leader:Hold("Ember"))
+end)
+
+test.test("lfg invite: hold and release are versioned messages; bad shapes are dropped", function()
+    local Protocol = load().LfgProtocol
+    test.assertTrue(Protocol.IsValid(Protocol.Hold("Hammer", { name = "Ember" })))
+    test.assertTrue(Protocol.IsValid(Protocol.Release("Ember")))
+    test.assertFalse(Protocol.IsValid(Protocol.Hold("Hammer", { name = "" })))
+    test.assertFalse(Protocol.IsValid(Protocol.Hold(nil, { name = "Ember" })))
+    test.assertFalse(Protocol.IsValid(Protocol.Hold("Hammer", { name = "Ember", role = "bard" })))
+    test.assertFalse(Protocol.IsValid(Protocol.Hold("Hammer", { name = "Ember", level = 0 })))
+    test.assertFalse(Protocol.IsValid(Protocol.Release(nil)))
+    local message = Protocol.Release("Ember")
+    message.v = 2
+    test.assertFalse(Protocol.IsValid(message))
 end)

@@ -174,6 +174,9 @@ function Listing:Start(purpose, note, now, party, guessed)
     self.guessed = guessed == true
     self.held = nil
     self.openRole = nil
+    self.heldSlots = {}
+    self.held = nil
+    self.openRole = nil
     -- A run's chosen dungeon, and whether the runner answered "choose a
     -- dungeon?" (chose one or kept it open).
     self.runChosen = nil
@@ -259,6 +262,60 @@ function Listing:Post(role)
     self.openRole = role
 end
 
+-- Holds a dungeon listing's slot for `hold` ({ name, role?, classToken?,
+-- level? }), a player logging over to that character: it's announced as a
+-- member marked h (logging over), so every board counts the slot filled.
+-- A new hold for the same name replaces the last. True when held.
+function Listing:HoldSlot(hold)
+    if not self.active or self.purpose.kind ~= "dungeon" or type(hold) ~= "table" or type(hold.name) ~= "string" then
+        return false
+    end
+    self:ReleaseSlot(hold.name)
+    table.insert(self.heldSlots, { name = hold.name, role = hold.role, classToken = hold.classToken,
+        level = hold.level })
+    return true
+end
+
+-- Reopens the slot held for `name`. True when one was held.
+function Listing:ReleaseSlot(name)
+    local index
+    for index = #(self.heldSlots or {}), 1, -1 do
+        if self.heldSlots[index].name == name then
+            table.remove(self.heldSlots, index)
+            return true
+        end
+    end
+    return false
+end
+
+-- The slots held, each { name, role?, classToken?, level? }.
+function Listing:HeldSlots()
+    return self.active and self.heldSlots or {}
+end
+
+-- `members` with the held slots after them, each marked holding, up to a
+-- full party. A held character already in the party isn't added twice.
+local function withHeldSlots(members, heldSlots)
+    if heldSlots == nil or heldSlots[1] == nil then
+        return members
+    end
+    local present = {}
+    local all = {}
+    local index
+    for index = 1, #members do
+        present[members[index].name] = true
+        all[index] = members[index]
+    end
+    for index = 1, #heldSlots do
+        local hold = heldSlots[index]
+        if not present[hold.name] and #all < LfgListing.PARTY_SIZE then
+            table.insert(all, { name = hold.name, role = hold.role, classToken = hold.classToken, level = hold.level,
+                holding = true })
+        end
+    end
+    return all
+end
+
 -- `members` (each { key, classToken, chosen?, assignedRole?, role?, ... })
 -- with each one's dungeon role: the one chosen on the board (by the party's
 -- lister, or the member for themself), else the game's (set in the game's
@@ -333,6 +390,7 @@ function Listing:End()
     self.startedAt = nil
     self.held = nil
     self.openRole = nil
+    self.heldSlots = {}
     self.shared = nil
 end
 
@@ -432,6 +490,10 @@ function Listing:Announcement(members, accepts)
             members = self.held
         end
     end
+    -- Held slots count as filled.
+    if self.purpose.kind == "dungeon" then
+        members = withHeldSlots(members, self.heldSlots)
+    end
     if self.held == nil and #members ~= LfgListing.PARTY_SIZE - 1 then
         self.openRole = nil
     end
@@ -440,7 +502,8 @@ function Listing:Announcement(members, accepts)
     local index
     for index = 1, #members do
         local member = members[index]
-        listed[index] = { n = member.name, c = member.classToken, l = member.level, r = member.role }
+        listed[index] = { n = member.name, c = member.classToken, l = member.level, r = member.role,
+            h = member.holding == true or nil }
     end
     local fields = {
         k = purpose.kind,

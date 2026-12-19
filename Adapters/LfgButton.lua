@@ -110,6 +110,14 @@ local LfgButton = {
     RUN_OPEN_TEXT = "Still open to any",
     -- A request from an AGF invite the player said yes to.
     ACCEPTED_TEXT = "Said yes",
+    -- Accept on an alt, and its hint when no alt fits.
+    ALT_TEXT = "On an alt",
+    ALT_HINT = "Accept on an alt: pick one to log over to",
+    NO_ALT_HINT = "None of your alts is in range and plays that role",
+    -- A slot held while someone logs over.
+    HOLDING_TEXT = "logging over",
+    RELEASE_HINT = "Right-click to reopen the slot",
+    REOPEN_TEXT = "Reopen slot",
     SNOOZE_TEXT = "Snooze 30 min",
 }
 addon.LfgButton = LfgButton
@@ -200,8 +208,13 @@ end
 --   askDungeons     function(listing) -> the dungeons the current character
 --                   may name asking to join an open run (LfgRun.AskChoices)
 --   onAsk           function(listing, role?, dungeon?): Ask to join
---   onInviteAnswer  function(answer): "accepted" or "declined", for a
---                   leader's AGF invite
+--   onInviteAnswer  function(answer, alt?): "accepted" or "declined", for a
+--                   leader's AGF invite; accepted with `alt` (one of the
+--                   invite's `alts`) for Accept on an alt
+--   onArrival       function(action): "invite" or "reopen", for "<Alt> is
+--                   here — Invite?"
+--   onReleaseHold   function(name): the leader right-clicked the slot held
+--                   for `name`
 --   onRunChoose     function(dungeon?): the runner's "choose a dungeon?"
 --                   answer, a dungeon or nil for still open to any
 --   onWhisper       function(name): whispers someone
@@ -316,13 +329,30 @@ function Button:tileSlot(parent, size, onClick)
         tile:SetScript("OnEnter", function(self)
             if slot.data ~= nil and slot.data.filled and slot.data.who ~= nil then
                 local role = addon.Widgets.ROLE_LABELS[slot.data.role]
-                owner:tooltip(self, slot.data.who .. (role and (" \194\183 " .. role) or ""))
+                local text = slot.data.who .. (role and (" \194\183 " .. role) or "")
+                if slot.data.holding then
+                    text = text .. " \194\183 " .. LfgButton.HOLDING_TEXT
+                    if slot.data.member ~= nil and slot.data.member.ownHold then
+                        text = text .. "\n" .. LfgButton.RELEASE_HINT
+                    end
+                end
+                owner:tooltip(self, text)
             end
         end)
         tile:SetScript("OnLeave", function()
             owner:tooltip(nil, nil)
         end)
-        tile:SetScript("OnMouseUp", function()
+        tile:SetScript("OnMouseUp", function(_, mouseButton)
+            -- The leader's right-click on a slot they hold reopens it.
+            local data = slot.data
+            if mouseButton == "RightButton" and data ~= nil and data.holding and data.member ~= nil
+                and data.member.ownHold
+            then
+                if owner.options.onReleaseHold ~= nil then
+                    owner.options.onReleaseHold(data.who)
+                end
+                return
+            end
             if onClick ~= nil then
                 onClick(slot)
             end
@@ -346,6 +376,9 @@ function Button:tileSlot(parent, size, onClick)
             tile.icon:SetVertexColor(Theme.Color("white"))
         end
         tile.you = data.you == true
+        -- Held while they log over: filled, but faded.
+        tile:SetAlpha(data.holding and 0.5 or 1)
+        tile.holding = data.holding == true
         tile:Show()
         slot.glow:SetGlow(data.you and "white" or nil)
         slot:Show()
@@ -664,7 +697,8 @@ function Button:buildDrawer()
     end)
     self.runOpenButton:SetWidth(half)
     self.runOpenButton:SetPoint("LEFT", self.runChooseButton, "RIGHT", Theme.SPACING.xs, 0)
-    -- A leader's AGF invite: Accept and Decline.
+    -- A leader's AGF invite: Accept, Accept on an alt (a menu of the alts
+    -- that fit) and Decline.
     local function inviteAnswer(answer)
         return function()
             if owner.options.onInviteAnswer ~= nil then
@@ -672,12 +706,46 @@ function Button:buildDrawer()
             end
         end
     end
+    local third = (inner - 2 * Theme.SPACING.xs) / 3
     self.inviteAcceptButton = ui:Button(drawer, "Accept", "primary", inviteAnswer("accepted"))
-    self.inviteAcceptButton:SetWidth(half)
+    self.inviteAcceptButton:SetWidth(third)
     self.inviteAcceptButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.inviteAltButton = ui:Button(drawer, LfgButton.ALT_TEXT, "secondary", function(button)
+        local alts = owner.inviteAlts or {}
+        local items = {}
+        local index
+        for index = 1, #alts do
+            local alt = alts[index].alt
+            items[index] = { label = alts[index].label, onClick = function()
+                if owner.options.onInviteAnswer ~= nil then
+                    owner.options.onInviteAnswer("accepted", alt)
+                end
+            end }
+        end
+        if items[1] ~= nil then
+            owner.menu:Open(button, items)
+        end
+    end)
+    self.inviteAltButton:SetWidth(third)
+    self.inviteAltButton:SetPoint("LEFT", self.inviteAcceptButton, "RIGHT", Theme.SPACING.xs, 0)
+    ui:Hint(self.inviteAltButton, LfgButton.ALT_HINT)
     self.inviteDeclineButton = ui:Button(drawer, "Decline", "secondary", inviteAnswer("declined"))
-    self.inviteDeclineButton:SetWidth(half)
-    self.inviteDeclineButton:SetPoint("LEFT", self.inviteAcceptButton, "RIGHT", Theme.SPACING.xs, 0)
+    self.inviteDeclineButton:SetWidth(third)
+    self.inviteDeclineButton:SetPoint("LEFT", self.inviteAltButton, "RIGHT", Theme.SPACING.xs, 0)
+    -- "<Alt> is here — Invite?": Invite, and Reopen slot.
+    local function arrival(action)
+        return function()
+            if owner.options.onArrival ~= nil then
+                owner.options.onArrival(action)
+            end
+        end
+    end
+    self.arrivalInviteButton = ui:Button(drawer, "Invite", "primary", arrival("invite"))
+    self.arrivalInviteButton:SetWidth(half)
+    self.arrivalInviteButton:SetPoint("TOPLEFT", drawer.question, "BOTTOMLEFT", 0, -Theme.SPACING.s)
+    self.arrivalReopenButton = ui:Button(drawer, LfgButton.REOPEN_TEXT, "secondary", arrival("reopen"))
+    self.arrivalReopenButton:SetWidth(half)
+    self.arrivalReopenButton:SetPoint("LEFT", self.arrivalInviteButton, "RIGHT", Theme.SPACING.xs, 0)
 
     -- A nudge: the new group's card, its note, Ask to join as the role the
     -- player would take, then Ignore and Snooze.
@@ -1032,6 +1100,7 @@ local function asks(kind)
         or kind == addon.LfgDrawerModel.SLOT or kind == addon.LfgDrawerModel.CHECK
         or kind == addon.LfgDrawerModel.AVAILABLE_CHECK or kind == addon.LfgDrawerModel.SWAP
         or kind == addon.LfgDrawerModel.RUN_CHOICE or kind == addon.LfgDrawerModel.INVITE
+        or kind == addon.LfgDrawerModel.ARRIVAL
 end
 
 -- Redraws the drawer from the last view.
@@ -1057,7 +1126,8 @@ function Button:refreshDrawer()
         [addon.LfgDrawerModel.GATE] = "Open to the guild?", [addon.LfgDrawerModel.SLOT] = "Your party",
         [addon.LfgDrawerModel.CHECK] = "Still looking?", [addon.LfgDrawerModel.NUDGE] = "New group for you",
         [addon.LfgDrawerModel.AVAILABLE_CHECK] = "Still available?", [addon.LfgDrawerModel.SWAP] = "Swap?",
-        [addon.LfgDrawerModel.RUN_CHOICE] = "Your run", [addon.LfgDrawerModel.INVITE] = "Invite" }
+        [addon.LfgDrawerModel.RUN_CHOICE] = "Your run", [addon.LfgDrawerModel.INVITE] = "Invite",
+        [addon.LfgDrawerModel.ARRIVAL] = "Your party" }
     drawer.heading:SetText(Theme.Label(headings[kind] or "Guild LFG"))
     drawer.forYou:SetText((view.count or 0) > 0 and (view.count .. " for you") or "")
     local nudge = kind == addon.LfgDrawerModel.NUDGE
@@ -1080,6 +1150,7 @@ function Button:refreshDrawer()
         self:showSwap(nil)
         self:showRunChoice(nil)
         self:showInvite(nil)
+        self:showArrival(nil)
         drawer.slot:Hide()
         drawer.groupsLabel:Hide()
         drawer.groupsArea:Hide()
@@ -1095,11 +1166,13 @@ function Button:refreshDrawer()
     local swap = kind == addon.LfgDrawerModel.SWAP and top.swap or nil
     local runChoice = kind == addon.LfgDrawerModel.RUN_CHOICE and top.runChoice or nil
     local invite = kind == addon.LfgDrawerModel.INVITE and top.invite or nil
+    local arrival = kind == addon.LfgDrawerModel.ARRIVAL and top.arrival or nil
     -- Each has its own one row of buttons.
-    local own = swap or runChoice or invite
+    local own = swap or runChoice or invite or arrival
     drawer.question:SetText(check and top.check.text or slot and LfgButton.SLOT_TEXT or swap and swap.text
         or runChoice and runChoice.text
         or invite and invite.text
+        or arrival and arrival.text
         or kind == addon.LfgDrawerModel.GATE and LfgButton.GATE_TEXT or LfgButton.ASK_TEXT)
     setShown(drawer.question, asking)
     setShown(drawer.slotDetails, slot)
@@ -1109,6 +1182,7 @@ function Button:refreshDrawer()
     self:showSwap(swap)
     self:showRunChoice(runChoice)
     self:showInvite(invite)
+    self:showArrival(arrival)
     setShown(self.stillButton, check)
     setShown(self.checkStopButton, check)
     setShown(self.checkWhoButton, check and not availableCheck)
@@ -1176,8 +1250,22 @@ end
 -- A leader's AGF invite's buttons for `invite` (the drawer model's), or
 -- none: Accept and Decline.
 function Button:showInvite(invite)
+    self.inviteAlts = invite ~= nil and invite.alts or nil
     setShown(self.inviteAcceptButton, invite ~= nil)
+    setShown(self.inviteAltButton, invite ~= nil)
     setShown(self.inviteDeclineButton, invite ~= nil)
+    if invite ~= nil then
+        local any = (invite.alts or {})[1] ~= nil
+        self.inviteAltButton:SetActive(any)
+        self.inviteAltButton.hint = any and LfgButton.ALT_HINT or LfgButton.NO_ALT_HINT
+    end
+end
+
+-- "<Alt> is here — Invite?"'s buttons for `arrival` (the drawer model's),
+-- or none: Invite and Reopen slot.
+function Button:showArrival(arrival)
+    setShown(self.arrivalInviteButton, arrival ~= nil)
+    setShown(self.arrivalReopenButton, arrival ~= nil)
 end
 
 -- The run's "choose a dungeon?" buttons for `runChoice` (the drawer
@@ -2450,7 +2538,8 @@ function Button:refreshNearby()
         self.checkStopButton, self.checkWhoButton, self.checkAskButton, drawer.nudgeCard, drawer.nudgeNote,
         self.nudgeAskButton, self.nudgeIgnoreButton, self.nudgeSnoozeButton, self.swapButton, self.swapNotNowButton,
         self.kickButton, self.swapInviteButton, self.runChooseButton, self.runOpenButton,
-        self.inviteAcceptButton, self.inviteDeclineButton }
+        self.inviteAcceptButton, self.inviteAltButton, self.inviteDeclineButton, self.arrivalInviteButton,
+        self.arrivalReopenButton }
     local index
     for index = 1, #hidden do
         hidden[index]:Hide()

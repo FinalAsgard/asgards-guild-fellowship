@@ -2175,9 +2175,18 @@ if clientProfile.supported then
         onAsk = function(listing, role, dungeon)
             lfgJoin.ask(listing, role, dungeon)
         end,
-        -- The invited player's Accept or Decline on an AGF invite.
-        onInviteAnswer = function(answer)
-            lfgJoin.answerInvite(answer)
+        -- The invited player's Accept, Accept on an alt or Decline on an
+        -- AGF invite.
+        onInviteAnswer = function(answer, alt)
+            lfgJoin.answerInvite(answer, alt)
+        end,
+        -- "<Alt> is here — Invite?": Invite or Reopen slot.
+        onArrival = function(action)
+            lfgJoin.arrive(action)
+        end,
+        -- The leader's right-click on a held slot.
+        onReleaseHold = function(name)
+            lfgJoin.releaseHold(name)
         end,
         -- The runner's "choose a dungeon?": one, or still open to any.
         onRunChoose = function(dungeon)
@@ -2628,6 +2637,7 @@ if clientProfile.supported then
         end
         lfgJoin.requests:Clear()
         lfgJoin.runPicks = {}
+        lfgJoin.invites:ClearHolds()
         -- Its keep-alive check, asked marks and replies go with it.
         lfgJoin.keepAlive = nil
         -- Stopped looking: the party, if it goes on, is Playing.
@@ -2772,7 +2782,7 @@ if clientProfile.supported then
     end
     -- Who the board is sorted for: the logged-in character ({ level, roles
     -- }), and its player's other characters in the guild as alts ({ name,
-    -- level, roles }), highest level first.
+    -- level, roles, classToken }), highest level first.
     local function lfgCharacters()
         local selfKey = rosterController:SelfKey()
         local current = {
@@ -2796,6 +2806,7 @@ if clientProfile.supported then
                     name = normalizer:Display((live[key] and live[key].name) or character.name or key) or key,
                     level = (live[key] and live[key].level) or character.level,
                     roles = roleCatalog:PreferencesOf(partition, key) or {},
+                    classToken = character.class,
                 })
             end
         end
@@ -3236,18 +3247,47 @@ if clientProfile.supported then
     end
     -- The AGF invite (LfgInvite): sent, and the invited player's prompt.
     lfgJoin.invites = addon.LfgInvite.Create()
-    -- The invited player's prompt for the drawer ({ text, leader }), or
-    -- nil.
+    -- The invited player's prompt for the drawer ({ text, leader, alts =
+    -- Accept on an alt's choices, each { label, alt } }), or nil.
     lfgJoin.inviteFacts = function()
         local prompt = lfgJoin.invites:Prompt(client:Timestamp())
         if prompt == nil then
             return nil
         end
-        return { text = addon.LfgInvite.Text(prompt), leader = prompt.leader }
+        local _, alts = lfgCharacters()
+        local choices = addon.LfgInvite.AltChoices(alts, prompt.role, prompt.minLevel, prompt.maxLevel)
+        local listed = {}
+        local index
+        for index = 1, #choices do
+            local name = string.match(choices[index].name, "^[^%-]+") or choices[index].name
+            choices[index].name = name
+            listed[index] = { label = name .. " \194\183 " .. tostring(choices[index].level), alt = choices[index] }
+        end
+        return { text = addon.LfgInvite.Text(prompt), leader = prompt.leader, alts = listed }
     end
     -- The invited player's Accept or Decline (LfgInvite.ACCEPTED or
-    -- DECLINED), whispered to the leader; a stand-in's goes nowhere.
-    lfgJoin.answerInvite = function(answer)
+    -- DECLINED), whispered to the leader; Accept with `alt` is Accept on
+    -- an alt, and the leader holds the slot for it. A stand-in's goes
+    -- nowhere.
+    lfgJoin.answerInvite = function(answer, alt)
+        if alt ~= nil and answer == addon.LfgInvite.ACCEPTED then
+            local prompt, hold = lfgJoin.invites:AnswerAlt(alt)
+            if prompt == nil then
+                return
+            end
+            if prompt.standIn then
+                rosterController:Print("Stand-in invite: you'd log over to " .. tostring(alt.name) ..
+                    "; nothing was sent.")
+            elseif not comm:WhisperLfg(hold, prompt.sender) then
+                rosterController:Print("Couldn't answer " .. tostring(prompt.leader) .. ". Try whispering them.")
+            else
+                rosterController:Print("You told " .. tostring(prompt.leader) .. " you're logging over to " ..
+                    tostring(alt.name) .. "; your slot is held for " ..
+                    math.floor(addon.LfgInvite.HOLD_SECONDS / 60) .. " minutes.")
+            end
+            lfgRefresh()
+            return
+        end
         local prompt, message = lfgJoin.invites:Answer(answer)
         if prompt == nil then
             return
@@ -3299,13 +3339,111 @@ if clientProfile.supported then
         end
         local message = lfgJoin.invites:Send({ from = entry and entry.key or character.key, to = to,
             name = character.name, whisper = character.whisper, class = character.class, level = character.level,
-            role = role, dungeon = purpose.dungeon.name }, now)
+            role = role, dungeon = purpose.dungeon.name, minLevel = purpose.dungeon.minLevel,
+            maxLevel = purpose.dungeon.maxLevel }, now)
         if not comm:WhisperLfg(message, to) then
             rosterController:Print("Couldn't invite " .. tostring(character.name) .. ". Try whispering them.")
             return
         end
         rosterController:Print("Asked " .. tostring(character.name) .. " to join " .. purpose.dungeon.name ..
             "; you'll hear back here.")
+    end
+    -- Held slots (Accept on an alt): the listing announces each as a
+    -- member logging over, so every board counts it filled, until the alt
+    -- joins, the leader reopens it, or HOLD_SECONDS pass.
+    lfgJoin.holdSlot = function(hold)
+        lfgListing:HoldSlot({ name = hold.alt, role = hold.role, classToken = hold.altClass, level = hold.altLevel })
+        client:After(addon.LfgInvite.HOLD_SECONDS + 1, lfgJoin.expireHolds)
+        announceListing()
+        lfgRefresh()
+    end
+    -- Whether character `name` is in the player's party.
+    lfgJoin.inParty = function(name)
+        local members = lfgMembers()
+        local index
+        for index = 1, #members do
+            if members[index].name == name then
+                return true
+            end
+        end
+        return false
+    end
+    -- Reopens the slot held for `name` (the leader's right-click, or Reopen
+    -- slot); the alt hears it once it's here.
+    lfgJoin.releaseHold = function(name)
+        local hold = lfgJoin.invites:Release(name)
+        if hold == nil then
+            return
+        end
+        lfgListing:ReleaseSlot(name)
+        if not hold.standIn and hold.arrivedAt ~= nil then
+            comm:WhisperLfg(addon.LfgProtocol.Release(name), hold.altWhisper or name)
+        end
+        rosterController:Print("Reopened the slot held for " .. tostring(name) .. ".")
+        announceListing()
+        lfgRefresh()
+    end
+    -- Holds that ran out reopen with a note to the leader; one whose alt
+    -- has joined just goes.
+    lfgJoin.expireHolds = function()
+        local expired = lfgJoin.invites:Expired(client:Timestamp())
+        if expired[1] == nil then
+            return
+        end
+        local index
+        for index = 1, #expired do
+            lfgListing:ReleaseSlot(expired[index].alt)
+            if not expired[index].standIn and not lfgJoin.inParty(expired[index].alt) then
+                rosterController:Print(addon.LfgInvite.ExpiredText(expired[index]))
+            end
+        end
+        announceListing()
+        lfgRefresh()
+    end
+    -- Guildmate `name` logged in: a held slot's alt brings "<Alt> is here
+    -- — Invite?" ARRIVAL_SECONDS later, so they've finished loading.
+    lfgJoin.holdOnline = function(name)
+        local alt = string.match(name, "^[^%-]+") or name
+        if lfgJoin.invites:Arrived(alt, client:Timestamp()) == nil then
+            return
+        end
+        client:After(addon.LfgInvite.ARRIVAL_SECONDS, function()
+            lfgRefresh()
+            if lfgButton ~= nil and lfgButton:IsShowing() and not lfgButton:DrawerOpen() then
+                lfgButton:OpenDrawer()
+            end
+        end)
+    end
+    -- "<Alt> is here — Invite?" for the drawer ({ text, alt }), or nil.
+    lfgJoin.arrivalFacts = function()
+        local hold = lfgJoin.invites:Arrival(client:Timestamp())
+        if hold == nil then
+            return nil
+        end
+        return { text = addon.LfgInvite.ArrivalText(hold), alt = hold.alt }
+    end
+    -- The leader's Invite ("invite", the game's invite on their click) or
+    -- Reopen slot ("reopen") for the alt that's here. A stand-in is never
+    -- invited.
+    lfgJoin.arrive = function(action)
+        local now = client:Timestamp()
+        local hold = lfgJoin.invites:Arrival(now)
+        if hold == nil then
+            return
+        end
+        if action == "reopen" then
+            lfgJoin.releaseHold(hold.alt)
+            return
+        end
+        if hold.standIn then
+            rosterController:Print(tostring(hold.alt) .. " is a stand-in; no invite was sent.")
+            lfgJoin.invites:Invited(hold.alt, now)
+        elseif client:InviteToParty(hold.altWhisper or hold.alt) then
+            lfgJoin.invites:Invited(hold.alt, now)
+        else
+            rosterController:Print("Couldn't invite " .. tostring(hold.alt) .. ". Try inviting them yourself.")
+        end
+        lfgRefresh()
     end
     -- Who might join the player's listing: its line, and LfgWhoMightJoin's
     -- sections. Nil when they're not listed.
@@ -3593,6 +3731,11 @@ if clientProfile.supported then
             party.members = {}
             for index = 1, #fields.mb do
                 party.members[index] = tileMember(fields.mb[index].n, fields.mb[index].r, fields.mb[index].c)
+                -- A slot the player holds: faded, a right-click reopens it.
+                if fields.mb[index].h then
+                    party.members[index].holding = true
+                    party.members[index].ownHold = true
+                end
             end
         elseif grouped then
             -- In a party someone else lists: its listing, read-only.
@@ -3732,6 +3875,7 @@ if clientProfile.supported then
             swap = lfgJoin.swapFacts(),
             runChoice = lfgJoin.runFacts(),
             invite = lfgJoin.inviteFacts(),
+            arrival = lfgJoin.arrivalFacts(),
             available = lfgJoin.availableStrip(),
             availableCheck = lfgJoin.availableCheck(),
             -- A group's star: starred friends in it (Top 5 or pinned).
@@ -4371,7 +4515,7 @@ if clientProfile.supported then
     if addon.Identity.isDev then
         router:Register("lfgtest", "fill the Guild LFG Board with stand-in listings and available guildmates," ..
             " and show a stand-in slot question, Swap prompt, run's \"choose a dungeon?\" (WoW Forever)," ..
-            " Ask to join request and, while you're available," ..
+            " invite, held slot's \"is here \226\128\148 Invite?\", Ask to join request and, while you're available," ..
             " its \"still available?\" check; nothing is sent", function()
             local now = client:Timestamp() or 0
             local current, alts = lfgCharacters()
@@ -4414,6 +4558,12 @@ if clientProfile.supported then
                 lfgJoin.dungeonCatalog(), fullName and string.match(fullName, "^[^%-]+") or "you",
                 current.roles and current.roles[1] or nil)
             lfgJoin.invites:OnInvite(inviteMessage, inviterKey, inviter .. "-StandIn", inviter, now).standIn = true
+            -- A stand-in slot held for an alt that's just logged in: "<Alt>
+            -- is here — Invite?" comes ARRIVAL_SECONDS later, after the
+            -- invite. It's never announced or invited.
+            local standInHold = lfgJoin.invites:AddHold(addon.LfgStandIns.Hold(), now)
+            lfgJoin.invites:Arrived(standInHold.alt, now)
+            client:After(addon.LfgInvite.ARRIVAL_SECONDS, lfgRefresh)
             rosterController:Print(#listings .. " stand-in listings are on your Guild LFG Board for " ..
                 math.floor(addon.LfgBoard.STALE_SECONDS / 60) .. " minutes, with a stand-in slot question and" ..
                 " Ask to join request." .. (why and (" Left out: " .. why .. ".") or ""))
@@ -4934,6 +5084,21 @@ if clientProfile.supported then
             if lfgButton ~= nil and lfgButton:IsShowing() and not lfgButton:DrawerOpen() then
                 lfgButton:OpenDrawer()
             end
+        elseif message.t == addon.LfgProtocol.TYPE_HOLD then
+            -- Accept on an alt: the slot is held for the alt, whispered by
+            -- its full name (on the sender's realm) once it's here.
+            local hold = lfgJoin.invites:OnHold(senderKey, message, now)
+            if hold == nil then
+                return
+            end
+            local realm = string.match(sender, "%-(.+)$")
+            hold.altWhisper = realm and (message.a .. "-" .. realm) or message.a
+            lfgJoin.holdSlot(hold)
+            rosterController:Print(addon.LfgInvite.HeldText(hold))
+        elseif message.t == addon.LfgProtocol.TYPE_RELEASE then
+            -- The leader reopened the slot held for this character.
+            rosterController:Print((string.match(sender, "^[^%-]+") or sender) .. " reopened the slot held for " ..
+                message.a .. ".")
         elseif message.t == addon.LfgProtocol.TYPE_ROLE and message.rf == true then
             -- The lister refused the player's latest role request: the
             -- listing's role shows again, and the player hears why unless
@@ -9802,6 +9967,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             and message.t ~= addon.LfgProtocol.TYPE_ANSWER and message.t ~= addon.LfgProtocol.TYPE_ROLE
             and message.t ~= addon.LfgProtocol.TYPE_REPLY and message.t ~= addon.LfgProtocol.TYPE_PARTNERS
             and message.t ~= addon.LfgProtocol.TYPE_INVITE and message.t ~= addon.LfgProtocol.TYPE_INVITE_ANSWER
+            and message.t ~= addon.LfgProtocol.TYPE_HOLD and message.t ~= addon.LfgProtocol.TYPE_RELEASE
         then
             -- Asks, answers, roles, replies, invites and handed-over partner
             -- groups are only ever whispered.
@@ -9820,6 +9986,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif message.t == addon.LfgProtocol.TYPE_ASK or message.t == addon.LfgProtocol.TYPE_ANSWER
             or message.t == addon.LfgProtocol.TYPE_ROLE or message.t == addon.LfgProtocol.TYPE_REPLY
             or message.t == addon.LfgProtocol.TYPE_INVITE or message.t == addon.LfgProtocol.TYPE_INVITE_ANSWER
+            or message.t == addon.LfgProtocol.TYPE_HOLD or message.t == addon.LfgProtocol.TYPE_RELEASE
         then
             onLfgMessage(message, sender, prefix)
         elseif message.t == addon.LfgProtocol.TYPE_PARTNERS then
@@ -9902,6 +10069,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             lfgOnOffline(name)
         elseif kind == "online" then
             lfgJoin.swapOnline(name)
+            lfgJoin.holdOnline(name)
         end
         if kind == "notFound" then
             return

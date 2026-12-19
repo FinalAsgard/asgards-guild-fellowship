@@ -40,6 +40,8 @@ local LfgDrawerModel = {
     RUN_CHOICE = "runchoice",
     -- A leader's AGF invite: join as this character?
     INVITE = "invite",
+    -- A held slot.s alt logged in: invite them?
+    ARRIVAL = "arrival",
     -- A nudge: a new group that fits the player.
     NUDGE = "nudge",
 }
@@ -53,7 +55,8 @@ function LfgDrawerModel.Create()
 end
 
 -- The role tiles of a group (a listing on the board, or the player's
--- party), each { role, filled, who?, classToken?, you? }. A dungeon has
+-- party), each { role, filled, who?, classToken?, you?, holding? (a slot
+-- held while they log over) }. A dungeon has
 -- one tile a slot: its members in their roles (a member whose role isn't
 -- known takes a person tile), then its open roles (those `group.openRoles`
 -- asks for, when given) in tank, healer, DPS order. A raid has one person
@@ -76,7 +79,8 @@ function LfgDrawerModel.Tiles(group)
     for index = 1, size do
         local member = members[index] or {}
         table.insert(tiles, { role = dungeon and member.role or "any", filled = true, who = member.name,
-            classToken = member.classToken, you = member.you == true, key = member.key, member = members[index] })
+            classToken = member.classToken, you = member.you == true, key = member.key, member = members[index],
+            holding = member.holding == true or nil })
     end
     local open = math.max((group.maxSize or 0) - size, 0)
     if not dungeon then
@@ -270,7 +274,9 @@ function Model:Update(facts)
         end
     end
     local glow
-    if facts.slotOpen or facts.swap ~= nil or facts.runChoice ~= nil or facts.invite ~= nil then
+    if facts.slotOpen or facts.swap ~= nil or facts.runChoice ~= nil or facts.invite ~= nil
+        or facts.arrival ~= nil
+    then
         glow = "orange"
     elseif facts.check ~= nil then
         glow = "gold"
@@ -288,6 +294,8 @@ function Model:Update(facts)
         top = { kind = LfgDrawerModel.SWAP, swap = facts.swap }
     elseif facts.invite ~= nil then
         top = { kind = LfgDrawerModel.INVITE, invite = facts.invite }
+    elseif facts.arrival ~= nil then
+        top = { kind = LfgDrawerModel.ARRIVAL, arrival = facts.arrival }
     elseif facts.check ~= nil and facts.party ~= nil then
         top = { kind = LfgDrawerModel.CHECK, party = facts.party, check = facts.check }
     elseif facts.availableCheck ~= nil and facts.party == nil then

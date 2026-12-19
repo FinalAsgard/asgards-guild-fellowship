@@ -3238,3 +3238,68 @@ test.test("lfg page: no groups, no Fellowship heading", function()
     test.assertTrue(page.emptyText.shown)
 end)
 
+
+-- Held slots (Accept on an alt) -------------------------------------------------
+
+test.test("lfg listing: a held slot is announced as a member logging over and counts as filled", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    listing:Start({ kind = "dungeon", dungeon = STRAT }, nil, 100, true)
+    local party = { { name = "Tool", classToken = "WARRIOR", level = 60, role = "tank", isPlayer = true },
+        { name = "Zap", classToken = "MAGE", level = 59, role = "dps" } }
+    test.assertTrue(listing:HoldSlot({ name = "Ember", role = "healer", classToken = "PRIEST", level = 59 }))
+    local fields = listing:Announcement(party)
+    test.assertEqual(3, fields.s)
+    test.assertEqual("Ember", fields.mb[3].n)
+    test.assertEqual(true, fields.mb[3].h)
+    test.assertEqual(nil, fields.mb[1].h)
+    test.assertEqual(1, #fields.r)
+    test.assertEqual("dps", fields.r[1], "the healer slot is held")
+    test.assertTrue(addon.LfgProtocol.IsValid(addon.LfgProtocol.Listing(fields)))
+    test.assertEqual(1, #listing:HeldSlots())
+
+    -- Once the alt joins, it's one member, not two.
+    table.insert(party, { name = "Ember", classToken = "PRIEST", level = 59, role = "healer" })
+    fields = listing:Announcement(party)
+    test.assertEqual(3, fields.s)
+    test.assertEqual(nil, fields.mb[3].h)
+
+    table.remove(party, 3)
+    test.assertTrue(listing:ReleaseSlot("Ember"))
+    test.assertFalse(listing:ReleaseSlot("Ember"))
+    fields = listing:Announcement(party)
+    test.assertEqual(2, fields.s)
+    test.assertEqual(2, #fields.r)
+
+    listing:HoldSlot({ name = "Ember", role = "healer" })
+    listing:End()
+    test.assertEqual(0, #listing:HeldSlots())
+end)
+
+test.test("lfg listing: only a dungeon listing holds slots", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    test.assertFalse(listing:HoldSlot({ name = "Ember" }), "not listed")
+    listing:Start({ kind = "other", text = "Gold run" }, nil, 100)
+    test.assertFalse(listing:HoldSlot({ name = "Ember" }))
+    test.assertEqual(1, listing:Announcement({ { name = "Tool", isPlayer = true } }).s)
+end)
+
+test.test("lfg relevance: a held slot counts as filled on the board", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local message = listingMessage(addon, { r = { "dps" }, s = 3, mb = {
+        { n = "Tool", c = "WARRIOR", l = 60, r = "tank" },
+        { n = "Ember", c = "PRIEST", l = 59, r = "healer", h = true },
+        { n = "Zap", c = "MAGE", l = 59, r = "dps" },
+    } })
+    test.assertTrue(addon.LfgProtocol.IsValid(message))
+    test.assertFalse(addon.LfgProtocol.IsValid(listingMessage(addon, { mb = { { n = "Tool", h = 1 } } })))
+    board:OnListing(message, "tool", "Tool-Camelot", 100)
+    local heard = board:Listings(100)[1]
+    test.assertEqual(true, heard.members[2].holding)
+    test.assertEqual(nil, heard.members[1].holding)
+    test.assertEqual(3, heard.size)
+    test.assertFalse(addon.LfgRelevance.Fits(heard, { level = 59, roles = { "healer" } }))
+    test.assertTrue(addon.LfgRelevance.Fits(heard, { level = 59, roles = { "dps" } }))
+end)

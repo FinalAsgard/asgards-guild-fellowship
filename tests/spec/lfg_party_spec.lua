@@ -2637,6 +2637,19 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     test.assertEqual(addon.DungeonCatalog.For("forever", nil):Get(chosen.runChosen).name, chosen.purpose)
     test.assertEqual(2, chosen.size)
 
+    -- One stand-in group holds a slot for someone logging over.
+    do
+        local holding = false
+        local _, large, line
+        for _, large in ipairs(addon.lfgPage.largeCards) do
+            for _, line in ipairs(large.members or {}) do
+                if line.shown and string.find(tostring(line.name.text), "logging over", 1, true) then
+                    holding = true
+                end
+            end
+        end
+        test.assertTrue(holding, "a held slot shows on the board")
+    end
     -- Asking a stand-in, answering the request and the slot: nothing goes out.
     local card = addon.lfgPage.largeCards[1]
     click(card.ask)
@@ -2681,6 +2694,15 @@ test.test("Forever /agfdev lfgtest shows every look with stand-ins, and nothing 
     test.assertContains(table.concat(world.messages, "\n"), "Stand-in run: you chose")
     test.assertFalse(addon.lfgListing:IsActive())
     test.assertEqual(nil, button.view.glow)
+    -- Then, 5 seconds in, a stand-in alt is here for the slot held for it:
+    -- Invite invites nobody.
+    fixtures.runTimers(world, addon.LfgInvite.ARRIVAL_SECONDS)
+    test.assertEqual("arrival", button.view.top.kind)
+    test.assertEqual("Moonfur is here \226\128\148 Invite?", button.drawer.question.text)
+    click(button.arrivalInviteButton)
+    test.assertContains(table.concat(world.messages, "\n"), "Moonfur is a stand-in; no invite was sent.")
+    test.assertEqual(nil, invited)
+    test.assertFalse(button.view.top.kind == "arrival")
     -- Not even once the stand-ins' requests would expire. (Guild sync
     -- goes on as usual.)
     -- Find guildmates shows stand-in guildmates too, never invited.
@@ -3095,4 +3117,129 @@ test.test("Forever a run still open to any ends in whichever of its dungeons the
     -- The probe says where the dungeon came from.
     fixtures.slash(tool, "probe lfg")
     test.assertContains(table.concat(tool.messages, "\n"), "Dungeon here: Stratholme, from the zone's name")
+end)
+
+-- Accept on an alt ---------------------------------------------------------------
+
+-- Tool lists Stratholme; Hammer (Zap is their alt), available for it, is
+-- invited as a DPS, and accepts on Zap. Returns the worlds.
+local function holdForZap()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, hammerAddon = login(channel, "Hammer Smith")
+    local zap, zapAddon = login(channel, "Zap Arcane")
+    fixtures.deliver(channel)
+    zapIsHammersAlt(hammerAddon)
+    hammerAddon.lfgButton.options.onPostAvailable({ dungeons = { "strat" } })
+    fixtures.deliver(channel)
+    test.assertTrue(toolAddon.agfWindow:Open("lfg"))
+    toolAddon.lfgPage:StartEditing()
+    toolAddon.lfgPage.draft.dungeon = toolAddon.DungeonCatalog.For("forever", nil):Get("strat")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    fixtures.deliver(channel)
+    local _, _, normalizer = toolAddon.rosterController:QuietContext()
+    local key = normalizer:Key("Hammer Smith")
+    local character = { key = key, name = "Hammer Smith", whisper = "Hammer Smith", class = "PALADIN", level = 60,
+        roles = { { role = "dps", state = toolAddon.LfgUpFor.LIT } } }
+    toolAddon.lfgButton.options.onUpForInvite(character, { key = key, characters = { character } })
+    fixtures.deliver(channel)
+
+    local button = hammerAddon.lfgButton
+    test.assertEqual("invite", button.view.top.kind)
+    test.assertEqual("On an alt", button.inviteAltButton.label.text)
+    test.assertTrue(button.inviteAltButton.shown)
+    test.assertTrue(button.inviteAltButton.active ~= false)
+    click(button.inviteAltButton)
+    test.assertEqual("Zap Arcane \194\183 60", button.menu.rows[1].label.text)
+    test.assertEqual(nil, button.menu.rows[2] and button.menu.rows[2].shown and button.menu.rows[2].label.text)
+    click(button.menu.rows[1])
+    test.assertFalse(button.view.top.kind == "invite")
+    test.assertContains(table.concat(hammer.messages, "\n"), "logging over to Zap Arcane")
+    fixtures.deliver(channel)
+    return channel, tool, toolAddon, zap, zapAddon
+end
+
+-- The held tile on the leader's drawer, or nil.
+local function heldTile(addon)
+    local tiles = addon.lfgButton.view.top.tiles or {}
+    local index
+    for index = 1, #tiles do
+        if tiles[index].holding then
+            return tiles[index]
+        end
+    end
+    return nil
+end
+
+test.test("Forever Accept on an alt holds the slot on every board; once the alt is here, the leader invites it",
+    function()
+    local channel, tool, toolAddon, zap, zapAddon = holdForZap()
+    local invited = {}
+    tool.environment.C_PartyInfo = { InviteUnit = function(name) table.insert(invited, name) end }
+    test.assertContains(table.concat(tool.messages, "\n"),
+        "is logging over to Zap Arcane; the DPS slot is held for 5 minutes.")
+    test.assertEqual("Zap Arcane", heldTile(toolAddon).who)
+    local listing = zapAddon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual(2, listing.size)
+    test.assertEqual(true, listing.members[2].holding)
+    test.assertEqual("Zap Arcane", listing.members[2].name)
+
+    -- Zap logs in: 5 seconds later Tool is asked, and their click invites.
+    online(tool, "Zap Arcane")
+    test.assertFalse(toolAddon.lfgButton.view.top.kind == "arrival")
+    fixtures.runTimers(tool, toolAddon.LfgInvite.ARRIVAL_SECONDS)
+    local button = toolAddon.lfgButton
+    test.assertEqual("arrival", button.view.top.kind)
+    test.assertEqual("orange", button.view.glow)
+    test.assertEqual("Zap Arcane is here \226\128\148 Invite?", button.drawer.question.text)
+    test.assertEqual(0, #invited)
+    click(button.arrivalInviteButton)
+    test.assertContains(tostring(invited[1]), "Zap Arcane")
+    test.assertFalse(button.view.top.kind == "arrival")
+    -- Still held until Zap joins.
+    test.assertTrue(heldTile(toolAddon) ~= nil)
+    fixtures.deliver(channel)
+end)
+
+test.test("Forever a held slot reopens after 5 minutes with a note to the leader", function()
+    local channel, tool, toolAddon, zap, zapAddon = holdForZap()
+    fixtures.runTimers(tool, toolAddon.LfgInvite.HOLD_SECONDS - 10)
+    test.assertTrue(heldTile(toolAddon) ~= nil)
+    fixtures.runTimers(tool, 11)
+    test.assertContains(table.concat(tool.messages, "\n"),
+        "Zap Arcane didn't log in within 5 minutes, so their slot is open again.")
+    test.assertEqual(nil, heldTile(toolAddon))
+    fixtures.deliver(channel)
+    local listing = zapAddon.lfgBoard:Listings(zap.time)[1]
+    test.assertEqual(1, listing.size)
+end)
+
+test.test("Forever the leader's right-click on a held slot reopens it", function()
+    local channel, tool, toolAddon, zap, zapAddon = holdForZap()
+    local button = toolAddon.lfgButton
+    button:OpenDrawer()
+    local slot
+    local _, candidate
+    for _, candidate in ipairs(button.drawer.slot.tileSlots) do
+        if candidate.shown and candidate.data ~= nil and candidate.data.holding then
+            slot = candidate
+        end
+    end
+    test.assertTrue(slot ~= nil, "the held slot shows")
+    local tile = slot.tiles[slot.data.role] or slot.tiles.any
+    test.assertEqual(0.5, tile.alpha)
+    local tooltip = {}
+    function tooltip.SetOwner() end
+    function tooltip.SetText(self, text) self.text = text end
+    function tooltip.Show() end
+    function tooltip.Hide() end
+    button.environment.GameTooltip = tooltip
+    tile.scripts.OnEnter(tile)
+    test.assertContains(tostring(tooltip.text), "Zap Arcane \194\183 DPS \194\183 logging over")
+    test.assertContains(tostring(tooltip.text), "Right-click to reopen the slot")
+    tile.scripts.OnMouseUp(tile, "RightButton")
+    test.assertContains(table.concat(tool.messages, "\n"), "Reopened the slot held for Zap Arcane.")
+    test.assertEqual(nil, heldTile(toolAddon))
+    fixtures.deliver(channel)
+    test.assertEqual(1, zapAddon.lfgBoard:Listings(zap.time)[1].size)
 end)
