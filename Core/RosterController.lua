@@ -48,6 +48,8 @@ Controller.__index = Controller
 --   onAliasChanged  optional function(key, before): after a manual alias
 --                 change to the player of `key`, with the alias before it
 --                 ("" for none) (for guild sync)
+--   onScanStarted  optional function(mode): a scan (full or incremental)
+--                   begins
 --   onScanFinished  optional function(summary, result): after every
 --                   completed scan, with its summary and what ReconcileEngine
 --                   applied (result.newKeys: the characters new to the store)
@@ -99,6 +101,11 @@ function RosterController.Create(options)
         rules = controller.nameRules,
         context = function()
             return controller:QuietContext()
+        end,
+        onStarted = function(mode)
+            if options.onScanStarted ~= nil then
+                options.onScanStarted(mode)
+            end
         end,
         onFinished = function(result, summary)
             controller:OnScanFinished(result, summary)

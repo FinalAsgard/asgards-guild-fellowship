@@ -42,6 +42,7 @@ Scheduler.__index = Scheduler
 --   context      function() -> guild, partition, normalizer (or nil)
 --   rules        the client profile's name rules
 --   onFinished   function(result, summary) after a scan completes
+--   onStarted    optional function(mode): a scan begins
 --   sharedRoster optional function(normalizer) -> members, complete: the
 --                roster read the rest of the add-on shares for this update
 --                (keyed by character key, read-only), and whether it's
@@ -54,6 +55,7 @@ function ScanScheduler.Create(options)
         context = options.context,
         rules = options.rules or {},
         onFinished = options.onFinished or function() end,
+        onStarted = options.onStarted or function() end,
         sharedRoster = options.sharedRoster,
         ready = false,
         dailyChecked = false,
@@ -376,6 +378,8 @@ function Scheduler:Start(mode, force)
     if self.job ~= nil then
         return false
     end
+    -- A scan reads the guild's ranks afresh: answers kept per rank end here.
+    self.onStarted(mode)
     self.jobMode, self.jobForce = mode, force
     self.job = coroutine.create(function()
         return self:Run(mode, force)

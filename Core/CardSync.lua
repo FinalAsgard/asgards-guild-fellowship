@@ -293,8 +293,8 @@ function Sync:Pending()
     return self.working == true or self.queue[1] ~= nil
 end
 
--- Inside background work: yields once this frame's budget is spent. Does
--- nothing outside it.
+-- Inside background work: yields once this frame's budget is spent, and
+-- answers true when it did (once resumed). Does nothing outside it.
 function Sync:Checkpoint()
     if self.job == nil or coroutine.running() ~= self.job then
         return
@@ -303,13 +303,16 @@ function Sync:Checkpoint()
     if now ~= nil then
         if now - self.stepStarted >= CardSync.BUDGET_MS then
             coroutine.yield()
+            return true
         end
-        return
+        return false
     end
     self.stepCount = self.stepCount + 1
     if self.stepCount >= CardSync.STEPS_WITHOUT_CLOCK then
         coroutine.yield()
+        return true
     end
+    return false
 end
 
 -- One frame of background work: waits while the player is busy, otherwise
@@ -365,7 +368,7 @@ end
 
 function Sync:checkpointer()
     return function()
-        self:Checkpoint()
+        return self:Checkpoint()
     end
 end
 

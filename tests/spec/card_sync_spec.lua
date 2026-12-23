@@ -1558,6 +1558,138 @@ test.test("a guild whose only officers left has no live officer cards; one with 
     end)
 end)
 
+-- A store of many officer-signed cards across a few ranks, as an add-on
+-- holds after a big guild's sync.
+local function bigStore(addon, count)
+    local store = addon.CardStore.Create({})
+    local signers = { GM, OFFICER, HAMMER, BONNIE }
+    local index
+    for index = 1, count do
+        store:Merge({ k = "alias", s = "char" .. index .. "-area52", v = "A" .. index, t = NOW - 100, a = signers[index % 4 + 1],
+            g = NOW - 100 })
+    end
+    return store
+end
+
+test.test("the orphan check reads held entries without copying and steps within the budget, same orphans", function()
+    local addon = load()
+    local store = bigStore(addon, 500)
+    local isOfficer = function(key)
+        return key == GM or key == OFFICER
+    end
+    local rules = addon.CardRules.Create({ isOfficer = isOfficer, now = function() return NOW end })
+    local plain = rules:Orphans(store)
+
+    -- No card may be copied by the check.
+    local eachCalls = 0
+    local realEach = store.Each
+    store.Each = function(self, ...)
+        eachCalls = eachCalls + 1
+        return realEach(self, ...)
+    end
+    local counts = {}
+    local yields = 0
+    local perf = {
+        Bump = function(name, amount)
+            counts[name] = (counts[name] or 0) + (amount or 1)
+        end,
+        Max = function(name, value)
+            counts[name] = math.max(counts[name] or 0, value)
+        end,
+    }
+    local steppedOrphans
+    local job = coroutine.create(function()
+        steppedOrphans = rules:Orphans(store, {
+            checkpoint = function()
+                coroutine.yield()
+                yields = yields + 1
+                return true
+            end,
+            nowMs = function()
+                return 0
+            end,
+            perf = perf,
+        })
+    end)
+    while coroutine.status(job) ~= "dead" do
+        local ok, problem = coroutine.resume(job)
+        test.assertTrue(ok, tostring(problem))
+    end
+
+    test.assertEqual(0, eachCalls, "no card copied")
+    test.assertTrue(yields > 3, "spread over several steps")
+    test.assertEqual(yields + 1, counts.orphanSteps)
+    test.assertEqual(1, counts.orphanPasses)
+    test.assertEqual(#plain, #steppedOrphans)
+    test.assertEqual(250, #plain)
+    local index
+    for index = 1, #plain do
+        test.assertEqual(plain[index].s, steppedOrphans[index].s)
+    end
+    -- Only adopted orphans are copied, and adoption's result is the same.
+    local adopted = rules:Adopt(store, GM, NOW)
+    test.assertEqual(250, #adopted)
+    test.assertEqual(0, #rules:Orphans(store))
+    test.assertEqual(0, eachCalls)
+end)
+
+test.test("the live-officer check stops at the first live card and honors a pass's officer answer", function()
+    local addon = load()
+    local store = bigStore(addon, 200)
+    local rules = addon.CardRules.Create({ isOfficer = function() return false end })
+    test.assertFalse(rules:HasLiveOfficerCards(store))
+    local asked = {}
+    test.assertTrue(rules:HasLiveOfficerCards(store, {
+        isOfficer = function(key)
+            asked[key] = (asked[key] or 0) + 1
+            return key == BONNIE
+        end,
+    }))
+    -- The officer answer is worked out once per signer in a pass.
+    local key, count
+    for key, count in pairs(asked) do
+        test.assertEqual(1, count, key)
+    end
+end)
+
+test.test("a card signed by a rank the new officer rule no longer counts is an orphan and is re-signed", function()
+    local addon = test.newAddon("Core/CardStore.lua", "Core/CardRules.lua", "Core/OfficerAuthority.lua")
+    -- Rank 1 viewed officer notes (an officer under v1.4.0) but doesn't listen to officer chat.
+    local flags = { [0] = {}, [1] = { view = true, listen = false, speak = true } }
+    local authority = addon.OfficerAuthority.Create({
+        rankOf = function(key)
+            return RANKS[key]
+        end,
+        rankFlags = function(rank)
+            return flags[rank]
+        end,
+    })
+    local rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return authority:IsOfficer(key)
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    local store = addon.CardStore.Create({})
+    store:Merge({ k = "alias", s = WRENCH, v = "Sparky", t = NOW - 100, a = OFFICER, g = NOW - 100 })
+
+    local orphans = rules:Orphans(store)
+    test.assertEqual(1, #orphans)
+    test.assertFalse(rules:HasLiveOfficerCards(store))
+
+    -- The guild master's add-on (rank 0) re-signs it, keeping value and time.
+    local adopted = rules:Adopt(store, GM, NOW)
+    test.assertEqual(1, #adopted)
+    test.assertEqual(GM, store:Get("alias", WRENCH).a)
+    test.assertEqual(OFFICER, store:Get("alias", WRENCH).d)
+    test.assertEqual("Sparky", store:Value("alias", WRENCH))
+    test.assertEqual(NOW - 100, store:Get("alias", WRENCH).t)
+    test.assertEqual(0, #rules:Orphans(store))
+    test.assertTrue(rules:HasLiveOfficerCards(store))
+end)
+
 test.test("convergence: a demotion, adoption and a fresh install afterwards always converge", function()
     local addon = load()
     local seedNumber

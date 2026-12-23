@@ -223,11 +223,13 @@ local function registerBootstrapTest(variant)
         test.assertEqual(variant.slashAlias, addon.Identity.slashAlias)
         test.assertEqual(variant.savedVariables, addon.Identity.databaseName)
         test.assertContains(addon.Identity.chatPrefix, variant.chatTag)
-        -- The lifecycle frame, plus the roster frame for GUILD_ROSTER_UPDATE.
-        test.assertEqual(2, #world.frames)
-        test.assertTrue(world.frames[2].registeredEvents.ADDON_LOADED)
-        test.assertTrue(world.frames[2].registeredEvents.PLAYER_LOGIN)
-        test.assertTrue(world.frames[1].registeredEvents.GUILD_ROSTER_UPDATE)
+        -- The lifecycle frame, plus the roster frame for GUILD_ROSTER_UPDATE
+        -- and the ranks frame for GUILD_RANKS_UPDATE.
+        test.assertEqual(3, #world.frames)
+        test.assertTrue(world.frames[3].registeredEvents.ADDON_LOADED)
+        test.assertTrue(world.frames[3].registeredEvents.PLAYER_LOGIN)
+        test.assertTrue(world.frames[2].registeredEvents.GUILD_ROSTER_UPDATE)
+        test.assertTrue(world.frames[1].registeredEvents.GUILD_RANKS_UPDATE)
 
         fixtures.fire(world, "ADDON_LOADED", variant.addonName)
         -- Saved data waits for login.

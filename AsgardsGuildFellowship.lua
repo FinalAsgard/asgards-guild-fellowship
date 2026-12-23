@@ -67,6 +67,17 @@ local noteInboxOf, liveNotes
 -- Officers' add-ons adopt former officers' cards (set up with guild sync
 -- below).
 local adoptOrphans = function() end
+-- The scan tail (adoption, note handling) waits out combat and instances:
+-- `held` is why it waits ("combat", "instance"), or nil; `last` is the
+-- last finished scan's cost, for `/agf probe ranks`; `run` and `resume`
+-- are set up with guild sync below.
+addon.scanTail = {
+    held = nil,
+    run = function() end,
+    resume = function() end,
+    hold = function() end,
+    last = { held = nil, longestMs = 0, baseReads = 0, baseSteps = 0 },
+}
 -- The officers' view of guild notes as requests (set up with the guild
 -- roster overlay below), and a counter that changes whenever cards that
 -- could change it do.
@@ -387,15 +398,24 @@ if clientProfile.supported then
                 roster:Rebuild(author, now, "local")
             end
         end,
+        onScanStarted = function()
+            -- Ranks may have changed since the last scan: read the flags again.
+            if officerAuthority ~= nil then
+                officerAuthority:Reset()
+            end
+            addon.scanTail.last.baseReads = addon.PerfCounters.Get("rankFlagReads")
+            addon.scanTail.last.baseSteps = addon.PerfCounters.Get("orphanSteps")
+            addon.scanTail.last.longestMs = 0
+        end,
         onScanFinished = function(_, result)
             -- Once on cards, the roster is the cards', and notes are
             -- requests.
             local roster = rosterCardsOf()
             if roster ~= nil and roster:Active() then
                 roster:Restore()
-                -- A scan is how a demotion or departure is seen.
-                adoptOrphans()
-                handleNotes()
+                -- A scan is how a demotion or departure is seen. Held back
+                -- while in combat or an instance.
+                addon.scanTail.run()
             end
             recordOwnCharacter()
             observeMembership()
@@ -5330,8 +5350,13 @@ if clientProfile.supported then
     officerAuthority = addon.OfficerAuthority.Create({
         -- Only our own guild's ranks are judged by our guild's rank flags;
         -- another linked guild's characters by their guild's word.
-        rankOf = function(key)
-            local guild, partition = rosterController:QuietContext()
+        rankOf = function(key, context)
+            local guild, partition
+            if context ~= nil then
+                guild, partition = context.guild, context.partition
+            else
+                guild, partition = rosterController:QuietContext()
+            end
             if guild == nil or not partition:IsInGuild(key) or partition:GuildOf(key) ~= guild.name then
                 return nil
             end
@@ -6853,6 +6878,12 @@ if clientProfile.supported then
                     selfRank = client:GetPlayerGuildRankIndex(),
                     rankNames = client:GetGuildRankNames() or {},
                     online = online,
+                    lastScan = {
+                        flagReads = addon.PerfCounters.Get("rankFlagReads") - addon.scanTail.last.baseReads,
+                        steps = addon.PerfCounters.Get("orphanSteps") - addon.scanTail.last.baseSteps,
+                        longestMs = addon.scanTail.last.longestMs,
+                        held = addon.scanTail.held,
+                    },
                 })
                 local index
                 for index = 1, #lines do
@@ -7038,43 +7069,136 @@ if clientProfile.supported then
     -- asking this new officer once.
     local adoptPrompt = addon.AdoptPrompt.Create(client)
     addon.adoptPrompt = adoptPrompt
+    -- Adoption and note handling wait out combat and instances (a scan
+    -- tail in the middle of a dungeon run was costly): held back, they are
+    -- marked pending and run once, when combat ends or the player leaves
+    -- the instance.
+    do
+    local function scanTailBlock()
+        if comm:IsBusy() then
+            return "combat"
+        elseif client:IsInInstance() then
+            return "instance"
+        end
+        return nil
+    end
+    local function holdScanTail()
+        local why = scanTailBlock()
+        if why == nil then
+            return false
+        end
+        if addon.scanTail.held == nil then
+            addon.PerfCounters.Bump("tailsDeferred")
+        end
+        addon.scanTail.held = why
+        addon.scanTail.last.held = why
+        return true
+    end
+    addon.scanTail.hold = holdScanTail
+    -- What the last finished scan's tail cost, for `/agf probe ranks`.
+    local function trackedPerf()
+        return {
+            Bump = addon.PerfCounters.Bump,
+            Max = function(name, value)
+                addon.PerfCounters.Max(name, value)
+                if name == "longestStepMs" and type(value) == "number" and value > addon.scanTail.last.longestMs then
+                    addon.scanTail.last.longestMs = value
+                end
+            end,
+        }
+    end
+    -- One pass over the held cards: the guild's context worked out once,
+    -- stepped inside the sync worker's frame budget.
+    local function adoptionPass()
+        local guild, partition = rosterController:QuietContext()
+        local context = guild ~= nil and { guild = guild, partition = partition } or nil
+        return {
+            isOfficer = function(key)
+                return officerAuthority:IsOfficer(key, context)
+            end,
+            checkpoint = cardSync:checkpointer(),
+            nowMs = function()
+                return client:PreciseMilliseconds()
+            end,
+            perf = trackedPerf(),
+        }
+    end
+    local adoptQueued = false
     adoptOrphans = function()
+        if holdScanTail() then
+            return
+        end
         local roster = rosterCardsOf()
         local selfKey, now = rosterController:SelfKey(), client:Timestamp()
         if roster == nil or not cardSync.caughtUp or selfKey == nil or now == nil
-            or not officerAuthority:IsOfficer(selfKey) or not roster:Active()
+            or not officerAuthority:IsOfficer(selfKey) or not roster:Active() or adoptQueued
         then
             return
         end
-        local orphans = cardRules:Orphans(roster.store)
-        if orphans[1] == nil then
-            return
-        end
-        local function adopt()
+        adoptQueued = true
+        -- Both checks run as background steps; adoption starts after both.
+        cardSync:Queue(function()
+            adoptQueued = false
             local current = rosterCardsOf()
-            local at = client:Timestamp()
-            if current == nil or at == nil then
+            if current == nil or not current:Active() then
                 return
             end
-            local cards = cardRules:Adopt(current.store, selfKey, at)
-            if cards[1] ~= nil then
-                cardSync:Publish(cards)
-                current:Restore()
-                rosterController:Invalidate()
-                rosterController:Print("Adopted " .. #cards .. " guild sync card" .. (#cards == 1 and "" or "s") ..
-                    " from former officers.")
+            local orphans = cardRules:Orphans(current.store, adoptionPass())
+            if orphans[1] == nil then
+                return
             end
+            local live = cardRules:HasLiveOfficerCards(current.store, adoptionPass())
+            local function adopt()
+                local latest = rosterCardsOf()
+                local at = client:Timestamp()
+                if latest == nil or at == nil then
+                    return
+                end
+                local cards = cardRules:Adopt(latest.store, selfKey, at, adoptionPass())
+                if cards[1] ~= nil then
+                    cardSync:Publish(cards)
+                    latest:Restore()
+                    rosterController:Invalidate()
+                    rosterController:Print("Adopted " .. #cards .. " guild sync card" .. (#cards == 1 and "" or "s")
+                        .. " from former officers.")
+                end
+            end
+            if live then
+                adopt()
+            elseif not current.partition:AdoptionAsked(selfKey) and adoptPrompt:Ask(#orphans, adopt) then
+                -- Asked once: only when the question could show.
+                current.partition:MarkAdoptionAsked(selfKey)
+            end
+        end)
+    end
+    addon.scanTail.run = function()
+        addon.scanTail.last.held = nil
+        adoptOrphans()
+        handleNotes()
+    end
+    -- Combat ended, or an instance was left: the held run goes, once.
+    addon.scanTail.resume = function()
+        if addon.scanTail.held == nil then
+            return
         end
-        if cardRules:HasLiveOfficerCards(roster.store) then
-            adopt()
-        elseif not roster.partition:AdoptionAsked(selfKey) and adoptPrompt:Ask(#orphans, adopt) then
-            -- Asked once: only when the question could show.
-            roster.partition:MarkAdoptionAsked(selfKey)
+        local why = scanTailBlock()
+        if why ~= nil then
+            addon.scanTail.held = why
+            addon.scanTail.last.held = why
+            return
         end
+        addon.scanTail.held = nil
+        addon.scanTail.last.held = nil
+        adoptOrphans()
+        handleNotes()
+    end
     end
     -- An officer's add-on makes every new request in the guild's notes
     -- official, as for add-on requests: after catching up, on cards.
     handleNotes = function()
+        if addon.scanTail.hold() then
+            return
+        end
         local roster = rosterCardsOf()
         local selfKey, now = rosterController:SelfKey(), client:Timestamp()
         if roster == nil or not cardSync.caughtUp or selfKey == nil or now == nil
@@ -9501,6 +9625,10 @@ if clientProfile.supported then
             rosterBurst.open = false
         end
     end
+    -- A rank's permissions changed: ask the rank flags again.
+    client:ObserveGuildRanks(function()
+        officerAuthority:Reset()
+    end)
     client:ObserveGuildRoster(function()
         addon.PerfCounters.Bump("rosterUpdates")
         -- Ranks may have changed: ask the rank flags again.
@@ -10225,6 +10353,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         if not inCombat and shareLocationNow ~= nil then
             client:After(1, shareLocationNow)
         end
+        -- So does a scan's adoption and note handling.
+        if not inCombat then
+            addon.scanTail.resume()
+        end
     end)
     if busy then
         guildGreet:OnCombatChanged(true)
@@ -10233,6 +10365,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     -- Advertise prompts follow the player from zone to zone, and greet
     -- prompts close on entering an instance where greetings snooze.
     client:ObserveZone(function()
+        addon.scanTail.resume()
         guildRecruit:Refresh()
         guildGreet:OnSnoozeChanged()
         -- A guessed purpose follows the party into a dungeon; relevance and

@@ -9,12 +9,15 @@ local _, addon = ...
 -- officer notes alone: `IsOfficerRankV140` keeps that answer for the probe.)
 --
 -- Pure: the guild facts are passed in.
---   rankOf(key)        -> the character's 0-based guild rank index, or nil
---                         when it isn't a current guild member
+--   rankOf(key, context) -> the character's 0-based guild rank index, or nil
+--                         when it isn't a current guild member. `context` is
+--                         what a pass over many cards worked out once (the
+--                         guild's identity and partition), or nil
 --   rankFlags(rank)    -> { view = , listen = , speak = }, each true, false
 --                         or nil when the client can't say; nil for an
 --                         unknown rank. Read once per rank and kept (the
---                         memo) until `Reset`, called on every roster update
+--                         memo) until `Reset`: at the start of each scan, and on
+--                         every roster update and GUILD_RANKS_UPDATE
 --   elsewhere(key)     -> optional: whether `key` is an officer in another
 --                         linked guild, by that guild's own ranks (its
 --                         add-ons say so in its membership cards, see
@@ -51,6 +54,9 @@ function Authority:RankFlags(rank)
     end
     local flags = self.memo[rank]
     if flags == nil then
+        if addon.PerfCounters ~= nil then
+            addon.PerfCounters.Bump("rankFlagReads")
+        end
         flags = self.rankFlags(rank)
         if type(flags) ~= "table" then
             flags = {}
@@ -63,11 +69,11 @@ end
 -- True only when `key` is a current guild member with an officer rank, or,
 -- with linked guilds, an officer in whichever linked guild it's in. An
 -- unknown character, or a rank the client can't describe, is not an officer.
-function Authority:IsOfficer(key)
+function Authority:IsOfficer(key, context)
     if type(key) ~= "string" then
         return false
     end
-    return self:IsOfficerRank(self.rankOf(key)) or self.elsewhere(key) == true
+    return self:IsOfficerRank(self.rankOf(key, context)) or self.elsewhere(key) == true
 end
 
 -- True only for an officer rank: the guild master's, or one that can view
@@ -161,5 +167,15 @@ function OfficerAuthority.ProbeLines(authority, facts)
     table.insert(lines, "Online members v1.4.0 would whisper officer data to: "
         .. (whispered[1] ~= nil and table.concat(whispered, ", ") or "nobody") .. ".")
     table.insert(lines, "This version whispers officer data to nobody.")
+    local scan = facts.lastScan
+    if scan ~= nil then
+        table.insert(lines, "Last finished scan: " .. (scan.flagReads or 0) .. " rank-flag read"
+            .. ((scan.flagReads or 0) == 1 and "" or "s") .. ", " .. (scan.steps or 0) .. " orphan-check step"
+            .. ((scan.steps or 0) == 1 and "" or "s") .. ", longest step " .. string.format("%.1f", scan.longestMs or 0)
+            .. " ms.")
+        table.insert(lines, "Last finished scan: adoption and note handling "
+            .. (scan.held ~= nil and ("held back (" .. (scan.held == "instance" and "in an instance"
+                or "in combat") .. "); they run once it ends") or "not held back") .. ".")
+    end
     return lines
 end

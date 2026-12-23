@@ -1729,6 +1729,41 @@ local function registerWholeAddonTests(profile)
         test.assertEqual(1, sentOfType(sharer, "gm-hide"))
     end)
 
+    test.test(profile .. ": in the whole add-on, a scan's adoption and note handling wait out combat and instances",
+        function()
+            local channel = fixtures.newChannel()
+            local guild = fixtures.GUILDS[profile]
+            local sharer = login(profile, channel, guild.members[3].name, { mapID = 1429, x = 0.25, y = 0.5 },
+                "MAGE")
+            local tail = sharer.addon.scanTail
+            local perf = sharer.addon.PerfCounters
+            local before = perf.Get("tailsDeferred")
+
+            local inCombat = true
+            sharer.environment.InCombatLockdown = function()
+                return inCombat
+            end
+            tail.run()
+            tail.run()
+            test.assertEqual("combat", tail.held)
+            test.assertEqual(before + 1, perf.Get("tailsDeferred"), "one pending run however many scans finish")
+
+            -- Combat ends inside an instance: still held until it's left.
+            sharer.inInstance = "party"
+            inCombat = false
+            fixtures.fire(sharer, "PLAYER_REGEN_ENABLED")
+            test.assertEqual("instance", tail.held)
+            sharer.inInstance = nil
+            fixtures.fire(sharer, "ZONE_CHANGED_NEW_AREA")
+            test.assertEqual(nil, tail.held)
+            test.assertEqual(before + 1, perf.Get("tailsDeferred"))
+
+            -- GUILD_RANKS_UPDATE clears the rank memo.
+            sharer.addon.officerAuthority.memo[7] = { view = true, listen = true }
+            fixtures.fire(sharer, "GUILD_RANKS_UPDATE")
+            test.assertEqual(nil, sharer.addon.officerAuthority.memo[7])
+        end)
+
     test.test(profile .. ": in the whole add-on, the location timer asks every 30 seconds, not every 5", function()
         local channel = fixtures.newChannel()
         local guild = fixtures.GUILDS[profile]

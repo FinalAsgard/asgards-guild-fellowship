@@ -138,3 +138,73 @@ test.test("an officer in another linked guild counts, by that guild's word", fun
     test.assertFalse(authority:IsOfficer("visitor-area52"))
     test.assertTrue(authority:IsOfficer("toolbox-area52"))
 end)
+
+test.test("a pass over thousands of cards reads each rank's flags once; a reset reads them again", function()
+    local reads = {}
+    local authority = newAuthority({ [1] = BOTH, [3] = { view = true, listen = false } }, reads)
+    local index
+    for index = 1, 3000 do
+        authority:IsOfficer(index % 2 == 0 and "toolbox-area52" or "hammer-area52")
+    end
+    test.assertEqual(1, reads[1])
+    test.assertEqual(1, reads[3])
+
+    -- GUILD_RANKS_UPDATE and a scan's start reset the memo: a changed flag counts at once.
+    authority:Reset()
+    authority:IsOfficer("hammer-area52")
+    test.assertEqual(2, reads[3])
+end)
+
+test.test("a rank's changed flag takes effect on the next check after a reset", function()
+    local flags = { [3] = { view = true, listen = false } }
+    local authority = newAuthority(flags)
+    test.assertFalse(authority:IsOfficer("hammer-area52"))
+    flags[3] = BOTH
+    test.assertFalse(authority:IsOfficer("hammer-area52"), "kept until reset")
+    authority:Reset()
+    test.assertTrue(authority:IsOfficer("hammer-area52"))
+end)
+
+test.test("the pass context reaches rankOf, and rank-flag reads are counted", function()
+    local addon = test.newAddon("Core/PerfCounters.lua", "Core/OfficerAuthority.lua")
+    local seen
+    local authority = addon.OfficerAuthority.Create({
+        rankOf = function(_, context)
+            seen = context
+            return 1
+        end,
+        rankFlags = function()
+            return BOTH
+        end,
+    })
+    local context = { guild = "g" }
+    test.assertTrue(authority:IsOfficer("toolbox-area52", context))
+    test.assertEqual(context, seen)
+    authority:IsOfficer("toolbox-area52", context)
+    test.assertEqual(1, addon.PerfCounters.Get("rankFlagReads"))
+    addon.PerfCounters.Max("longestStepMs", 4.5)
+    addon.PerfCounters.Max("longestStepMs", 2)
+    test.assertEqual(4.5, addon.PerfCounters.Get("longestStepMs"))
+end)
+
+local function addon_probe(authority, scan)
+    local addon = test.newAddon("Core/OfficerAuthority.lua")
+    return addon.OfficerAuthority.ProbeLines(authority, { selfRank = 0, rankNames = { "GM", "Officer" }, online = {},
+        lastScan = scan })
+end
+
+test.test("the ranks probe shows the last finished scan's counters and what was held back", function()
+    local authority = newAuthority({ [0] = BOTH, [1] = BOTH })
+    local function lastLines(scan)
+        local lines = addon_probe(authority, scan)
+        return lines[#lines - 1], lines[#lines]
+    end
+    local first, second = lastLines({ flagReads = 2, steps = 5, longestMs = 3.25, held = nil })
+    test.assertEqual("Last finished scan: 2 rank-flag reads, 5 orphan-check steps, longest step 3.2 ms.", first)
+    test.assertEqual("Last finished scan: adoption and note handling not held back.", second)
+    _, second = lastLines({ flagReads = 1, steps = 1, longestMs = 0, held = "combat" })
+    test.assertEqual("Last finished scan: adoption and note handling held back (in combat); they run once it ends.",
+        second)
+    _, second = lastLines({ held = "instance" })
+    test.assertContains(second, "in an instance")
+end)

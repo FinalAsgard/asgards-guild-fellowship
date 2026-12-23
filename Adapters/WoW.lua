@@ -327,6 +327,25 @@ function Client:ObserveGuildRoster(onUpdate)
     return true
 end
 
+-- Calls onUpdate() on every GUILD_RANKS_UPDATE (a rank's permissions or
+-- names changed). Returns false when the client can't deliver the event.
+function Client:ObserveGuildRanks(onUpdate)
+    if type(onUpdate) ~= "function" then
+        return false
+    end
+    local frame = self:CreateEventFrame()
+    if frame == nil
+        or not self:SetEventHandler(frame, function()
+            onUpdate()
+        end)
+        or not self:RegisterEvent(frame, "GUILD_RANKS_UPDATE")
+    then
+        return false
+    end
+    self.ranksFrame = frame
+    return true
+end
+
 -- Runs filter(event, message, sender, lineId, discordInfo) on every chat
 -- line of `events` (`discordInfo` is a guild line's 18th argument, see
 -- DiscordBridge). A
