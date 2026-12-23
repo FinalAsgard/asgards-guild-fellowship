@@ -144,14 +144,27 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
         -- A request to the old lister goes on with the new one, unless the
         -- new one already holds a pending one: an older answered request
         -- from them (another listing of theirs) doesn't block a pending one.
+        -- Only a member of the old listing's party (or any, once it went
+        -- stale) can take its request on.
         local moving, there = self.requests[known.id], self.requests[leader]
-        if moving ~= nil and (there == nil
+        local newName = bareName(sender)
+        local member = isStale(known, now)
+        local at
+        for at = 1, #(known.members or {}) do
+            if known.members[at].name == newName then
+                member = true
+            end
+        end
+        if moving ~= nil and member and (there == nil
             or there.state ~= LfgBoard.PENDING and moving.state == LfgBoard.PENDING)
         then
-            self.requests[leader] = self.requests[known.id]
-            self.requests[leader].id = leader
+            self.requests[leader] = moving
+            moving.id = leader
+            moving.movedFrom = known.id
         end
-        self.requests[known.id] = nil
+        if member then
+            self.requests[known.id] = nil
+        end
     end
     -- This lister's other entry (an older listing of theirs) is replaced.
     if self.lister[leader] ~= nil and self.lister[leader] ~= key then
@@ -442,7 +455,11 @@ function Board:OnMoved(id, newId)
     end
     local request = self.requests[id]
     if request == nil or request.state ~= LfgBoard.PENDING then
+        -- Only a request the board moved to `newId` from this answerer.
         request = self.requests[newId]
+        if request ~= nil and request.movedFrom ~= id then
+            request = nil
+        end
     end
     if request == nil or request.state ~= LfgBoard.PENDING or request.reasked == newId
         or (request.moves or 0) >= LfgBoard.MOST_MOVES

@@ -4312,6 +4312,12 @@ if clientProfile.supported then
         local leading = client:IsGroupLeader()
         local ok = addon.LfgLeadHandoff.Accept({ fromParty = fromParty, leading = leading,
             listedAs = lfgListing:PartyId(), partyId = state.partyId })
+        if not ok and fromParty and leading and lfgListing:PartyId() == state.partyId then
+            -- The roster update got here first and inferred the takeover:
+            -- the hand-off only fills in what that couldn't know.
+            lfgListing:Restore(state)
+            return
+        end
         if not ok and not (fromParty and not leading and not lfgListing:IsActive()) then
             return
         end

@@ -652,6 +652,12 @@ end
 function Rules:Adopt(store, officer, now, pass)
     local adopted = {}
     local orphans = self:Orphans(store, pass)
+    -- The scan may have yielded: an officer demoted meanwhile adopts nothing
+    -- (peers would reject cards signed by them).
+    local isOfficer = (pass and pass.isOfficer) or self.isOfficer
+    if isOfficer ~= nil and isOfficer(officer) ~= true then
+        return adopted
+    end
     local index
     for index = 1, #orphans do
         local held = orphans[index].held

@@ -3470,7 +3470,7 @@ test.test("lfg board: v1.4.0-shaped listings (no party ID) still key by sender",
     -- v1.4.0 never says whether it's shared: unknown, not "no".
     test.assertEqual(nil, board:Get("Tool-Camelot", 160).shared)
     -- A lister who starts sending a party ID (an upgrade mid-listing) keeps one entry.
-    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Tool-Camelot", "Tool-Camelot", 170)
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100", mb = { { n = "Tool", c = "WARRIOR", l = 60, r = "dps" }, { n = "Zap", c = "MAGE", l = 60, r = "dps" } } }), "Tool-Camelot", "Tool-Camelot", 170)
     test.assertEqual(false, board:Get("Tool-Camelot", 170).shared)
     test.assertEqual(2, #board:Listings(170))
     test.assertEqual(100, board:Get("Tool-Camelot", 170).listedAt)
@@ -3494,7 +3494,7 @@ test.test("lfg board: a pending request moves on with the party even over the ne
     -- Zap declined an earlier ask of mine.
     board:Ask("Zap-Camelot", "dps", 50)
     board:OnAnswer("Zap-Camelot", "declined")
-    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Tool-Camelot", "Tool-Camelot", 100)
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100", mb = { { n = "Tool", c = "WARRIOR", l = 60, r = "dps" }, { n = "Zap", c = "MAGE", l = 60, r = "dps" } } }), "Tool-Camelot", "Tool-Camelot", 100)
     board:Ask("Tool-Camelot", "dps", 110)
     board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Zap-Camelot", "Zap-Camelot", 120)
     test.assertEqual("pending", board:Request("Zap-Camelot", 120).state)
@@ -3572,6 +3572,7 @@ test.test("lfg board: a pending Ask to join follows the party to its new lister,
     late:Ask("tool", "dps", 100)
     late.requests.hammer = late.requests.tool
     late.requests.tool = nil
+    late.requests.hammer.movedFrom = "tool"
     test.assertEqual("dps", late:OnMoved("tool", "hammer").role)
     -- Passed on again and again, it stops.
     local hops = addon.LfgBoard.Create()
@@ -3636,4 +3637,19 @@ test.test("lfg nudge policy: a group is the same appearance when its lead passes
     test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(before, facts))
     -- A listing with no party ID is its lister's, as ever.
     test.assertEqual(addon.LfgNudgePolicy.NOW, policy:Decide({ id = "zap", listedAt = 50 }, facts))
+end)
+
+test.test("lfg board: a pending request never moves to a non-member's listing of the party's ID", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Tool-Camelot", "Tool-Camelot", 100)
+    board:Ask("Tool-Camelot", "dps", 110)
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Zap-Camelot", "Zap-Camelot", 120)
+    test.assertEqual(nil, board:Request("Zap-Camelot", 120), "the request didn't follow a stranger")
+    -- A Moved answer can't pull a request the board never moved from the answerer.
+    local late = addon.LfgBoard.Create()
+    late:Ask("tool", "dps", 100)
+    late.requests.hammer = late.requests.tool
+    late.requests.tool = nil
+    test.assertEqual(nil, late:OnMoved("tool", "hammer"))
 end)
