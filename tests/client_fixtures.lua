@@ -814,7 +814,27 @@ function Fixtures.deliver(channel)
                 end
             end
             if handler ~= nil then
+                local number
+                if message.distribution == "CHANNEL" then
+                    -- The game also raises the raw add-on message event,
+                    -- with the channel's number and name (unless
+                    -- `world.noChannelFacts`).
+                    local at
+                    for at = 1, 20 do
+                        if receiver.channels and receiver.channels[at] == message.channelName then
+                            number = at
+                        end
+                    end
+                    if not receiver.noChannelFacts then
+                        Fixtures.fire(receiver, "CHAT_MSG_ADDON", message.prefix, message.text, "CHANNEL", sender, "",
+                            0, number, message.channelName, 0)
+                    end
+                end
                 handler(message.prefix, message.text, message.distribution, sender)
+                if message.distribution == "CHANNEL" then
+                    -- A channel message is handled one frame later.
+                    Fixtures.runTimers(receiver, 0)
+                end
             end
         end
         delivered = delivered + 1

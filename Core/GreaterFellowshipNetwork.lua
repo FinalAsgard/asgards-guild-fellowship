@@ -269,9 +269,9 @@ end
 -- Fellowship said before. `heardAt` is when it was heard, for one a
 -- guildmate handed over at login (LfgHandoff): it never replaces what that
 -- Fellowship was heard saying since.
-function Network:Heard(message, heardAt)
+function Network:Heard(message, heardAt, channelFacts)
     local options = self.options
-    if self:heardProbe(message) then
+    if self:heardProbe(message, channelFacts) then
         return
     end
     if self.joined == nil or not GreaterFellowshipNetwork.IsPresence(message) then
@@ -452,6 +452,17 @@ function Network:Probe(report)
             .. minutes(GreaterFellowshipNetwork.PRESENCE_SECONDS) .. "-"
             .. minutes(GreaterFellowshipNetwork.PRESENCE_SECONDS + GreaterFellowshipNetwork.PRESENCE_JITTER_SECONDS)
             .. " minutes, dropped after " .. minutes(GreaterFellowshipNetwork.PRESENCE_STALE_SECONDS) .. ".")
+        local entries = {}
+        local lookup
+        for _, lookup in ipairs(probe.lookups or {}) do
+            local verdict, facts = lookup()
+            table.insert(entries, { verdict = verdict, facts = facts })
+        end
+        local factLines = addon.FellowshipNetwork.ChannelFactLines(entries)
+        local factIndex
+        for factIndex = 1, #factLines do
+            table.insert(lines, factLines[factIndex])
+        end
         report(lines)
     end
     if not options.after(GreaterFellowshipNetwork.PROBE_SECONDS, finish) then
@@ -460,7 +471,7 @@ function Network:Probe(report)
 end
 
 -- Whether `message` is one of the running probe's own, come back: it counts.
-function Network:heardProbe(message)
+function Network:heardProbe(message, channelFacts)
     local probe = self.probe
     if type(message) ~= "table" or message.t ~= GreaterFellowshipNetwork.TYPE_PROBE then
         return false
@@ -468,6 +479,10 @@ function Network:heardProbe(message)
     if probe ~= nil and message.p == probe.id then
         probe.heard = probe.heard + 1
         probe.last = probe.clock()
+        if type(channelFacts) == "function" then
+            probe.lookups = probe.lookups or {}
+            table.insert(probe.lookups, channelFacts)
+        end
     end
     return true
 end

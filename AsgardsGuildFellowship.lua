@@ -10299,7 +10299,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
             onOfficerLogMessage(message, sender)
         end
-    end, function(message, sender)
+    end, function(message, sender, _, verdict, facts)
         -- The Fellowship's channel: its cards, linked guilds' LFG listings,
         -- their ends and Playing parties, their members' locations, and the
         -- channel probe. Nothing while we aren't in one: anything heard
@@ -10317,16 +10317,22 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender, addon.LfgReach.ROUTE_CHANNEL)
         elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
-            addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
+            addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender), verdict, facts)
         end
-    end, function(message, sender)
+    end, function(message, sender, channelFacts)
         -- The Greater Fellowship's public channel: partners' shared
         -- listings and their ends, and other Fellowships' presences (and
         -- our own).
         if addon.LfgReach.IsGreater(message.t) then
             onLfgMessage(message, sender, addon.LfgReach.ROUTE_GREATER)
         else
-            addon.fellowship.greaterNetwork:Heard(message)
+            addon.fellowship.greaterNetwork:Heard(message, nil, channelFacts)
+        end
+    end, function(message, sender, _, verdict, facts)
+        -- Refused as not from the Fellowship's channel: only the probe
+        -- reports it.
+        if message.t == addon.FellowshipNetwork.TYPE_PROBE then
+            addon.fellowship.network:Refused(message, addon.fellowship.sync.keyOf(sender), verdict, facts)
         end
     end) then
         cardSync:Start()

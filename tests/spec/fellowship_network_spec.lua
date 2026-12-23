@@ -477,6 +477,31 @@ test.test("fellowship network: the probe sends at once, counts its own messages 
     test.assertContains(report[3], "after 3.0 seconds: about 10.0 messages a second")
 end)
 
+test.test("fellowship network: the probe reports each echoed message's channel facts and verdict", function()
+    local world = setup()
+    world.link()
+    world.network:Refresh()
+    local report
+    world.network:Probe(function(lines)
+        report = lines
+    end)
+    world.network:Heard(world.sent[1].message, "toolbox-area52", "fellowship", { number = 2, name = "AGFabc" })
+    world.network:Heard(world.sent[2].message, "toolbox-area52", "fellowship", { number = 2, name = "AGFabc" })
+    world.network:Refused(world.sent[3].message, "toolbox-area52", "public", { number = 3, name = "AGFGreater" })
+    world.fire()
+    local text = table.concat(report, "\n")
+    test.assertContains(text, "2 message(s) - raw event: channel 2, name AGFabc; verdict: Fellowship channel")
+    test.assertContains(text, "1 message(s) - raw event: channel 3, name AGFGreater; verdict: public channel")
+    test.assertContains(text, "Heard back 2 of them")
+
+    world.network:Probe(function(lines)
+        report = lines
+    end)
+    world.network:Heard(world.sent[41].message, "toolbox-area52", "unknown", {})
+    world.fire()
+    test.assertContains(table.concat(report, "\n"), "can't tell channels apart")
+end)
+
 -- Publishing after roster updates ------------------------------------------------
 
 local ANVIL = "anvil-area52"

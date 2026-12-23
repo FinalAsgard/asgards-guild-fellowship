@@ -523,6 +523,46 @@ end
 
 -- The probe ----------------------------------------------------------------------
 
+local VERDICT_NAMES = {
+    fellowship = "Fellowship channel",
+    public = "public channel",
+    tainted = "sender ignored (seen on another channel)",
+    unknown = "unknown",
+}
+
+-- Lines for a probe report: one per distinct raw channel facts and verdict
+-- among `entries` ({ verdict, facts } for each echoed test message), with
+-- how many messages it covers. When the client gave facts for none, one
+-- line says the add-on can't tell channels apart.
+function FellowshipNetwork.ChannelFactLines(entries)
+    local lines, order, counts = {}, {}, {}
+    local told = false
+    local index
+    for index = 1, #entries do
+        local facts = entries[index].facts or {}
+        local verdict = entries[index].verdict
+        if facts.number ~= nil or facts.name ~= nil then
+            told = true
+        end
+        local text = "raw event: " .. (facts.number ~= nil and ("channel " .. facts.number) or "no channel number")
+            .. ", " .. (facts.name ~= nil and ("name " .. facts.name) or "no channel name") .. "; verdict: "
+            .. (VERDICT_NAMES[verdict] or "unknown")
+        if counts[text] == nil then
+            counts[text] = 0
+            table.insert(order, text)
+        end
+        counts[text] = counts[text] + 1
+    end
+    for index = 1, #order do
+        table.insert(lines, counts[order[index]] .. " message(s) - " .. order[index])
+    end
+    if entries[1] ~= nil and not told then
+        table.insert(lines, "This client gives no channel facts: can't tell channels apart, so everything heard in"
+            .. " the channel is accepted, as before.")
+    end
+    return lines
+end
+
 -- `/agf probe channel`: sends PROBE_COUNT messages to the channel at once,
 -- unpaced, and listens PROBE_SECONDS for them coming back. Reports what
 -- went out, what came back, and how fast, through `report(lines)`.
@@ -560,6 +600,11 @@ function Network:Probe(report)
                 seconds, probe.heard / seconds))
         end
         table.insert(lines, "Current pacing: one message every " .. addon.Comm.CHANNEL_GAP_SECONDS .. " seconds.")
+        local factLines = FellowshipNetwork.ChannelFactLines(probe.entries or {})
+        local factIndex
+        for factIndex = 1, #factLines do
+            table.insert(lines, factLines[factIndex])
+        end
         report(lines)
     end
     if not options.after(FellowshipNetwork.PROBE_SECONDS, finish) then
@@ -567,13 +612,26 @@ function Network:Probe(report)
     end
 end
 
--- A probe message heard on the channel from `sender`: one of ours coming
--- back counts.
-function Network:Heard(message, senderKey)
+-- One of our probe messages refused as not from our channel: not counted
+-- as heard, but its verdict is reported.
+function Network:Refused(message, senderKey, verdict, facts)
     local probe = self.probe
     if probe == nil or message.p ~= probe.id or senderKey ~= self.options.selfKey() then
         return
     end
+    probe.entries = probe.entries or {}
+    table.insert(probe.entries, { verdict = verdict, facts = facts })
+end
+
+-- A probe message heard on the channel from `sender`: one of ours coming
+-- back counts.
+function Network:Heard(message, senderKey, verdict, facts)
+    local probe = self.probe
+    if probe == nil or message.p ~= probe.id or senderKey ~= self.options.selfKey() then
+        return
+    end
+    probe.entries = probe.entries or {}
+    table.insert(probe.entries, { verdict = verdict, facts = facts })
     probe.heard = probe.heard + 1
     probe.last = self.options.preciseMs() or probe.started
 end

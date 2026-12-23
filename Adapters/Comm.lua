@@ -34,6 +34,15 @@ local _, addon = ...
 -- under another prefix is taken from it, and nothing under the Greater
 -- prefix reaches the other handlers.
 --
+-- A message heard on a custom channel isn't taken for the Fellowship's
+-- until the client's own add-on message event says which channel it came on
+-- (ObserveAddonMessages): it is handled one frame later, so that fact is
+-- there whichever of AceComm's frame and ours heard the event first. One
+-- from a channel that isn't the Fellowship's (the Greater Fellowship's
+-- public one) is dropped, and its sender is ignored on the Fellowship's
+-- route for the rest of the session. A client that gives no channel facts
+-- keeps the old behavior: everything heard on a channel is accepted.
+--
 -- Every message sent carries the add-on's release version (SetVersion) as
 -- its VERSION_FIELD, which older versions ignore, and every message heard
 -- passes its sender's on to OnHeard.
@@ -66,7 +75,7 @@ Endpoint.__index = Endpoint
 -- when given, its prefix for the Greater Fellowship's public channel.
 function Comm.Create(client, prefix, livePrefix, lfgPrefix, greaterPrefix)
     return setmetatable({ client = client, prefix = prefix, livePrefix = livePrefix, lfgPrefix = lfgPrefix,
-        greaterPrefix = greaterPrefix, gate = addon.WhisperGate.Create(), pipes = {} }, Endpoint)
+        greaterPrefix = greaterPrefix, gate = addon.WhisperGate.Create(), pipes = {}, facts = {}, tainted = {} }, Endpoint)
 end
 
 -- Starts listening: onMessage(message, sender, prefix) runs for every guild
@@ -78,9 +87,15 @@ end
 -- onGreater(message, sender), when given, for every one sent to a channel
 -- under the Greater prefix (the Greater Fellowship's). `prefix` is the one
 -- it came under, so a copy sent under two can be told from a message sent
--- twice. Returns false when the libraries are missing, so sync simply
+-- twice. onChannel also gets the channel verdict ("fellowship" or
+-- "unknown") and the channel facts as its fourth and fifth arguments, and
+-- onRejected(message, sender, prefix, verdict, facts), when given, hears
+-- the ones refused for coming from another channel or a tainted sender.
+-- onGreater also gets a function that answers verdict, facts for the
+-- sender's latest message on the channel (the event may come after it).
+-- Returns false when the libraries are missing, so sync simply
 -- stays off.
-function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel, onGreater)
+function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel, onGreater, onRejected)
     if self.endpoint ~= nil then
         return true
     end
@@ -118,12 +133,31 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel, onGreater)
             local version = message[Comm.VERSION_FIELD]
             pcall(self.onHeard, sender, type(version) == "string" and version or nil)
         end
-        if type(receive) == "function" then
-            if greater then
-                pcall(receive, message, sender)
-            else
-                pcall(receive, message, sender, prefix)
+        if type(receive) ~= "function" then
+            return
+        end
+        if greater then
+            pcall(receive, message, sender, function()
+                return self:ChannelVerdict(prefix, sender)
+            end)
+        elseif distribution == Comm.CHANNEL then
+            local function handle()
+                local verdict, facts = self:ChannelVerdict(prefix, sender)
+                -- Each raw event speaks for one message.
+                self.facts[prefix .. "\n" .. sender] = nil
+                if verdict == "public" or self.tainted[sender] then
+                    if type(onRejected) == "function" then
+                        pcall(onRejected, message, sender, prefix, verdict == "public" and verdict or "tainted", facts)
+                    end
+                    return
+                end
+                pcall(receive, message, sender, prefix, verdict, facts)
             end
+            if not self.client:After(0, handle) then
+                handle()
+            end
+        else
+            pcall(receive, message, sender, prefix)
         end
     end
     if not pcall(endpoint.RegisterComm, endpoint, self.prefix, heard) then
@@ -144,7 +178,49 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel, onGreater)
     end
     self.endpoint = endpoint
     self.serializer = serializer
+    if type(self.client.ObserveAddonMessages) == "function" then
+        self.client:ObserveAddonMessages(function(prefix, distribution, sender, facts)
+            self:observe(prefix, distribution, sender, facts)
+        end)
+    end
     return true
+end
+
+-- A channel message's raw event: remembers which channel it came on, and
+-- taints a sender seen on another with a prefix other than the Greater one.
+function Endpoint:observe(prefix, distribution, sender, facts)
+    if distribution ~= Comm.CHANNEL or type(prefix) ~= "string" or type(sender) ~= "string" then
+        return
+    end
+    self.facts[prefix .. "\n" .. sender] = facts
+    if prefix ~= self.greaterPrefix and self:verdictOf(facts) == "public" then
+        self.tainted[sender] = true
+    end
+end
+
+-- "fellowship" when `facts` put a message on the Fellowship's channel,
+-- "public" when everything they say puts it on another, and "unknown" when
+-- the client gave nothing to tell by (or no Fellowship channel is in use).
+function Endpoint:verdictOf(facts)
+    local number = self.channelNumber
+    if type(facts) ~= "table" or number == nil or (facts.number == nil and facts.name == nil) then
+        return "unknown"
+    end
+    local mine = facts.name ~= nil and self.client:ChannelFullName(number) or nil
+    if facts.number == number or (mine ~= nil and facts.name == mine) then
+        return "fellowship"
+    end
+    if facts.name ~= nil and mine == nil and facts.number == nil then
+        return "unknown"
+    end
+    return "public"
+end
+
+-- The verdict and the facts for the latest message `sender` sent under
+-- `prefix` on a channel.
+function Endpoint:ChannelVerdict(prefix, sender)
+    local facts = self.facts[prefix .. "\n" .. sender]
+    return self:verdictOf(facts), facts
 end
 
 -- Calls onHeard(sender, version) for every add-on message with this prefix

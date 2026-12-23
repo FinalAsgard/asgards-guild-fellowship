@@ -1269,6 +1269,51 @@ function Client:ObserveZone(onChange)
     return true
 end
 
+-- Calls onMessage(prefix, distribution, sender, facts) for every add-on
+-- message the client delivers (CHAT_MSG_ADDON), beside whatever library
+-- also listens. `facts` says which custom channel a CHANNEL message came
+-- on: { number = the receiver's channel number, name = the channel's name },
+-- each nil when the client doesn't give it (or hides it). Returns false when
+-- the client can't deliver the event.
+function Client:ObserveAddonMessages(onMessage)
+    if type(onMessage) ~= "function" then
+        return false
+    end
+    local frame = self:CreateEventFrame()
+    if frame == nil then
+        return false
+    end
+    local client = self
+    if not self:SetEventHandler(frame, function(_, _, prefix, _, distribution, sender, _, _, localID, name)
+        if client:IsSecretValue(prefix) or client:IsSecretValue(distribution) or client:IsSecretValue(sender) then
+            return
+        end
+        local facts = {}
+        if type(localID) == "number" and localID > 0 and not client:IsSecretValue(localID) then
+            facts.number = localID
+        end
+        if type(name) == "string" and name ~= "" and not client:IsSecretValue(name) then
+            facts.name = name
+        end
+        pcall(onMessage, prefix, distribution, sender, facts)
+    end) or not self:RegisterEvent(frame, "CHAT_MSG_ADDON") then
+        return false
+    end
+    self.addonFrame = frame
+    return true
+end
+
+-- The full name the client gives the channel numbered `number`, or nil.
+function Client:ChannelFullName(number)
+    local ok, id, fullName = callFunction(self.environment.GetChannelName, number)
+    if not ok or type(id) ~= "number" or id <= 0 or type(fullName) ~= "string" or fullName == ""
+        or self:IsSecretValue(fullName)
+    then
+        return nil
+    end
+    return fullName
+end
+
 -- True when the client hides `value` from add-ons (Retail's secret values,
 -- during encounters and keystone runs). False on a client without the
 -- check. A check that errors answers true, so callers leave the value alone.

@@ -341,6 +341,8 @@ test.test("the Fellowship channel: joined hidden, sends there paced, and its mes
         test.assertEqual("ALERT", world.sentMessages[4].priority)
 
         world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 2 }), "CHANNEL", "Forge-Area52")
+        test.assertEqual(0, #channel, "handled one frame later")
+        fixtures.runTimers(world, 0)
         test.assertEqual(0, #guild)
         test.assertEqual(1, #channel)
         test.assertEqual("Forge-Area52", channel[1].sender)
@@ -578,4 +580,85 @@ test.test("a No player named line for a whisper the player typed is never hidden
     test.assertFalse(comm:NotFound("Typed"))
     comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52")
     test.assertFalse(comm:WhisperedRecently("Typed"))
+end)
+
+-- Source check: which channel a sync-prefix message came on (#506) -------------
+
+-- A comm with the Fellowship's channel (number 2) and the Greater Fellowship's
+-- (number 3) joined, and what each receiver heard.
+local function channels()
+    local world = fixtures.newEnvironment("Retail")
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua", "Core/WhisperGate.lua")
+    local client = addon.Compatibility.Create(world.environment)
+    local comm = addon.Comm.Create(client, "AGFSync", nil, nil, "AGFGreater")
+    local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+    local heard = { fellowship = {}, greater = {}, refused = {} }
+    test.assertTrue(comm:Start(function() end, nil, nil, function(message, sender, _, verdict, facts)
+        table.insert(heard.fellowship, { message = message, sender = sender, verdict = verdict, facts = facts })
+    end, function(message, sender, lookup)
+        table.insert(heard.greater, { message = message, sender = sender, lookup = lookup })
+    end, function(message, sender, _, verdict)
+        table.insert(heard.refused, { message = message, sender = sender, verdict = verdict })
+    end))
+    comm:UseChannel(client:JoinHiddenChannel("AGFfellow", "secret"))
+    comm:UseGreaterChannel(client:JoinHiddenChannel("AGFGreater"))
+    local function arrive(prefix, sender, number, name, message)
+        if number ~= nil or name ~= nil then
+            fixtures.fire(world, "CHAT_MSG_ADDON", prefix, "text", "CHANNEL", sender, "", 0, number, name, 0)
+        end
+        world.commHandlers[prefix](prefix, serializer:Serialize(message or { v = 2 }), "CHANNEL", sender)
+        fixtures.runTimers(world, 0)
+    end
+    return world, comm, heard, arrive
+end
+
+test.test("channel source: a sync-prefix message on the Greater channel is refused, one on the Fellowship's is taken",
+    function()
+        local _, _, heard, arrive = channels()
+        arrive("AGFSync", "Stranger-Area52", 3, "AGFGreater")
+        test.assertEqual(0, #heard.fellowship)
+        test.assertEqual("public", heard.refused[1].verdict)
+
+        arrive("AGFSync", "Friend-Area52", 2, "AGFfellow")
+        test.assertEqual(1, #heard.fellowship)
+        test.assertEqual("fellowship", heard.fellowship[1].verdict)
+        test.assertEqual(2, heard.fellowship[1].facts.number)
+        -- The name alone is enough when the number is missing.
+        arrive("AGFSync", "Friend-Area52", nil, "AGFfellow")
+        test.assertEqual(2, #heard.fellowship)
+        test.assertEqual("fellowship", heard.fellowship[2].verdict)
+    end)
+
+test.test("channel source: the Greater prefix is handled as before, immediately", function()
+    local _, _, heard, arrive = channels()
+    arrive("AGFGreater", "Stranger-Area52", 3, "AGFGreater", { v = 1 })
+    test.assertEqual(1, #heard.greater)
+    local verdict, facts = heard.greater[1].lookup()
+    test.assertEqual("public", verdict)
+    test.assertEqual(3, facts.number)
+    test.assertEqual(0, #heard.fellowship)
+    test.assertEqual(0, #heard.refused)
+end)
+
+test.test("channel source: a sender seen on another channel is ignored on the Fellowship's for the session", function()
+    local _, _, heard, arrive = channels()
+    arrive("AGFSync", "Planter-Area52", 3, "AGFGreater")
+    arrive("AGFSync", "Planter-Area52", 2, "AGFfellow")
+    test.assertEqual(0, #heard.fellowship)
+    test.assertEqual("tainted", heard.refused[2].verdict)
+    -- Others are unaffected, and the Greater prefix never taints.
+    arrive("AGFGreater", "Honest-Area52", 3, "AGFGreater", { v = 1 })
+    arrive("AGFSync", "Honest-Area52", 2, "AGFfellow")
+    test.assertEqual(1, #heard.fellowship)
+end)
+
+test.test("channel source: with no channel facts, everything heard on a channel is taken, as today", function()
+    local world, _, heard, arrive = channels()
+    arrive("AGFSync", "Stranger-Area52", nil, nil)
+    test.assertEqual(1, #heard.fellowship)
+    test.assertEqual("unknown", heard.fellowship[1].verdict)
+    -- Facts the client hides count as none.
+    fixtures.fire(world, "CHAT_MSG_ADDON", "AGFSync", "t", "CHANNEL", "Other-Area52", "", 0, 0, "", 0)
+    arrive("AGFSync", "Other-Area52", nil, nil)
+    test.assertEqual(2, #heard.fellowship)
 end)
