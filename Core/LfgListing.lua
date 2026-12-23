@@ -156,11 +156,22 @@ local function purposeText(purpose)
     return nil
 end
 
+-- A party's ID: its first lister's key and the time it was first listed.
+-- It identifies the party on every board, whoever leads it, and fits a
+-- listing message's short text.
+function LfgListing.NewPartyId(key, now)
+    local stamp = tostring(now or 0)
+    return LfgListing.Truncate(tostring(key or "?"), LfgListing.PURPOSE_LETTERS - #stamp - 1) .. "@" .. stamp
+end
+
 -- Lists the player for `purpose`, with `note`, at `now`: as a group of one,
 -- or for their party (`party` true). True, or false and why it can't be
 -- listed.
 -- `guessed` marks a purpose the add-on guessed rather than the leader set.
-function Listing:Start(purpose, note, now, party, guessed)
+-- `carry` ({ partyId?, shared? }) carries what a listing taken over from a
+-- board entry already has; without a party ID `lister` (the player's key)
+-- starts a new one.
+function Listing:Start(purpose, note, now, party, guessed, carry, lister)
     local cleaned, reason = LfgListing.CleanPurpose(purpose)
     if cleaned == nil then
         return false, reason
@@ -181,9 +192,17 @@ function Listing:Start(purpose, note, now, party, guessed)
     -- dungeon?" (chose one or kept it open).
     self.runChosen = nil
     self.runAnswered = nil
-    -- Shared with partners or not: set once it's listed (SetShared).
-    self.shared = nil
+    -- Shared with partners or not: set once it's listed (SetShared), or
+    -- carried from the listing it takes over.
+    self.shared = carry and carry.shared
+    -- The party's ID: kept by the listing for as long as it lasts.
+    self.partyId = carry and carry.partyId or LfgListing.NewPartyId(lister, now)
     return true
+end
+
+-- The party's ID, or nil when it isn't listed.
+function Listing:PartyId()
+    return self.active and self.partyId or nil
 end
 
 -- Shares the listing with partner guilds (`shared` true) or keeps it to
@@ -410,6 +429,7 @@ function Listing:End()
     self.openRole = nil
     self.heldSlots = {}
     self.shared = nil
+    self.partyId = nil
 end
 
 function Listing:IsActive()
@@ -533,11 +553,20 @@ function Listing:Announcement(members, accepts)
         ct = members[1] ~= nil and members[1].isPlayer == false or nil,
         -- Which listing it is: a nudged guildmate's reply names it.
         li = self:Instance(),
+        pi = self.partyId,
+        sh = self.shared == true or nil,
     }
     fields.aj = accepts ~= false and not fields.ct
     if purpose.kind == "dungeon" then
         fields.lo = purpose.dungeon.minLevel
         fields.hi = purpose.dungeon.maxLevel
+        -- Only an id a listing message can carry.
+        local id = purpose.dungeon.id
+        if type(id) == "string" and id ~= "" and Protocol.Length(id) <= Protocol.TEXT_LETTERS
+            or type(id) == "number" and id >= 1 and id == math.floor(id)
+        then
+            fields.di = id
+        end
         fields.r = openRoles(members)
         if self.openRole ~= nil then
             fields.r = { self.openRole }

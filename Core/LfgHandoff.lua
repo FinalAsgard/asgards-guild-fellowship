@@ -74,6 +74,7 @@ local function messageOf(listing)
         k = listing.kind, p = listing.purpose, lo = listing.minLevel, hi = listing.maxLevel, r = roles,
         s = listing.size, x = listing.maxSize, no = listing.note, mb = members, aj = listing.acceptsAsk == true,
         ct = listing.contact == true or nil, li = listing.instance, g = listing.guild,
+        pi = listing.partyId, di = listing.dungeonId, sh = listing.shared == true or nil,
     })
 end
 
@@ -149,7 +150,9 @@ function LfgHandoff.Merge(board, entries, now, place)
         if heardAt ~= nil then
             key, scope, guild = place(entry.m, entry.sd)
         end
-        if key ~= nil and scope ~= nil and board:Get(key, now) == nil and not board:Gone(key) then
+        if key ~= nil and scope ~= nil and board:Get(key, now) == nil and not board:Gone(key)
+            and not board:HasParty(entry.m.pi, now)
+        then
             board:OnListing(entry.m, key, entry.sd, heardAt, scope, guild)
             taken = taken + 1
         end

@@ -178,3 +178,24 @@ test.test("lfg handoff: the messages validate, and a bad entry spoils the answer
     test.assertFalse(protocol.IsValid(protocol.Partners("q1", { { m = listing(), sd = "V", ag = -1 } })))
     test.assertFalse(protocol.IsValid(protocol.Partners("q1", { { m = { t = "lfg-end", v = 1 }, sd = "V", ag = 1 } })))
 end)
+
+test.test("lfg handoff: the party ID, dungeon id and shared flag survive packing, and a known party isn't merged twice", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local partner = addon.LfgReach.PARTNER
+    board:OnListing(listing({ pi = "Valindra-Camelot@5", di = "dm", sh = true }), "valindra-camelot",
+        "Valindra-Camelot", 100, partner, "Bifrost Wardens")
+    local entries = addon.LfgHandoff.Pack(board:Listings(100), 100)
+    test.assertEqual("Valindra-Camelot@5", entries[1].m.pi)
+    test.assertEqual("dm", entries[1].m.di)
+    test.assertEqual(true, entries[1].m.sh)
+    -- Another lister of the same party is already on the board: not taken again.
+    local other = addon.LfgBoard.Create()
+    other:OnListing(listing({ pi = "Valindra-Camelot@5" }), "brakk-camelot", "Brakk-Camelot", 100, partner,
+        "Bifrost Wardens")
+    local taken = addon.LfgHandoff.Merge(other, entries, 100, function(message, sender)
+        return string.lower(sender), partner, message.g
+    end)
+    test.assertEqual(0, taken)
+    test.assertEqual(1, #other:Listings(100))
+end)

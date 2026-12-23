@@ -3336,3 +3336,151 @@ test.test("lfg relevance: a held slot counts as filled on the board", function()
     test.assertFalse(addon.LfgRelevance.Fits(heard, { level = 59, roles = { "healer" } }))
     test.assertTrue(addon.LfgRelevance.Fits(heard, { level = 59, roles = { "dps" } }))
 end)
+
+-- Party identity (v1.4.1) -------------------------------------------------------
+
+test.test("lfg protocol: pi, di and sh are optional listing fields; pi rides on the end", function()
+    local addon = load()
+    local protocol = addon.LfgProtocol
+
+    test.assertTrue(protocol.IsValid(listingMessage(addon, { pi = "Tool-Camelot@100", di = "strat", sh = true })))
+    test.assertTrue(protocol.IsValid(listingMessage(addon, { di = 12 })))
+    test.assertFalse(protocol.IsValid(listingMessage(addon, { pi = 7 })))
+    test.assertFalse(protocol.IsValid(listingMessage(addon, { sh = false })))
+    test.assertFalse(protocol.IsValid(listingMessage(addon, { k = "other", p = "Gold", r = "nil", di = "strat" })))
+    test.assertEqual("bad party id", protocol.Problem(listingMessage(addon, { pi = "" })))
+    test.assertEqual("Tool-Camelot@100", protocol.End(true, "Tool-Camelot@100").pi)
+    test.assertTrue(protocol.IsValid(protocol.End(true, "Tool-Camelot@100")))
+    test.assertFalse(protocol.IsValid(protocol.End(true, 5)))
+end)
+
+test.test("lfg listing: the party ID, dungeon id and shared flag are announced and kept", function()
+    local addon = load()
+    local listing = addon.LfgListing.Create()
+    local members = { { name = "Tool", role = "dps", isPlayer = true } }
+
+    test.assertTrue(listing:Start({ kind = "dungeon", dungeon = { id = "strat", name = "Stratholme",
+        minLevel = 58, maxLevel = 60 } }, nil, 100, false, nil, nil, "Tool-Camelot"))
+    listing:SetShared(true)
+    local fields = listing:Announcement(members)
+    test.assertEqual("Tool-Camelot@100", fields.pi)
+    test.assertEqual("strat", fields.di)
+    test.assertEqual(true, fields.sh)
+    test.assertEqual("Tool-Camelot@100", listing:PartyId())
+    -- Becoming a party keeps the ID.
+    test.assertTrue(listing:Update({ kind = "raid" }, nil))
+    test.assertEqual("Tool-Camelot@100", listing:Announcement(members).pi)
+    -- A listing taken over keeps the party ID and the shared flag.
+    local taken = addon.LfgListing.Create()
+    test.assertTrue(taken:Start({ kind = "raid" }, nil, 200, true, nil, { partyId = "Tool-Camelot@100", shared = true },
+        "Bolt-Camelot"))
+    local carried = taken:Announcement(members)
+    test.assertEqual("Tool-Camelot@100", carried.pi)
+    test.assertEqual(true, carried.sh)
+    -- A fresh start resets both; an unshared listing says nothing of sh.
+    test.assertTrue(taken:Start({ kind = "raid" }, nil, 300, true, nil, nil, "Bolt-Camelot"))
+    test.assertEqual("Bolt-Camelot@300", taken:PartyId())
+    test.assertEqual(nil, taken:Announcement(members).sh)
+    -- An id a message can't carry is left off rather than spoiling the listing.
+    local odd = addon.LfgListing.Create()
+    odd:Start({ kind = "dungeon", dungeon = { id = { 1 }, name = "X", minLevel = 1, maxLevel = 5 } }, nil, 1, false)
+    test.assertEqual(nil, odd:Announcement(members).di)
+    test.assertTrue(#addon.LfgListing.NewPartyId(string.rep("k", 200), 1234567890) <= 60)
+    listing:End()
+    test.assertEqual(nil, listing:PartyId())
+end)
+
+test.test("lfg board: a takeover for a known party ID updates one entry and keeps listedAt", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local pi = "Tool-Camelot@100"
+
+    board:OnListing(listingMessage(addon, { pi = pi, di = "strat", sh = true }), "Tool-Camelot", "Tool-Camelot", 100)
+    board:OnListing(listingMessage(addon, { pi = pi }), "Bolt-Camelot", "Bolt-Camelot", 250)
+    local listings = board:Listings(250)
+    test.assertEqual(1, #listings)
+    test.assertEqual("Bolt-Camelot", listings[1].id)
+    test.assertEqual("Bolt", listings[1].leader)
+    test.assertEqual(100, listings[1].listedAt)
+    test.assertEqual(pi, listings[1].partyId)
+    test.assertEqual(nil, board:Get("Tool-Camelot", 250))
+    test.assertEqual(listings[1], board:Get("Bolt-Camelot", 250))
+    test.assertEqual(false, listings[1].shared)
+    test.assertEqual(nil, listings[1].dungeonId)
+    -- The first lister's fields were carried while they listed.
+    board:OnListing(listingMessage(addon, { pi = pi, di = "strat", sh = true }), "Bolt-Camelot", "Bolt-Camelot", 260)
+    test.assertEqual("strat", board:Get("Bolt-Camelot", 260).dungeonId)
+    test.assertEqual(true, board:Get("Bolt-Camelot", 260).shared)
+    test.assertEqual(100, board:Get("Bolt-Camelot", 260).listedAt)
+end)
+
+test.test("lfg board: an end from a former lister is ignored; a logoff of one doesn't remove the entry", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local pi = "Tool-Camelot@100"
+
+    board:OnListing(listingMessage(addon, { pi = pi }), "Tool-Camelot", "Tool-Camelot", 100)
+    board:OnListing(listingMessage(addon, { pi = pi }), "Bolt-Camelot", "Bolt-Camelot", 110)
+    -- The former lister's end (named by the party ID, or by who they are).
+    test.assertFalse(board:OnEnd("Tool-Camelot", false, pi))
+    test.assertFalse(board:OnEnd("Tool-Camelot", true))
+    test.assertEqual(1, #board:Listings(110))
+    -- A logoff is looked at the way the add-on does: only a current lister's entry goes.
+    test.assertEqual(nil, board:Get("Tool-Camelot", 110))
+    test.assertEqual("Bolt-Camelot", board:Get("Bolt-Camelot", 110).id)
+    -- The current lister's end removes it, and the ended record is theirs.
+    test.assertTrue(board:OnEnd("Bolt-Camelot", true, pi))
+    test.assertEqual(0, #board:Listings(110))
+    test.assertEqual(pi, board:Ended("Bolt-Camelot").partyId)
+    test.assertTrue(board:Gone("Bolt-Camelot"))
+    -- Another party's end under the same lister is not this one's.
+    board:OnListing(listingMessage(addon, { pi = "Zap-Camelot@5" }), "Zap-Camelot", "Zap-Camelot", 120)
+    test.assertFalse(board:OnEnd("Zap-Camelot", false, "Other@1"))
+    test.assertEqual(1, #board:Listings(120))
+end)
+
+test.test("lfg board: ended records follow the party, and an end that came first keeps listedAt", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local pi = "Tool-Camelot@100"
+
+    board:OnListing(listingMessage(addon, { pi = pi }), "Tool-Camelot", "Tool-Camelot", 100)
+    -- The old leader's end came first (they left the party).
+    board:OnEnd("Tool-Camelot", true, pi)
+    test.assertEqual(pi, board:Ended("Tool-Camelot").partyId)
+    board:OnListing(listingMessage(addon, { pi = pi }), "Bolt-Camelot", "Bolt-Camelot", 300)
+    test.assertEqual(100, board:Get("Bolt-Camelot", 300).listedAt)
+    test.assertEqual(nil, board:Ended("Tool-Camelot"))
+    test.assertEqual(1, #board:Listings(300))
+    test.assertTrue(board:HasParty(pi, 300))
+    test.assertFalse(board:HasParty("nope", 300))
+end)
+
+test.test("lfg board: v1.4.0-shaped listings (no party ID) still key by sender", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+
+    board:OnListing(listingMessage(addon), "Tool-Camelot", "Tool-Camelot", 100)
+    board:OnListing(listingMessage(addon), "Bolt-Camelot", "Bolt-Camelot", 100)
+    test.assertEqual(2, #board:Listings(100))
+    board:OnListing(listingMessage(addon, { no = "Again" }), "Tool-Camelot", "Tool-Camelot", 160)
+    test.assertEqual(2, #board:Listings(100))
+    test.assertEqual(100, board:Get("Tool-Camelot", 160).listedAt)
+    test.assertEqual(nil, board:Get("Tool-Camelot", 160).partyId)
+    -- A lister who starts sending a party ID (an upgrade mid-listing) keeps one entry.
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Tool-Camelot", "Tool-Camelot", 170)
+    test.assertEqual(2, #board:Listings(170))
+    test.assertEqual(100, board:Get("Tool-Camelot", 170).listedAt)
+    board:OnEnd("Bolt-Camelot", true)
+    test.assertEqual(1, #board:Listings(170))
+    test.assertEqual("Bolt-Camelot", board:Ended("Bolt-Camelot").id)
+    -- A request to the old lister goes on with the new one.
+    board:Ask("Tool-Camelot", "dps", 170)
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Zap-Camelot", "Zap-Camelot", 175)
+    test.assertEqual(nil, board:Request("Tool-Camelot", 175))
+    test.assertEqual("pending", board:Request("Zap-Camelot", 175).state)
+    -- A Playing party replaces the lister's listing.
+    board:OnParty(addon.LfgProtocol.Party({ { name = "Zap" }, { name = "Bolt" } }, "Duskwood"), "Zap-Camelot",
+        "Zap-Camelot", 180)
+    test.assertEqual(0, #board:Listings(180))
+end)

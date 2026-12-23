@@ -2437,7 +2437,7 @@ if clientProfile.supported then
         elseif action == addon.LfgReach.END then
             local ended = message
             if message.t ~= addon.LfgProtocol.TYPE_END then
-                ended = addon.LfgProtocol.End()
+                ended = addon.LfgProtocol.End(nil, message.pi)
                 ended.g = message.g
             end
             comm:BroadcastGreater(ended)
@@ -2677,8 +2677,9 @@ if clientProfile.supported then
     -- guildmate still in it can take it over.
     local function endListing(left)
         if lfgListing:IsActive() then
+            local partyId = lfgListing:PartyId()
             lfgListing:End()
-            sendLfg(addon.LfgProtocol.End(left))
+            sendLfg(addon.LfgProtocol.End(left, partyId))
         end
         lfgJoin.requests:Clear()
         lfgJoin.runPicks = {}
@@ -4071,7 +4072,8 @@ if clientProfile.supported then
             saved, reason = lfgListing:Update(purpose, note)
             lfgJoin.syncHolds()
         else
-            saved, reason = lfgListing:Start(purpose, note, client:Timestamp() or 0, inGroup)
+            saved, reason = lfgListing:Start(purpose, note, client:Timestamp() or 0, inGroup, nil, nil,
+                rosterController:SelfKey())
         end
         if not saved then
             return false, reason
@@ -4107,8 +4109,15 @@ if clientProfile.supported then
     -- the party's listing from the leader before.
     local function purposeOf(listing)
         if listing.kind == "dungeon" then
+            -- The dungeon's id came with the listing, else it's the
+            -- catalog's by exact name, else the purpose stays name-only.
+            local id = listing.dungeonId
+            if id == nil then
+                local found = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()):Named(listing.purpose)
+                id = found and found.id or nil
+            end
             return { kind = "dungeon", dungeon = {
-                name = listing.purpose, minLevel = listing.minLevel, maxLevel = listing.maxLevel,
+                id = id, name = listing.purpose, minLevel = listing.minLevel, maxLevel = listing.maxLevel,
             } }
         elseif listing.kind == "questing" then
             return { kind = "questing", zone = listing.purpose, minLevel = listing.minLevel,
@@ -4301,13 +4310,15 @@ if clientProfile.supported then
                 -- Auto-list is on: listed for what it looks like it's for.
                 local purpose = lfgGuess()
                 if purpose ~= nil then
-                    lfgListing:Start(purpose, nil, now, true, true)
+                    lfgListing:Start(purpose, nil, now, true, true, nil, selfKey)
                 end
             elseif action.action == addon.LfgTrigger.REMIND then
                 rosterController:Print("Your party wasn't listed on the Guild LFG Board: your LFG button is " ..
                     "hidden. Type " .. addon.Identity.slashCommand .. " lfg to list it.")
             elseif action.action == addon.LfgTrigger.TAKE_OVER then
-                if lfgListing:Start(purposeOf(action.listing), action.listing.note, now, true)
+                -- The party keeps its ID and whether it's shared with partners.
+                if lfgListing:Start(purposeOf(action.listing), action.listing.note, now, true, nil,
+                    { partyId = action.listing.partyId, shared = action.listing.shared }, selfKey)
                     and action.listing.runChosen ~= nil
                 then
                     -- The run's chosen dungeon stays chosen.
@@ -5301,7 +5312,7 @@ if clientProfile.supported then
         elseif message.t == addon.LfgProtocol.TYPE_AVAILABLE_END then
             lfgJoin.heardAvailable:OnEnd(senderKey)
         else
-            lfgBoard:OnEnd(senderKey, message.lf == true)
+            lfgBoard:OnEnd(senderKey, message.lf == true, message.pi)
         end
         refreshLfg()
     end

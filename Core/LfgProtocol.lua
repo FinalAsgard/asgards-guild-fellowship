@@ -16,13 +16,16 @@ local LfgProtocol = {
     -- r = role?, h = true for a slot held while they log over? }, aj =
     -- accepts Ask to join, ct = true when the sender is
     -- the contact for a party whose leader isn't in the guild, li = which
-    -- of the sender's listings it is?, g = the sender's guild? }: the
+    -- of the sender's listings it is?, g = the sender's guild?, pi = the
+    -- party's ID (first lister's key and the time), which outlives its
+    -- leader?, di = the dungeon's id (a dungeon listing)?, sh = true when
+    -- shared with partners? }: the
     -- sender's party listing, re-sent every HEARTBEAT_SECONDS while it
     -- lasts. The sender leads it, or is its contact. An add-on that doesn't
-    -- know `g` still takes it.
+    -- know `g`, `pi`, `di` or `sh` still takes it.
     TYPE_LISTING = "lfg-listing",
     -- { v, t, lf = true when the sender left the party, g = the sender's
-    -- guild? }: the sender's
+    -- guild?, pi = the party's ID? }: the sender's
     -- listing ended. One that ended by leaving can be handed on. It also
     -- ends the sender's party announcement (TYPE_PARTY).
     TYPE_END = "lfg-end",
@@ -267,9 +270,13 @@ local CHECKS = {
             and (message.ct == nil or message.ct == true)
             and (message.li == nil or isShortText(message.li))
             and (message.g == nil or isShortText(message.g))
+            and (message.pi == nil or isShortText(message.pi))
+            and (message.di == nil or message.k == "dungeon" and isDungeonId(message.di))
+            and (message.sh == nil or message.sh == true)
     end,
     [LfgProtocol.TYPE_END] = function(message)
         return (message.lf == nil or message.lf == true) and (message.g == nil or isShortText(message.g))
+            and (message.pi == nil or isShortText(message.pi))
     end,
     [LfgProtocol.TYPE_PARTY] = function(message)
         return isCount(message.s, 2, LfgProtocol.MOST_PLAYERS) and isMembers(message.mb, message.s)
@@ -391,9 +398,9 @@ function LfgProtocol.Listing(fields)
 end
 
 -- The listing's end; `left` when it ended because the sender left the
--- party.
-function LfgProtocol.End(left)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_END, lf = left == true or nil }
+-- party; `partyId` the ended listing's party ID (or nil).
+function LfgProtocol.End(left, partyId)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_END, lf = left == true or nil, pi = partyId }
 end
 
 -- The sender's unlisted party: `members` ({ name, classToken?, level? },
@@ -519,6 +526,9 @@ function LfgProtocol.Problem(message)
         { "asks", type(message.aj) == "boolean" },
         { "contact", message.ct == nil or message.ct == true },
         { "guild", message.g == nil or isShortText(message.g) },
+        { "party id", message.pi == nil or isShortText(message.pi) },
+        { "dungeon id", message.di == nil or message.k == "dungeon" and isDungeonId(message.di) },
+        { "shared", message.sh == nil or message.sh == true },
     }
     local index
     for index = 1, #checks do
