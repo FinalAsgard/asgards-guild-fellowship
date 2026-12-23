@@ -7375,10 +7375,13 @@ if clientProfile.supported then
     end
     -- One pass over the held cards: the guild's context worked out once,
     -- stepped inside the sync worker's frame budget.
-    local function adoptionPass()
+    -- `skipRoster`: before the guild's official roster exists, only cards
+    -- that don't change the roster are adopted; the others wait for it.
+    local function adoptionPass(skipRoster)
         local guild, partition = rosterController:QuietContext()
         local context = guild ~= nil and { guild = guild, partition = partition } or nil
         return {
+            skipRoster = skipRoster == true,
             isOfficer = function(key)
                 return officerAuthority:IsOfficer(key, context)
             end,
@@ -7397,7 +7400,7 @@ if clientProfile.supported then
         local roster = rosterCardsOf()
         local selfKey, now = rosterController:SelfKey(), client:Timestamp()
         if roster == nil or not cardSync.caughtUp or selfKey == nil or now == nil
-            or not officerAuthority:IsOfficer(selfKey) or not roster:Active() or adoptQueued
+            or not officerAuthority:IsOfficer(selfKey) or adoptQueued
         then
             return
         end
@@ -7406,10 +7409,11 @@ if clientProfile.supported then
         cardSync:Queue(function()
             adoptQueued = false
             local current = rosterCardsOf()
-            if current == nil or not current:Active() then
+            if current == nil then
                 return
             end
-            local orphans = cardRules:Orphans(current.store, adoptionPass())
+            local skipRoster = not current:Active()
+            local orphans = cardRules:Orphans(current.store, adoptionPass(skipRoster))
             if orphans[1] == nil then
                 return
             end
@@ -7420,10 +7424,12 @@ if clientProfile.supported then
                 if latest == nil or at == nil then
                     return
                 end
-                local cards = cardRules:Adopt(latest.store, selfKey, at, adoptionPass())
+                local cards = cardRules:Adopt(latest.store, selfKey, at, adoptionPass(not latest:Active()))
                 if cards[1] ~= nil then
                     cardSync:Publish(cards)
-                    latest:Restore()
+                    if latest:Active() then
+                        latest:Restore()
+                    end
                     rosterController:Invalidate()
                     rosterController:Print("Adopted " .. #cards .. " guild sync card" .. (#cards == 1 and "" or "s")
                         .. " from former officers.")

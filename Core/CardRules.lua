@@ -545,7 +545,9 @@ CardRules.CHECK_BATCH = 32
 -- frame's budget is spent and answers true once it was resumed;
 -- `pass.nowMs()` is a clock in milliseconds; `pass.perf` receives
 -- `Bump(name)` and `Max(name, value)` for the counters. All optional: a pass
--- with none of them runs in one go, as before.
+-- with none of them runs in one go, as before. `pass.skipRoster`: leave out
+-- the kinds that change the roster projection (CardRules.AffectsRoster), as
+-- before the guild's official roster exists: those wait for it.
 local function walk(self, store, pass, visit)
     pass = pass or {}
     local isOfficer = pass.isOfficer or self.isOfficer
@@ -563,7 +565,13 @@ local function walk(self, store, pass, visit)
     local steps, sinceLook = 1, 0
     local kind
     local stop = false
+    local kinds = {}
     for kind in pairs(CardRules.KINDS) do
+        if not (pass.skipRoster == true and CardRules.AffectsRoster(kind)) then
+            table.insert(kinds, kind)
+        end
+    end
+    for _, kind in ipairs(kinds) do
         -- A kind's entries are listed first (the store's own entries, not
         -- copies), then worked through across steps: a card merged while the
         -- check waits can't disturb the walk.

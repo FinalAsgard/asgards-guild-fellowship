@@ -2628,3 +2628,103 @@ test.test("a conversation that picks cards one by one keeps checksumming the car
     test.assertEqual(table.concat(expected.piles, ","), table.concat(digest.piles, ","))
     test.assertEqual(hits, addon.PerfCounters.Get("checksumHits"), "not from remembered hashes")
 end)
+
+-- Before the guild's official roster exists (#314): adoption passes
+-- skip the kinds that change the roster, and take the rest.
+-- Slow mode is the General gap; the guild ad is its own setting.
+local SLOW, AD = "generalGapMinutes", "guildAd"
+local function settingCard(addon, name, value, at, by)
+    return addon.RecruitConfig.CardFor("recruit", name, { value = value, at = at, by = by })
+end
+local function valueOf(addon, store, name)
+    local _, _, entry = addon.RecruitConfig.EntryOf(store:Get("setting", "recruit:" .. name))
+    return entry.value
+end
+
+test.test("before the official roster, orphaned settings are adopted and roster kinds wait", function()
+    local addon = load()
+    local net = newNet()
+    local leader = join(net, addon, GM)
+    leader.partition:GetCards().origin = nil
+    leader.store:Merge(settingCard(addon, SLOW, 60, NOW - 100, OFFICER))
+    leader.store:Merge(settingCard(addon, AD, "Join us", NOW - 90, OFFICER))
+    leader.store:Merge({ k = "alias", s = WRENCH, v = "Sparky", t = NOW - 80, a = OFFICER, g = NOW - 80 })
+    test.assertFalse(leader.roster:Active())
+
+    withRank(OFFICER, 3, function()
+        local pass = { skipRoster = true }
+        local orphans = leader.rules:Orphans(leader.store, pass)
+        test.assertEqual(2, #orphans, "only the settings")
+        test.assertEqual("setting", orphans[1].k)
+        test.assertEqual("setting", orphans[2].k)
+        test.assertEqual(3, #leader.rules:Orphans(leader.store), "all kinds without the skip")
+
+        local adopted = leader.rules:Adopt(leader.store, GM, net.time, pass)
+        test.assertEqual(2, #adopted)
+        test.assertEqual(GM, leader.store:Get("setting", "recruit:" .. SLOW).a)
+        test.assertEqual(OFFICER, leader.store:Get("setting", "recruit:" .. SLOW).d)
+        test.assertEqual(NOW - 100, leader.store:Get("setting", "recruit:" .. SLOW).t, "the value time stays")
+        test.assertEqual("Join us", valueOf(addon, leader.store, AD))
+        -- The roster card still waits, signed by the former officer.
+        test.assertEqual(OFFICER, leader.store:Get("alias", WRENCH).a)
+        test.assertEqual(0, #leader.rules:Orphans(leader.store, pass))
+        test.assertEqual(1, #leader.rules:Orphans(leader.store), "only the roster card is left")
+    end)
+end)
+
+test.test("an officer demoted before the official roster: a fresh install gets the setting with its value time", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local leader = join(net, addon, GM)
+    local member = join(net, addon, HAMMER)
+    local node
+    for _, node in ipairs(net.nodes) do
+        node.partition:GetCards().origin = nil
+    end
+    local slow = settingCard(addon, SLOW, 60, net.time - 500, OFFICER)
+    local ad = settingCard(addon, AD, "Join us", net.time - 400, OFFICER)
+    officer.store:Merge(slow)
+    officer.store:Merge(ad)
+    officer.sync:Send({ slow, ad })
+    run(net, 2)
+
+    withRank(OFFICER, 3, function()
+        leader.sync:Start()
+        run(net, 150)
+        local adopted = leader.rules:Adopt(leader.store, GM, net.time, { skipRoster = true })
+        test.assertEqual(2, #adopted)
+        leader.sync:Send(adopted)
+        run(net, 5)
+
+        local fresh = join(net, addon, BONNIE)
+        fresh.partition:GetCards().origin = nil
+        fresh.sync:Start()
+        run(net, 300)
+        test.assertEqual(60, valueOf(addon, fresh.store, SLOW))
+        test.assertEqual("Join us", valueOf(addon, fresh.store, AD))
+        test.assertEqual(slow.t, fresh.store:Get("setting", "recruit:" .. SLOW).t, "A's value time")
+        test.assertEqual(GM, fresh.store:Get("setting", "recruit:" .. SLOW).a)
+        test.assertEqual(GM, member.store:Get("setting", "recruit:" .. AD).a)
+    end)
+end)
+
+test.test("an adopted setting never beats a newer edit, before the official roster too", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return key == GM
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    store:Merge(settingCard(addon, SLOW, 60, NOW - 100, OFFICER))
+    local adopted = rules:Adopt(store, GM, NOW, { skipRoster = true })
+    test.assertEqual(1, #adopted)
+    local other = addon.CardStore.Create({})
+    other:Merge(settingCard(addon, SLOW, 30, NOW - 50, GM))
+    test.assertFalse(other:Merge(adopted[1]))
+    test.assertEqual(30, valueOf(addon, other, SLOW))
+end)
