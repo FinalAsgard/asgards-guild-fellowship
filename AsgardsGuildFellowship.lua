@@ -4315,7 +4315,9 @@ if clientProfile.supported then
         if not ok and fromParty and leading and lfgListing:PartyId() == state.partyId then
             -- The roster update got here first and inferred the takeover:
             -- the hand-off only fills in what that couldn't know.
-            lfgListing:Restore(state)
+            if lfgListing:Restore(state) then
+                announceListing()
+            end
             return
         end
         if not ok and not (fromParty and not leading and not lfgListing:IsActive()) then

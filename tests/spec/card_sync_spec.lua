@@ -2715,6 +2715,25 @@ test.test("before the official roster, orphaned settings are adopted and roster 
     end)
 end)
 
+test.test("an adopting officer demoted while the scan ran adopts nothing", function()
+    local addon = load()
+    local net = newNet()
+    local leader = join(net, addon, GM)
+    leader.partition:GetCards().origin = nil
+    leader.store:Merge(settingCard(addon, SLOW, 60, NOW - 100, OFFICER))
+    withRank(OFFICER, 3, function()
+        -- The scan finds the setting (its signer is no officer now), but the
+        -- adopting GM isn't one when it ends: peers would reject their cards.
+        local demoted = { skipRoster = true, isOfficer = function() return false end }
+        test.assertEqual(1, #leader.rules:Orphans(leader.store, demoted))
+        test.assertEqual(0, #leader.rules:Adopt(leader.store, GM, net.time, demoted))
+        test.assertEqual(OFFICER, leader.store:Get("setting", "recruit:" .. SLOW).a, "left as it was")
+        local still = { skipRoster = true, isOfficer = function(key) return key == GM end }
+        test.assertEqual(1, #leader.rules:Adopt(leader.store, GM, net.time, still))
+        test.assertEqual(GM, leader.store:Get("setting", "recruit:" .. SLOW).a)
+    end)
+end)
+
 test.test("an officer demoted before the official roster: a fresh install gets the setting with its value time", function()
     local addon = load()
     local net = newNet()

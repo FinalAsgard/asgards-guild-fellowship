@@ -110,6 +110,41 @@ test.test("lfg lead handoff: a message that isn't a whole listing is refused", f
     test.assertEqual("bad fields", addon.LfgProtocol.Problem(broken))
 end)
 
+-- Restore ----------------------------------------------------------------------------
+
+test.test("lfg lead handoff: a same-party hand-off restores the missing role and kept-open run answer only", function()
+    local addon = load()
+    local listing = listed(addon)
+    listing:Post("healer")
+    local state = addon.LfgLeadHandoff.State(handOver(addon, listing))
+    local inferred = addon.LfgListing.Create()
+    test.assertTrue(inferred:TakeOver({ partyId = state.partyId, purpose = state.purpose }, 999, "hammer"))
+    test.assertTrue(inferred:Restore(state))
+    test.assertEqual("healer", inferred:State().openRole)
+    -- What the listing already set stays, and a second restore changes nothing.
+    inferred:Post("tank")
+    test.assertFalse(inferred:Restore(state))
+    test.assertEqual("tank", inferred:State().openRole)
+    test.assertFalse(addon.LfgListing.Create():Restore(state), "an unlisted one restores nothing")
+
+    local run = addon.LfgListing.Create()
+    local purpose = { kind = "run", range = { "strat", "scholo" }, text = "Gear runs", minLevel = 1, maxLevel = 60 }
+    test.assertTrue(run:Start(purpose, nil, 5, true, nil, nil, "tool"))
+    run:ChooseRun(nil)
+    local runState = addon.LfgLeadHandoff.State(handOver(addon, run))
+    local same = addon.LfgListing.Create()
+    test.assertTrue(same:Start(purpose, nil, 6, true, nil, nil, "tool"))
+    test.assertFalse(same:RunAnswered())
+    test.assertTrue(same:Restore(runState))
+    test.assertTrue(same:RunAnswered())
+    -- A range edited since stays open.
+    local edited = addon.LfgListing.Create()
+    test.assertTrue(edited:Start({ kind = "run", range = { "scholo" }, text = "Gear runs", minLevel = 1,
+        maxLevel = 60 }, nil, 6, true, nil, nil, "tool"))
+    test.assertFalse(edited:Restore(runState))
+    test.assertFalse(edited:RunAnswered())
+end)
+
 -- TakeOver ---------------------------------------------------------------------------
 
 test.test("lfg lead handoff: the role posted for and a run kept open to any dungeon go over", function()

@@ -259,21 +259,6 @@ function Listing:TakeOver(state, now, lister)
     return true
 end
 
--- A same-party hand-off `state` (see State) fills in what a takeover from
--- the board couldn't know: the posted role and a run's "kept open" answer.
--- Anything the listing already set stays.
-function Listing:Restore(state)
-    if not self.active or type(state) ~= "table" then
-        return
-    end
-    if self.openRole == nil and OPEN_ROLES[state.openRole] then
-        self.openRole = state.openRole
-    end
-    if self.runAnswered == nil and self.purpose ~= nil and self.purpose.kind == "run" and state.runAnswered == true then
-        self.runAnswered = true
-    end
-end
-
 -- The party's ID, or nil when it isn't listed.
 function Listing:PartyId()
     return self.active and self.partyId or nil
@@ -485,6 +470,29 @@ function Listing:Update(purpose, note)
     -- Set by hand now.
     self.guessed = false
     return true
+end
+
+-- A same-party hand-off `state` (see State) fills in what a takeover from
+-- the board couldn't know: the posted role and a run's "kept open" answer.
+-- Anything the listing already set stays, and a run whose range was edited
+-- since stays open. True when something was filled in.
+function Listing:Restore(state)
+    if not self.active or type(state) ~= "table" then
+        return false
+    end
+    local changed = false
+    if self.openRole == nil and OPEN_ROLES[state.openRole] then
+        self.openRole = state.openRole
+        changed = true
+    end
+    if self.runAnswered == nil and self.purpose ~= nil and self.purpose.kind == "run" and state.runAnswered == true
+        and type(state.purpose) == "table" and state.purpose.kind == "run"
+        and sameRange(state.purpose.range, self.purpose.range)
+    then
+        self.runAnswered = true
+        changed = true
+    end
+    return changed
 end
 
 -- Takes the listing off the board (Not looking, or it expired).
