@@ -1384,7 +1384,9 @@ local function readUnit(environment, unit, isPlayer)
     local level = value(environment.UnitLevel)
     local role = value(environment.UnitGroupRolesAssigned)
     local inGuild = value(environment.UnitIsInMyGuild)
-    local leader = value(environment.UnitIsGroupLeader)
+    -- A client without UnitIsGroupLeader has UnitIsPartyLeader.
+    local leader = value(type(environment.UnitIsGroupLeader) == "function" and environment.UnitIsGroupLeader
+        or environment.UnitIsPartyLeader)
     local connected = value(environment.UnitIsConnected)
     -- A client without UnitIsInMyGuild can't say: nil, for the guild
     -- roster to answer.
@@ -1452,6 +1454,10 @@ end
 function Client:IsGroupLeader()
     local environment = self.environment
     local ok, leader = callFunction(environment.UnitIsGroupLeader, "player")
+    if ok then
+        return leader ~= nil and leader ~= false
+    end
+    ok, leader = callFunction(environment.UnitIsPartyLeader, "player")
     if ok then
         return leader ~= nil and leader ~= false
     end
@@ -1550,8 +1556,25 @@ function Client:ObserveParty(onChange)
     registered = self:RegisterEvent(frame, "PARTY_MEMBERS_CHANGED") or registered
     registered = self:RegisterEvent(frame, "RAID_ROSTER_UPDATE") or registered
     self:RegisterEvent(frame, "PLAYER_ROLES_ASSIGNED")
+    -- Passing the lead changes no roster: this event says so.
+    self.leaderEvent = self:RegisterEvent(frame, "PARTY_LEADER_CHANGED") == true
     self.partyFrame = frame
     return registered
+end
+
+-- What the client gives for telling who leads the party, for /agf probe
+-- lfg: whether the party-leader event is registered, and which leader calls
+-- exist (their names).
+function Client:LeaderFacts()
+    local calls = {}
+    local names = { "UnitIsGroupLeader", "UnitIsPartyLeader", "IsPartyLeader" }
+    local index
+    for index = 1, #names do
+        if type(self.environment[names[index]]) == "function" then
+            table.insert(calls, names[index])
+        end
+    end
+    return { event = self.leaderEvent == true, calls = calls }
 end
 
 -- The game's Dungeon Finder classifies each entry; the Guild LFG Board lists

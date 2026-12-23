@@ -197,6 +197,59 @@ function Listing:Start(purpose, note, now, party, guessed, carry, lister)
     self.shared = carry and carry.shared
     -- The party's ID: kept by the listing for as long as it lasts.
     self.partyId = carry and carry.partyId or LfgListing.NewPartyId(lister, now)
+    self.carriedInstance = nil
+    return true
+end
+
+-- What a listing taken over keeps, as TakeOver wants it: { partyId, purpose,
+-- note, shared, guessed, startedAt, instance, runChosen?, heldSlots?, held? }.
+-- Nil when it isn't listed.
+function Listing:State()
+    if not self.active then
+        return nil
+    end
+    local slots = {}
+    local index
+    for index = 1, #(self.heldSlots or {}) do
+        slots[index] = self.heldSlots[index]
+    end
+    return { partyId = self.partyId, purpose = self.purpose, note = self.note, shared = self.shared,
+        guessed = self.guessed == true, startedAt = self.startedAt, instance = self:Instance(),
+        runChosen = self.runChosen, heldSlots = slots, held = self.held }
+end
+
+-- Takes over the listing `state` (see State) from the lister before: unlike
+-- Start, it keeps the party's ID, whether it's shared with partners, which
+-- listing it is (a nudged guildmate's reply names it) and when it was
+-- first listed. `now` and `lister` stand in for a state without them.
+-- True, or false and why it can't be listed.
+function Listing:TakeOver(state, now, lister)
+    if type(state) ~= "table" then
+        return false, "choose what it's for"
+    end
+    local cleaned, reason = LfgListing.CleanPurpose(state.purpose)
+    if cleaned == nil then
+        return false, reason
+    end
+    local startedAt = type(state.startedAt) == "number" and state.startedAt or now
+    self.active = true
+    self.purpose = cleaned
+    self.note = cleanNote(state.note)
+    self.startedAt = startedAt
+    self.starts = (self.starts or 0) + 1
+    self.guessed = state.guessed == true
+    self.held = state.held
+    self.openRole = nil
+    self.heldSlots = {}
+    local index
+    for index = 1, #(state.heldSlots or {}) do
+        self.heldSlots[index] = state.heldSlots[index]
+    end
+    self.runChosen = cleaned.kind == "run" and state.runChosen or nil
+    self.runAnswered = self.runChosen ~= nil or nil
+    self.shared = state.shared
+    self.partyId = state.partyId or LfgListing.NewPartyId(lister, startedAt)
+    self.carriedInstance = state.instance
     return true
 end
 
@@ -430,6 +483,7 @@ function Listing:End()
     self.heldSlots = {}
     self.shared = nil
     self.partyId = nil
+    self.carriedInstance = nil
 end
 
 function Listing:IsActive()
@@ -483,7 +537,7 @@ function Listing:Instance()
     if not self.active then
         return nil
     end
-    return tostring(self.startedAt) .. "." .. tostring(self.starts or 0)
+    return self.carriedInstance or (tostring(self.startedAt) .. "." .. tostring(self.starts or 0))
 end
 
 -- A dungeon party's open roles, given its `members`' roles; none once it's

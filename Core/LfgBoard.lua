@@ -35,7 +35,11 @@ function LfgBoard.Create()
     -- `listings` are keyed by party ID, else lister key; `lister` maps a
     -- lister's key to the key of the entry they list now, and `former` a
     -- lister who passed their party on to its entry's key.
-    return setmetatable({ listings = {}, lister = {}, former = {}, ended = {}, requests = {}, parties = {}, gone = {} }, Board)
+    -- `listedAtOf` keeps when a party ended by its lister was first listed
+    -- (until a listing of it comes), so one listed again by the party's new
+    -- leader after the old leader's end came first keeps its time.
+    return setmetatable({ listings = {}, lister = {}, former = {}, ended = {}, requests = {}, parties = {}, gone = {},
+        listedAtOf = {} }, Board)
 end
 
 local function bareName(name)
@@ -104,6 +108,11 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     local record
     local id
     if partyId ~= nil then
+        local endedAt = self.listedAtOf[partyId]
+        if endedAt ~= nil and (listedAt == nil or endedAt < listedAt) then
+            listedAt = endedAt
+        end
+        self.listedAtOf[partyId] = nil
         for id, record in pairs(self.ended) do
             if record.partyId == partyId and (listedAt == nil or record.listedAt < listedAt) then
                 listedAt = record.listedAt
@@ -197,6 +206,9 @@ function Board:OnEnd(leader, left, partyId)
         self:Remove(key)
         if left then
             self.ended[leader] = entry
+        end
+        if entry.partyId ~= nil then
+            self.listedAtOf[entry.partyId] = entry.listedAt
         end
     end
     self.requests[leader] = nil

@@ -227,6 +227,13 @@ local lfgJoin = {
     -- passengers }), if any.
     runPicks = {},
     standInRun = nil,
+    -- Passing the party's lead on (LfgLeadHandoff): this player's side as
+    -- the old leader, and a hand-off that came before the player led (kept
+    -- a few seconds), set up with the board's wiring.
+    leadHandoff = addon.LfgLeadHandoff.Create(),
+    pendingLead = nil,
+    startLeadHandoff = function() end,
+    takeOverLead = function() return false end,
 }
 local LFG_HAND_OFF_SECONDS = 5
 -- A guildmate's group-friend tier by character key (set up with the group
@@ -2659,7 +2666,21 @@ if clientProfile.supported then
             return roleCatalog:RolesFor(token)
         end)
     end
+    -- Whether the player speaks for their listing: solo, leading the
+    -- party, or its contact.
+    local function lfgLister()
+        if not client:IsInGroup() or client:IsGroupLeader() then
+            return true
+        end
+        local selfKey = rosterController:SelfKey()
+        return selfKey ~= nil and lfgTrigger:Contact() == selfKey
+    end
     local function announceListing()
+        -- Only the lister announces: a listing that's no longer the player's
+        -- (the lead went on) says nothing.
+        if not lfgLister() then
+            return
+        end
         -- Shared with partners or not: the player's setting, unless they
         -- chose with the tick.
         if lfgListing:IsActive() and lfgListing:Shared() == nil then
@@ -2676,6 +2697,8 @@ if clientProfile.supported then
     -- Ends the listing; `left` when the player left the party, so a
     -- guildmate still in it can take it over.
     local function endListing(left)
+        lfgJoin.leadHandoff:Cancel()
+        lfgTrigger:Release()
         if lfgListing:IsActive() then
             local partyId = lfgListing:PartyId()
             lfgListing:End()
@@ -2694,15 +2717,6 @@ if clientProfile.supported then
         refreshLfg()
     end
     lfgJoin.endListing = endListing
-    -- Whether the player speaks for their listing: solo, leading the
-    -- party, or its contact.
-    local function lfgLister()
-        if not client:IsInGroup() or client:IsGroupLeader() then
-            return true
-        end
-        local selfKey = rosterController:SelfKey()
-        return selfKey ~= nil and lfgTrigger:Contact() == selfKey
-    end
     -- A listing on the board by its lister's key, or the one they had when
     -- they left the party or logged off.
     local function lfgListingOf(key, now)
@@ -2761,9 +2775,43 @@ if clientProfile.supported then
         local zone = client:GetZone()
         return { text = addon.LfgKeepAlive.Text(zone and zone.name, lfgListedFor()) }
     end
+    -- The party's lead went on and this listing is still the player's: it's
+    -- handed to the new leader (an lfg-lead whisper), and waits for their
+    -- listing. With nothing heard in LEAD_HANDOFF_SECONDS the player stays
+    -- on as the listing's contact until they do, so the party never drops
+    -- off the board.
+    lfgJoin.startLeadHandoff = function()
+        local state = lfgListing:State()
+        if state == nil or lfgJoin.leadHandoff:Pending() ~= nil or not client:IsInGroup() then
+            return
+        end
+        local serial = lfgJoin.leadHandoff:Begin(state.partyId, client:Timestamp() or 0)
+        local leader = lfgMembers()[1]
+        local fields = addon.LfgLeadHandoff.Message(state)
+        if fields ~= nil and leader ~= nil and leader.isLeader and not leader.isPlayer and leader.inGuild == true then
+            comm:WhisperLfg(addon.LfgProtocol.Lead(fields), leader.fullName or leader.name)
+        end
+        client:After(addon.LfgLeadHandoff.LEAD_HANDOFF_SECONDS, function()
+            if lfgListing:IsActive() and lfgJoin.leadHandoff:Timeout(serial) then
+                lfgTrigger:Hold(rosterController:SelfKey())
+                lfgClaim()
+                announceListing()
+                if not lfgHeartbeat then
+                    lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgJoin.tick)
+                end
+            end
+        end)
+    end
     local function lfgTick()
         lfgHeartbeat = false
         if not lfgListing:IsActive() then
+            return
+        end
+        -- Listed, but no longer the lister, with no hand-off under way: a
+        -- missed lead change. It's handed on now, and says nothing meanwhile.
+        if not lfgLister() then
+            lfgJoin.startLeadHandoff()
+            lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgTick)
             return
         end
         -- The listing never runs out: now and then the leader is asked
@@ -2781,6 +2829,7 @@ if clientProfile.supported then
         announceListing()
         lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgTick)
     end
+    lfgJoin.tick = lfgTick
     -- A zone's level range (ZoneLevels): the game's (`game`, else the
     -- player's zone's), else the table's for the player's zone, else the
     -- party's levels ± ZoneLevels.MARGIN. `game` false (a chosen zone with
@@ -3748,6 +3797,13 @@ if clientProfile.supported then
                     "; it ends when you enter one of its dungeons.")
             end
         end
+        -- Passing the party's lead: whether the game tells the add-on when it
+        -- changes, and which calls say who leads.
+        local leader = client:LeaderFacts()
+        client:Print("  Party-leader event (PARTY_LEADER_CHANGED): " .. (leader.event and "registered"
+            or "not registered; a lead change is only seen with the roster's") .. ".")
+        client:Print("  Leader calls: " .. (leader.calls[1] and table.concat(leader.calls, ", ")
+            or "none; the add-on can't tell who leads") .. ".")
         -- What went out and came in since login.
         local stats = lfgJoin.stats
         local now = client:Timestamp()
@@ -4130,6 +4186,119 @@ if clientProfile.supported then
         end
         return { kind = "raid" }
     end
+    -- Takes a listing over exactly (LfgListing's TakeOver): `listing` is a
+    -- board listing, or a hand-off as one (LfgLeadHandoff's Listing). The
+    -- party keeps its ID, whether it's shared with partners, which listing
+    -- it is and when it was listed; a run keeps its chosen dungeon, and the
+    -- slots held for players logging over stay held. True when listed.
+    lfgJoin.takeOver = function(listing, now, selfKey)
+        -- A board listing shows the slots held for players logging over as
+        -- members marked holding.
+        local slots = listing.heldSlots
+        if slots == nil then
+            slots = {}
+            local index
+            for index = 1, #(listing.members or {}) do
+                local member = listing.members[index]
+                if member.holding then
+                    table.insert(slots, { name = member.name, role = member.role, classToken = member.classToken,
+                        level = member.level })
+                end
+            end
+        end
+        local state = { partyId = listing.partyId, purpose = purposeOf(listing), note = listing.note,
+            shared = listing.shared, guessed = listing.guessed, startedAt = listing.listedAt,
+            instance = listing.instance, heldSlots = slots }
+        if listing.kind == "run" and listing.runChosen ~= nil then
+            local catalog = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
+            state.runChosen = addon.LfgRun.Covered(listing.runRange, catalog, listing.runChosen)
+        end
+        return lfgListing:TakeOver(state, now, selfKey)
+    end
+    -- The party's listing on the board, for a takeover that doesn't know who
+    -- led before: by the party ID a hand-off named, else the listing whose
+    -- lister is in the player's party with the same members.
+    lfgJoin.partyEntry = function(now)
+        if not client:IsInGroup() then
+            return nil
+        end
+        local names, others = {}, {}
+        local members = lfgMembers()
+        local index
+        for index = 1, #members do
+            table.insert(names, members[index].name)
+            if not members[index].isPlayer then
+                table.insert(others, members[index].name)
+            end
+        end
+        local pending = lfgJoin.pendingLead
+        return addon.LfgLeadHandoff.FindParty(lfgBoard:Listings(now), { partyId = pending and pending.listing.partyId,
+            names = names, others = others })
+    end
+    -- A hand-off that came before the trigger knew the player leads (kept
+    -- LEAD_HANDOFF_SECONDS), as a board listing, or nil.
+    lfgJoin.heldHandoff = function(now)
+        local pending = lfgJoin.pendingLead
+        if pending ~= nil and now - pending.at > addon.LfgLeadHandoff.LEAD_HANDOFF_SECONDS then
+            lfgJoin.pendingLead = nil
+            pending = nil
+        end
+        return pending and pending.listing or nil
+    end
+    -- A listing was heard from `sender` (their key `senderKey`): the party's
+    -- current leader listing the party this player listed (or handed on, or
+    -- is the contact for) under its ID. The player withdraws, so there's one
+    -- card. An older add-on's listing names no party ID: the party's leader
+    -- listing it while a hand-off is under way counts.
+    lfgJoin.heardListing = function(message, senderKey, sender, now)
+        if not lfgListing:IsActive() or message.ct == true or senderKey == rosterController:SelfKey() then
+            return
+        end
+        local partyId = lfgListing:PartyId()
+        local mine = message.pi ~= nil and message.pi == partyId
+        local pending = lfgJoin.leadHandoff:Pending()
+        if not mine and message.pi == nil and pending ~= nil then
+            local leader = lfgMembers()[1]
+            mine = leader ~= nil and leader.isLeader == true and not leader.isPlayer and lfgKeyOf(leader) == senderKey
+        end
+        -- The party's leader keeps its listing; one still the player's after
+        -- the lead went on (handed on, kept as contact, or the change
+        -- missed) is withdrawn.
+        if not mine or not client:IsInGroup() or client:IsGroupLeader() then
+            return
+        end
+        lfgJoin.leadHandoff:Heard(partyId, senderKey, sender, now)
+        lfgTrigger:Release(true)
+        lfgJoin.endListing()
+    end
+    -- An lfg-lead came from `sender` (their key `senderKey`): the old leader
+    -- passes the party's listing. It's taken over only from a member of the
+    -- player's own party, while the player leads it; one that comes before
+    -- the add-on sees the lead change waits for it.
+    lfgJoin.onLead = function(message, senderKey)
+        local state = addon.LfgLeadHandoff.State(message)
+        if state == nil or not client:IsInGroup() then
+            return
+        end
+        local fromParty = false
+        local members = lfgMembers()
+        local index
+        for index = 1, #members do
+            if not members[index].isPlayer and lfgKeyOf(members[index]) == senderKey then
+                fromParty = true
+            end
+        end
+        local leading = client:IsGroupLeader()
+        local ok = addon.LfgLeadHandoff.Accept({ fromParty = fromParty, leading = leading,
+            listedAs = lfgListing:PartyId(), partyId = state.partyId })
+        if not ok and not (fromParty and not leading and not lfgListing:IsActive()) then
+            return
+        end
+        lfgJoin.pendingLead = { listing = addon.LfgLeadHandoff.Listing(state), at = client:Timestamp() or 0 }
+        if ok then
+            lfgOnParty()
+        end
+    end
     -- The dungeon the player is in, from the dungeon list, or nil; and
     -- where it was read: "instance" (the best guess: the instance's name,
     -- in a party instance) or "zone" (the fallback: inside any instance,
@@ -4288,6 +4457,10 @@ if clientProfile.supported then
             listingOf = function(key)
                 return lfgListingOf(key, now)
             end,
+            partyListing = function()
+                return lfgJoin.partyEntry(now)
+            end,
+            handoff = lfgJoin.heldHandoff(now),
             size = size,
             guildmates = guildmates,
             outsiders = outsiders,
@@ -4316,23 +4489,23 @@ if clientProfile.supported then
                 rosterController:Print("Your party wasn't listed on the Guild LFG Board: your LFG button is " ..
                     "hidden. Type " .. addon.Identity.slashCommand .. " lfg to list it.")
             elseif action.action == addon.LfgTrigger.TAKE_OVER then
-                -- The party keeps its ID and whether it's shared with partners.
-                if lfgListing:Start(purposeOf(action.listing), action.listing.note, now, true, nil,
-                    { partyId = action.listing.partyId, shared = action.listing.shared }, selfKey)
-                    and action.listing.runChosen ~= nil
-                then
-                    -- The run's chosen dungeon stays chosen.
-                    local catalog = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
-                    local chosen = addon.LfgRun.Covered(action.listing.runRange, catalog, action.listing.runChosen)
-                    if chosen ~= nil then
-                        lfgListing:ChooseRun(chosen)
-                    end
-                end
+                -- Exactly as it was: the party's ID, whether it's shared with
+                -- partners, which listing it is, when it was listed, the
+                -- run's chosen dungeon and the slots held.
+                lfgJoin.takeOver(action.listing, now, selfKey)
                 -- Never more open than the old listing showed: a party that
                 -- shrank (a finished run, say) stays as it was listed until
                 -- someone says Yes to filling the slot.
                 local members, held = lfgMembers(), {}
-                if action.listing.kind ~= "raid" and #(action.listing.members or {}) > #members then
+                -- (Slots held for players logging over aren't party members.)
+                local shown = {}
+                local shownIndex
+                for shownIndex = 1, #(action.listing.members or {}) do
+                    if not action.listing.members[shownIndex].holding then
+                        table.insert(shown, action.listing.members[shownIndex])
+                    end
+                end
+                if action.listing.kind ~= "raid" and #shown > #members then
                     -- Who's still here keeps their isPlayer (a contact's
                     -- listing says so); whoever left has none. Whoever
                     -- leads now goes first, so the board names them as
@@ -4342,8 +4515,8 @@ if clientProfile.supported then
                     for index = 1, #members do
                         isPlayer[members[index].name] = members[index].isPlayer
                     end
-                    for index = 1, #action.listing.members do
-                        local member = action.listing.members[index]
+                    for index = 1, #shown do
+                        local member = shown[index]
                         local entry = { name = member.name, classToken = member.classToken,
                             level = member.level, role = member.role, isPlayer = isPlayer[member.name] }
                         table.insert(held, members[1] ~= nil and member.name == members[1].name and 1
@@ -4371,18 +4544,22 @@ if clientProfile.supported then
                         " lfg to fill the empty slot on the Guild LFG Board.")
                 end
             elseif action.action == addon.LfgTrigger.HAND_OFF then
-                -- The new leader takes it over from the board, so it ends a
-                -- little later: after the latest hand-off only.
-                lfgJoin.handOffs = (lfgJoin.handOffs or 0) + 1
-                local handOff = lfgJoin.handOffs
-                client:After(LFG_HAND_OFF_SECONDS, function()
-                    if handOff == lfgJoin.handOffs and lfgListing:IsActive() and not lfgLister() then
-                        endListing()
-                    end
-                end)
+                -- The new leader is handed the listing and lists it under
+                -- the same party ID; this one withdraws once that's heard, or
+                -- stays on as contact until it is.
+                lfgJoin.startLeadHandoff()
             end
         end
         lfgJoin.taken = nil
+        -- A hand-off is taken (or not wanted) by now.
+        if lfgListing:IsActive() then
+            lfgJoin.pendingLead = nil
+        end
+        -- Leading again: nothing is handed on.
+        if inGroup and client:IsGroupLeader() and lfgJoin.leadHandoff:Pending() ~= nil then
+            lfgJoin.leadHandoff:Cancel()
+            lfgTrigger:Release()
+        end
         if lfgListing:IsActive() and lfgLister() then
             -- Grown past five (a raid that filled up): only a raid listing
             -- can say so.
@@ -5121,6 +5298,9 @@ if clientProfile.supported then
         heard()
         if message.t == addon.LfgProtocol.TYPE_LISTING then
             lfgBoard:OnListing(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
+            lfgJoin.heardListing(message, senderKey, sender, now)
+        elseif message.t == addon.LfgProtocol.TYPE_LEAD then
+            lfgJoin.onLead(message, senderKey)
         elseif message.t == addon.LfgProtocol.TYPE_PARTY then
             lfgBoard:OnParty(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
         elseif message.t == addon.LfgProtocol.TYPE_CONTACT or message.t == addon.LfgProtocol.TYPE_SLOT then
@@ -10270,9 +10450,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             and message.t ~= addon.LfgProtocol.TYPE_REPLY and message.t ~= addon.LfgProtocol.TYPE_PARTNERS
             and message.t ~= addon.LfgProtocol.TYPE_INVITE and message.t ~= addon.LfgProtocol.TYPE_INVITE_ANSWER
             and message.t ~= addon.LfgProtocol.TYPE_HOLD and message.t ~= addon.LfgProtocol.TYPE_RELEASE
+            and message.t ~= addon.LfgProtocol.TYPE_LEAD
         then
-            -- Asks, answers, roles, replies, invites and handed-over partner
-            -- groups are only ever whispered.
+            -- Asks, answers, roles, replies, invites, lead hand-offs and
+            -- handed-over partner groups are only ever whispered.
             onLfgMessage(message, sender, prefix)
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
@@ -10289,6 +10470,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             or message.t == addon.LfgProtocol.TYPE_ROLE or message.t == addon.LfgProtocol.TYPE_REPLY
             or message.t == addon.LfgProtocol.TYPE_INVITE or message.t == addon.LfgProtocol.TYPE_INVITE_ANSWER
             or message.t == addon.LfgProtocol.TYPE_HOLD or message.t == addon.LfgProtocol.TYPE_RELEASE
+            or message.t == addon.LfgProtocol.TYPE_LEAD
         then
             onLfgMessage(message, sender, prefix)
         elseif message.t == addon.LfgProtocol.TYPE_PARTNERS then

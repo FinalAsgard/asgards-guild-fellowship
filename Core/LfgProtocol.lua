@@ -106,6 +106,16 @@ local LfgProtocol = {
     -- { v, t, a = the alt }: whispered by the leader to the alt when they
     -- reopen the slot held for it.
     TYPE_RELEASE = "lfg-release",
+    -- The lead hand-off (LfgLeadHandoff). { v, t, pi = the party's ID, k, p,
+    -- lo, hi, di, rr, cd = the purpose as a listing carries it (a run's
+    -- range and chosen dungeon too), no = note?, sh = true when shared with
+    -- partners?, gs = true when the purpose is a guess?, la = when it was
+    -- first listed, li = which of its lister's listings it is?, hm = the
+    -- members it was held as?, hs = the slots held for players logging
+    -- over? }: whispered by a party's old leader to the player they passed
+    -- the lead to, who takes the listing over exactly. An add-on that
+    -- doesn't know the type ignores it.
+    TYPE_LEAD = "lfg-lead",
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -170,6 +180,20 @@ local function isMember(member)
         and (member.l == nil or isLevel(member.l))
         and (member.r == nil or ROLES[member.r] == true)
         and (member.h == nil or member.h == true)
+end
+
+-- A list of members (a handed-over listing's held ones), possibly empty.
+local function isMemberList(members)
+    if type(members) ~= "table" or #members > LfgProtocol.MOST_PLAYERS then
+        return false
+    end
+    local index
+    for index = 1, #members do
+        if not isMember(members[index]) then
+            return false
+        end
+    end
+    return true
 end
 
 local function isMembers(members, size)
@@ -305,6 +329,41 @@ local CHECKS = {
     [LfgProtocol.TYPE_REPLY] = function(message)
         return LfgProtocol.REPLIES[message.a] == true and (message.li == nil or isShortText(message.li))
     end,
+    [LfgProtocol.TYPE_LEAD] = function(message)
+        if not isShortText(message.pi) or not LfgProtocol.KINDS[message.k] or not isRange(message) then
+            return false
+        end
+        if message.k == "raid" then
+            if message.p ~= nil and not isShortText(message.p) then
+                return false
+            end
+        elseif not isShortText(message.p) then
+            return false
+        end
+        -- A dungeon and a run are rebuilt from their levels.
+        if message.k == "dungeon" and (message.lo == nil or message.hi == nil) then
+            return false
+        end
+        if message.k == "run" and message.hi == nil then
+            return false
+        end
+        if message.k == "run" then
+            if not isRunRange(message.rr) then
+                return false
+            end
+        elseif message.rr ~= nil then
+            return false
+        end
+        return (message.cd == nil or message.k == "run" and isDungeonId(message.cd))
+            and (message.di == nil or message.k == "dungeon" and isDungeonId(message.di))
+            and (message.no == nil or isShortText(message.no))
+            and (message.sh == nil or message.sh == true)
+            and (message.gs == nil or message.gs == true)
+            and type(message.la) == "number" and message.la >= 0
+            and (message.li == nil or isShortText(message.li))
+            and (message.hm == nil or isMemberList(message.hm))
+            and (message.hs == nil or isMemberList(message.hs))
+    end,
     [LfgProtocol.TYPE_PARTNERS_ASK] = function(message)
         return isShortText(message.q)
     end,
@@ -401,6 +460,17 @@ end
 -- party; `partyId` the ended listing's party ID (or nil).
 function LfgProtocol.End(left, partyId)
     return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_END, lf = left == true or nil, pi = partyId }
+end
+
+-- The lead hand-off carrying `fields` (see TYPE_LEAD), as LfgLeadHandoff
+-- gives them.
+function LfgProtocol.Lead(fields)
+    local message = { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_LEAD }
+    local name, value
+    for name, value in pairs(fields) do
+        message[name] = value
+    end
+    return message
 end
 
 -- The sender's unlisted party: `members` ({ name, classToken?, level? },

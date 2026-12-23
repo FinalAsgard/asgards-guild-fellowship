@@ -99,6 +99,7 @@ local MANIFEST_FILES = {
     "Core/LfgProtocol.lua",
     "Core/LfgReach.lua",
     "Core/LfgHandoff.lua",
+    "Core/LfgLeadHandoff.lua",
     "Core/LfgListing.lua",
     "Core/LfgRoleChange.lua",
     "Core/LfgQuickStart.lua",
