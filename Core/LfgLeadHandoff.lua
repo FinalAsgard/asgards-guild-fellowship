@@ -51,7 +51,7 @@ function LfgLeadHandoff.Message(state)
     end
     local purpose = state.purpose
     local fields = { pi = state.partyId, k = purpose.kind, no = state.note, sh = state.shared == true or nil,
-        gs = state.guessed == true or nil, la = state.startedAt or 0, li = state.instance }
+        gs = state.guessed == true or nil, la = state.startedAt or 0, li = state.instance, op = state.openRole }
     if purpose.kind == "dungeon" then
         fields.p = purpose.dungeon.name
         fields.lo = purpose.dungeon.minLevel
@@ -69,6 +69,7 @@ function LfgLeadHandoff.Message(state)
         fields.hi = purpose.maxLevel
         fields.rr = purpose.range
         fields.cd = state.runChosen ~= nil and state.runChosen.id or nil
+        fields.ra = state.runChosen == nil and state.runAnswered == true or nil
     end
     local index
     if state.held ~= nil then
@@ -109,7 +110,7 @@ function LfgLeadHandoff.State(message)
     end
     local state = { partyId = message.pi, purpose = purpose, note = message.no, shared = message.sh == true,
         guessed = message.gs == true, startedAt = message.la, instance = message.li,
-        runChosenId = message.cd, heldSlots = {} }
+        runChosenId = message.cd, runAnswered = message.ra == true or nil, openRole = message.op, heldSlots = {} }
     local index
     if message.hm ~= nil then
         state.held = {}
@@ -135,7 +136,8 @@ function LfgLeadHandoff.Listing(state)
     local purpose = state.purpose
     local listing = { partyId = state.partyId, kind = purpose.kind, note = state.note, shared = state.shared,
         guessed = state.guessed, listedAt = state.startedAt, instance = state.instance,
-        heldSlots = state.heldSlots, runChosen = state.runChosenId, members = state.held,
+        heldSlots = state.heldSlots, runChosen = state.runChosenId, runAnswered = state.runAnswered,
+        openRole = state.openRole, members = state.held,
         size = state.held ~= nil and #state.held or nil }
     if purpose.kind == "dungeon" then
         listing.purpose = purpose.dungeon.name
@@ -239,11 +241,13 @@ end
 
 -- A hand-off of party `partyId` starts at `now` (the lead has gone to
 -- someone else). Returns its number, which Timeout takes; one already under
--- way for the party goes on.
+-- way for the party goes on. A new one forgets where the party went before
+-- (Moved): that leader no longer has it.
 function Handoff:Begin(partyId, now)
     if self.pending ~= nil and self.pending.partyId == partyId then
         return self.pending.serial
     end
+    self.moved = nil
     self.serial = self.serial + 1
     self.pending = { partyId = partyId, at = now, serial = self.serial, contact = false }
     return self.serial

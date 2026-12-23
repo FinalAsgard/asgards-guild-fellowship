@@ -3595,6 +3595,28 @@ test.test("Forever with nothing heard back, the old leader stays contact so the 
     oneCard(zap, zapAddon, "Tool Box")
 end)
 
+test.test("Forever the old leader kept on as contact still takes an Ask to join into its drawer", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+    tool.whisperFails = true
+    partyUpNamed(hammer, { "Tool Box", "Hammer Smith" }, "Hammer Smith", true)
+    partyUpNamed(tool, { "Tool Box", "Hammer Smith" }, "Hammer Smith")
+    fixtures.deliver(channel)
+    fixtures.runTimers(tool, 5)
+    fixtures.deliver(channel)
+    fixtures.runTimers(tool, 6)
+    fixtures.deliver(channel)
+    tool.whisperFails = false
+    test.assertTrue(zapAddon.agfWindow:Open("lfg"))
+    local card = oneCard(zap, zapAddon, "Tool Box")
+    test.assertTrue(card.contact)
+    zapAddon.lfgPage.options.onAsk(card, "dps")
+    fixtures.deliver(channel)
+    local toast = toolAddon.lfgButton.toasts[1]
+    test.assertTrue(toast ~= nil and toast.shown, "the contact holds the request")
+    test.assertContains(toast.name.text, "Zap")
+end)
+
 test.test("Forever a previous leader I never saw: the party's board entry is taken over", function()
     local channel = fixtures.newChannel()
     -- Hammer's first look at the party names no leader (the roster came before the units' info).

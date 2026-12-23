@@ -1633,6 +1633,49 @@ test.test("the orphan check reads held entries without copying and steps within 
     test.assertEqual(0, eachCalls)
 end)
 
+test.test("a card removed or replaced while the stepped orphan check waits isn't adopted", function()
+    local addon = load()
+    local store = bigStore(addon, 500)
+    local isOfficer = function(key)
+        return key == GM or key == OFFICER
+    end
+    local rules = addon.CardRules.Create({ isOfficer = isOfficer, now = function() return NOW end })
+    local orphanSubjects = {}
+    local _, entry
+    for _, entry in ipairs(rules:Orphans(store)) do
+        table.insert(orphanSubjects, entry.s)
+    end
+    local removed, replaced = orphanSubjects[1], orphanSubjects[2]
+    local touched = false
+    local adopted
+    local job = coroutine.create(function()
+        adopted = rules:Adopt(store, GM, NOW, {
+            checkpoint = function()
+                -- Guild Log compaction (or a newer card) lands mid-check.
+                if not touched then
+                    touched = true
+                    store:Remove("alias", removed)
+                    store:Merge({ k = "alias", s = replaced, v = "newer", t = NOW, a = HAMMER, g = NOW })
+                end
+                coroutine.yield()
+                return true
+            end,
+        })
+    end)
+    while coroutine.status(job) ~= "dead" do
+        local ok, problem = coroutine.resume(job)
+        test.assertTrue(ok, tostring(problem))
+    end
+    test.assertTrue(touched)
+    test.assertEqual(248, #adopted)
+    test.assertEqual(nil, store:Get("alias", removed))
+    test.assertEqual("newer", store:Value("alias", replaced))
+    test.assertEqual(HAMMER, store:Get("alias", replaced).a)
+    for _, entry in ipairs(adopted) do
+        test.assertTrue(entry.s ~= removed and entry.s ~= replaced)
+    end
+end)
+
 test.test("the live-officer check stops at the first live card and honors a pass's officer answer", function()
     local addon = load()
     local store = bigStore(addon, 200)

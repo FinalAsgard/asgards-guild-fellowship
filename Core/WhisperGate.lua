@@ -36,9 +36,11 @@ Gate.__index = Gate
 function WhisperGate.Create()
     return setmetatable({
         offline = {},
+        onlineAt = {},
         queues = {},
         flying = {},
         lastPart = {},
+        tokens = 0,
         counts = { sent = 0, heldOffline = 0, dropped = 0, purged = 0, hiddenLines = 0, shownLines = 0 },
         hidden = {},
         shown = {},
@@ -94,6 +96,10 @@ function Gate:MarkOffline(name, now, why)
     end
     local _, existing = find(self.offline, key)
     self.offline[existing or key] = { at = now, why = why }
+    local _, seen = find(self.onlineAt, key)
+    if seen ~= nil then
+        self.onlineAt[seen] = nil
+    end
 end
 
 -- Notes newer evidence that `name` is online.
@@ -105,6 +111,10 @@ function Gate:MarkOnline(name, now)
     local _, existing = find(self.offline, key)
     if existing ~= nil then
         self.offline[existing] = nil
+    end
+    if type(now) == "number" then
+        local _, seen = find(self.onlineAt, key)
+        self.onlineAt[seen or key] = now
     end
 end
 
@@ -134,7 +144,11 @@ function Gate:CanSend(name, now, facts)
             return false, "offline"
         end
     end
-    if online == false then
+    -- A fresh "has come online" outweighs a roster that hasn't caught up.
+    local seenAt = find(self.onlineAt, key)
+    if online == false and not (seenAt ~= nil and type(now) == "number"
+        and now - seenAt < WhisperGate.OFFLINE_HOLD_SECONDS)
+    then
         return false, "offline"
     end
     return true
@@ -152,9 +166,9 @@ function Gate:Enqueue(name, message)
     return true
 end
 
--- The next message for `name`, or nil while the last one is still going
--- out (or nothing waits). The caller then sends it and reports each part
--- (PartSent) and its end (Done).
+-- The next message for `name` and its token, or nil while the last one is
+-- still going out (or nothing waits). The caller then sends it and reports
+-- each part (PartSent) and its end (Done, with the token).
 function Gate:Next(name, now)
     local key = keyOf(name)
     local queue = key ~= nil and self.queues[key] or nil
@@ -163,29 +177,29 @@ function Gate:Next(name, now)
     end
     local flying = self.flying[key]
     if flying ~= nil then
-        if type(now) == "number" and now - flying >= WhisperGate.STUCK_SECONDS then
+        if type(now) == "number" and now - flying.at >= WhisperGate.STUCK_SECONDS then
             self.flying[key] = nil
         else
             return nil
         end
     end
-    self.flying[key] = type(now) == "number" and now or 0
-    return table.remove(queue, 1)
+    self.tokens = self.tokens + 1
+    self.flying[key] = { at = type(now) == "number" and now or 0, token = self.tokens }
+    return table.remove(queue, 1), self.tokens
 end
 
--- The last part of the message handed out by Next went out (or it
--- couldn't be sent): the next one may go.
-function Gate:Done(name)
+-- The last part of the message Next handed out with `token` went out (or
+-- it couldn't be sent): the next one may go. A token that no longer owns
+-- the target (a late finish of a message given up on as stuck) releases
+-- nothing. True when it released the target.
+function Gate:Done(name, token)
     local key = keyOf(name)
-    if key ~= nil then
-        self.flying[key] = nil
+    local flying = key ~= nil and self.flying[key] or nil
+    if flying == nil or flying.token ~= token then
+        return false
     end
-end
-
--- Whether anything waits for `name` or is on its way out.
-function Gate:Busy(name)
-    local key = keyOf(name)
-    return key ~= nil and (self.flying[key] ~= nil or (self.queues[key] ~= nil and self.queues[key][1] ~= nil))
+    self.flying[key] = nil
+    return true
 end
 
 -- Empties the queue of `name` (as the game printed it, with or without

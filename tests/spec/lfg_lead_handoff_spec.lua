@@ -112,6 +112,36 @@ end)
 
 -- TakeOver ---------------------------------------------------------------------------
 
+test.test("lfg lead handoff: the role posted for and a run kept open to any dungeon go over", function()
+    local addon = load()
+    local listing = listed(addon)
+    listing:Post("healer")
+    local message = handOver(addon, listing)
+    test.assertTrue(addon.LfgProtocol.IsValid(message))
+    local taken = addon.LfgListing.Create()
+    test.assertTrue(taken:TakeOver(addon.LfgLeadHandoff.State(message), 999, "hammer"))
+    local four = { { name = "Hammer", isPlayer = true, role = "tank" }, { name = "A", role = "dps" },
+        { name = "B", role = "dps" }, { name = "C" } }
+    test.assertEqual("healer", table.concat(taken:Announcement(four).r, ","))
+
+    local run = addon.LfgListing.Create()
+    test.assertTrue(run:Start({ kind = "run", range = { "strat", "scholo" }, text = "Gear runs", minLevel = 1,
+        maxLevel = 60 }, nil, 5, true, nil, nil, "tool"))
+    run:ChooseRun(nil)
+    test.assertTrue(run:RunAnswered())
+    message = handOver(addon, run)
+    test.assertTrue(addon.LfgProtocol.IsValid(message))
+    test.assertEqual(true, message.ra)
+    local carried = addon.LfgListing.Create()
+    test.assertTrue(carried:TakeOver(addon.LfgLeadHandoff.State(message), 999, "hammer"))
+    test.assertTrue(carried:RunAnswered())
+    test.assertEqual(nil, carried:RunChosen())
+    -- Only a run can be kept open, and only a known role posted.
+    message.k, message.rr, message.p = "raid", nil, nil
+    test.assertFalse(addon.LfgProtocol.IsValid(message))
+    test.assertFalse(addon.LfgProtocol.IsValid(addon.LfgProtocol.Lead({ pi = "x", k = "raid", la = 1, op = "bard" })))
+end)
+
 test.test("lfg listing: taking a listing over keeps its party ID, shared flag, instance and listing time", function()
     local addon = load()
     local old = listed(addon)
@@ -209,6 +239,10 @@ function()
     test.assertEqual("tool@100", old:Moved(60 + handoff.MOVED_SECONDS - 1).partyId)
     test.assertEqual(nil, old:Moved(60 + handoff.MOVED_SECONDS))
     test.assertEqual(300, handoff.MOVED_SECONDS)
+    -- The party came back and the lead goes on again: the earlier leader
+    -- isn't where it went any more.
+    old:Begin("tool@100", 70)
+    test.assertEqual(nil, old:Moved(71))
     -- A listing of the party isn't a contact's.
     test.assertTrue(handoff.ListsParty({ pi = "tool@100" }, "tool@100"))
     test.assertFalse(handoff.ListsParty({ pi = "tool@100", ct = true }, "tool@100"))
@@ -311,6 +345,12 @@ test.test("lfg trigger: a hand-off that got here first wins, and the board's tak
         handoff = handoff }), 2)))
     test.assertEqual("", names(trigger:Observe(party({ isLeader = true, leaderKey = "hammer", listed = true,
         handoff = handoff }), 3)))
+    -- First seen grouped already leading, with a hand-off here and a purpose
+    -- auto-list could guess: the hand-off is taken over, not a new listing.
+    trigger = addon.LfgTrigger.Create()
+    trigger:Observe({ inGroup = false }, 0)
+    test.assertEqual("takeOver", names(trigger:Observe(party({ isLeader = true, leaderKey = "hammer",
+        handoff = handoff, autoList = true, canGuess = true }), 1)))
     -- Never for a player who doesn't lead.
     trigger = addon.LfgTrigger.Create()
     trigger:Observe({ inGroup = false }, 0)

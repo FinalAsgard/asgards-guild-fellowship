@@ -41,6 +41,8 @@ function LfgListing.Create()
     return setmetatable({ active = false }, Listing)
 end
 
+
+local OPEN_ROLES = { tank = true, healer = true, dps = true }
 local function trim(text)
     return (string.gsub(text or "", "^%s*(.-)%s*$", "%1"))
 end
@@ -202,7 +204,8 @@ function Listing:Start(purpose, note, now, party, guessed, carry, lister)
 end
 
 -- What a listing taken over keeps, as TakeOver wants it: { partyId, purpose,
--- note, shared, guessed, startedAt, instance, runChosen?, heldSlots?, held? }.
+-- note, shared, guessed, startedAt, instance, runChosen?, runAnswered?,
+-- openRole?, heldSlots?, held? }.
 -- Nil when it isn't listed.
 function Listing:State()
     if not self.active then
@@ -215,7 +218,8 @@ function Listing:State()
     end
     return { partyId = self.partyId, purpose = self.purpose, note = self.note, shared = self.shared,
         guessed = self.guessed == true, startedAt = self.startedAt, instance = self:Instance(),
-        runChosen = self.runChosen, heldSlots = slots, held = self.held }
+        runChosen = self.runChosen, runAnswered = self.runAnswered == true or nil, openRole = self.openRole,
+        heldSlots = slots, held = self.held }
 end
 
 -- Takes over the listing `state` (see State) from the lister before: unlike
@@ -239,14 +243,16 @@ function Listing:TakeOver(state, now, lister)
     self.starts = (self.starts or 0) + 1
     self.guessed = state.guessed == true
     self.held = state.held
-    self.openRole = nil
+    -- The role a full-but-one party posted for stays posted.
+    self.openRole = OPEN_ROLES[state.openRole] and state.openRole or nil
     self.heldSlots = {}
     local index
     for index = 1, #(state.heldSlots or {}) do
         self.heldSlots[index] = state.heldSlots[index]
     end
     self.runChosen = cleaned.kind == "run" and state.runChosen or nil
-    self.runAnswered = self.runChosen ~= nil or nil
+    -- A run kept open to any dungeon was answered too.
+    self.runAnswered = (self.runChosen ~= nil or cleaned.kind == "run" and state.runAnswered == true) or nil
     self.shared = state.shared
     self.partyId = state.partyId or LfgListing.NewPartyId(lister, startedAt)
     self.carriedInstance = state.instance

@@ -627,6 +627,10 @@ test.test("channel source: a sync-prefix message on the Greater channel is refus
         arrive("AGFSync", "Friend-Area52", nil, "AGFfellow")
         test.assertEqual(2, #heard.fellowship)
         test.assertEqual("fellowship", heard.fellowship[2].verdict)
+        -- Without case, and with a channel number in front.
+        arrive("AGFSync", "Friend-Area52", nil, "2. agffellow")
+        test.assertEqual(3, #heard.fellowship)
+        test.assertEqual("fellowship", heard.fellowship[3].verdict)
     end)
 
 test.test("channel source: the Greater prefix is handled as before, immediately", function()
@@ -650,6 +654,14 @@ test.test("channel source: a sender seen on another channel is ignored on the Fe
     arrive("AGFGreater", "Honest-Area52", 3, "AGFGreater", { v = 1 })
     arrive("AGFSync", "Honest-Area52", 2, "AGFfellow")
     test.assertEqual(1, #heard.fellowship)
+end)
+
+test.test("channel source: another add-on's prefix on another channel never taints the sender", function()
+    local world, _, heard, arrive = channels()
+    fixtures.fire(world, "CHAT_MSG_ADDON", "OtherAddon", "text", "CHANNEL", "Peer-Area52", "", 0, 5, "Trade", 0)
+    arrive("AGFSync", "Peer-Area52", 2, "AGFfellow")
+    test.assertEqual(1, #heard.fellowship)
+    test.assertEqual(0, #heard.refused)
 end)
 
 test.test("channel source: with no channel facts, everything heard on a channel is taken, as today", function()

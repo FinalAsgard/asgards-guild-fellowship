@@ -141,8 +141,13 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
             self.lister[known.id] = nil
         end
         self.former[known.id] = key
-        -- A request to the old lister goes on with the new one.
-        if self.requests[known.id] ~= nil and self.requests[leader] == nil then
+        -- A request to the old lister goes on with the new one, unless the
+        -- new one already holds a pending one: an older answered request
+        -- from them (another listing of theirs) doesn't block a pending one.
+        local moving, there = self.requests[known.id], self.requests[leader]
+        if moving ~= nil and (there == nil
+            or there.state ~= LfgBoard.PENDING and moving.state == LfgBoard.PENDING)
+        then
             self.requests[leader] = self.requests[known.id]
             self.requests[leader].id = leader
         end
@@ -161,6 +166,10 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     self.parties[leader] = nil
     self.lister[leader] = key
     self.former[leader] = nil
+    local shared
+    if partyId ~= nil then
+        shared = message.sh == true
+    end
     self.listings[key] = {
         id = leader,
         key = key,
@@ -185,8 +194,9 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
         acceptsAsk = message.aj == true,
         -- The sender is the contact, not the party's leader.
         contact = message.ct == true,
-        -- Shared with partner guilds.
-        shared = message.sh == true,
+        -- Shared with partner guilds; nil (unknown) for a v1.4.0 listing,
+        -- which never says, so a takeover applies the new lister's setting.
+        shared = shared,
         listedAt = listedAt or now,
         -- Which of its lister's listings it is (a nudge's reply names it).
         instance = message.li,

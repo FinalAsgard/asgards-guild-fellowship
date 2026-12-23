@@ -1733,11 +1733,20 @@ local function registerWholeAddonTests(profile)
         function()
             local channel = fixtures.newChannel()
             local guild = fixtures.GUILDS[profile]
-            local sharer = login(profile, channel, guild.members[3].name, { mapID = 1429, x = 0.25, y = 0.5 },
-                "MAGE")
+            -- An officer, caught up, so adoption has work to queue.
+            local sharer = login(profile, channel, guild.members[1].name, { mapID = 1429, x = 0.25, y = 0.5 },
+                "WARRIOR")
             local tail = sharer.addon.scanTail
             local perf = sharer.addon.PerfCounters
             local before = perf.Get("tailsDeferred")
+            local cardSync = sharer.addon.cardSync
+            cardSync.caughtUp = true
+            local queued = 0
+            local realQueue = cardSync.Queue
+            cardSync.Queue = function(self, job)
+                queued = queued + 1
+                return realQueue(self, job)
+            end
 
             local inCombat = true
             sharer.environment.InCombatLockdown = function()
@@ -1747,16 +1756,24 @@ local function registerWholeAddonTests(profile)
             tail.run()
             test.assertEqual("combat", tail.held)
             test.assertEqual(before + 1, perf.Get("tailsDeferred"), "one pending run however many scans finish")
+            test.assertEqual(0, queued, "no adoption work while held")
 
             -- Combat ends inside an instance: still held until it's left.
             sharer.inInstance = "party"
             inCombat = false
             fixtures.fire(sharer, "PLAYER_REGEN_ENABLED")
             test.assertEqual("instance", tail.held)
+            test.assertEqual(0, queued)
             sharer.inInstance = nil
             fixtures.fire(sharer, "ZONE_CHANGED_NEW_AREA")
             test.assertEqual(nil, tail.held)
             test.assertEqual(before + 1, perf.Get("tailsDeferred"))
+            test.assertEqual(1, queued, "the held adoption ran once on leaving")
+            -- Another resume event doesn't run it again.
+            fixtures.fire(sharer, "PLAYER_REGEN_ENABLED")
+            fixtures.fire(sharer, "ZONE_CHANGED_NEW_AREA")
+            fixtures.runTimers(sharer, 1)
+            test.assertEqual(1, queued)
 
             -- GUILD_RANKS_UPDATE clears the rank memo.
             sharer.addon.officerAuthority.memo[7] = { view = true, listen = true }

@@ -655,15 +655,19 @@ function Rules:Adopt(store, officer, now, pass)
     local index
     for index = 1, #orphans do
         local held = orphans[index].held
-        local card = { k = orphans[index].k, s = orphans[index].s, v = held.v, t = held.t, a = held.a, g = held.g,
-            d = held.d }
-        local first = addon.CardStore.FirstAuthor(card)
-        -- Always an adoption, even by its first author back (`d` == `a`),
-        -- so it orders after the held adoption of the same edit.
-        local copy = { k = card.k, s = card.s, v = card.v, t = card.t, a = officer, g = math.max(now, card.g),
-            d = first }
-        if store:Merge(copy) then
-            table.insert(adopted, copy)
+        -- The check may have waited between steps: a card removed (Guild Log
+        -- compaction) or replaced meanwhile isn't adopted.
+        if store:StillHeld(orphans[index].k, orphans[index].s, held) then
+            local card = { k = orphans[index].k, s = orphans[index].s, v = held.v, t = held.t, a = held.a, g = held.g,
+                d = held.d }
+            local first = addon.CardStore.FirstAuthor(card)
+            -- Always an adoption, even by its first author back (`d` == `a`),
+            -- so it orders after the held adoption of the same edit.
+            local copy = { k = card.k, s = card.s, v = card.v, t = card.t, a = officer, g = math.max(now, card.g),
+                d = first }
+            if store:Merge(copy) then
+                table.insert(adopted, copy)
+            end
         end
     end
     return adopted

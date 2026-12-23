@@ -3467,8 +3467,11 @@ test.test("lfg board: v1.4.0-shaped listings (no party ID) still key by sender",
     test.assertEqual(2, #board:Listings(100))
     test.assertEqual(100, board:Get("Tool-Camelot", 160).listedAt)
     test.assertEqual(nil, board:Get("Tool-Camelot", 160).partyId)
+    -- v1.4.0 never says whether it's shared: unknown, not "no".
+    test.assertEqual(nil, board:Get("Tool-Camelot", 160).shared)
     -- A lister who starts sending a party ID (an upgrade mid-listing) keeps one entry.
     board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Tool-Camelot", "Tool-Camelot", 170)
+    test.assertEqual(false, board:Get("Tool-Camelot", 170).shared)
     test.assertEqual(2, #board:Listings(170))
     test.assertEqual(100, board:Get("Tool-Camelot", 170).listedAt)
     board:OnEnd("Bolt-Camelot", true)
@@ -3483,6 +3486,26 @@ test.test("lfg board: v1.4.0-shaped listings (no party ID) still key by sender",
     board:OnParty(addon.LfgProtocol.Party({ { name = "Zap" }, { name = "Bolt" } }, "Duskwood"), "Zap-Camelot",
         "Zap-Camelot", 180)
     test.assertEqual(0, #board:Listings(180))
+end)
+
+test.test("lfg board: a pending request moves on with the party even over the new lister's old answer", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    -- Zap declined an earlier ask of mine.
+    board:Ask("Zap-Camelot", "dps", 50)
+    board:OnAnswer("Zap-Camelot", "declined")
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Tool-Camelot", "Tool-Camelot", 100)
+    board:Ask("Tool-Camelot", "dps", 110)
+    board:OnListing(listingMessage(addon, { pi = "Tool-Camelot@100" }), "Zap-Camelot", "Zap-Camelot", 120)
+    test.assertEqual("pending", board:Request("Zap-Camelot", 120).state)
+    test.assertEqual(nil, board:Request("Tool-Camelot", 120))
+    -- A pending one the new lister already holds stays.
+    board:OnListing(listingMessage(addon, { pi = "Bolt-Camelot@1" }), "Bolt-Camelot", "Bolt-Camelot", 130)
+    board:OnAnswer("Zap-Camelot", "declined")
+    board:Ask("Bolt-Camelot", "dps", 131)
+    board:Ask("Hammer-Camelot", "tank", 131)
+    board:OnListing(listingMessage(addon, { pi = "Bolt-Camelot@1" }), "Hammer-Camelot", "Hammer-Camelot", 140)
+    test.assertEqual("tank", board:Request("Hammer-Camelot", 140).role)
 end)
 
 -- Stray asks, nudge replies and the contact claim (PRD #550, issue #557) --------------

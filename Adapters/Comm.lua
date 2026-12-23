@@ -187,15 +187,30 @@ function Endpoint:Start(onMessage, onWhisper, onOfficer, onChannel, onGreater, o
 end
 
 -- A channel message's raw event: remembers which channel it came on, and
--- taints a sender seen on another with a prefix other than the Greater one.
+-- taints a sender seen on another with one of this endpoint's own Fellowship
+-- prefixes (sync, live or LFG). Other add-ons' prefixes, and the Greater one,
+-- never taint.
 function Endpoint:observe(prefix, distribution, sender, facts)
     if distribution ~= Comm.CHANNEL or type(prefix) ~= "string" or type(sender) ~= "string" then
         return
     end
+    local own = prefix == self.prefix or prefix == self.livePrefix or prefix == self.lfgPrefix
+    if not own and prefix ~= self.greaterPrefix then
+        return
+    end
     self.facts[prefix .. "\n" .. sender] = facts
-    if prefix ~= self.greaterPrefix and self:verdictOf(facts) == "public" then
+    if own and self:verdictOf(facts) == "public" then
         self.tainted[sender] = true
     end
+end
+
+-- A channel's name for comparing: without case, and without a "5. " number
+-- in front, should the game give one.
+local function channelKey(name)
+    if type(name) ~= "string" then
+        return nil
+    end
+    return string.lower((string.gsub(name, "^%d+%.%s*", "")))
 end
 
 -- "fellowship" when `facts` put a message on the Fellowship's channel,
@@ -206,8 +221,8 @@ function Endpoint:verdictOf(facts)
     if type(facts) ~= "table" or number == nil or (facts.number == nil and facts.name == nil) then
         return "unknown"
     end
-    local mine = facts.name ~= nil and self.client:ChannelFullName(number) or nil
-    if facts.number == number or (mine ~= nil and facts.name == mine) then
+    local mine = facts.name ~= nil and channelKey(self.client:ChannelFullName(number)) or nil
+    if facts.number == number or (mine ~= nil and channelKey(facts.name) == mine) then
         return "fellowship"
     end
     if facts.name ~= nil and mine == nil and facts.number == nil then
@@ -400,19 +415,6 @@ function Endpoint:drainChannel()
     return sent
 end
 
--- Whispers Guild LFG Board `message` to the character named `target`, as
--- BroadcastLfg sends. Returns false when it couldn't be sent.
-function Endpoint:WhisperLfg(message, target)
-    return self:Whisper(message, target, "lfg")
-end
-
--- Sends `message` to the guild's officer channel (at BULK priority, or
--- live when `live`): only guildmates whose rank can listen to officer chat
--- get it. Returns false when it couldn't be sent.
-function Endpoint:SendOfficers(message, live)
-    return self:send(message, Comm.OFFICER, nil, Comm.PRIORITY, live == true)
-end
-
 -- Calls online(name) before each whisper goes out: true, false, or nil when
 -- the caller can't say whether that character is playing (the roster's live
 -- flag, the party's units).
@@ -446,7 +448,7 @@ end
 -- Sends the next message waiting for `target`, if none is going out.
 function Endpoint:pump(target)
     local now = self.client:Timestamp()
-    local entry = self.gate:Next(target, now)
+    local entry, token = self.gate:Next(target, now)
     if entry == nil then
         return true
     end
@@ -459,11 +461,13 @@ function Endpoint:pump(target)
     end
     if not self.gate:CanSend(target, now, { online = online }) then
         self.gate:CountHeldBack()
-        self.gate:Done(target)
+        self.gate:Done(target, token)
         -- Whatever waits behind it is for the same absent player.
-        while self.gate:Next(target, now) ~= nil do
+        local behind, behindToken = self.gate:Next(target, now)
+        while behind ~= nil do
             self.gate:CountHeldBack()
-            self.gate:Done(target)
+            self.gate:Done(target, behindToken)
+            behind, behindToken = self.gate:Next(target, now)
         end
         return false, "offline"
     end
@@ -473,14 +477,17 @@ function Endpoint:pump(target)
             pcall(entry.options.onProgress, sent, total)
         end
         if type(sent) == "number" and type(total) == "number" and sent >= total then
-            self.gate:Done(target)
-            self:pump(target)
+            -- A late finish of a message that was given up on as stuck
+            -- releases nothing: only the message going out now does.
+            if self.gate:Done(target, token) then
+                self:pump(target)
+            end
         end
     end
     local sent = self:send(entry.message, Comm.WHISPER, target, entry.options.priority or Comm.PRIORITY,
         entry.live, progress)
     if not sent then
-        self.gate:Done(target)
+        self.gate:Done(target, token)
         return false
     end
     self.gate:CountSent()

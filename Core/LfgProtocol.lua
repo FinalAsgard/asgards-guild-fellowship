@@ -117,7 +117,8 @@ local LfgProtocol = {
     -- partners?, gs = true when the purpose is a guess?, la = when it was
     -- first listed, li = which of its lister's listings it is?, hm = the
     -- members it was held as?, hs = the slots held for players logging
-    -- over? }: whispered by a party's old leader to the player they passed
+    -- over?, op = the one role posted for?, ra = true for a run kept open to
+    -- any dungeon? }: whispered by a party's old leader to the player they passed
     -- the lead to, who takes the listing over exactly. An add-on that
     -- doesn't know the type ignores it.
     TYPE_LEAD = "lfg-lead",
@@ -363,6 +364,8 @@ local CHECKS = {
             return false
         end
         return (message.cd == nil or message.k == "run" and isDungeonId(message.cd))
+            and (message.ra == nil or message.ra == true and message.k == "run" and message.cd == nil)
+            and (message.op == nil or ROLES[message.op] == true)
             and (message.di == nil or message.k == "dungeon" and isDungeonId(message.di))
             and (message.no == nil or isShortText(message.no))
             and (message.sh == nil or message.sh == true)

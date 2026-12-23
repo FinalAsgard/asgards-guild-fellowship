@@ -439,8 +439,12 @@ if clientProfile.supported then
             local roster = rosterCardsOf()
             if roster ~= nil and roster:Active() then
                 roster:Restore()
-                -- A scan is how a demotion or departure is seen. Held back
-                -- while in combat or an instance.
+            end
+            -- A scan is how a demotion or departure is seen. Held back while
+            -- in combat or an instance. Before the official roster, only
+            -- cards that don't change the roster are adopted (adoptOrphans),
+            -- and notes wait (handleNotes).
+            if roster ~= nil then
                 addon.scanTail.run()
             end
             recordOwnCharacter()
@@ -4224,7 +4228,8 @@ if clientProfile.supported then
         end
         local state = { partyId = listing.partyId, purpose = purposeOf(listing), note = listing.note,
             shared = listing.shared, guessed = listing.guessed, startedAt = listing.listedAt,
-            instance = listing.instance, heldSlots = slots }
+            instance = listing.instance, heldSlots = slots, openRole = listing.openRole,
+            runAnswered = listing.runAnswered }
         if listing.kind == "run" and listing.runChosen ~= nil then
             local catalog = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
             state.runChosen = addon.LfgRun.Covered(listing.runRange, catalog, listing.runChosen)
@@ -5361,13 +5366,16 @@ if clientProfile.supported then
                 endListing()
             end
         elseif message.t == addon.LfgProtocol.TYPE_ASK then
-            -- Only a listing that takes asks hears them: led by the player,
-            -- with the LFG button shown, and asked by a guildmate, a linked
-            -- guild's player, or, while it's shared, a connected partner's
-            -- (LfgReach.Asker; the toast names a partner's guild). A new one
-            -- opens the drawer.
+            -- Only a listing that takes asks hears them: the player's own
+            -- (solo, leading, or its contact: the same rule that lets them
+            -- announce it, lfgLister), with the LFG button shown, and asked
+            -- by a guildmate, a linked guild's player, or, while it's shared,
+            -- a connected partner's (LfgReach.Asker; the toast names a
+            -- partner's guild). A new one opens the drawer. A contact who
+            -- can't invite is told so by lfgJoin.invite, and the request
+            -- stays.
             local _, partition = rosterController:QuietContext()
-            if not lfgListing:IsActive() or not (not client:IsInGroup() or client:IsGroupLeader())
+            if not lfgListing:IsActive() or not lfgLister()
                 or partition == nil or settings:Get("lfgButton") ~= true
             then
                 -- The lead was passed on: the asker is told where the party
@@ -7408,6 +7416,11 @@ if clientProfile.supported then
         -- Both checks run as background steps; adoption starts after both.
         cardSync:Queue(function()
             adoptQueued = false
+            -- Combat or an instance began while it waited its turn: held
+            -- again, to run once the player is out.
+            if holdScanTail() then
+                return
+            end
             local current = rosterCardsOf()
             if current == nil then
                 return

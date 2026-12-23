@@ -198,7 +198,9 @@ function Trigger:Observe(facts, now)
         if facts.isLeader then
             if listed then
                 act(LfgTrigger.JOINED)
-            else
+            elseif facts.handoff == nil then
+                -- A hand-off already here is taken over below instead of
+                -- listing the party afresh.
                 ask()
             end
         else
