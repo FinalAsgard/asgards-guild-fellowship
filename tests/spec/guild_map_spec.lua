@@ -1881,6 +1881,10 @@ local function registerWholeAddonTests(profile)
                         end
                     end)
                 viewer.addon.LocationScheduler.NEAR_ENABLED = true
+                -- The roster shows the sharer online (a whisper to someone it shows
+                -- offline is held back).
+                viewer.guild.members[3].online = true
+                fixtures.fire(viewer, "GUILD_ROSTER_UPDATE")
                 local sharer = login(profile, channel, guild.members[3].name, { mapID = 1429, x = 0.25, y = 0.5 },
                     "MAGE")
                 deliver(channel)
@@ -1950,10 +1954,30 @@ local function registerWholeAddonTests(profile)
 
             test.assertTrue(viewer.addon.comm:Whisper({ t = "gm-near" }, "Stranger"))
             test.assertTrue(hidden("No player named 'Stranger' is currently playing."))
-            fixtures.runTimers(viewer, viewer.addon.Comm.WHISPER_ANSWER_SECONDS + 1)
+            fixtures.runTimers(viewer, viewer.addon.WhisperGate.WHISPER_ANSWER_SECONDS + 1)
             checked = 0
             test.assertFalse(hidden("No player named 'Stranger' is currently playing."))
             test.assertEqual(0, checked, "the whisper is long past")
+        end)
+
+    test.test(profile .. ": /agf probe whispers counts what was sent, held back and hidden, and shows a typed whisper's line",
+        function()
+            local channel = fixtures.newChannel()
+            local viewer = login(profile, channel, nil, { mapID = 1429, x = 0.5, y = 0.5 }, "WARRIOR")
+            local comm = viewer.addon.comm
+            test.assertTrue(comm:WhisperLfg({ t = "lfg-ask" }, "Stranger"))
+            fixtures.fire(viewer, "CHAT_MSG_SYSTEM", "No player named 'Stranger' is currently playing.")
+            fixtures.fire(viewer, "CHAT_MSG_SYSTEM", "No player named 'Typed' is currently playing.")
+            -- The game said Stranger isn't playing: they're held back now.
+            test.assertFalse(comm:WhisperLfg({ t = "lfg-ask" }, "Stranger"))
+
+            viewer.messages = {}
+            fixtures.slash(viewer, "probe whispers")
+            local printed = table.concat(viewer.messages, "\n")
+            test.assertContains(printed, "1 sent, 1 held back as offline, 0 dropped after an error, 0 parts purged")
+            test.assertContains(printed, "1 hidden, 1 shown")
+            test.assertContains(printed, "Hidden Stranger: without a realm, 0 s after our last part, whispered by lfg-ask.")
+            test.assertContains(printed, "Shown Typed: without a realm, not ours.")
         end)
 
     test.test(profile .. ": in the whole add-on, a party member gets no dot and others outside it are dimmed", function()

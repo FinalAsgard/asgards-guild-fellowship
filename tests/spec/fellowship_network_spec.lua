@@ -8,7 +8,7 @@ local function setup(options)
     options = options or {}
     local addon = test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/CardRules.lua",
         "Core/CardDigest.lua", "Core/CardSync.lua", "Core/FellowshipStore.lua", "Core/MembershipCards.lua",
-        "Adapters/Comm.lua", "Core/FellowshipNetwork.lua", "Core/PerfCounters.lua")
+        "Adapters/Comm.lua", "Core/WhisperGate.lua", "Core/FellowshipNetwork.lua", "Core/PerfCounters.lua")
     local Links = addon.FellowshipLinks
     local world = {
         addon = addon,

@@ -321,6 +321,25 @@ if clientProfile.supported then
         addon.Identity.lfgCommPrefix, addon.Identity.greaterCommPrefix)
     -- Every message says which release sent it; a Dev build says nothing.
     comm:SetVersion(addon.AddonVersion.Advertised(version))
+    -- Every whisper is checked just before it goes out: a guildmate the
+    -- roster or the party says isn't playing isn't whispered.
+    comm:SetOnlineCheck(function(name)
+        if client:IsInGroup() then
+            local members = client:GetGroupMembers()
+            local index
+            for index = 1, #members do
+                if addon.WhisperGate.SameName(members[index].name, name) then
+                    return members[index].online
+                end
+            end
+        end
+        local guild, _, normalizer = rosterController:QuietContext()
+        local live = guild ~= nil and rosterController:LiveMembers(normalizer)[normalizer:Key(name)] or nil
+        if live ~= nil then
+            return live.online == true
+        end
+        return nil
+    end)
     -- This install has logged in on this character: your own player on the
     -- Roster can offer it as an alt. Recorded once per session
     -- as soon as the roster knows the character (on a roster update or after
@@ -6763,7 +6782,7 @@ if clientProfile.supported then
         " requests; probe channel: how many messages the linked guilds' Fellowship channel takes;" ..
         " probe greater: how many the Greater Fellowship's public channel takes;" ..
         " probe log: the" ..
-        " guild event log; probe officer: the officer channel; probe ranks: each rank's officer flags and who counts as an officer; probe ready: the Ready flags on the game's" ..
+        " guild event log; probe officer: the officer channel; probe whispers: what the add-on whispered, held back and hid since login; probe ranks: each rank's officer flags and who counts as an officer; probe ready: the Ready flags on the game's" ..
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
         " set each and when, and its logged changes; probe greet: your greet weight and how long it holds your" ..
@@ -6784,7 +6803,7 @@ if clientProfile.supported then
                 if what == "" then
                     client:Print("  Also: " .. addon.Identity.slashCommand ..
                         " probe sync, probe channel, probe greater, probe log," ..
-                        " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
+                        " probe officer, probe ranks, probe whispers, probe ready, probe player <name>, probe greet, probe realm," ..
                         " probe lfg, probe menu or probe discord.")
                 end
                 return
@@ -6859,6 +6878,15 @@ if clientProfile.supported then
             end
             if what == "officer" then
                 probeOfficerChannel()
+                return
+            end
+            if what == "whispers" then
+                rosterController:Print("Whisper probe:")
+                local lines = comm:WhisperProbeLines()
+                local index
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
                 return
             end
             if what == "ranks" then
@@ -6958,6 +6986,7 @@ if clientProfile.supported then
                     addon.Identity.slashCommand .. " probe greater, " ..
                     addon.Identity.slashCommand .. " probe log, " ..
                     addon.Identity.slashCommand .. " probe officer, " .. addon.Identity.slashCommand ..
+                    " probe ranks, " .. addon.Identity.slashCommand .. " probe whispers, " .. addon.Identity.slashCommand ..
                     " probe ready, " ..
                     addon.Identity.slashCommand .. " probe player <name>, " ..
                     addon.Identity.slashCommand .. " probe greet, " ..
@@ -10129,7 +10158,10 @@ if clientProfile.supported then
         end
         local index
         for index = 1, #(targets or {}) do
-            if not comm:Whisper(near, targets[index]) then
+            -- Someone known to be offline is skipped; only a whisper that
+            -- couldn't be sent counts as a failure.
+            local sent, why = comm:Whisper(near, targets[index], false, { feature = "near location" })
+            if not sent and why ~= "offline" then
                 locationScheduler:WhisperFailed()
                 return
             end
@@ -10316,6 +10348,14 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         observeDiscordLine(message, sender, discordInfo)
     end)
     client:ObservePresence(function(kind, name)
+        -- Whispers wait for or skip whoever the game says isn't playing.
+        if kind == "notFound" then
+            comm:NotFound(name)
+        elseif kind == "offline" then
+            comm:MarkOffline(name)
+        elseif kind == "online" then
+            comm:MarkOnline(name)
+        end
         if kind == "join" or kind == "leave" then
             recordLiveMembership(kind, name)
         end

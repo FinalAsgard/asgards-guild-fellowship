@@ -4,6 +4,7 @@ local fixtures = require("tests.client_fixtures")
 local MANIFEST_FILES = {
     "Core/Identity.lua",
     "Core/PerfCounters.lua",
+    "Core/WhisperGate.lua",
     "Adapters/ClientProfile.lua",
     "Adapters/WoW.lua",
     "Adapters/Theme.lua",

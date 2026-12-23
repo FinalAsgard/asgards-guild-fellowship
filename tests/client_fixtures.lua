@@ -102,9 +102,28 @@ local function newComm(world)
         function target:RegisterComm(prefix, handler)
             world.commHandlers[prefix] = handler
         end
-        function target:SendCommMessage(prefix, text, distribution, recipient, priority)
+        function target:SendCommMessage(prefix, text, distribution, recipient, priority, callbackFn, callbackArg)
             if distribution == "WHISPER" and world.whisperFails then
                 error("whispers aren't supported")
+            end
+            -- Each part that goes out reports its progress, as the
+            -- library does: at once, or, with `world.progressDelayed`,
+            -- when `world.flushProgress()` is called (a part waiting its
+            -- turn in the queue).
+            if type(callbackFn) == "function" then
+                local parts = world.commParts or 1
+                local function report()
+                    local part
+                    for part = 1, parts do
+                        callbackFn(callbackArg, math.floor(#text * part / parts), #text)
+                    end
+                end
+                if world.progressDelayed then
+                    world.pendingProgress = world.pendingProgress or {}
+                    table.insert(world.pendingProgress, report)
+                else
+                    report()
+                end
             end
             table.insert(world.sentMessages, {
                 prefix = prefix,
@@ -138,6 +157,15 @@ end
 local function installLibraries(world, environment, options)
     world.commHandlers = {}
     world.sentMessages = {}
+    -- Reports the progress of every part that was waiting its turn.
+    function world.flushProgress()
+        local pending = world.pendingProgress or {}
+        world.pendingProgress = {}
+        local index
+        for index = 1, #pending do
+            pending[index]()
+        end
+    end
     if options.libStub == false then
         return
     end

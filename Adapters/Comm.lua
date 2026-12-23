@@ -52,10 +52,6 @@ local Comm = {
     OFFICER_CHAT_LISTEN_FLAG = 3,
     OFFICER_CHAT_SPEAK_FLAG = 4,
     VIEW_OFFICER_NOTE_FLAG = 11,
-    -- How long after whispering someone the game's "No player named ...
-    -- is currently playing." is taken to answer that whisper (ChatThrottleLib
-    -- may hold a whisper back a while before it goes out).
-    WHISPER_ANSWER_SECONDS = 60,
     -- The field each message carries the sender's release version in.
     VERSION_FIELD = "av",
 }
@@ -70,7 +66,7 @@ Endpoint.__index = Endpoint
 -- when given, its prefix for the Greater Fellowship's public channel.
 function Comm.Create(client, prefix, livePrefix, lfgPrefix, greaterPrefix)
     return setmetatable({ client = client, prefix = prefix, livePrefix = livePrefix, lfgPrefix = lfgPrefix,
-        greaterPrefix = greaterPrefix }, Endpoint)
+        greaterPrefix = greaterPrefix, gate = addon.WhisperGate.Create(), pipes = {} }, Endpoint)
 end
 
 -- Starts listening: onMessage(message, sender, prefix) runs for every guild
@@ -210,7 +206,12 @@ function Endpoint:send(message, distribution, target, priority, live, onProgress
         return sendUnder(self.prefix, live and Comm.PRIORITY_NORMAL or priority)
     end
     local ok = sendUnder(fast, Comm.PRIORITY_NORMAL)
-    sendUnder(self.prefix, Comm.PRIORITY_NORMAL)
+    -- A whisper goes once: a copy would double the errors when its target
+    -- logs off. Every version that whispers listens on the live and LFG
+    -- prefixes.
+    if distribution ~= Comm.WHISPER then
+        sendUnder(self.prefix, Comm.PRIORITY_NORMAL)
+    end
     return ok
 end
 
@@ -336,54 +337,201 @@ function Endpoint:SendOfficers(message, live)
     return self:send(message, Comm.OFFICER, nil, Comm.PRIORITY, live == true)
 end
 
+-- Calls online(name) before each whisper goes out: true, false, or nil when
+-- the caller can't say whether that character is playing (the roster's live
+-- flag, the party's units).
+function Endpoint:SetOnlineCheck(online)
+    self.onlineCheck = type(online) == "function" and online or nil
+end
+
 -- Whispers `message` to the character named `target` (at BULK priority,
 -- or live when `live`). `options.priority` sends it at another priority,
--- and `options.onProgress(sent, total)` hears how many bytes have gone out.
--- Returns false when it couldn't be sent (whispered add-on messages may not
--- work on every client).
+-- `options.onProgress(sent, total)` hears how many bytes have gone out, and
+-- `options.feature` names what whispers (else the message's type). Every
+-- whisper goes through the WhisperGate: one message per target at a time,
+-- checked for being online just before it goes out. Returns false when it
+-- couldn't be sent (whispered add-on messages may not work on every
+-- client), or false and "offline" when the target isn't playing; true when
+-- it was sent or waits its turn.
 function Endpoint:Whisper(message, target, live, options)
-    if type(target) ~= "string" or target == "" then
+    if type(target) ~= "string" or target == "" or type(message) ~= "table" then
         return false
     end
     options = type(options) == "table" and options or {}
-    -- `live` "lfg": under the LFG prefix (WhisperLfg).
-    local sent = self:send(message, Comm.WHISPER, target, options.priority or Comm.PRIORITY,
-        live == "lfg" and "lfg" or live == true, options.onProgress)
-    if sent then
-        self.whispered = self.whispered or {}
-        self.whispered[string.lower(target)] = self.client:Timestamp()
-        self.lastWhisperAt = self.client:Timestamp()
+    self.gate:Enqueue(target, {
+        message = message,
+        live = live == "lfg" and "lfg" or live == true,
+        options = options,
+        feature = options.feature or message.t,
+    })
+    return self:pump(target)
+end
+
+-- Sends the next message waiting for `target`, if none is going out.
+function Endpoint:pump(target)
+    local now = self.client:Timestamp()
+    local entry = self.gate:Next(target, now)
+    if entry == nil then
+        return true
     end
-    return sent
+    local online
+    if self.onlineCheck ~= nil then
+        local ok, answer = pcall(self.onlineCheck, target)
+        if ok then
+            online = answer
+        end
+    end
+    if not self.gate:CanSend(target, now, { online = online }) then
+        self.gate:CountHeldBack()
+        self.gate:Done(target)
+        -- Whatever waits behind it is for the same absent player.
+        while self.gate:Next(target, now) ~= nil do
+            self.gate:CountHeldBack()
+            self.gate:Done(target)
+        end
+        return false, "offline"
+    end
+    local function progress(sent, total)
+        self.gate:PartSent(target, self.client:Timestamp(), entry.feature)
+        if type(entry.options.onProgress) == "function" then
+            pcall(entry.options.onProgress, sent, total)
+        end
+        if type(sent) == "number" and type(total) == "number" and sent >= total then
+            self.gate:Done(target)
+            self:pump(target)
+        end
+    end
+    local sent = self:send(entry.message, Comm.WHISPER, target, entry.options.priority or Comm.PRIORITY,
+        entry.live, progress)
+    if not sent then
+        self.gate:Done(target)
+        return false
+    end
+    self.gate:CountSent()
+    self:notePipe(target, entry.live)
+    return true
+end
+
+-- Remembers which library queue holds `target`'s parts, for purging.
+function Endpoint:notePipe(target, live)
+    local prefix = self.prefix
+    if live then
+        prefix = (live == "lfg" and self.lfgPrefix or self.livePrefix) or self.prefix
+    end
+    self.pipes[string.lower(target)] = { target = target, name = prefix .. Comm.WHISPER .. target }
+end
+
+-- Removes the parts still waiting in ChatThrottleLib's queue for whispers
+-- to the character the game named `errorName`. Best effort: only when the
+-- library's queue has the shape this knows, otherwise nothing is touched.
+-- Returns how many parts were removed (nil when the shape isn't known).
+function Endpoint:purgePipes(errorName)
+    local library = self.client:GetGlobal("ChatThrottleLib")
+    if type(library) ~= "table" or type(library.Prio) ~= "table" then
+        return nil
+    end
+    local doomed = {}
+    local key, pipeInfo
+    for key, pipeInfo in pairs(self.pipes) do
+        if addon.WhisperGate.SameName(pipeInfo.target, errorName) then
+            table.insert(doomed, pipeInfo.name)
+            self.pipes[key] = nil
+        end
+    end
+    local queues = {}
+    local priority, queue
+    for priority, queue in pairs(library.Prio) do
+        if type(queue) ~= "table" or type(queue.ByName) ~= "table" or type(queue.Ring) ~= "table" then
+            return nil
+        end
+        table.insert(queues, queue)
+    end
+    local index, queueIndex
+    for queueIndex = 1, #queues do
+        for index = 1, #doomed do
+            local pipe = queues[queueIndex].ByName[doomed[index]]
+            if pipe ~= nil and (type(pipe) ~= "table" or type(pipe.prev) ~= "table" or type(pipe.next) ~= "table") then
+                return nil
+            end
+        end
+    end
+    local parts = 0
+    for queueIndex = 1, #queues do
+        local ring = queues[queueIndex].Ring
+        for index = 1, #doomed do
+            local pipe = queues[queueIndex].ByName[doomed[index]]
+            if pipe ~= nil then
+                parts = parts + #pipe
+                pipe.prev.next = pipe.next
+                pipe.next.prev = pipe.prev
+                if ring.pos == pipe then
+                    ring.pos = pipe.next
+                    if ring.pos == pipe then
+                        ring.pos = nil
+                    end
+                end
+                queues[queueIndex].ByName[doomed[index]] = nil
+            end
+        end
+    end
+    return parts
+end
+
+-- Whispers Guild LFG Board `message` to the character named `target`, as
+-- BroadcastLfg sends. Returns as Whisper does.
+function Endpoint:WhisperLfg(message, target, options)
+    return self:Whisper(message, target, "lfg", options)
+end
+
+-- Sends `message` to the guild's officer channel (at BULK priority, or
+-- live when `live`): only guildmates whose rank can listen to officer chat
+-- get it. Returns false when it couldn't be sent.
+function Endpoint:SendOfficers(message, live)
+    return self:send(message, Comm.OFFICER, nil, Comm.PRIORITY, live == true)
+end
+
+-- The game said no player named `name` (as it printed it) is playing:
+-- what waits for them is dropped, their parts are purged from the
+-- library's queue, and they're not whispered for a few minutes. Returns
+-- whether the line answers one of our whispers.
+function Endpoint:NotFound(name)
+    local ours = self.gate:NotFound(name, self.client:Timestamp())
+    local ok, parts = pcall(self.purgePipes, self, name)
+    if ok and type(parts) == "number" then
+        self.gate:CountPurged(parts)
+    end
+    return ours
+end
+
+-- Notes that `name` is playing (a fresh online report).
+function Endpoint:MarkOnline(name)
+    self.gate:MarkOnline(name, self.client:Timestamp())
+end
+
+-- Notes that `name` is not playing, by a presence line or a roster or
+-- party report.
+function Endpoint:MarkOffline(name)
+    self.gate:MarkOffline(name, self.client:Timestamp(), "offline")
+end
+
+-- The lines `/agf probe whispers` prints.
+function Endpoint:WhisperProbeLines()
+    return self.gate:ProbeLines()
 end
 
 -- Whether this add-on whispered anyone in the last WHISPER_ANSWER_SECONDS:
 -- otherwise no "No player named ..." line can answer it, and nothing needs
 -- to be checked.
 function Endpoint:WhisperedAnyRecently()
-    local now = self.client:Timestamp()
-    return type(self.lastWhisperAt) == "number" and type(now) == "number"
-        and now - self.lastWhisperAt <= Comm.WHISPER_ANSWER_SECONDS
+    return self.gate:AnyRecently(self.client:Timestamp())
 end
 
 -- Whether this add-on whispered the character named `name` (as the game's
--- error message gives it) in the last WHISPER_ANSWER_SECONDS, so the
--- game's "No player named ..." line answers the add-on, not the player.
+-- error message gives it, with or without a realm) within
+-- WHISPER_ANSWER_SECONDS of its last part going out, so the game's "No
+-- player named ..." line answers the add-on, not the player.
 function Endpoint:WhisperedRecently(name)
-    if type(name) ~= "string" or self.whispered == nil then
-        return false
-    end
-    local key = string.lower(name)
-    local at = self.whispered[key]
-    local now = self.client:Timestamp()
-    if type(at) ~= "number" or type(now) ~= "number" then
-        return false
-    end
-    if now - at > Comm.WHISPER_ANSWER_SECONDS then
-        self.whispered[key] = nil
-        return false
-    end
-    return true
+    return self.gate:Answers(name, self.client:Timestamp())
 end
 
 -- Whether guild rank `rankIndex` (0-based, as the roster reports it) has
