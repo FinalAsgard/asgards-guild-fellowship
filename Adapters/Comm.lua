@@ -404,6 +404,29 @@ function Endpoint:RankHasFlag(rankIndex, flag)
     return flags[flag] == true
 end
 
+-- The officer-related flags of guild rank `rankIndex` in one read:
+-- { view, listen, speak } (view officer notes, listen to and speak in
+-- officer chat), each true, false, or nil when the client can't say.
+function Endpoint:RankFlags(rankIndex)
+    if type(rankIndex) ~= "number" then
+        return {}
+    end
+    local guildInfo = self.client:GetGlobal("C_GuildInfo")
+    local getFlags = type(guildInfo) == "table" and guildInfo.GuildControlGetRankFlags or nil
+    if type(getFlags) ~= "function" then
+        return {}
+    end
+    local ok, flags = pcall(getFlags, rankIndex + 1)
+    if not ok or type(flags) ~= "table" then
+        return {}
+    end
+    return {
+        view = flags[Comm.VIEW_OFFICER_NOTE_FLAG] == true,
+        listen = flags[Comm.OFFICER_CHAT_LISTEN_FLAG] == true,
+        speak = flags[Comm.OFFICER_CHAT_SPEAK_FLAG] == true,
+    }
+end
+
 -- Whether guild rank `rankIndex` can view officer notes: true, false, or
 -- nil when the client can't say.
 function Endpoint:RankCanViewOfficerNotes(rankIndex)

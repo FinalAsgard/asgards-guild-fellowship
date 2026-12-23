@@ -2885,6 +2885,7 @@ test.test("rank management: an officer demoted while it's open leaves it, and Fr
 
     -- Back to officer, on Friends with Hammer's Rank tab: demoted, it goes.
     world.officerRanks = { [0] = true, [1] = true }
+    fixtures.fire(world, "GUILD_ROSTER_UPDATE")
     addon.agfWindow:ShowPage("friends", partition:GetCharacter(normalizer:Key("Hammer Smith")).player)
     local detail = addon.friendsPage.detail
     test.assertTrue(detail.tabs.tabs[5].shown)

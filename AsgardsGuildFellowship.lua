@@ -5337,8 +5337,8 @@ if clientProfile.supported then
             end
             return partition:GetCharacter(key).rank
         end,
-        rankCanViewOfficerNotes = function(rank)
-            return comm:RankCanViewOfficerNotes(rank)
+        rankFlags = function(rank)
+            return comm:RankFlags(rank)
         end,
         elsewhere = function(key)
             return addon.fellowship.network ~= nil and addon.fellowship.network:IsOfficerElsewhere(key)
@@ -6526,21 +6526,15 @@ if clientProfile.supported then
         end)
         return officers
     end
-    -- Guild log messages go to the add-on officer channel. Officers whose
-    -- rank can't listen to officer chat are whispered too, and every
-    -- officer online is when this character's rank can't speak in it (or
-    -- it can't be sent): the add-on's officer rule (viewing officer notes)
-    -- and officer chat are separate rank permissions. `live` sends them
-    -- live, as the probe's answers are.
+    -- Officer-only messages go to the add-on officer channel and nowhere
+    -- else, never whispered (whispering every officer was a flood, and a
+    -- rank that can't listen isn't an officer now). A character whose rank
+    -- can't speak in officer chat sends none; it still receives. `live`
+    -- sends them live, as the probe's answers are.
     local function sendToOfficers(message, live)
         local canSpeak = comm:RankHasFlag(client:GetPlayerGuildRankIndex(), addon.Comm.OFFICER_CHAT_SPEAK_FLAG)
-        local sent = canSpeak ~= false and comm:SendOfficers(message, live)
-        local officers = onlineOfficers()
-        local index
-        for index = 1, #officers do
-            if not sent or comm:RankHasFlag(officers[index].rank, addon.Comm.OFFICER_CHAT_LISTEN_FLAG) == false then
-                comm:Whisper(message, officers[index].name, live)
-            end
+        if canSpeak ~= false then
+            comm:SendOfficers(message, live)
         end
     end
     -- Guild Log entries this officer's add-on just recorded, as
@@ -6655,8 +6649,8 @@ if clientProfile.supported then
         end
         local id, sent = guildLogSync:Ping()
         if not sent then
-            rosterController:Print("The officer channel couldn't be sent from here; guild log entries are" ..
-                " whispered to each officer online instead.")
+            rosterController:Print("The officer channel couldn't be sent from here: this rank can't speak in" ..
+                " officer chat, so officer-only data isn't sent (and never whispered).")
             return
         end
         rosterController:Print("Pinged the officer channel; answers in a few seconds.")
@@ -6744,7 +6738,7 @@ if clientProfile.supported then
         " requests; probe channel: how many messages the linked guilds' Fellowship channel takes;" ..
         " probe greater: how many the Greater Fellowship's public channel takes;" ..
         " probe log: the" ..
-        " guild event log; probe officer: the officer channel; probe ready: the Ready flags on the game's" ..
+        " guild event log; probe officer: the officer channel; probe ranks: each rank's officer flags and who counts as an officer; probe ready: the Ready flags on the game's" ..
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
         " set each and when, and its logged changes; probe greet: your greet weight and how long it holds your" ..
@@ -6840,6 +6834,30 @@ if clientProfile.supported then
             end
             if what == "officer" then
                 probeOfficerChannel()
+                return
+            end
+            if what == "ranks" then
+                local online = {}
+                local guild, _, normalizer = rosterController:QuietContext()
+                if guild ~= nil then
+                    local selfKey = rosterController:SelfKey()
+                    local key, member
+                    for key, member in pairs(rosterController:LiveMembers(normalizer)) do
+                        if member.online and key ~= selfKey then
+                            table.insert(online, { name = member.name, rank = member.rankIndex })
+                        end
+                    end
+                end
+                rosterController:Print("Officer ranks probe:")
+                local lines = addon.OfficerAuthority.ProbeLines(officerAuthority, {
+                    selfRank = client:GetPlayerGuildRankIndex(),
+                    rankNames = client:GetGuildRankNames() or {},
+                    online = online,
+                })
+                local index
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
                 return
             end
             if what == "ready" then
@@ -9485,6 +9503,8 @@ if clientProfile.supported then
     end
     client:ObserveGuildRoster(function()
         addon.PerfCounters.Bump("rosterUpdates")
+        -- Ranks may have changed: ask the rank flags again.
+        officerAuthority:Reset()
         rosterController:OnRosterUpdate()
         seedGreet()
         -- Online changes reach the other linked guilds.
@@ -10103,9 +10123,12 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif message.t == addon.LfgProtocol.TYPE_PARTNERS then
             lfgJoin.onHandoff(message, sender)
         elseif addon.CardSync.IsMessage(message) then
-            -- Officers' cards whispered to an officer who can't hear the
-            -- officer channel.
-            cardSync:Receive(message, sender, true)
+            -- Officer-tier cards count only from an officer to an officer
+            -- (both by the officer rule): v1.4.0 officers whose rank can't
+            -- speak whisper them. From anyone else they're refused.
+            local senderKey = cardSync.keyOf(sender)
+            cardSync:Receive(message, sender, senderKey ~= nil and officerAuthority:IsOfficer(senderKey)
+                and cardSync.selfIsOfficer())
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
             onOfficerLogMessage(message, sender)
         end
