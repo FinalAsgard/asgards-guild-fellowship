@@ -2597,8 +2597,12 @@ if clientProfile.supported then
         if guild ~= nil and addon.LfgReach.CarriesGuild(message.t) then
             message.g = guild.name
         end
-        local ended = addon.LfgProtocol.TYPE_END
-        if lfgWaiting ~= nil and lfgWaiting.t == ended and message.t ~= ended then
+        -- An End, and a contact claim, go out first, ahead of what replaces
+        -- them (an End has the say over a claim).
+        local ended, claim = addon.LfgProtocol.TYPE_END, addon.LfgProtocol.TYPE_CONTACT
+        if lfgWaiting ~= nil and lfgWaiting.t ~= message.t and (lfgWaiting.t == ended
+            or lfgWaiting.t == claim and lfgEndFirst == nil)
+        then
             lfgEndFirst = lfgWaiting
         end
         lfgWaiting = message
@@ -2729,12 +2733,18 @@ if clientProfile.supported then
     -- The player's party's listing on the board, by its contact or leader,
     -- when someone else lists it.
     lfgJoin.partyListing = function()
+        local now = client:Timestamp()
         local key = lfgTrigger:Contact()
-        if key == nil then
+        local listing = key and lfgBoard:Get(key, now) or nil
+        if listing == nil then
+            -- The contact withdrew once the party's leader listed it (a
+            -- linked guild's leader, say): the leader's listing is the
+            -- party's.
             local leader = lfgMembers()[1]
             key = leader and leader.isLeader and lfgKeyOf(leader)
+            listing = key and lfgBoard:Get(key, now) or nil
         end
-        return key and lfgBoard:Get(key, client:Timestamp()) or nil
+        return listing
     end
     -- What's kept for the player's listing while it lasts, fresh for each
     -- new listing: when keep-alive last checked (or it started), whether
@@ -3982,7 +3992,9 @@ if clientProfile.supported then
             for index = 1, #relevant do
                 -- Kept while it's still there, unless it's now a partner's
                 -- (which never nudges).
-                if relevant[index].id == current.listing.id
+                -- (The same party, whoever lists it: the lead may have passed.)
+                if (relevant[index].id == current.listing.id
+                    or relevant[index].partyId ~= nil and relevant[index].partyId == current.listing.partyId)
                     and relevant[index].scope ~= addon.LfgReach.PARTNER
                 then
                     current.listing = relevant[index]
@@ -4012,7 +4024,11 @@ if clientProfile.supported then
             lfgJoin.nudges:Snooze(client:Timestamp())
         end
         lfgJoin.nudge = nil
-        comm:WhisperLfg(addon.LfgProtocol.Reply(reply, listing.instance), listing.sender)
+        -- To whoever lists the party now, looked up as it's sent: the lead
+        -- may have passed since it was nudged. The reply names the listing
+        -- instance that was nudged, which a takeover keeps.
+        local current = lfgBoard:Current(listing, client:Timestamp() or 0)
+        comm:WhisperLfg(addon.LfgProtocol.Reply(reply, listing.instance), current and current.sender or listing.sender)
         lfgRefresh()
     end
     -- Redraws the button (count, glow, drawer) and the board. New groups for
@@ -4624,7 +4640,8 @@ if clientProfile.supported then
         lfgTrigger:Claim(rosterController:SelfKey())
         local leader = lfgMembers()[1]
         if client:IsInGroup() and leader ~= nil and leader.isPlayer == false then
-            comm:BroadcastLfg(addon.LfgProtocol.Contact(leader.fullName or leader.name))
+            -- Through the listings' sender, so linked guilds hear it too.
+            sendLfg(addon.LfgProtocol.Contact(leader.fullName or leader.name))
         end
         lfgRefresh()
     end
@@ -4713,11 +4730,27 @@ if clientProfile.supported then
         local message = addon.LfgProtocol.Ask(role, client:GetPlayerLevel(), client:GetPlayerClass(),
             guild and guild.name or nil, dungeon)
         if comm:WhisperLfg(message, listing.sender) then
-            lfgBoard:Ask(listing.id, role, client:Timestamp() or 0)
+            lfgBoard:Ask(listing.id, role, client:Timestamp() or 0, dungeon)
         else
             rosterController:Print("Couldn't ask to join " .. listing.leader .. "'s group. Try whispering them.")
         end
         lfgRefresh()
+    end
+    -- The old leader answered a stray ask "moved": the party's lister now is
+    -- `message.to`. The pending request goes on with them, and the ask is
+    -- sent to them (the Ask button stays pending meanwhile).
+    lfgJoin.onMoved = function(message, senderKey)
+        local toKey = keyOfSender(message.to)
+        if toKey == nil or toKey == rosterController:SelfKey() then
+            return
+        end
+        local request = lfgBoard:OnMoved(senderKey, toKey)
+        if request == nil then
+            return
+        end
+        local guild = client:GetGuildIdentity()
+        comm:WhisperLfg(addon.LfgProtocol.Ask(request.role, client:GetPlayerLevel(), client:GetPlayerClass(),
+            guild and guild.name or nil, request.dungeon), message.to)
     end
     -- The leader's answers: Invite sends the game's party invite (the
     -- add-on never invites by itself) and tells the asker; Decline tells
@@ -5314,7 +5347,10 @@ if clientProfile.supported then
                     inParty = true
                 end
             end
-            if not inParty then
+            -- The party's leader has no contact to choose: a claim that came
+            -- over the Fellowship's channel from a guild we're linked with
+            -- isn't about its own listing.
+            if not inParty or message.t == addon.LfgProtocol.TYPE_CONTACT and client:IsGroupLeader() then
                 return
             end
             if message.t == addon.LfgProtocol.TYPE_SLOT then
@@ -5334,6 +5370,14 @@ if clientProfile.supported then
             if not lfgListing:IsActive() or not (not client:IsInGroup() or client:IsGroupLeader())
                 or partition == nil or settings:Get("lfgButton") ~= true
             then
+                -- The lead was passed on: the asker is told where the party
+                -- went (only ours, or a linked guild's player: a stray ask).
+                local moved = lfgJoin.leadHandoff:Moved(now)
+                if moved ~= nil and moved.key ~= senderKey and partition ~= nil
+                    and (partition:IsInGuild(senderKey) or lfgJoin.linkedMember(senderKey))
+                then
+                    comm:WhisperLfg(addon.LfgProtocol.Answer(addon.LfgProtocol.MOVED, moved.sender), sender)
+                end
                 return
             end
             local inGuild = partition:IsInGuild(senderKey)
@@ -5481,6 +5525,8 @@ if clientProfile.supported then
                     end
                 end
             end
+        elseif message.t == addon.LfgProtocol.TYPE_ANSWER and message.a == addon.LfgProtocol.MOVED then
+            lfgJoin.onMoved(message, senderKey)
         elseif message.t == addon.LfgProtocol.TYPE_ANSWER then
             lfgBoard:OnAnswer(senderKey, message.a)
         elseif message.t == addon.LfgProtocol.TYPE_AVAILABLE then

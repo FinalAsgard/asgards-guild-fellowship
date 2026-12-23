@@ -18,6 +18,8 @@ local LfgBoard = {
     REFRESH_SECONDS = 30,
     -- An Ask to join nobody answers is expired after this long.
     REQUEST_SECONDS = 2 * 60,
+    -- How often one Ask to join follows its party to a new lister.
+    MOST_MOVES = 2,
     -- An outgoing Ask to join's states.
     PENDING = "pending",
     ACCEPTED = "accepted",
@@ -77,6 +79,12 @@ local function dropEnded(board, partyId)
     end
 end
 
+local function isStale(listing, now)
+    local seconds = listing.scope == addon.LfgReach.PARTNER and addon.LfgReach.PARTNER_STALE_SECONDS
+        or LfgBoard.STALE_SECONDS
+    return type(now) == "number" and now - listing.heardAt >= seconds
+end
+
 -- Leader `leader` (their character key, named `sender`) announced listing
 -- `message` at `now`. A listing heard again keeps when it was first heard.
 -- One for a party ID already on the board is that party's entry, which a
@@ -100,6 +108,14 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     -- When it was first heard: by this key, by what this lister listed
     -- before, or by the party's ended record.
     local known = self.listings[key]
+    -- A contact's listing never takes a party back from the leader who lists
+    -- it now (the contact's copy can arrive after the leader's, over another
+    -- route); it counts again once the leader's has gone quiet or ended.
+    if partyId ~= nil and message.ct == true and known ~= nil and known.id ~= leader and not known.contact
+        and not isStale(known, now)
+    then
+        return
+    end
     local listedAt = known ~= nil and known.listedAt or nil
     local former = self.lister[leader] ~= nil and self.listings[self.lister[leader]] or nil
     if former ~= nil and (listedAt == nil or former.listedAt < listedAt) then
@@ -280,11 +296,6 @@ function Board:Ended(id)
     return id ~= nil and self.ended[id] or nil
 end
 
-local function isStale(listing, now)
-    local seconds = listing.scope == addon.LfgReach.PARTNER and addon.LfgReach.PARTNER_STALE_SECONDS
-        or LfgBoard.STALE_SECONDS
-    return type(now) == "number" and now - listing.heardAt >= seconds
-end
 
 -- Whether the board holds party `partyId`'s listing (fresh at `now`).
 function Board:HasParty(partyId, now)
@@ -385,9 +396,10 @@ end
 -- Outgoing Ask to join requests ----------------------------------------------------
 
 -- The player asked to join leader `id`'s listing as `role` (or none) at
--- `now`. Asking again starts a new request.
-function Board:Ask(id, role, now)
-    self.requests[id] = { id = id, role = role, state = LfgBoard.PENDING, askedAt = now }
+-- `now`, naming `dungeon` (an open run's dungeon id) when given. Asking
+-- again starts a new request.
+function Board:Ask(id, role, now, dungeon)
+    self.requests[id] = { id = id, role = role, state = LfgBoard.PENDING, askedAt = now, dungeon = dungeon }
 end
 
 local ANSWERED = {
@@ -407,6 +419,43 @@ function Board:OnAnswer(id, answer)
     request.state = ANSWERED[answer]
     request.roleFilled = answer == "roleFilled" or nil
     return true
+end
+
+-- Leader `id` answered that the party moved to lister `newId`: the pending
+-- request goes on with them, and is returned so it can be asked again. One
+-- already moved to `newId` (the board saw the new lister first) is returned
+-- too, as the new lister never got the ask. Nil when there's no pending
+-- request, or it has already been moved MOST_MOVES times.
+function Board:OnMoved(id, newId)
+    if id == nil or newId == nil or id == newId then
+        return nil
+    end
+    local request = self.requests[id]
+    if request == nil or request.state ~= LfgBoard.PENDING then
+        request = self.requests[newId]
+    end
+    if request == nil or request.state ~= LfgBoard.PENDING or request.reasked == newId
+        or (request.moves or 0) >= LfgBoard.MOST_MOVES
+    then
+        return nil
+    end
+    request.id = newId
+    request.moves = (request.moves or 0) + 1
+    request.reasked = newId
+    -- The board's card for the party may still be the old lister's (their
+    -- listing not heard yet): its button stays pending too.
+    self.requests[newId] = request
+    return request
+end
+
+-- The entry now listing the party `listing` is (`listing` as an earlier
+-- Listings gave it), unless it's gone stale by `now`: nil when it ended.
+function Board:Current(listing, now)
+    local entry = listing.partyId ~= nil and self.listings[listing.partyId] or self:Get(listing.id, now)
+    if entry == nil or isStale(entry, now) then
+        return nil
+    end
+    return entry
 end
 
 -- The player's request to join leader `id`'s listing, or nil. One nobody

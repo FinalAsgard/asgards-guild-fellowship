@@ -37,9 +37,10 @@ local LfgProtocol = {
     -- HEARTBEAT_SECONDS while it lasts; a listing of the party replaces it.
     -- An add-on that doesn't know the type ignores it.
     TYPE_PARTY = "lfg-party",
-    -- { v, t, ld = the party leader's name }: the sender claims contact for
-    -- their party, whose leader isn't in the guild. The party's other
-    -- guildmates stop being asked about it.
+    -- { v, t, ld = the party leader's name, g = the sender's guild? }: the
+    -- sender claims contact for their party, whose leader isn't in the
+    -- guild. The party's other guildmates stop being asked about it. It goes
+    -- over the Fellowship's channel too, so a linked guild's add-ons hear it.
     TYPE_CONTACT = "lfg-contact",
     -- { v, t, r = the role asked for (dungeon only)?, l = level, c = class
     -- token?, g = the sender's guild?, d = the dungeon wanted (an open run
@@ -47,9 +48,13 @@ local LfgProtocol = {
     -- asking to join it as the sender's current character. The guild lets
     -- a linked or partner guild's player ask.
     TYPE_ASK = "lfg-ask",
-    -- { v, t, a = one of ANSWERS }: whispered back to whoever asked.
+    -- { v, t, a = one of ANSWERS, or MOVED with to = the party's lister now }:
+    -- whispered back to whoever asked. MOVED comes from a party's old
+    -- leader (the lead was passed on): the asker asks `to` instead. An
+    -- add-on that doesn't know it rejects the answer, and the ask expires.
     TYPE_ANSWER = "lfg-answer",
     ANSWERS = { invited = true, declined = true, expired = true, roleFilled = true },
+    MOVED = "moved",
     -- { v, t, y = true to post the open slot, false to keep it off }: a
     -- guildmate in the sender's party answered "Someone left — fill the
     -- empty slot?". The others stop being asked.
@@ -308,7 +313,7 @@ local CHECKS = {
             and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_CONTACT] = function(message)
-        return isShortText(message.ld)
+        return isShortText(message.ld) and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_ASK] = function(message)
         return (message.r == nil or ROLES[message.r] == true) and isLevel(message.l)
@@ -317,7 +322,10 @@ local CHECKS = {
             and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_ANSWER] = function(message)
-        return LfgProtocol.ANSWERS[message.a] == true
+        if message.a == LfgProtocol.MOVED then
+            return isShortText(message.to)
+        end
+        return LfgProtocol.ANSWERS[message.a] == true and message.to == nil
     end,
     [LfgProtocol.TYPE_SLOT] = function(message)
         return type(message.y) == "boolean"
@@ -498,9 +506,10 @@ function LfgProtocol.Ask(role, level, classToken, guild, dungeon)
         d = dungeon }
 end
 
--- The answer `answer` (invited, declined, expired or roleFilled) to an ask.
-function LfgProtocol.Answer(answer)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ANSWER, a = answer }
+-- The answer `answer` (invited, declined, expired or roleFilled) to an ask;
+-- MOVED names where the party went (`to`, the new lister's name).
+function LfgProtocol.Answer(answer, to)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ANSWER, a = answer, to = to }
 end
 
 -- The AGF invite to join `dungeon` (its name) as character `name`, in

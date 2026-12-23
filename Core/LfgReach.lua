@@ -43,6 +43,7 @@ local FELLOWSHIP_TYPES = {
     ["lfg-listing"] = true,
     ["lfg-end"] = true,
     ["lfg-party"] = true,
+    ["lfg-contact"] = true,
     ["lfg-avail"] = true,
     ["lfg-avail-end"] = true,
 }
@@ -82,7 +83,8 @@ function LfgReach.ToPartners(messageType, facts, sent)
     if messageType == "lfg-listing" and LfgReach.Shared(facts) then
         return LfgReach.SEND
     end
-    if sent == true and FELLOWSHIP_TYPES[messageType] == true then
+    -- A contact claim is for the party's own members: partners never held it.
+    if sent == true and FELLOWSHIP_TYPES[messageType] == true and messageType ~= "lfg-contact" then
         return LfgReach.END
     end
     return nil

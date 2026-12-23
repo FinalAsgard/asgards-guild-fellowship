@@ -3769,3 +3769,147 @@ test.test("Forever a lead hand-off is only heard whispered: under the guild's pr
     test.assertTrue(addon.lfgListing:IsActive())
     test.assertEqual(message.pi, addon.lfgListing:PartyId())
 end)
+
+-- Stray asks, nudge replies and the contact claim (PRD #550, issue #557) -----------------------
+
+-- `channel` delivers with `skipped` left out, then puts it back: a client
+-- that hears nothing of what went out (the board it holds goes stale).
+local function deliverWithout(channel, skipped)
+    local kept = {}
+    local index
+    for index = 1, #channel.worlds do
+        if channel.worlds[index] ~= skipped then
+            table.insert(kept, channel.worlds[index])
+        end
+    end
+    local all = channel.worlds
+    channel.worlds = kept
+    fixtures.deliver(channel)
+    channel.worlds = all
+end
+
+test.test("Forever a stray ask to the old leader is answered moved, asked again of the new leader, and lands with them",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+        test.assertTrue(zapAddon.agfWindow:Open("lfg"))
+        local stale = zapAddon.lfgBoard:Listings(zap.time)[1]
+        test.assertEqual("Tool Box", stale.leader)
+        local invited
+        hammer.environment.C_PartyInfo = { InviteUnit = function(name) invited = name end }
+
+        passLead(tool, hammer)
+        -- Zap hears none of it: its board still shows Tool leading.
+        deliverWithout(channel, zap)
+        deliverWithout(channel, zap)
+        test.assertFalse(toolAddon.lfgListing:IsActive())
+        test.assertEqual("Tool Box", zapAddon.lfgBoard:Listings(zap.time)[1].leader)
+
+        -- Zap asks Tool, who no longer leads it.
+        zapAddon.lfgPage.options.onAsk(stale, "dps")
+        test.assertEqual("pending", zapAddon.lfgBoard:Request(stale.id, zap.time).state)
+        local asked = {}
+        local entry
+        for _, entry in ipairs(queuedLfg(channel)) do
+            table.insert(asked, entry.t .. ">" .. tostring(entry.to))
+        end
+        test.assertEqual("lfg-ask>Tool Box", table.concat(asked, ","))
+        fixtures.deliver(channel)
+
+        -- Tool answered "moved", naming Hammer, and Zap's ask went on to Hammer.
+        local toast = addon.lfgButton.toasts[1]
+        test.assertTrue(toast ~= nil and toast.shown, "the ask landed with the new leader")
+        test.assertContains(toast.name.text, "Zap")
+        local oldToast = toolAddon.lfgButton.toasts[1]
+        test.assertTrue(oldToast == nil or not oldToast.shown, "the old leader holds no request")
+        -- The Ask button stayed pending throughout, on the card Zap holds.
+        test.assertEqual("pending", zapAddon.lfgBoard:Request(stale.id, zap.time).state)
+        -- The new leader's answer reaches Zap's request.
+        click(toast.invite)
+        test.assertEqual("Zap Arcane", string.match(invited, "^[^%-]+"))
+        fixtures.deliver(channel)
+        test.assertEqual("accepted", zapAddon.lfgBoard:Request(stale.id, zap.time).state)
+    end)
+
+test.test("Forever a stray ask after the move window gets no answer, and the ask expires as today", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+    test.assertTrue(zapAddon.agfWindow:Open("lfg"))
+    local stale = zapAddon.lfgBoard:Listings(zap.time)[1]
+    passLead(tool, hammer)
+    deliverWithout(channel, zap)
+    deliverWithout(channel, zap)
+    fixtures.runTimers(tool, toolAddon.LfgLeadHandoff.MOVED_SECONDS + 1)
+    fixtures.deliver(channel)
+    test.assertFalse(toolAddon.lfgListing:IsActive())
+    zapAddon.lfgPage.options.onAsk(stale, "dps")
+    fixtures.deliver(channel)
+    local toast = addon.lfgButton.toasts[1]
+    test.assertTrue(toast == nil or not toast.shown, "nothing was passed on")
+    test.assertEqual("pending", zapAddon.lfgBoard:Request(stale.id, zap.time).state)
+    fixtures.runTimers(zap, zapAddon.LfgBoard.REQUEST_SECONDS)
+    test.assertEqual("expired", zapAddon.lfgBoard:Request(stale.id, zap.time + zapAddon.LfgBoard.REQUEST_SECONDS).state)
+end)
+
+test.test("Forever a v1.4.0 asker rejects the answer moved as bad fields, and its ask expires as today", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+    local protocol = toolAddon.LfgProtocol
+    local moved = protocol.Answer(protocol.MOVED, "Hammer Smith")
+    -- v1.4.1 understands it; v1.4.0's check was `ANSWERS[message.a] == true`, which this
+    -- answer isn't one of, so it was bad fields there.
+    test.assertTrue(protocol.IsValid(moved))
+    test.assertEqual(nil, protocol.ANSWERS[moved.a], "moved isn't one of the answers v1.4.0 knows")
+    test.assertEqual(true, protocol.ANSWERS.invited)
+    test.assertFalse(protocol.IsValid(protocol.Answer(protocol.MOVED)), "moved names where the party went")
+    test.assertFalse(protocol.IsValid(protocol.Answer("invited", "Hammer Smith")))
+    -- Nothing answers its pending request, which expires after REQUEST_SECONDS.
+    local board = toolAddon.LfgBoard.Create()
+    board:Ask("tool", "dps", 100)
+    test.assertFalse(board:OnAnswer("tool", moved.a))
+    test.assertEqual("pending", board:Request("tool", 100 + toolAddon.LfgBoard.REQUEST_SECONDS - 1).state)
+    test.assertEqual("expired", board:Request("tool", 100 + toolAddon.LfgBoard.REQUEST_SECONDS).state)
+end)
+
+test.test("Forever a nudge reply after the lead passed goes to the party's lister now, and still counts", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon = login(channel, "Tool Box")
+    local hammer, addon = login(channel, "Hammer Smith")
+    local zap, zapAddon = login(channel, "Zap Arcane")
+    partyUpNamed(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    partyUpNamed(hammer, { "Tool Box", "Hammer Smith" }, "Tool Box")
+    listOnBoard(toolAddon.lfgButton)
+    toolAddon.lfgPage.draft.dungeon = toolAddon.DungeonCatalog.For("forever", nil):Get("strat")
+    test.assertTrue(toolAddon.lfgPage:Save())
+    fixtures.deliver(channel)
+    local instance = toolAddon.lfgListing:Instance()
+    local button = zapAddon.lfgButton
+    test.assertTrue(button:DrawerOpen(), "Zap is nudged about Tool's group")
+
+    -- The lead passes while the nudge is open: it stays, it's still the party.
+    passLead(tool, hammer)
+    fixtures.deliver(channel)
+    fixtures.deliver(channel)
+    test.assertEqual("Hammer Smith", zapAddon.lfgBoard:Listings(zap.time)[1].leader)
+    test.assertTrue(button:DrawerOpen(), "the nudge stays through the handoff")
+    test.assertEqual(instance, addon.lfgListing:Instance())
+    channel.queue = {}
+    button.nudgeIgnoreButton.scripts.OnClick(button.nudgeIgnoreButton)
+    local reply
+    local entry
+    for _, entry in ipairs(queuedLfg(channel)) do
+        if entry.t == "lfg-reply" then
+            reply = entry
+        end
+    end
+    test.assertEqual("Hammer Smith", reply and reply.to, "to the lister now, not the old leader")
+    fixtures.deliver(channel)
+    local hammerButton = addon.lfgButton
+    hammerButton:OpenWhoMightJoin()
+    test.assertContains(hammerButton.who.rows[1].name.text, "Zap")
+    test.assertContains(hammerButton.who.rows[1].name.text, "Ignored")
+    -- The same party isn't nudged about again under its new lister.
+    fixtures.runTimers(zap, 60)
+    fixtures.deliver(channel)
+    test.assertFalse(button:DrawerOpen())
+end)

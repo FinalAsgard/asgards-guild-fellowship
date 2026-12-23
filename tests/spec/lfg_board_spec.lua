@@ -3484,3 +3484,133 @@ test.test("lfg board: v1.4.0-shaped listings (no party ID) still key by sender",
         "Zap-Camelot", 180)
     test.assertEqual(0, #board:Listings(180))
 end)
+
+-- Stray asks, nudge replies and the contact claim (PRD #550, issue #557) --------------
+
+test.test("lfg protocol: the answer moved names the party's lister; the contact claim may name its guild", function()
+    local protocol = load().LfgProtocol
+
+    test.assertTrue(protocol.IsValid(protocol.Answer(protocol.MOVED, "Hammer-Camelot")))
+    test.assertFalse(protocol.IsValid(protocol.Answer(protocol.MOVED)))
+    test.assertFalse(protocol.IsValid(protocol.Answer(protocol.MOVED, "")))
+    -- The old answers take no `to`, and v1.4.0 never knew moved.
+    test.assertTrue(protocol.IsValid(protocol.Answer("invited")))
+    test.assertFalse(protocol.IsValid(protocol.Answer("invited", "Hammer-Camelot")))
+    test.assertEqual(nil, protocol.ANSWERS.moved)
+    test.assertEqual("bad fields", protocol.Problem(protocol.Answer(protocol.MOVED)))
+
+    local claim = protocol.Contact("Anvil Forge")
+    test.assertTrue(protocol.IsValid(claim))
+    claim.g = "Knights of Camelot"
+    test.assertTrue(protocol.IsValid(claim))
+    claim.g = 7
+    test.assertFalse(protocol.IsValid(claim))
+end)
+
+test.test("lfg reach: the contact claim is routed over the Fellowship channel from a linked guild only", function()
+    local reach = load().LfgReach
+    local facts = { ours = "Asgard", linked = { Asgard = true, ["Asgard Hall"] = true } }
+    local claim = { v = 1, t = "lfg-contact", ld = "Anvil", g = "Asgard Hall" }
+
+    local scope, guild = reach.Classify(claim, reach.ROUTE_CHANNEL, facts)
+    test.assertEqual(reach.FELLOWSHIP, scope)
+    test.assertEqual("Asgard Hall", guild)
+    claim.g = "Asgard"
+    test.assertEqual(nil, reach.Classify(claim, reach.ROUTE_CHANNEL, facts), "our own guild's copy comes by the guild")
+    claim.g = "Strangers"
+    test.assertEqual(nil, reach.Classify(claim, reach.ROUTE_CHANNEL, facts))
+    claim.g = nil
+    test.assertEqual(nil, reach.Classify(claim, reach.ROUTE_CHANNEL, facts))
+    -- Never to partners, and never an end for them.
+    test.assertEqual(nil, reach.ToPartners("lfg-contact", { shared = true, on = true, connected = 1, room = true }, true))
+    test.assertEqual(nil, reach.Classify(claim, reach.ROUTE_GREATER, facts))
+end)
+
+test.test("lfg board: a pending Ask to join follows the party to its new lister, once or twice at most", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    board:Ask("tool", "healer", 100, "strat")
+    test.assertEqual(nil, board:OnMoved("zap", "hammer"), "no request of the answerer's")
+    test.assertEqual(nil, board:OnMoved("tool", "tool"))
+
+    local request = board:OnMoved("tool", "hammer")
+    test.assertEqual("healer", request.role)
+    test.assertEqual("strat", request.dungeon)
+    test.assertEqual("pending", board:Request("hammer", 101).state)
+    test.assertEqual("pending", board:Request("tool", 101).state, "the card the board still holds stays pending")
+    -- Asked once of the same lister; answered once by whoever answers.
+    test.assertEqual(nil, board:OnMoved("tool", "hammer"))
+    test.assertTrue(board:OnAnswer("hammer", "invited"))
+    test.assertEqual("accepted", board:Request("tool", 101).state)
+    test.assertEqual(nil, board:OnMoved("tool", "bolt"), "an answered request doesn't move")
+
+    -- A board that already moved the request to the new lister still asks them.
+    local late = addon.LfgBoard.Create()
+    late:Ask("tool", "dps", 100)
+    late.requests.hammer = late.requests.tool
+    late.requests.tool = nil
+    test.assertEqual("dps", late:OnMoved("tool", "hammer").role)
+    -- Passed on again and again, it stops.
+    local hops = addon.LfgBoard.Create()
+    hops:Ask("a", "dps", 100)
+    test.assertTrue(hops:OnMoved("a", "b") ~= nil)
+    test.assertTrue(hops:OnMoved("b", "c") ~= nil)
+    test.assertEqual(nil, hops:OnMoved("c", "d"))
+end)
+
+test.test("lfg board: a contact's listing never takes the party back from the leader who lists it now", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local contact = listingMessage(addon, { pi = "tool@1", ct = true })
+    local leader = listingMessage(addon, { pi = "tool@1" })
+    board:OnListing(contact, "tool", "Tool", 100)
+    board:OnListing(leader, "anvil", "Anvil", 110)
+    test.assertEqual("anvil", board:Listings(111)[1].id)
+    -- The contact's copy arrives late, over another route: the leader's stays.
+    board:OnListing(contact, "tool", "Tool", 112)
+    local listings = board:Listings(113)
+    test.assertEqual(1, #listings)
+    test.assertEqual("anvil", listings[1].id)
+    test.assertFalse(listings[1].contact)
+    test.assertFalse(board:OnEnd("tool", false, "tool@1"), "the contact's end changes nothing either")
+    test.assertEqual(1, #board:Listings(114))
+    -- Once the leader's listing has gone quiet, the contact's counts again.
+    board:OnListing(contact, "tool", "Tool", 112 + addon.LfgBoard.STALE_SECONDS)
+    test.assertEqual("tool", board:Listings(113 + addon.LfgBoard.STALE_SECONDS)[1].id)
+    -- A contact's listing is still the party's when no leader's is there.
+    local fresh = addon.LfgBoard.Create()
+    fresh:OnListing(contact, "tool", "Tool", 100)
+    test.assertTrue(fresh:Listings(101)[1].contact)
+end)
+
+test.test("lfg board: the entry now listing a party is found for a nudge reply, even after the lead passed", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    board:OnListing(listingMessage(addon, { pi = "tool@1", li = "i1" }), "tool", "Tool-Camelot", 100)
+    local nudged = board:Listings(101)[1]
+    board:OnListing(listingMessage(addon, { pi = "tool@1", li = "i1" }), "hammer", "Hammer-Camelot", 110)
+    local current = board:Current(nudged, 111)
+    test.assertEqual("Hammer-Camelot", current.sender)
+    test.assertEqual("i1", current.instance)
+    -- Ended, or gone stale: nothing; a listing with no party ID is its lister's.
+    test.assertEqual(nil, board:Current(nudged, 111 + addon.LfgBoard.STALE_SECONDS))
+    board:OnListing(listingMessage(addon), "zap", "Zap-Camelot", 200)
+    test.assertEqual("Zap-Camelot", board:Current(board:Get("zap", 201), 201).sender)
+    board:OnEnd("zap", false)
+    test.assertEqual(nil, board:Current({ id = "zap" }, 202))
+end)
+
+test.test("lfg nudge policy: a group is the same appearance when its lead passes", function()
+    local addon = test.newAddon("Core/LfgReach.lua", "Core/LfgNudgePolicy.lua")
+    local policy = addon.LfgNudgePolicy.Create()
+    local facts = { fits = true, own = false, enabled = true, now = 100 }
+    local before = { id = "tool", partyId = "tool@1", listedAt = 50, scope = "fellowship" }
+    local after = { id = "hammer", partyId = "tool@1", listedAt = 50, scope = "fellowship" }
+    test.assertEqual(addon.LfgNudgePolicy.NOW, policy:Decide(before, facts))
+    policy:Nudged(before)
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(after, facts))
+    policy:Ignore(after)
+    test.assertEqual(addon.LfgNudgePolicy.NEVER, policy:Decide(before, facts))
+    -- A listing with no party ID is its lister's, as ever.
+    test.assertEqual(addon.LfgNudgePolicy.NOW, policy:Decide({ id = "zap", listedAt = 50 }, facts))
+end)

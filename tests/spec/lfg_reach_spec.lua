@@ -24,10 +24,13 @@ test.test("lfg reach: a message always goes to the guild; listings and ends reac
     -- Playing parties too, never at all for a single guild.
     test.assertTrue(reach.Outgoing("lfg-party", true).fellowship)
     test.assertFalse(reach.Outgoing("lfg-party", false).fellowship)
-    -- The party's own messages stay in the guild.
-    test.assertFalse(reach.Outgoing("lfg-contact", true).fellowship)
+    -- A contact claim reaches a linked guild's party members too (PRD #550).
+    test.assertTrue(reach.Outgoing("lfg-contact", true).fellowship)
+    test.assertFalse(reach.Outgoing("lfg-contact", false).fellowship)
+    -- The party's other messages stay in the guild.
     test.assertFalse(reach.Outgoing("lfg-slot", true).fellowship)
     test.assertTrue(reach.CarriesGuild("lfg-listing"))
+    test.assertTrue(reach.CarriesGuild("lfg-contact"))
     test.assertFalse(reach.CarriesGuild("lfg-ask"))
 end)
 
