@@ -1812,6 +1812,27 @@ test.test("Forever the lead passed after someone left: the new leader leads the 
         test.assertEqual("healer", table.concat(heard.openRoles, ","))
     end)
 
+test.test("Forever a taken-over held listing keeps each member's realm, as the old lister's bare names meant it",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon, hammer, addon = fullStrat(channel, true)
+        local zap = login(channel, "Zap Arcane")
+        boltLeaves(tool, hammer)
+        fixtures.deliver(channel)
+        partyUp(tool, BOLT_LEFT, "Hammer Smith")
+        partyUp(hammer, BOLT_LEFT, "Hammer Smith")
+        fixtures.runTimers(tool, 5)
+        fixtures.deliver(channel)
+
+        local heard = zap.addon.lfgBoard:Listings(zap.time)[1]
+        test.assertEqual(5, heard.size, "still held as it was listed")
+        local index
+        for index = 1, #heard.members do
+            test.assertEqual("camelot", heard.members[index].realm,
+                heard.members[index].name .. " is named for the old lister's realm")
+        end
+    end)
+
 test.test("Forever a leader leaving a full run hands it on as full, asking the new leader about the slot", function()
     local channel = fixtures.newChannel()
     local tool, toolAddon, hammer, addon = fullStrat(channel)
