@@ -631,7 +631,7 @@ function Listing:Announcement(members, accepts)
     for index = 1, #members do
         local member = members[index]
         listed[index] = { n = member.name, c = member.classToken, l = member.level, r = member.role,
-            h = member.holding == true or nil, lf = present ~= nil and not present[member.name] or nil }
+            h = member.holding == true or nil, rm = member.realm, lf = present ~= nil and not present[member.name] or nil }
     end
     local fields = {
         k = purpose.kind,

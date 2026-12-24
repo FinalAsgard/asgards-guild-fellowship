@@ -2639,6 +2639,8 @@ if clientProfile.supported then
                     key = member.key,
                     chosen = lfgJoin.roleChoices[member.key],
                     name = string.match(member.name, "^[^%-]+") or member.name,
+                    -- Set for a member from another realm than the player's.
+                    realm = string.match(member.name, "%-(.+)$"),
                     fullName = member.name,
                     guid = member.guid,
                     classToken = member.classToken,
@@ -3191,11 +3193,8 @@ if clientProfile.supported then
         local entry = lfgBoard:Party(partyId, now)
         local ours = lfgListing:IsActive() and lfgListing:PartyId() == partyId
         if not ours and entry ~= nil and me ~= nil then
-            for index = 1, #(entry.members or {}) do
-                if entry.members[index].name == me.name then
-                    ours = true
-                end
-            end
+            -- By name and realm: a namesake from another realm isn't us.
+            ours = lfgBoard:Lists(entry, rosterController:SelfKey() or lfgKeyOf(me), me.fullName or me.name)
         end
         if not ours or entry ~= nil and entry.id == senderKey then
             return nil

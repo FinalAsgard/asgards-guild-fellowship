@@ -3516,6 +3516,56 @@ test.test("lfg board: only a member of a party's listing takes it over by its pa
     test.assertTrue(board:MayList(pi, "Tool-Camelot", "Tool-Camelot", 151))
 end)
 
+test.test("lfg board: a namesake from another realm can't take a party over, or end its card by naming a member", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local pi = "Tool-Camelot@100"
+    -- Bolt is on Tool's realm; Hammer is from Avalon (the listing says so).
+    local members = partyOf("Tool", "Bolt", "Hammer")
+    members[3].rm = "Avalon"
+    test.assertTrue(addon.LfgProtocol.IsValid(listingMessage(addon, { pi = pi, mb = members, s = 3 })))
+    board:OnListing(listingMessage(addon, { pi = pi, mb = members, s = 3 }), "Tool-Camelot", "Tool-Camelot", 100)
+
+    -- Same name, other realm: refused, whichever side the realm is on.
+    test.assertFalse(board:MayList(pi, "Bolt-Avalon", "Bolt-Avalon", 110))
+    test.assertFalse(board:OnListing(listingMessage(addon, { pi = pi, mb = partyOf("Bolt", "Tool") }), "Bolt-Avalon",
+        "Bolt-Avalon", 110))
+    test.assertFalse(board:MayList(pi, "Hammer-Camelot", "Hammer-Camelot", 110))
+    test.assertFalse(board:MayList(pi, "Hammer-Elsewhere", "Hammer-Elsewhere", 110))
+    test.assertEqual("Tool-Camelot", board:Party(pi, 111).id)
+    test.assertFalse(board:OnEnd("Bolt-Avalon", false, pi), "nor can they end it")
+    test.assertEqual("Tool-Camelot", board:Party(pi, 111).id)
+    -- The real ones pass, realm folded and spaces dropped.
+    test.assertTrue(board:MayList(pi, "bolt-camelot", "Bolt-Camelot", 110))
+    test.assertTrue(board:MayList(pi, "Hammer-Avalon", "Hammer-Avalon", 110))
+    test.assertTrue(board:MayList(pi, "hammer-avalon", "Hammer-Avalon", 110))
+    -- A two-part name isn't its first name.
+    local two = partyOf("Wand", "Hammer Smith")
+    board:OnListing(listingMessage(addon, { pi = "Wand-Camelot@200", mb = two }), "Wand-Camelot", "Wand-Camelot", 120)
+    test.assertFalse(board:MayList("Wand-Camelot@200", "Hammer-Camelot", "Hammer-Camelot", 121))
+    test.assertTrue(board:MayList("Wand-Camelot@200", "Hammer Smith-Camelot", "Hammer Smith-Camelot", 121))
+
+    -- A party its leader ended by leaving is guarded the same way.
+    test.assertTrue(board:OnEnd("Tool-Camelot", true, pi))
+    test.assertFalse(board:MayList(pi, "Bolt-Avalon", "Bolt-Avalon", 130))
+    test.assertTrue(board:MayList(pi, "Bolt-Camelot", "Bolt-Camelot", 130))
+    test.assertTrue(board:MayList(pi, "Hammer-Avalon", "Hammer-Avalon", 130))
+end)
+
+test.test("lfg board: a party's Asks move on only to a new lister of the same name and realm", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local pi = "Tool-Camelot@100"
+    board:OnListing(listingMessage(addon, { pi = pi, mb = partyOf("Tool", "Bolt") }), "Tool-Camelot", "Tool-Camelot", 100)
+    board:Ask("Tool-Camelot", "dps", 100)
+    test.assertFalse(board:OnListing(listingMessage(addon, { pi = pi, mb = partyOf("Bolt", "Tool") }), "Bolt-Avalon",
+        "Bolt-Avalon", 110))
+    test.assertEqual(addon.LfgBoard.PENDING, board:Request("Tool-Camelot").state)
+    test.assertTrue(board:OnListing(listingMessage(addon, { pi = pi, mb = partyOf("Bolt", "Tool") }), "Bolt-Camelot",
+        "Bolt-Camelot", 120))
+    test.assertEqual(addon.LfgBoard.PENDING, board:Request("Bolt-Camelot").state)
+end)
+
 test.test("lfg board: a party whose leader left goes on only with a member of its listing", function()
     local addon = load()
     local board = addon.LfgBoard.Create()

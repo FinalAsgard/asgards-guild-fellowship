@@ -87,15 +87,34 @@ end
 
 -- Whether `members` names `name` as one in the party now: not a slot held
 -- for someone logging over, nor one a held listing shows who has left.
-local function listsMember(members, name)
+-- A character is its name and realm: "Name" and "Name-OtherRealm" are two
+-- players. A listing names its members bare, adding the realm (`realm`)
+-- only for one from another realm than its lister's, so a member's realm
+-- is that, else the lister's. Realms compare lower-cased, spaces dropped.
+local function realmOf(key)
+    local realm = string.match(key or "", "%-([^%-]*)$") or ""
+    return string.lower((string.gsub(realm, "%s+", "")))
+end
+
+local function listsMember(entry, key, name)
+    local members = entry.members or {}
+    local realm = realmOf(key)
     local index
-    for index = 1, #(members or {}) do
+    for index = 1, #members do
         local member = members[index]
-        if member.name == name and not member.holding and not member.left then
+        if member.name == name and not member.holding and not member.left
+            and (member.realm == nil and realmOf(entry.id) or realmOf("-" .. member.realm)) == realm
+        then
             return true
         end
     end
     return false
+end
+
+-- Whether listing `entry` names the character with key `key` (named
+-- `name`, realm and all) as in its party now.
+function Board:Lists(entry, key, name)
+    return entry ~= nil and listsMember(entry, key, bareName(name))
 end
 
 -- Whether lister `leader` (named `sender`) may list party `partyId` at
@@ -107,13 +126,13 @@ function Board:MayList(partyId, leader, sender, now)
     local known = self.listings[partyId]
     local name = bareName(sender)
     if known ~= nil and known.id ~= leader and not isStale(known, now) then
-        return listsMember(known.members, name)
+        return listsMember(known, leader, name)
     end
     if known == nil then
         local id, record
         for id, record in pairs(self.ended) do
             if record.partyId == partyId and id ~= leader and not isStale(record, now)
-                and not listsMember(record.members, name)
+                and not listsMember(record, leader, name)
             then
                 return false
             end
@@ -138,7 +157,7 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     for index = 1, #message.mb do
         local member = message.mb[index]
         members[index] = { name = member.n, classToken = member.c, level = member.l, role = member.r,
-            holding = member.h == true or nil, left = member.lf == true or nil }
+            holding = member.h == true or nil, left = member.lf == true or nil, realm = member.rm }
     end
     local openRoles = {}
     for index = 1, #(message.r or {}) do
@@ -191,11 +210,8 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
         local moving, there = self.requests[known.id], self.requests[leader]
         local newName = bareName(sender)
         local member = isStale(known, now)
-        local at
-        for at = 1, #(known.members or {}) do
-            if known.members[at].name == newName then
-                member = true
-            end
+        if listsMember(known, leader, newName) then
+            member = true
         end
         if moving ~= nil and member and (there == nil
             or there.state ~= LfgBoard.PENDING and moving.state == LfgBoard.PENDING)

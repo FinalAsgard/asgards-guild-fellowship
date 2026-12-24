@@ -3818,6 +3818,44 @@ test.test("Forever in the party, a claim the game's party contradicts is dropped
         test.assertFalse(toolAddon.lfgListing:IsActive(), "one card: the leader's")
     end)
 
+test.test("Forever a namesake from another realm can't pass as a party member, in the party or out of it", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+    local partyId = toolAddon.lfgListing:PartyId()
+    local purpose = toolAddon.lfgListing:Purpose()
+    local party = { "Tool Box", "Hammer Smith" }
+    partyUpNamed(tool, party, "Hammer Smith")
+    local forged = claimOf(addon, partyId, purpose, { "Hammer Smith", "Tool Box" })
+
+    -- In the party (Tool, who lists it): the game's party has Hammer Smith, not Hammer Smith-Avalon.
+    hearAs(tool, toolAddon, forged, "Hammer Smith-Avalon")
+    test.assertEqual(nil, toolAddon.lfgBoard:Get("hammer smith-avalon", tool.time))
+    fixtures.slash(tool, "probe lfg")
+    test.assertContains(table.concat(tool.messages, "\n"), "1 not in the party it names")
+    -- Out of it (Zap): the card's member list names Hammer Smith of Tool's realm only.
+    oneCard(zap, zapAddon, "Tool Box")
+    hearAs(zap, zapAddon, forged, "Hammer Smith-Avalon")
+    test.assertEqual(partyId, oneCard(zap, zapAddon, "Tool Box").partyId)
+    fixtures.slash(zap, "probe lfg")
+    test.assertContains(table.concat(zap.messages, "\n"), "1 not in the party it names")
+end)
+
+test.test("Forever a hand-off kept for later is dropped when its party is left, not taken up by the next group led",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+        addon.lfgBoard.listings, addon.lfgBoard.lister = {}, {}
+        -- The hand-off arrives before Hammer sees the lead: it waits.
+        partyUpNamed(tool, { "Tool Box", "Hammer Smith" }, "Hammer Smith")
+        fixtures.deliver(channel)
+        test.assertFalse(addon.lfgListing:IsActive(), "Hammer doesn't lead yet")
+        -- Hammer leaves that party, then leads another: nothing is taken up.
+        leaveParty(hammer)
+        partyUpNamed(hammer, { "Hammer Smith", "Zap Arcane" }, "Hammer Smith")
+        test.assertFalse(addon.lfgListing:IsActive(), "the old party's hand-off isn't this party's")
+        test.assertEqual(nil, addon.lfgListing:PartyId())
+    end)
+
 test.test("Forever v1.4.0 messages (no party ID, no lead hand-off) take the fallback paths", function()
     local channel = fixtures.newChannel()
     local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)

@@ -36,11 +36,11 @@ local function carriableId(id)
 end
 
 local function memberFields(member)
-    return { n = member.name, c = member.classToken, l = member.level, r = member.role }
+    return { n = member.name, c = member.classToken, l = member.level, r = member.role, rm = member.realm }
 end
 
 local function memberOf(field)
-    return { name = field.n, classToken = field.c, level = field.l, role = field.r }
+    return { name = field.n, classToken = field.c, level = field.l, role = field.r, realm = field.rm }
 end
 
 -- The lfg-lead's fields for a listing's `state` (LfgListing's State), as
