@@ -3552,6 +3552,29 @@ test.test("lfg board: a namesake from another realm can't take a party over, or 
     test.assertTrue(board:MayList(pi, "Hammer-Avalon", "Hammer-Avalon", 130))
 end)
 
+test.test("lfg board: a listing with no realm (an older client's) hands off in-realm and never defaults to the asker's realm", function()
+    local addon = load()
+    local board = addon.LfgBoard.Create()
+    local pi = "Tool-Camelot@100"
+    -- No member has rm, as an older client sends it.
+    local plain = partyOf("Tool", "Bolt", "Hammer")
+    test.assertTrue(addon.LfgProtocol.IsValid(listingMessage(addon, { pi = pi, mb = plain, s = 3 })))
+    board:OnListing(listingMessage(addon, { pi = pi, mb = plain, s = 3 }), "Tool-Camelot", "Tool-Camelot", 100)
+
+    -- A same-realm member takes over, live or after the leader leaves.
+    test.assertTrue(board:MayList(pi, "Bolt-Camelot", "Bolt-Camelot", 110))
+    -- A forger on another realm naming a member gets no default from
+    -- its own realm: a missing rm means the lister's realm, not the asker's.
+    test.assertFalse(board:MayList(pi, "Bolt-Evil", "Bolt-Evil", 110))
+    test.assertFalse(board:OnListing(listingMessage(addon, { pi = pi, mb = partyOf("Bolt", "Tool") }), "Bolt-Evil",
+        "Bolt-Evil", 110))
+    test.assertFalse(board:OnEnd("Bolt-Evil", false, pi))
+    test.assertEqual("Tool-Camelot", board:Party(pi, 111).id)
+    test.assertTrue(board:OnEnd("Tool-Camelot", true, pi))
+    test.assertTrue(board:MayList(pi, "Bolt-Camelot", "Bolt-Camelot", 120))
+    test.assertFalse(board:MayList(pi, "Bolt-Evil", "Bolt-Evil", 120))
+end)
+
 test.test("lfg board: a party's Asks move on only to a new lister of the same name and realm", function()
     local addon = load()
     local board = addon.LfgBoard.Create()
