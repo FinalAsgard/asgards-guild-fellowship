@@ -4592,8 +4592,11 @@ if clientProfile.supported then
                     end
                     for index = 1, #shown do
                         local member = shown[index]
+                        -- A member shown bare is from the old lister's realm,
+                        -- which may not be this player's: keep it named.
                         local entry = { name = member.name, classToken = member.classToken,
-                            level = member.level, role = member.role, isPlayer = isPlayer[member.name] }
+                            level = member.level, role = member.role, isPlayer = isPlayer[member.name],
+                            realm = member.realm or string.match(action.listing.id or "", "%-([^%-]+)$") }
                         table.insert(held, members[1] ~= nil and member.name == members[1].name and 1
                             or #held + 1, entry)
                     end
