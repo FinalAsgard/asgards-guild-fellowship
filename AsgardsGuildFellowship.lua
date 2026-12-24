@@ -4631,6 +4631,11 @@ if clientProfile.supported then
         if lfgListing:IsActive() then
             lfgJoin.pendingLead = nil
         end
+        -- A hand-off kept for later belongs to the party it came for: leaving
+        -- it drops the snapshot, so a group led next never takes it up.
+        if not inGroup then
+            lfgJoin.pendingLead = nil
+        end
         -- Leading again: nothing is handed on.
         if inGroup and client:IsGroupLeader() and lfgJoin.leadHandoff:Pending() ~= nil then
             lfgJoin.leadHandoff:Cancel()

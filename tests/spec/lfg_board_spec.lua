@@ -3578,11 +3578,11 @@ test.test("lfg board: a pending request moves on with the party even over the ne
     test.assertEqual("pending", board:Request("Zap-Camelot", 120).state)
     test.assertEqual(nil, board:Request("Tool-Camelot", 120))
     -- A pending one the new lister already holds stays.
-    board:OnListing(listingMessage(addon, { pi = "Bolt-Camelot@1" }), "Bolt-Camelot", "Bolt-Camelot", 130)
+    board:OnListing(listingMessage(addon, { pi = "Bolt-Camelot@1", mb = { { n = "Bolt", c = "MAGE", l = 60, r = "dps" }, { n = "Hammer", c = "WARRIOR", l = 60, r = "tank" } } }), "Bolt-Camelot", "Bolt-Camelot", 130)
     board:OnAnswer("Zap-Camelot", "declined")
     board:Ask("Bolt-Camelot", "dps", 131)
     board:Ask("Hammer-Camelot", "tank", 131)
-    board:OnListing(listingMessage(addon, { pi = "Bolt-Camelot@1" }), "Hammer-Camelot", "Hammer-Camelot", 140)
+    test.assertTrue(board:OnListing(listingMessage(addon, { pi = "Bolt-Camelot@1" }), "Hammer-Camelot", "Hammer-Camelot", 140))
     test.assertEqual("tank", board:Request("Hammer-Camelot", 140).role)
 end)
 
