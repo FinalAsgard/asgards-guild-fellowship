@@ -693,7 +693,7 @@ A dungeon is relevant when your level fits and a role you play (by your [role pr
 - With your LFG button hidden, nothing is listed; with Auto-list on, a chat line says your party wasn't listed and how to list it.
 - Taking over a listed party's lead keeps its listing, Auto-list or not.
 - A listing goes as soon as its party disbands or its leader chooses **Stop looking**, and after 5 minutes without word from its party's add-ons. If its leader or contact logs off, it's handed to another guildmate in the party.
-- A listing belongs to the party, not to whoever lists it. When the lead passes to a guildmate, the old leader's add-on hands the listing to the new leader's, who takes it over exactly as it was (its dungeon, note, shared setting, held slots and time), so the board shows one card throughout. If the new leader's add-on doesn't answer within 10 seconds, the old leader stays on as the listing's contact until the party's new leader lists it. Only the party's current leader lists it.
+- A listing belongs to the party, not to whoever lists it. When the lead passes to a guildmate, the old leader's add-on hands the listing to the new leader's, who takes it over exactly as it was (its dungeon, note, shared setting, held slots and time), so the board shows one card throughout. If the new leader's add-on doesn't answer within 10 seconds, the old leader stays on as the listing's contact until the party's new leader lists it. Only the party's current leader lists it. Only someone the listing shows in the party can take it over; a guildmate in the party also checks the claim against the game's party. A claim that fails either check is ignored without a message (`/agf probe lfg` counts it).
 
 ### Playing parties
 

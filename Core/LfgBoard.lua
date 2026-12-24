@@ -85,12 +85,51 @@ local function isStale(listing, now)
     return type(now) == "number" and now - listing.heardAt >= seconds
 end
 
+-- Whether `members` names `name` as one in the party now: not a slot held
+-- for someone logging over, nor one a held listing shows who has left.
+local function listsMember(members, name)
+    local index
+    for index = 1, #(members or {}) do
+        local member = members[index]
+        if member.name == name and not member.holding and not member.left then
+            return true
+        end
+    end
+    return false
+end
+
+-- Whether lister `leader` (named `sender`) may list party `partyId` at
+-- `now`: its own entry, a party nobody lists, or one whose live listing
+-- (or the listing its leader ended by leaving) names them as a member.
+-- Anyone else reusing a party's ID would take its entry, and the Asks to
+-- it, from the party.
+function Board:MayList(partyId, leader, sender, now)
+    local known = self.listings[partyId]
+    local name = bareName(sender)
+    if known ~= nil and known.id ~= leader and not isStale(known, now) then
+        return listsMember(known.members, name)
+    end
+    if known == nil then
+        local id, record
+        for id, record in pairs(self.ended) do
+            if record.partyId == partyId and id ~= leader and not isStale(record, now)
+                and not listsMember(record.members, name)
+            then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 -- Leader `leader` (their character key, named `sender`) announced listing
 -- `message` at `now`. A listing heard again keeps when it was first heard.
 -- One for a party ID already on the board is that party's entry, which a
--- new lister takes over: the earliest listing time is kept.
+-- new lister takes over: the earliest listing time is kept. Only a member
+-- of the party's listing takes it over (MayList).
 -- `scope` is the board section it shows in (LfgReach.Classify; the
 -- Fellowship when nil) and `guild` the guild it comes from, when known.
+-- True when it was taken, false when refused.
 function Board:OnListing(message, leader, sender, now, scope, guild)
     local partyId = message.pi
     local key = partyId or leader
@@ -99,7 +138,7 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     for index = 1, #message.mb do
         local member = message.mb[index]
         members[index] = { name = member.n, classToken = member.c, level = member.l, role = member.r,
-            holding = member.h == true or nil }
+            holding = member.h == true or nil, left = member.lf == true or nil }
     end
     local openRoles = {}
     for index = 1, #(message.r or {}) do
@@ -114,7 +153,10 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
     if partyId ~= nil and message.ct == true and known ~= nil and known.id ~= leader and not known.contact
         and not isStale(known, now)
     then
-        return
+        return false
+    end
+    if partyId ~= nil and not self:MayList(partyId, leader, sender, now) then
+        return false
     end
     local listedAt = known ~= nil and known.listedAt or nil
     local former = self.lister[leader] ~= nil and self.listings[self.lister[leader]] or nil
@@ -217,6 +259,7 @@ function Board:OnListing(message, leader, sender, now, scope, guild)
         guild = guild or message.g,
         heardAt = now,
     }
+    return true
 end
 
 -- Leader `leader`'s listing ended (`partyId`: the party it was, when the
@@ -320,10 +363,18 @@ function Board:Ended(id)
 end
 
 
+-- Party `partyId`'s listing, unless it's gone stale by `now`.
+function Board:Party(partyId, now)
+    local listing = partyId ~= nil and self.listings[partyId] or nil
+    if listing == nil or isStale(listing, now) then
+        return nil
+    end
+    return listing
+end
+
 -- Whether the board holds party `partyId`'s listing (fresh at `now`).
 function Board:HasParty(partyId, now)
-    local listing = partyId ~= nil and self.listings[partyId] or nil
-    return listing ~= nil and not isStale(listing, now)
+    return self:Party(partyId, now) ~= nil
 end
 
 -- Lister `id`'s listing, unless it's gone stale by `now`.

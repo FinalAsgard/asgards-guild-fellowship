@@ -3161,6 +3161,53 @@ if clientProfile.supported then
         end
         return nil
     end
+    -- Whether a listing (`message`) from `senderKey` contradicts the party
+    -- the player is in, as the game shows it at `now`. It does when it names
+    -- the player's party (the one they list, or one the board shows them
+    -- in), comes from someone other than its lister, and that someone isn't
+    -- in the party, or, claiming to lead it, isn't its leader. The reason
+    -- it's refused, or nil. A party the player isn't in is left to the
+    -- board's own check (Board:MayList).
+    function lfgJoin.partyContradicts(message, senderKey, now)
+        local partyId = message.pi
+        if partyId == nil or senderKey == nil or not client:IsInGroup() then
+            return nil
+        end
+        local members = lfgMembers()
+        local me, sender, leader
+        local index
+        for index = 1, #members do
+            local member = members[index]
+            if member.isPlayer then
+                me = member
+            elseif lfgKeyOf(member) == senderKey or keyOfSender(member.fullName or member.name) == senderKey then
+                -- By name too: a linked guild's member has no roster key.
+                sender = member
+            end
+            if member.isLeader == true then
+                leader = member
+            end
+        end
+        local entry = lfgBoard:Party(partyId, now)
+        local ours = lfgListing:IsActive() and lfgListing:PartyId() == partyId
+        if not ours and entry ~= nil and me ~= nil then
+            for index = 1, #(entry.members or {}) do
+                if entry.members[index].name == me.name then
+                    ours = true
+                end
+            end
+        end
+        if not ours or entry ~= nil and entry.id == senderKey then
+            return nil
+        end
+        if sender == nil then
+            return "not in the party it names"
+        end
+        if message.ct ~= true and leader ~= nil and leader ~= sender then
+            return "not the party's leader"
+        end
+        return nil
+    end
     -- Guildmate `name` logged out: a group member's logout is remembered.
     function lfgJoin.swapOffline(name)
         local key = keyOfSender(name)
@@ -5343,6 +5390,17 @@ if clientProfile.supported then
         end
         heard()
         if message.t == addon.LfgProtocol.TYPE_LISTING then
+            -- One that takes a party's ID from it is dropped quietly (the
+            -- probe counts it): claimed by someone the game's party, or the
+            -- party's listing, doesn't show in it.
+            local refused = lfgJoin.partyContradicts(message, senderKey, now)
+            if refused == nil and message.pi ~= nil and not lfgBoard:MayList(message.pi, senderKey, sender, now) then
+                refused = "not in the party it names"
+            end
+            if refused ~= nil then
+                stats.ignored[refused] = (stats.ignored[refused] or 0) + 1
+                return
+            end
             lfgBoard:OnListing(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
             lfgJoin.heardListing(message, senderKey, sender, now)
         elseif message.t == addon.LfgProtocol.TYPE_LEAD then

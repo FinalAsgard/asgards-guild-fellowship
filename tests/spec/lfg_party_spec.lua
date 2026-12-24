@@ -234,7 +234,10 @@ local CHARACTERS = {
 }
 
 -- Puts `world` in a party of `names` (the player among them), led by
--- `leader`. Forever gives party members their first name only.
+-- `leader`. Party members carry the first word of their name, unless
+-- `world.fullNames` is set: then each carries the name their add-on sends
+-- as, as in the game, which the board's party-ID check (only a listed member
+-- takes a listing over) needs.
 local function partyUp(world, names, leader)
     local units = {}
     local others = 0
@@ -248,7 +251,7 @@ local function partyUp(world, names, leader)
             others = others + 1
             unit = "party" .. others
         end
-        units[unit] = { name = string.match(name, "^(%S+)"), guid = "Player-1-" .. name,
+        units[unit] = { name = world.fullNames and name or string.match(name, "^(%S+)"), guid = "Player-1-" .. name,
             class = CHARACTERS[name].class, leader = name == leader,
             outsider = CHARACTERS[name].outsider == true }
     end
@@ -262,6 +265,15 @@ local function partyUp(world, names, leader)
     environment.UnitIsGroupLeader = function(unit) return units[unit] ~= nil and units[unit].leader end
     world.grouped = #names > 1
     fixtures.fire(world, "GROUP_ROSTER_UPDATE")
+end
+
+-- Party members carry their full names in each of these worlds.
+local function fullNames(...)
+    local worlds = { ... }
+    local index
+    for index = 1, #worlds do
+        worlds[index].fullNames = true
+    end
 end
 
 -- Turns Auto-list my parties on for `addon`'s player.
@@ -516,6 +528,7 @@ test.test("Forever made leader of a listed party, I take its listing over quietl
     local tool, toolAddon = login(channel, "Tool Box")
     local hammer, addon = login(channel, "Hammer Smith")
     local zap = login(channel, "Zap Arcane")
+    fullNames(tool, hammer)
     partyUp(tool, { "Tool Box", "Hammer Smith" }, "Tool Box")
     partyUp(hammer, { "Tool Box", "Hammer Smith" }, "Tool Box")
     listOnBoard(toolAddon.lfgButton)
@@ -1045,6 +1058,7 @@ test.test("Forever when the contact leaves, a guildmate still in the party takes
     local zap = login(channel, "Zap Arcane")
     autoList(toolAddon)
     autoList(addon)
+    fullNames(tool, hammer)
     local members = { "Stranger Danger", "Tool Box", "Hammer Smith" }
     partyUp(tool, members, "Stranger Danger")
     partyUp(hammer, members, "Stranger Danger")
@@ -1080,6 +1094,7 @@ test.test("Forever when a listed guild leader logs off, a guildmate in the party
     local zap = login(channel, "Zap Arcane")
     autoList(toolAddon)
     autoList(addon)
+    fullNames(tool, hammer)
     local members = { "Tool Box", "Hammer Smith", "Stranger Danger" }
     partyUp(tool, members, "Tool Box")
     partyUp(hammer, members, "Tool Box")
@@ -1634,6 +1649,10 @@ test.test("lfg listing: held as the party was until the slot's posted, then as i
     local fields = listing:Announcement(four)
     test.assertEqual(5, fields.s)
     test.assertEqual(0, #fields.r)
+    -- Bolt, who left, is still shown, marked as gone; the rest aren't.
+    test.assertEqual("Bolt", fields.mb[5].n)
+    test.assertEqual(true, fields.mb[5].lf)
+    test.assertEqual(nil, fields.mb[2].lf)
 
     listing:Post("healer")
     test.assertFalse(listing:Held())
@@ -1662,9 +1681,13 @@ local FULL = { "Tool Box", "Hammer Smith", "Spark Arcane", "Bolt Smith", "Flint 
 local BOLT_LEFT = { "Tool Box", "Hammer Smith", "Spark Arcane", "Flint Smith" }
 
 -- Tool leads a full party in Stratholme, auto-listed; Hammer is in it.
-local function fullStrat(channel)
+-- With `named`, party members carry their full names (fullNames).
+local function fullStrat(channel, named)
     local tool, toolAddon = login(channel, "Tool Box")
     local hammer, addon = login(channel, "Hammer Smith")
+    if named then
+        fullNames(tool, hammer)
+    end
     autoList(toolAddon)
     tool.environment.GetInstanceInfo = function()
         return "Stratholme", "party"
@@ -1734,7 +1757,7 @@ test.test("Forever someone leaving a full party glows orange and asks to fill th
 
 test.test("Forever a finished run's leader leaving hands the listing on without posting the slots", function()
     local channel = fixtures.newChannel()
-    local tool, toolAddon, hammer, addon = fullStrat(channel)
+    local tool, toolAddon, hammer, addon = fullStrat(channel, true)
     local zap = login(channel, "Zap Arcane")
     -- The run's over: Bolt leaves, nobody answers, then Tool leaves too.
     boltLeaves(tool, hammer)
@@ -1763,7 +1786,7 @@ end)
 test.test("Forever the lead passed after someone left: the new leader leads the held listing, asked for the right role",
     function()
         local channel = fixtures.newChannel()
-        local tool, toolAddon, hammer, addon = fullStrat(channel)
+        local tool, toolAddon, hammer, addon = fullStrat(channel, true)
         local zap = login(channel, "Zap Arcane")
         -- Bolt, the healer, leaves; then Tool passes the lead to Hammer and stays.
         boltLeaves(tool, hammer)
@@ -1776,7 +1799,7 @@ test.test("Forever the lead passed after someone left: the new leader leads the 
         local heard = zap.addon.lfgBoard:Listings(zap.time)[1]
         test.assertEqual("Hammer Smith", heard.leader)
         test.assertFalse(heard.contact, "Hammer leads it; he isn't a go-between")
-        test.assertEqual("Hammer", heard.members[1].name, "listed first")
+        test.assertEqual("Hammer Smith", heard.members[1].name, "listed first")
         test.assertEqual(5, heard.size, "still as it was listed")
 
         test.assertTrue(addon.lfgTrigger:SlotOpen())
@@ -3671,6 +3694,128 @@ test.test("Forever a leader from outside the guild: the old leader stays contact
         hearAs(tool, toolAddon, listing, "Stranger Danger")
         test.assertFalse(toolAddon.lfgListing:IsActive(), "one card: the leader's")
         test.assertEqual(nil, toolAddon.lfgTrigger:Contact())
+    end)
+
+-- A forged takeover (PRD #550): a guildmate's modified add-on reuses a live
+-- party's ID. Only a member of the party's listing takes it over, and a
+-- client in the party also checks the claim against the game's party.
+
+-- A listing of party `partyId` with `purpose`, naming `members` (names, the
+-- claimed leader first); a contact's when `contact`.
+local function claimOf(addon, partyId, purpose, members, contact)
+    local fields = addon.LfgListing.Create()
+    test.assertTrue(fields:TakeOver({ partyId = partyId, purpose = purpose, startedAt = 1 }, 1, "x"))
+    local listed = {}
+    local index
+    for index = 1, #members do
+        listed[index] = { name = members[index], role = "dps" }
+    end
+    local message = addon.LfgProtocol.Listing(fields:Announcement(listed, true))
+    message.ct = contact or nil
+    return message
+end
+
+test.test("Forever a guildmate outside the party reusing its party ID is dropped quietly; the party keeps its card",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon = login(channel, "Tool Box")
+        local hammer, addon = login(channel, "Hammer Smith")
+        local zap, zapAddon = login(channel, "Zap Arcane")
+        listOnBoard(toolAddon.lfgButton)
+        toolAddon.lfgPage.draft.dungeon = toolAddon.DungeonCatalog.For("forever", nil):Get("strat")
+        test.assertTrue(toolAddon.lfgPage:Save())
+        fixtures.deliver(channel)
+        local partyId = toolAddon.lfgListing:PartyId()
+        test.assertTrue(partyId ~= nil)
+        oneCard(zap, zapAddon, "Tool Box")
+        local before = #zap.messages
+
+        -- Hammer's add-on claims Tool's party, as its leader and as its contact.
+        local purpose = toolAddon.lfgListing:Purpose()
+        hearAs(zap, zapAddon, claimOf(addon, partyId, purpose, { "Hammer Smith", "Tool Box" }), "Hammer Smith")
+        hearAs(zap, zapAddon, claimOf(addon, partyId, purpose, { "Tool Box", "Hammer Smith" }, true), "Hammer Smith")
+        local card = oneCard(zap, zapAddon, "Tool Box")
+        test.assertEqual(partyId, card.partyId)
+        test.assertEqual(nil, zapAddon.lfgBoard:Get(addon.rosterController:SelfKey(), zap.time))
+        -- Nor can the forger end it.
+        hearAs(zap, zapAddon, addon.LfgProtocol.End(false, partyId), "Hammer Smith")
+        oneCard(zap, zapAddon, "Tool Box")
+        test.assertEqual(before, #zap.messages, "nothing is said about it")
+        -- The probe counts it.
+        fixtures.slash(zap, "probe lfg")
+        test.assertContains(table.concat(zap.messages, "\n"), "2 not in the party it names")
+    end)
+
+test.test("Forever a member who left the party can't take its listing back by its party ID", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+    local partyId = toolAddon.lfgListing:PartyId()
+    -- Stranger Danger joins, then Hammer leaves; Tool's listing goes on without him.
+    partyUpNamed(tool, { "Tool Box", "Hammer Smith", "Stranger Danger" }, "Tool Box")
+    fixtures.runTimers(tool, 5)
+    fixtures.deliver(channel)
+    test.assertEqual(3, #oneCard(zap, zapAddon, "Tool Box").members)
+    leaveParty(hammer)
+    partyUpNamed(tool, { "Tool Box", "Stranger Danger" }, "Tool Box")
+    fixtures.runTimers(tool, 5)
+    fixtures.deliver(channel)
+    test.assertEqual(2, #oneCard(zap, zapAddon, "Tool Box").members)
+
+    hearAs(zap, zapAddon, claimOf(addon, partyId, toolAddon.lfgListing:Purpose(), { "Hammer Smith", "Tool Box" }),
+        "Hammer Smith")
+    test.assertEqual(partyId, oneCard(zap, zapAddon, "Tool Box").partyId)
+end)
+
+test.test("Forever a guildmate who joined the party since it was listed takes the lead and its listing", function()
+    local channel = fixtures.newChannel()
+    local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+    local partyId = toolAddon.lfgListing:PartyId()
+    -- Zap joins; the listing names him once Tool announces it again.
+    local three = { "Tool Box", "Hammer Smith", "Zap Arcane" }
+    partyUpNamed(tool, three, "Tool Box")
+    partyUpNamed(hammer, three, "Tool Box")
+    fixtures.runTimers(tool, 5)
+    fixtures.deliver(channel)
+    test.assertEqual(3, #addon.lfgBoard:Party(partyId, hammer.time).members)
+    -- Tool hands Zap the lead: Hammer, in the party, sees Zap lead it.
+    partyUpNamed(hammer, three, "Zap Arcane")
+    hearAs(hammer, addon, claimOf(zapAddon, partyId, toolAddon.lfgListing:Purpose(), three), "Zap Arcane")
+    local card = addon.lfgBoard:Party(partyId, hammer.time)
+    test.assertEqual("Zap Arcane", card.leader)
+end)
+
+test.test("Forever in the party, a claim the game's party contradicts is dropped and the contact keeps its listing",
+    function()
+        local channel = fixtures.newChannel()
+        local tool, toolAddon, hammer, addon, zap, zapAddon = listedPair(channel)
+        local partyId = toolAddon.lfgListing:PartyId()
+        local purpose = toolAddon.lfgListing:Purpose()
+        -- Tool hands the lead to Stranger Danger (no add-on): Tool is the contact.
+        local party = { "Tool Box", "Hammer Smith", "Stranger Danger" }
+        partyUpNamed(tool, party, "Stranger Danger")
+        fixtures.deliver(channel)
+        test.assertTrue(toolAddon.lfgListing:IsActive())
+        test.assertTrue(toolAddon.lfgTrigger:Contact() ~= nil)
+        local before = #tool.messages
+
+        -- Zap isn't in the party: his claim, even naming himself among it, is dropped.
+        hearAs(tool, toolAddon, claimOf(zapAddon, partyId, purpose, { "Zap Arcane", "Tool Box", "Hammer Smith",
+            "Stranger Danger" }), "Zap Arcane")
+        test.assertTrue(toolAddon.lfgListing:IsActive(), "Tool still lists it")
+        -- Hammer is in it, but the game shows Stranger leading it, not him.
+        hearAs(tool, toolAddon, claimOf(addon, partyId, purpose, { "Hammer Smith", "Tool Box", "Stranger Danger" }),
+            "Hammer Smith")
+        test.assertTrue(toolAddon.lfgListing:IsActive(), "Tool still lists it")
+        test.assertTrue(toolAddon.lfgTrigger:Contact() ~= nil)
+        test.assertEqual(before, #tool.messages, "nothing is said about it")
+        fixtures.slash(tool, "probe lfg")
+        local probe = table.concat(tool.messages, "\n")
+        test.assertContains(probe, "1 not in the party it names")
+        test.assertContains(probe, "1 not the party's leader")
+
+        -- The party's real leader listing it still counts.
+        hearAs(tool, toolAddon, claimOf(addon, partyId, purpose, { "Stranger", "Tool" }), "Stranger Danger")
+        test.assertFalse(toolAddon.lfgListing:IsActive(), "one card: the leader's")
     end)
 
 test.test("Forever v1.4.0 messages (no party ID, no lead hand-off) take the fallback paths", function()

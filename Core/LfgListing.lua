@@ -599,15 +599,22 @@ end
 -- leader isn't the player (isPlayer false), the player is its contact.
 -- Ask to join is accepted unless `accepts` is false (the LFG button is
 -- hidden) or the player is the contact (they can't invite). While held,
--- it's the party as it was, until the party is that big again.
+-- it's the party as it was, until the party is that big again; those who
+-- have left it since are marked lf (a board lets none of them take it over).
 function Listing:Announcement(members, accepts)
     if not self.active then
         return nil
     end
+    local present
     if self.held ~= nil then
         if #members >= #self.held then
             self.held = nil
         else
+            present = {}
+            local index
+            for index = 1, #members do
+                present[members[index].name] = true
+            end
             members = self.held
         end
     end
@@ -624,7 +631,7 @@ function Listing:Announcement(members, accepts)
     for index = 1, #members do
         local member = members[index]
         listed[index] = { n = member.name, c = member.classToken, l = member.level, r = member.role,
-            h = member.holding == true or nil }
+            h = member.holding == true or nil, lf = present ~= nil and not present[member.name] or nil }
     end
     local fields = {
         k = purpose.kind,

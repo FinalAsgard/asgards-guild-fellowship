@@ -13,7 +13,8 @@ local LfgProtocol = {
     -- { v, t, k = purpose kind, p = purpose text?, lo, hi = level range?,
     -- r = open roles (dungeon only), s = size, x = most players, no = note?,
     -- mb = the members, each { n = name, c = class token?, l = level?,
-    -- r = role?, h = true for a slot held while they log over? }, aj =
+    -- r = role?, h = true for a slot held while they log over?, lf = true
+    -- for one a held listing still shows who has left the party? }, aj =
     -- accepts Ask to join, ct = true when the sender is
     -- the contact for a party whose leader isn't in the guild, li = which
     -- of the sender's listings it is?, g = the sender's guild?, pi = the
@@ -186,6 +187,7 @@ local function isMember(member)
         and (member.l == nil or isLevel(member.l))
         and (member.r == nil or ROLES[member.r] == true)
         and (member.h == nil or member.h == true)
+        and (member.lf == nil or member.lf == true)
 end
 
 -- A list of members (a handed-over listing's held ones), possibly empty.
