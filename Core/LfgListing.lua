@@ -41,6 +41,8 @@ function LfgListing.Create()
     return setmetatable({ active = false }, Listing)
 end
 
+
+local OPEN_ROLES = { tank = true, healer = true, dps = true }
 local function trim(text)
     return (string.gsub(text or "", "^%s*(.-)%s*$", "%1"))
 end
@@ -156,11 +158,22 @@ local function purposeText(purpose)
     return nil
 end
 
+-- A party's ID: its first lister's key and the time it was first listed.
+-- It identifies the party on every board, whoever leads it, and fits a
+-- listing message's short text.
+function LfgListing.NewPartyId(key, now)
+    local stamp = tostring(now or 0)
+    return LfgListing.Truncate(tostring(key or "?"), LfgListing.PURPOSE_LETTERS - #stamp - 1) .. "@" .. stamp
+end
+
 -- Lists the player for `purpose`, with `note`, at `now`: as a group of one,
 -- or for their party (`party` true). True, or false and why it can't be
 -- listed.
 -- `guessed` marks a purpose the add-on guessed rather than the leader set.
-function Listing:Start(purpose, note, now, party, guessed)
+-- `carry` ({ partyId?, shared? }) carries what a listing taken over from a
+-- board entry already has; without a party ID `lister` (the player's key)
+-- starts a new one.
+function Listing:Start(purpose, note, now, party, guessed, carry, lister)
     local cleaned, reason = LfgListing.CleanPurpose(purpose)
     if cleaned == nil then
         return false, reason
@@ -181,9 +194,74 @@ function Listing:Start(purpose, note, now, party, guessed)
     -- dungeon?" (chose one or kept it open).
     self.runChosen = nil
     self.runAnswered = nil
-    -- Shared with partners or not: set once it's listed (SetShared).
-    self.shared = nil
+    -- Shared with partners or not: set once it's listed (SetShared), or
+    -- carried from the listing it takes over.
+    self.shared = carry and carry.shared
+    -- The party's ID: kept by the listing for as long as it lasts.
+    self.partyId = carry and carry.partyId or LfgListing.NewPartyId(lister, now)
+    self.carriedInstance = nil
     return true
+end
+
+-- What a listing taken over keeps, as TakeOver wants it: { partyId, purpose,
+-- note, shared, guessed, startedAt, instance, runChosen?, runAnswered?,
+-- openRole?, heldSlots?, held? }.
+-- Nil when it isn't listed.
+function Listing:State()
+    if not self.active then
+        return nil
+    end
+    local slots = {}
+    local index
+    for index = 1, #(self.heldSlots or {}) do
+        slots[index] = self.heldSlots[index]
+    end
+    return { partyId = self.partyId, purpose = self.purpose, note = self.note, shared = self.shared,
+        guessed = self.guessed == true, startedAt = self.startedAt, instance = self:Instance(),
+        runChosen = self.runChosen, runAnswered = self.runAnswered == true or nil, openRole = self.openRole,
+        heldSlots = slots, held = self.held }
+end
+
+-- Takes over the listing `state` (see State) from the lister before: unlike
+-- Start, it keeps the party's ID, whether it's shared with partners, which
+-- listing it is (a nudged guildmate's reply names it) and when it was
+-- first listed. `now` and `lister` stand in for a state without them.
+-- True, or false and why it can't be listed.
+function Listing:TakeOver(state, now, lister)
+    if type(state) ~= "table" then
+        return false, "choose what it's for"
+    end
+    local cleaned, reason = LfgListing.CleanPurpose(state.purpose)
+    if cleaned == nil then
+        return false, reason
+    end
+    local startedAt = type(state.startedAt) == "number" and state.startedAt or now
+    self.active = true
+    self.purpose = cleaned
+    self.note = cleanNote(state.note)
+    self.startedAt = startedAt
+    self.starts = (self.starts or 0) + 1
+    self.guessed = state.guessed == true
+    self.held = state.held
+    -- The role a full-but-one party posted for stays posted.
+    self.openRole = OPEN_ROLES[state.openRole] and state.openRole or nil
+    self.heldSlots = {}
+    local index
+    for index = 1, #(state.heldSlots or {}) do
+        self.heldSlots[index] = state.heldSlots[index]
+    end
+    self.runChosen = cleaned.kind == "run" and state.runChosen or nil
+    -- A run kept open to any dungeon was answered too.
+    self.runAnswered = (self.runChosen ~= nil or cleaned.kind == "run" and state.runAnswered == true) or nil
+    self.shared = state.shared
+    self.partyId = state.partyId or LfgListing.NewPartyId(lister, startedAt)
+    self.carriedInstance = state.instance
+    return true
+end
+
+-- The party's ID, or nil when it isn't listed.
+function Listing:PartyId()
+    return self.active and self.partyId or nil
 end
 
 -- Shares the listing with partner guilds (`shared` true) or keeps it to
@@ -394,6 +472,29 @@ function Listing:Update(purpose, note)
     return true
 end
 
+-- A same-party hand-off `state` (see State) fills in what a takeover from
+-- the board couldn't know: the posted role and a run's "kept open" answer.
+-- Anything the listing already set stays, and a run whose range was edited
+-- since stays open. True when something was filled in.
+function Listing:Restore(state)
+    if not self.active or type(state) ~= "table" then
+        return false
+    end
+    local changed = false
+    if self.openRole == nil and OPEN_ROLES[state.openRole] then
+        self.openRole = state.openRole
+        changed = true
+    end
+    if self.runAnswered == nil and self.purpose ~= nil and self.purpose.kind == "run" and state.runAnswered == true
+        and type(state.purpose) == "table" and state.purpose.kind == "run"
+        and sameRange(state.purpose.range, self.purpose.range)
+    then
+        self.runAnswered = true
+        changed = true
+    end
+    return changed
+end
+
 -- Takes the listing off the board (Not looking, or it expired).
 function Listing:End()
     -- A run is kept, so the runner can list the next one in a click.
@@ -410,6 +511,8 @@ function Listing:End()
     self.openRole = nil
     self.heldSlots = {}
     self.shared = nil
+    self.partyId = nil
+    self.carriedInstance = nil
 end
 
 function Listing:IsActive()
@@ -463,7 +566,7 @@ function Listing:Instance()
     if not self.active then
         return nil
     end
-    return tostring(self.startedAt) .. "." .. tostring(self.starts or 0)
+    return self.carriedInstance or (tostring(self.startedAt) .. "." .. tostring(self.starts or 0))
 end
 
 -- A dungeon party's open roles, given its `members`' roles; none once it's
@@ -496,15 +599,22 @@ end
 -- leader isn't the player (isPlayer false), the player is its contact.
 -- Ask to join is accepted unless `accepts` is false (the LFG button is
 -- hidden) or the player is the contact (they can't invite). While held,
--- it's the party as it was, until the party is that big again.
+-- it's the party as it was, until the party is that big again; those who
+-- have left it since are marked lf (a board lets none of them take it over).
 function Listing:Announcement(members, accepts)
     if not self.active then
         return nil
     end
+    local present
     if self.held ~= nil then
         if #members >= #self.held then
             self.held = nil
         else
+            present = {}
+            local index
+            for index = 1, #members do
+                present[members[index].name] = true
+            end
             members = self.held
         end
     end
@@ -521,7 +631,7 @@ function Listing:Announcement(members, accepts)
     for index = 1, #members do
         local member = members[index]
         listed[index] = { n = member.name, c = member.classToken, l = member.level, r = member.role,
-            h = member.holding == true or nil }
+            h = member.holding == true or nil, rm = member.realm, lf = present ~= nil and not present[member.name] or nil }
     end
     local fields = {
         k = purpose.kind,
@@ -533,11 +643,20 @@ function Listing:Announcement(members, accepts)
         ct = members[1] ~= nil and members[1].isPlayer == false or nil,
         -- Which listing it is: a nudged guildmate's reply names it.
         li = self:Instance(),
+        pi = self.partyId,
+        sh = self.shared == true or nil,
     }
     fields.aj = accepts ~= false and not fields.ct
     if purpose.kind == "dungeon" then
         fields.lo = purpose.dungeon.minLevel
         fields.hi = purpose.dungeon.maxLevel
+        -- Only an id a listing message can carry.
+        local id = purpose.dungeon.id
+        if type(id) == "string" and id ~= "" and Protocol.Length(id) <= Protocol.TEXT_LETTERS
+            or type(id) == "number" and id >= 1 and id == math.floor(id)
+        then
+            fields.di = id
+        end
         fields.r = openRoles(members)
         if self.openRole ~= nil then
             fields.r = { self.openRole }

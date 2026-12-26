@@ -327,6 +327,25 @@ function Client:ObserveGuildRoster(onUpdate)
     return true
 end
 
+-- Calls onUpdate() on every GUILD_RANKS_UPDATE (a rank's permissions or
+-- names changed). Returns false when the client can't deliver the event.
+function Client:ObserveGuildRanks(onUpdate)
+    if type(onUpdate) ~= "function" then
+        return false
+    end
+    local frame = self:CreateEventFrame()
+    if frame == nil
+        or not self:SetEventHandler(frame, function()
+            onUpdate()
+        end)
+        or not self:RegisterEvent(frame, "GUILD_RANKS_UPDATE")
+    then
+        return false
+    end
+    self.ranksFrame = frame
+    return true
+end
+
 -- Runs filter(event, message, sender, lineId, discordInfo) on every chat
 -- line of `events` (`discordInfo` is a guild line's 18th argument, see
 -- DiscordBridge). A
@@ -1250,6 +1269,51 @@ function Client:ObserveZone(onChange)
     return true
 end
 
+-- Calls onMessage(prefix, distribution, sender, facts) for every add-on
+-- message the client delivers (CHAT_MSG_ADDON), beside whatever library
+-- also listens. `facts` says which custom channel a CHANNEL message came
+-- on: { number = the receiver's channel number, name = the channel's name },
+-- each nil when the client doesn't give it (or hides it). Returns false when
+-- the client can't deliver the event.
+function Client:ObserveAddonMessages(onMessage)
+    if type(onMessage) ~= "function" then
+        return false
+    end
+    local frame = self:CreateEventFrame()
+    if frame == nil then
+        return false
+    end
+    local client = self
+    if not self:SetEventHandler(frame, function(_, _, prefix, _, distribution, sender, _, _, localID, name)
+        if client:IsSecretValue(prefix) or client:IsSecretValue(distribution) or client:IsSecretValue(sender) then
+            return
+        end
+        local facts = {}
+        if type(localID) == "number" and localID > 0 and not client:IsSecretValue(localID) then
+            facts.number = localID
+        end
+        if type(name) == "string" and name ~= "" and not client:IsSecretValue(name) then
+            facts.name = name
+        end
+        pcall(onMessage, prefix, distribution, sender, facts)
+    end) or not self:RegisterEvent(frame, "CHAT_MSG_ADDON") then
+        return false
+    end
+    self.addonFrame = frame
+    return true
+end
+
+-- The full name the client gives the channel numbered `number`, or nil.
+function Client:ChannelFullName(number)
+    local ok, id, fullName = callFunction(self.environment.GetChannelName, number)
+    if not ok or type(id) ~= "number" or id <= 0 or type(fullName) ~= "string" or fullName == ""
+        or self:IsSecretValue(fullName)
+    then
+        return nil
+    end
+    return fullName
+end
+
 -- True when the client hides `value` from add-ons (Retail's secret values,
 -- during encounters and keystone runs). False on a client without the
 -- check. A check that errors answers true, so callers leave the value alone.
@@ -1320,7 +1384,9 @@ local function readUnit(environment, unit, isPlayer)
     local level = value(environment.UnitLevel)
     local role = value(environment.UnitGroupRolesAssigned)
     local inGuild = value(environment.UnitIsInMyGuild)
-    local leader = value(environment.UnitIsGroupLeader)
+    -- A client without UnitIsGroupLeader has UnitIsPartyLeader.
+    local leader = value(type(environment.UnitIsGroupLeader) == "function" and environment.UnitIsGroupLeader
+        or environment.UnitIsPartyLeader)
     local connected = value(environment.UnitIsConnected)
     -- A client without UnitIsInMyGuild can't say: nil, for the guild
     -- roster to answer.
@@ -1388,6 +1454,10 @@ end
 function Client:IsGroupLeader()
     local environment = self.environment
     local ok, leader = callFunction(environment.UnitIsGroupLeader, "player")
+    if ok then
+        return leader ~= nil and leader ~= false
+    end
+    ok, leader = callFunction(environment.UnitIsPartyLeader, "player")
     if ok then
         return leader ~= nil and leader ~= false
     end
@@ -1486,8 +1556,25 @@ function Client:ObserveParty(onChange)
     registered = self:RegisterEvent(frame, "PARTY_MEMBERS_CHANGED") or registered
     registered = self:RegisterEvent(frame, "RAID_ROSTER_UPDATE") or registered
     self:RegisterEvent(frame, "PLAYER_ROLES_ASSIGNED")
+    -- Passing the lead changes no roster: this event says so.
+    self.leaderEvent = self:RegisterEvent(frame, "PARTY_LEADER_CHANGED") == true
     self.partyFrame = frame
     return registered
+end
+
+-- What the client gives for telling who leads the party, for /agf probe
+-- lfg: whether the party-leader event is registered, and which leader calls
+-- exist (their names).
+function Client:LeaderFacts()
+    local calls = {}
+    local names = { "UnitIsGroupLeader", "UnitIsPartyLeader", "IsPartyLeader" }
+    local index
+    for index = 1, #names do
+        if type(self.environment[names[index]]) == "function" then
+            table.insert(calls, names[index])
+        end
+    end
+    return { event = self.leaderEvent == true, calls = calls }
 end
 
 -- The game's Dungeon Finder classifies each entry; the Guild LFG Board lists

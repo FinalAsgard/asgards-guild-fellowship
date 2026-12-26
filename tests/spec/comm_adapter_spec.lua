@@ -4,7 +4,7 @@ local fixtures = require("tests.client_fixtures")
 -- The comm adapter never raises, and does nothing when it can't work.
 local function build(options)
     local world = fixtures.newEnvironment("Retail", options)
-    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua")
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua", "Core/WhisperGate.lua")
     local client = addon.Compatibility.Create(world.environment)
     return world, addon.Comm.Create(client, "AGFSync")
 end
@@ -175,7 +175,7 @@ end)
 
 test.test("live messages go under the live prefix at NORMAL, with a copy under the sync prefix", function()
     local world = fixtures.newEnvironment("Retail")
-    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua")
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua", "Core/WhisperGate.lua")
     local comm = addon.Comm.Create(addon.Compatibility.Create(world.environment), "AGFSync", "AGFLive")
     local guild, officer, whispered = {}, {}, {}
     test.assertTrue(comm:Start(function(message)
@@ -204,9 +204,9 @@ test.test("live messages go under the live prefix at NORMAL, with a copy under t
 
     -- Sync traffic stays under the sync prefix alone.
     test.assertTrue(comm:Broadcast({ v = 1 }))
-    test.assertEqual(7, #world.sentMessages)
-    test.assertEqual("AGFSync", world.sentMessages[7].prefix)
-    test.assertEqual("BULK", world.sentMessages[7].priority)
+    test.assertEqual(6, #world.sentMessages, "the whisper went once, with no copy")
+    test.assertEqual("AGFSync", world.sentMessages[6].prefix)
+    test.assertEqual("BULK", world.sentMessages[6].priority)
 
     -- Both prefixes reach the same receivers.
     world.commHandlers.AGFLive("AGFLive", serializer:Serialize({ v = 1, t = "greeted" }), "GUILD", "Hammer-Area52")
@@ -219,7 +219,7 @@ end)
 
 test.test("Guild LFG Board messages go under the LFG prefix at NORMAL, with a copy under the sync prefix", function()
     local world = fixtures.newEnvironment("Retail")
-    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua")
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua", "Core/WhisperGate.lua")
     local comm = addon.Comm.Create(addon.Compatibility.Create(world.environment), "AGFSync", "AGFLive", "AGFLfg")
     local guild, whispered = {}, {}
     test.assertTrue(comm:Start(function(message)
@@ -242,7 +242,7 @@ test.test("Guild LFG Board messages go under the LFG prefix at NORMAL, with a co
     test.assertTrue(comm:WhisperedRecently("Anvil-Area52"))
     -- Live messages keep the live prefix.
     test.assertTrue(comm:BroadcastLive({ v = 1, t = "greeted" }))
-    test.assertEqual("AGFLive", world.sentMessages[5].prefix)
+    test.assertEqual("AGFLive", world.sentMessages[4].prefix)
 
     world.commHandlers.AGFLfg("AGFLfg", serializer:Serialize({ v = 1, t = "lfg-listing" }), "GUILD", "Hammer-Area52")
     world.commHandlers.AGFLfg("AGFLfg", serializer:Serialize({ v = 1, t = "lfg-ask" }), "WHISPER", "Hammer-Area52")
@@ -341,6 +341,8 @@ test.test("the Fellowship channel: joined hidden, sends there paced, and its mes
         test.assertEqual("ALERT", world.sentMessages[4].priority)
 
         world.commHandlers.AGFSync("AGFSync", serializer:Serialize({ v = 2 }), "CHANNEL", "Forge-Area52")
+        test.assertEqual(0, #channel, "handled one frame later")
+        fixtures.runTimers(world, 0)
         test.assertEqual(0, #guild)
         test.assertEqual(1, #channel)
         test.assertEqual("Forge-Area52", channel[1].sender)
@@ -353,7 +355,7 @@ test.test("the Fellowship channel: joined hidden, sends there paced, and its mes
 
 test.test("the Greater channel: its own prefix, only to its channel, heard only by its receiver", function()
     local world = fixtures.newEnvironment("Retail")
-    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua")
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua", "Core/WhisperGate.lua")
     local client = addon.Compatibility.Create(world.environment)
     local comm = addon.Comm.Create(client, "AGFSync", nil, nil, "AGFGreater")
     local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
@@ -415,3 +417,260 @@ test.test("the Fellowship channel: an LFG message waits only behind others above
         test.assertEqual("NORMAL", world.sentMessages[2].priority)
     end)
 
+
+-- A comm adapter with a whisper gate, whose online check answers from `online`.
+local function whisperBuild(options)
+    local world = fixtures.newEnvironment("Retail", options)
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua",
+        "Core/WhisperGate.lua")
+    local comm = addon.Comm.Create(addon.Compatibility.Create(world.environment), "AGFSync", "AGFLive", "AGFLfg")
+    comm:Start(function() end)
+    return world, comm
+end
+
+local function whispersTo(world, name)
+    local count = 0
+    local index
+    for index = 1, #world.sentMessages do
+        if world.sentMessages[index].distribution == "WHISPER" and world.sentMessages[index].recipient == name then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+test.test("a whisper goes once, under the live or LFG prefix only", function()
+    local world, comm = whisperBuild()
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52"))
+    test.assertTrue(comm:Whisper({ v = 1, t = "partners" }, "Anvil-Area52", true))
+    test.assertEqual(2, #world.sentMessages)
+    test.assertEqual("AGFLfg", world.sentMessages[1].prefix)
+    test.assertEqual("AGFLive", world.sentMessages[2].prefix)
+end)
+
+test.test("a whisper to a known-offline player is not sent, and the probe counts it", function()
+    local world, comm = whisperBuild()
+    local online = {}
+    comm:SetOnlineCheck(function(name)
+        return online[name]
+    end)
+    online["Hammer-Area52"] = false
+    local sent, why = comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52")
+    test.assertFalse(sent)
+    test.assertEqual("offline", why)
+    test.assertEqual(0, #world.sentMessages)
+    test.assertContains(table.concat(comm:WhisperProbeLines(), "\n"), "0 sent, 1 held back as offline")
+
+    -- Reported online again by the roster: it goes.
+    online["Hammer-Area52"] = true
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52"))
+    test.assertEqual(1, #world.sentMessages)
+
+    -- A presence line saying they're offline holds them back too.
+    comm:MarkOffline("Anvil")
+    test.assertFalse(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Anvil-Area52"))
+    comm:MarkOnline("Anvil-Area52")
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Anvil-Area52"))
+end)
+
+test.test("the check runs when the message is handed over, not when it was queued", function()
+    local world, comm = whisperBuild()
+    world.progressDelayed = true
+    local online = true
+    comm:SetOnlineCheck(function()
+        return online
+    end)
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52"))
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-answer" }, "Hammer-Area52"), "waits its turn")
+    test.assertEqual(1, whispersTo(world, "Hammer-Area52"))
+    online = false
+    world.flushProgress()
+    test.assertEqual(1, whispersTo(world, "Hammer-Area52"), "they logged off while it waited")
+end)
+
+test.test("the next whisper goes only after the last part of the one before, and the hide window follows sent parts",
+    function()
+        local world, comm = whisperBuild()
+        world.progressDelayed = true
+        world.commParts = 3
+        test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52"))
+        test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-answer" }, "Hammer-Area52"))
+        test.assertEqual(1, whispersTo(world, "Hammer-Area52"))
+        test.assertFalse(comm:WhisperedRecently("Hammer"), "no part has gone out yet")
+        test.assertFalse(comm:WhisperedAnyRecently())
+
+        -- It waited minutes behind sync traffic; the window starts when parts go out.
+        fixtures.runTimers(world, 300)
+        world.flushProgress()
+        test.assertEqual(2, whispersTo(world, "Hammer-Area52"))
+        test.assertTrue(comm:WhisperedRecently("Hammer"))
+        test.assertTrue(comm:WhisperedRecently("Hammer-Area52"))
+        test.assertTrue(comm:WhisperedAnyRecently())
+        fixtures.runTimers(world, 59)
+        test.assertTrue(comm:WhisperedRecently("Hammer"))
+        fixtures.runTimers(world, 2)
+        test.assertFalse(comm:WhisperedRecently("Hammer"))
+    end)
+
+test.test("No player named drops the target's queue, holds them back and purges their library pipe", function()
+    local world, comm = whisperBuild()
+    -- A ChatThrottleLib of the recognized shape, holding 3 parts for Hammer and 2 for Anvil.
+    local function pipe(name, parts)
+        local made = { name = name }
+        local index
+        for index = 1, parts do
+            made[index] = { "part" }
+        end
+        return made
+    end
+    local bulk = { ByName = {}, Ring = {} }
+    local normal = { ByName = {}, Ring = {} }
+    local hammer = pipe("AGFLfgWHISPERHammer-Area52", 3)
+    local anvil = pipe("AGFLfgWHISPERAnvil-Area52", 2)
+    hammer.next, hammer.prev = anvil, anvil
+    anvil.next, anvil.prev = hammer, hammer
+    normal.ByName[hammer.name] = hammer
+    normal.ByName[anvil.name] = anvil
+    normal.Ring.pos = hammer
+    world.environment.ChatThrottleLib = { Prio = { BULK = bulk, NORMAL = normal } }
+
+    world.progressDelayed = true
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52"))
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-answer" }, "Hammer-Area52"))
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Anvil-Area52"))
+    world.flushProgress()
+    world.pendingProgress = {}
+
+    test.assertTrue(comm:NotFound("Hammer"), "it answers our whisper")
+    test.assertEqual(nil, normal.ByName["AGFLfgWHISPERHammer-Area52"])
+    test.assertEqual(anvil, normal.Ring.pos, "the ring moved on")
+    test.assertEqual(anvil, anvil.next)
+    test.assertEqual(anvil, normal.ByName["AGFLfgWHISPERAnvil-Area52"], "others are left alone")
+    local text = table.concat(comm:WhisperProbeLines(), "\n")
+    test.assertContains(text, "3 parts purged from the library queue")
+    -- Held back for the hold, and the queued second message never goes.
+    test.assertFalse(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52"))
+    test.assertEqual(2, whispersTo(world, "Hammer-Area52"))
+end)
+
+test.test("an unrecognized library shape falls back to the per-target queue alone", function()
+    local world, comm = whisperBuild()
+    world.environment.ChatThrottleLib = { Prio = { BULK = { Queue = {} } } }
+    world.progressDelayed = true
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52"))
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-answer" }, "Hammer-Area52"))
+    test.assertTrue(comm:WhisperLfg({ v = 1, t = "lfg-reply" }, "Hammer-Area52"))
+    world.flushProgress()
+    test.assertEqual(2, whispersTo(world, "Hammer-Area52"))
+    test.assertTrue(comm:NotFound("Hammer-Area52"))
+    world.flushProgress()
+    test.assertEqual(2, whispersTo(world, "Hammer-Area52"), "what waited was dropped")
+    test.assertContains(table.concat(comm:WhisperProbeLines(), "\n"), "1 dropped after an error, 0 parts purged")
+
+    -- No library at all.
+    local other, bare = whisperBuild()
+    bare:WhisperLfg({ v = 1, t = "lfg-ask" }, "Anvil-Area52")
+    test.assertTrue(bare:NotFound("Anvil-Area52"))
+    test.assertEqual(1, #other.sentMessages)
+end)
+
+test.test("a No player named line for a whisper the player typed is never hidden", function()
+    local _, comm = whisperBuild()
+    test.assertFalse(comm:WhisperedRecently("Typed"))
+    test.assertFalse(comm:NotFound("Typed"))
+    comm:WhisperLfg({ v = 1, t = "lfg-ask" }, "Hammer-Area52")
+    test.assertFalse(comm:WhisperedRecently("Typed"))
+end)
+
+-- Source check: which channel a sync-prefix message came on (#506) -------------
+
+-- A comm with the Fellowship's channel (number 2) and the Greater Fellowship's
+-- (number 3) joined, and what each receiver heard.
+local function channels()
+    local world = fixtures.newEnvironment("Retail")
+    local addon = test.newAddon("Adapters/ClientProfile.lua", "Adapters/WoW.lua", "Adapters/Comm.lua", "Core/WhisperGate.lua")
+    local client = addon.Compatibility.Create(world.environment)
+    local comm = addon.Comm.Create(client, "AGFSync", nil, nil, "AGFGreater")
+    local serializer = world.environment.LibStub:GetLibrary("AceSerializer-3.0")
+    local heard = { fellowship = {}, greater = {}, refused = {} }
+    test.assertTrue(comm:Start(function() end, nil, nil, function(message, sender, _, verdict, facts)
+        table.insert(heard.fellowship, { message = message, sender = sender, verdict = verdict, facts = facts })
+    end, function(message, sender, lookup)
+        table.insert(heard.greater, { message = message, sender = sender, lookup = lookup })
+    end, function(message, sender, _, verdict)
+        table.insert(heard.refused, { message = message, sender = sender, verdict = verdict })
+    end))
+    comm:UseChannel(client:JoinHiddenChannel("AGFfellow", "secret"))
+    comm:UseGreaterChannel(client:JoinHiddenChannel("AGFGreater"))
+    local function arrive(prefix, sender, number, name, message)
+        if number ~= nil or name ~= nil then
+            fixtures.fire(world, "CHAT_MSG_ADDON", prefix, "text", "CHANNEL", sender, "", 0, number, name, 0)
+        end
+        world.commHandlers[prefix](prefix, serializer:Serialize(message or { v = 2 }), "CHANNEL", sender)
+        fixtures.runTimers(world, 0)
+    end
+    return world, comm, heard, arrive
+end
+
+test.test("channel source: a sync-prefix message on the Greater channel is refused, one on the Fellowship's is taken",
+    function()
+        local _, _, heard, arrive = channels()
+        arrive("AGFSync", "Stranger-Area52", 3, "AGFGreater")
+        test.assertEqual(0, #heard.fellowship)
+        test.assertEqual("public", heard.refused[1].verdict)
+
+        arrive("AGFSync", "Friend-Area52", 2, "AGFfellow")
+        test.assertEqual(1, #heard.fellowship)
+        test.assertEqual("fellowship", heard.fellowship[1].verdict)
+        test.assertEqual(2, heard.fellowship[1].facts.number)
+        -- The name alone is enough when the number is missing.
+        arrive("AGFSync", "Friend-Area52", nil, "AGFfellow")
+        test.assertEqual(2, #heard.fellowship)
+        test.assertEqual("fellowship", heard.fellowship[2].verdict)
+        -- Without case, and with a channel number in front.
+        arrive("AGFSync", "Friend-Area52", nil, "2. agffellow")
+        test.assertEqual(3, #heard.fellowship)
+        test.assertEqual("fellowship", heard.fellowship[3].verdict)
+    end)
+
+test.test("channel source: the Greater prefix is handled as before, immediately", function()
+    local _, _, heard, arrive = channels()
+    arrive("AGFGreater", "Stranger-Area52", 3, "AGFGreater", { v = 1 })
+    test.assertEqual(1, #heard.greater)
+    local verdict, facts = heard.greater[1].lookup()
+    test.assertEqual("public", verdict)
+    test.assertEqual(3, facts.number)
+    test.assertEqual(0, #heard.fellowship)
+    test.assertEqual(0, #heard.refused)
+end)
+
+test.test("channel source: a sender seen on another channel is ignored on the Fellowship's for the session", function()
+    local _, _, heard, arrive = channels()
+    arrive("AGFSync", "Planter-Area52", 3, "AGFGreater")
+    arrive("AGFSync", "Planter-Area52", 2, "AGFfellow")
+    test.assertEqual(0, #heard.fellowship)
+    test.assertEqual("tainted", heard.refused[2].verdict)
+    -- Others are unaffected, and the Greater prefix never taints.
+    arrive("AGFGreater", "Honest-Area52", 3, "AGFGreater", { v = 1 })
+    arrive("AGFSync", "Honest-Area52", 2, "AGFfellow")
+    test.assertEqual(1, #heard.fellowship)
+end)
+
+test.test("channel source: another add-on's prefix on another channel never taints the sender", function()
+    local world, _, heard, arrive = channels()
+    fixtures.fire(world, "CHAT_MSG_ADDON", "OtherAddon", "text", "CHANNEL", "Peer-Area52", "", 0, 5, "Trade", 0)
+    arrive("AGFSync", "Peer-Area52", 2, "AGFfellow")
+    test.assertEqual(1, #heard.fellowship)
+    test.assertEqual(0, #heard.refused)
+end)
+
+test.test("channel source: with no channel facts, everything heard on a channel is taken, as today", function()
+    local world, _, heard, arrive = channels()
+    arrive("AGFSync", "Stranger-Area52", nil, nil)
+    test.assertEqual(1, #heard.fellowship)
+    test.assertEqual("unknown", heard.fellowship[1].verdict)
+    -- Facts the client hides count as none.
+    fixtures.fire(world, "CHAT_MSG_ADDON", "AGFSync", "t", "CHANNEL", "Other-Area52", "", 0, 0, "", 0)
+    arrive("AGFSync", "Other-Area52", nil, nil)
+    test.assertEqual(2, #heard.fellowship)
+end)

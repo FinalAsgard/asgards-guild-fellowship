@@ -1558,6 +1558,181 @@ test.test("a guild whose only officers left has no live officer cards; one with 
     end)
 end)
 
+-- A store of many officer-signed cards across a few ranks, as an add-on
+-- holds after a big guild's sync.
+local function bigStore(addon, count)
+    local store = addon.CardStore.Create({})
+    local signers = { GM, OFFICER, HAMMER, BONNIE }
+    local index
+    for index = 1, count do
+        store:Merge({ k = "alias", s = "char" .. index .. "-area52", v = "A" .. index, t = NOW - 100, a = signers[index % 4 + 1],
+            g = NOW - 100 })
+    end
+    return store
+end
+
+test.test("the orphan check reads held entries without copying and steps within the budget, same orphans", function()
+    local addon = load()
+    local store = bigStore(addon, 500)
+    local isOfficer = function(key)
+        return key == GM or key == OFFICER
+    end
+    local rules = addon.CardRules.Create({ isOfficer = isOfficer, now = function() return NOW end })
+    local plain = rules:Orphans(store)
+
+    -- No card may be copied by the check.
+    local eachCalls = 0
+    local realEach = store.Each
+    store.Each = function(self, ...)
+        eachCalls = eachCalls + 1
+        return realEach(self, ...)
+    end
+    local counts = {}
+    local yields = 0
+    local perf = {
+        Bump = function(name, amount)
+            counts[name] = (counts[name] or 0) + (amount or 1)
+        end,
+        Max = function(name, value)
+            counts[name] = math.max(counts[name] or 0, value)
+        end,
+    }
+    local steppedOrphans
+    local job = coroutine.create(function()
+        steppedOrphans = rules:Orphans(store, {
+            checkpoint = function()
+                coroutine.yield()
+                yields = yields + 1
+                return true
+            end,
+            nowMs = function()
+                return 0
+            end,
+            perf = perf,
+        })
+    end)
+    while coroutine.status(job) ~= "dead" do
+        local ok, problem = coroutine.resume(job)
+        test.assertTrue(ok, tostring(problem))
+    end
+
+    test.assertEqual(0, eachCalls, "no card copied")
+    test.assertTrue(yields > 3, "spread over several steps")
+    test.assertEqual(yields + 1, counts.orphanSteps)
+    test.assertEqual(1, counts.orphanPasses)
+    test.assertEqual(#plain, #steppedOrphans)
+    test.assertEqual(250, #plain)
+    local index
+    for index = 1, #plain do
+        test.assertEqual(plain[index].s, steppedOrphans[index].s)
+    end
+    -- Only adopted orphans are copied, and adoption's result is the same.
+    local adopted = rules:Adopt(store, GM, NOW)
+    test.assertEqual(250, #adopted)
+    test.assertEqual(0, #rules:Orphans(store))
+    test.assertEqual(0, eachCalls)
+end)
+
+test.test("a card removed or replaced while the stepped orphan check waits isn't adopted", function()
+    local addon = load()
+    local store = bigStore(addon, 500)
+    local isOfficer = function(key)
+        return key == GM or key == OFFICER
+    end
+    local rules = addon.CardRules.Create({ isOfficer = isOfficer, now = function() return NOW end })
+    local orphanSubjects = {}
+    local _, entry
+    for _, entry in ipairs(rules:Orphans(store)) do
+        table.insert(orphanSubjects, entry.s)
+    end
+    local removed, replaced = orphanSubjects[1], orphanSubjects[2]
+    local touched = false
+    local adopted
+    local job = coroutine.create(function()
+        adopted = rules:Adopt(store, GM, NOW, {
+            checkpoint = function()
+                -- Guild Log compaction (or a newer card) lands mid-check.
+                if not touched then
+                    touched = true
+                    store:Remove("alias", removed)
+                    store:Merge({ k = "alias", s = replaced, v = "newer", t = NOW, a = HAMMER, g = NOW })
+                end
+                coroutine.yield()
+                return true
+            end,
+        })
+    end)
+    while coroutine.status(job) ~= "dead" do
+        local ok, problem = coroutine.resume(job)
+        test.assertTrue(ok, tostring(problem))
+    end
+    test.assertTrue(touched)
+    test.assertEqual(248, #adopted)
+    test.assertEqual(nil, store:Get("alias", removed))
+    test.assertEqual("newer", store:Value("alias", replaced))
+    test.assertEqual(HAMMER, store:Get("alias", replaced).a)
+    for _, entry in ipairs(adopted) do
+        test.assertTrue(entry.s ~= removed and entry.s ~= replaced)
+    end
+end)
+
+test.test("the live-officer check stops at the first live card and honors a pass's officer answer", function()
+    local addon = load()
+    local store = bigStore(addon, 200)
+    local rules = addon.CardRules.Create({ isOfficer = function() return false end })
+    test.assertFalse(rules:HasLiveOfficerCards(store))
+    local asked = {}
+    test.assertTrue(rules:HasLiveOfficerCards(store, {
+        isOfficer = function(key)
+            asked[key] = (asked[key] or 0) + 1
+            return key == BONNIE
+        end,
+    }))
+    -- The officer answer is worked out once per signer in a pass.
+    local key, count
+    for key, count in pairs(asked) do
+        test.assertEqual(1, count, key)
+    end
+end)
+
+test.test("a card signed by a rank the new officer rule no longer counts is an orphan and is re-signed", function()
+    local addon = test.newAddon("Core/CardStore.lua", "Core/CardRules.lua", "Core/OfficerAuthority.lua")
+    -- Rank 1 viewed officer notes (an officer under v1.4.0) but doesn't listen to officer chat.
+    local flags = { [0] = {}, [1] = { view = true, listen = false, speak = true } }
+    local authority = addon.OfficerAuthority.Create({
+        rankOf = function(key)
+            return RANKS[key]
+        end,
+        rankFlags = function(rank)
+            return flags[rank]
+        end,
+    })
+    local rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return authority:IsOfficer(key)
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    local store = addon.CardStore.Create({})
+    store:Merge({ k = "alias", s = WRENCH, v = "Sparky", t = NOW - 100, a = OFFICER, g = NOW - 100 })
+
+    local orphans = rules:Orphans(store)
+    test.assertEqual(1, #orphans)
+    test.assertFalse(rules:HasLiveOfficerCards(store))
+
+    -- The guild master's add-on (rank 0) re-signs it, keeping value and time.
+    local adopted = rules:Adopt(store, GM, NOW)
+    test.assertEqual(1, #adopted)
+    test.assertEqual(GM, store:Get("alias", WRENCH).a)
+    test.assertEqual(OFFICER, store:Get("alias", WRENCH).d)
+    test.assertEqual("Sparky", store:Value("alias", WRENCH))
+    test.assertEqual(NOW - 100, store:Get("alias", WRENCH).t)
+    test.assertEqual(0, #rules:Orphans(store))
+    test.assertTrue(rules:HasLiveOfficerCards(store))
+end)
+
 test.test("convergence: a demotion, adoption and a fresh install afterwards always converge", function()
     local addon = load()
     local seedNumber
@@ -2495,4 +2670,123 @@ test.test("a conversation that picks cards one by one keeps checksumming the car
     local expected = addon.CardDigest.Of({ store:Get("alias", "player1") })
     test.assertEqual(table.concat(expected.piles, ","), table.concat(digest.piles, ","))
     test.assertEqual(hits, addon.PerfCounters.Get("checksumHits"), "not from remembered hashes")
+end)
+
+-- Before the guild's official roster exists (#314): adoption passes
+-- skip the kinds that change the roster, and take the rest.
+-- Slow mode is the General gap; the guild ad is its own setting.
+local SLOW, AD = "generalGapMinutes", "guildAd"
+local function settingCard(addon, name, value, at, by)
+    return addon.RecruitConfig.CardFor("recruit", name, { value = value, at = at, by = by })
+end
+local function valueOf(addon, store, name)
+    local _, _, entry = addon.RecruitConfig.EntryOf(store:Get("setting", "recruit:" .. name))
+    return entry.value
+end
+
+test.test("before the official roster, orphaned settings are adopted and roster kinds wait", function()
+    local addon = load()
+    local net = newNet()
+    local leader = join(net, addon, GM)
+    leader.partition:GetCards().origin = nil
+    leader.store:Merge(settingCard(addon, SLOW, 60, NOW - 100, OFFICER))
+    leader.store:Merge(settingCard(addon, AD, "Join us", NOW - 90, OFFICER))
+    leader.store:Merge({ k = "alias", s = WRENCH, v = "Sparky", t = NOW - 80, a = OFFICER, g = NOW - 80 })
+    test.assertFalse(leader.roster:Active())
+
+    withRank(OFFICER, 3, function()
+        local pass = { skipRoster = true }
+        local orphans = leader.rules:Orphans(leader.store, pass)
+        test.assertEqual(2, #orphans, "only the settings")
+        test.assertEqual("setting", orphans[1].k)
+        test.assertEqual("setting", orphans[2].k)
+        test.assertEqual(3, #leader.rules:Orphans(leader.store), "all kinds without the skip")
+
+        local adopted = leader.rules:Adopt(leader.store, GM, net.time, pass)
+        test.assertEqual(2, #adopted)
+        test.assertEqual(GM, leader.store:Get("setting", "recruit:" .. SLOW).a)
+        test.assertEqual(OFFICER, leader.store:Get("setting", "recruit:" .. SLOW).d)
+        test.assertEqual(NOW - 100, leader.store:Get("setting", "recruit:" .. SLOW).t, "the value time stays")
+        test.assertEqual("Join us", valueOf(addon, leader.store, AD))
+        -- The roster card still waits, signed by the former officer.
+        test.assertEqual(OFFICER, leader.store:Get("alias", WRENCH).a)
+        test.assertEqual(0, #leader.rules:Orphans(leader.store, pass))
+        test.assertEqual(1, #leader.rules:Orphans(leader.store), "only the roster card is left")
+    end)
+end)
+
+test.test("an adopting officer demoted while the scan ran adopts nothing", function()
+    local addon = load()
+    local net = newNet()
+    local leader = join(net, addon, GM)
+    leader.partition:GetCards().origin = nil
+    leader.store:Merge(settingCard(addon, SLOW, 60, NOW - 100, OFFICER))
+    withRank(OFFICER, 3, function()
+        -- The scan finds the setting (its signer is no officer now), but the
+        -- adopting GM isn't one when it ends: peers would reject their cards.
+        local demoted = { skipRoster = true, isOfficer = function() return false end }
+        test.assertEqual(1, #leader.rules:Orphans(leader.store, demoted))
+        test.assertEqual(0, #leader.rules:Adopt(leader.store, GM, net.time, demoted))
+        test.assertEqual(OFFICER, leader.store:Get("setting", "recruit:" .. SLOW).a, "left as it was")
+        local still = { skipRoster = true, isOfficer = function(key) return key == GM end }
+        test.assertEqual(1, #leader.rules:Adopt(leader.store, GM, net.time, still))
+        test.assertEqual(GM, leader.store:Get("setting", "recruit:" .. SLOW).a)
+    end)
+end)
+
+test.test("an officer demoted before the official roster: a fresh install gets the setting with its value time", function()
+    local addon = load()
+    local net = newNet()
+    local officer = join(net, addon, OFFICER)
+    local leader = join(net, addon, GM)
+    local member = join(net, addon, HAMMER)
+    local node
+    for _, node in ipairs(net.nodes) do
+        node.partition:GetCards().origin = nil
+    end
+    local slow = settingCard(addon, SLOW, 60, net.time - 500, OFFICER)
+    local ad = settingCard(addon, AD, "Join us", net.time - 400, OFFICER)
+    officer.store:Merge(slow)
+    officer.store:Merge(ad)
+    officer.sync:Send({ slow, ad })
+    run(net, 2)
+
+    withRank(OFFICER, 3, function()
+        leader.sync:Start()
+        run(net, 150)
+        local adopted = leader.rules:Adopt(leader.store, GM, net.time, { skipRoster = true })
+        test.assertEqual(2, #adopted)
+        leader.sync:Send(adopted)
+        run(net, 5)
+
+        local fresh = join(net, addon, BONNIE)
+        fresh.partition:GetCards().origin = nil
+        fresh.sync:Start()
+        run(net, 300)
+        test.assertEqual(60, valueOf(addon, fresh.store, SLOW))
+        test.assertEqual("Join us", valueOf(addon, fresh.store, AD))
+        test.assertEqual(slow.t, fresh.store:Get("setting", "recruit:" .. SLOW).t, "A's value time")
+        test.assertEqual(GM, fresh.store:Get("setting", "recruit:" .. SLOW).a)
+        test.assertEqual(GM, member.store:Get("setting", "recruit:" .. AD).a)
+    end)
+end)
+
+test.test("an adopted setting never beats a newer edit, before the official roster too", function()
+    local addon = load()
+    local store = addon.CardStore.Create({})
+    local rules = addon.CardRules.Create({
+        isOfficer = function(key)
+            return key == GM
+        end,
+        now = function()
+            return NOW
+        end,
+    })
+    store:Merge(settingCard(addon, SLOW, 60, NOW - 100, OFFICER))
+    local adopted = rules:Adopt(store, GM, NOW, { skipRoster = true })
+    test.assertEqual(1, #adopted)
+    local other = addon.CardStore.Create({})
+    other:Merge(settingCard(addon, SLOW, 30, NOW - 50, GM))
+    test.assertFalse(other:Merge(adopted[1]))
+    test.assertEqual(30, valueOf(addon, other, SLOW))
 end)

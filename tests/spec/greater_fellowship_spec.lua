@@ -9,7 +9,7 @@ local BW, BR, SC, IV = "Bifrost Wardens", "Bifrost Reserve", "Silver Covenant", 
 
 local function load()
     return test.newAddon("Core/CardStore.lua", "Core/FellowshipLinks.lua", "Core/PartnerLinks.lua", "Core/LfgReach.lua",
-        "Core/GreaterFellowshipNetwork.lua", "Core/GreaterFellowshipViewModel.lua")
+        "Core/FellowshipNetwork.lua", "Core/GreaterFellowshipNetwork.lua", "Core/GreaterFellowshipViewModel.lua")
 end
 
 -- Our Fellowship: Asgard's Guild linked with Asgard's Hall.
@@ -319,6 +319,32 @@ test.test("greater network: the probe sends a burst, counts what comes back, and
         .. " seconds")
     test.assertContains(result, "Current pacing: shared listings again every 5 minutes, dropped after 12;"
         .. " presence every 10-15 minutes, dropped after 35.")
+end)
+
+test.test("greater network: the probe reports each echoed message's channel facts and verdict", function()
+    local world = network()
+    local reports = {}
+    world.net:Refresh()
+    world.net:Probe(function(lines)
+        table.insert(reports, table.concat(lines, "\n"))
+    end)
+    world.net:Heard(world.sent[1], nil, function()
+        return "public", { number = 3, name = "AGFGreater" }
+    end)
+    world.net:Heard(world.sent[2], nil, function()
+        return "public", { number = 3, name = "AGFGreater" }
+    end)
+    world.run(world.addon.GreaterFellowshipNetwork.PROBE_SECONDS)
+    test.assertContains(reports[1], "2 message(s) - raw event: channel 3, name AGFGreater; verdict: public channel")
+
+    world.net:Probe(function(lines)
+        table.insert(reports, table.concat(lines, "\n"))
+    end)
+    world.net:Heard(world.sent[#world.sent], nil, function()
+        return "unknown", {}
+    end)
+    world.run(world.addon.GreaterFellowshipNetwork.PROBE_SECONDS)
+    test.assertContains(reports[2], "can't tell channels apart")
 end)
 
 test.test("greater network: a presence handed over at login keeps its age and never replaces a newer one", function()

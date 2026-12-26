@@ -13,16 +13,21 @@ local LfgProtocol = {
     -- { v, t, k = purpose kind, p = purpose text?, lo, hi = level range?,
     -- r = open roles (dungeon only), s = size, x = most players, no = note?,
     -- mb = the members, each { n = name, c = class token?, l = level?,
-    -- r = role?, h = true for a slot held while they log over? }, aj =
+    -- r = role?, h = true for a slot held while they log over?, lf = true
+    -- for one a held listing still shows who has left the party?, rm = the
+    -- realm of one from another realm than the lister's? }, aj =
     -- accepts Ask to join, ct = true when the sender is
     -- the contact for a party whose leader isn't in the guild, li = which
-    -- of the sender's listings it is?, g = the sender's guild? }: the
+    -- of the sender's listings it is?, g = the sender's guild?, pi = the
+    -- party's ID (first lister's key and the time), which outlives its
+    -- leader?, di = the dungeon's id (a dungeon listing)?, sh = true when
+    -- shared with partners? }: the
     -- sender's party listing, re-sent every HEARTBEAT_SECONDS while it
     -- lasts. The sender leads it, or is its contact. An add-on that doesn't
-    -- know `g` still takes it.
+    -- know `g`, `pi`, `di` or `sh` still takes it.
     TYPE_LISTING = "lfg-listing",
     -- { v, t, lf = true when the sender left the party, g = the sender's
-    -- guild? }: the sender's
+    -- guild?, pi = the party's ID? }: the sender's
     -- listing ended. One that ended by leaving can be handed on. It also
     -- ends the sender's party announcement (TYPE_PARTY).
     TYPE_END = "lfg-end",
@@ -34,9 +39,10 @@ local LfgProtocol = {
     -- HEARTBEAT_SECONDS while it lasts; a listing of the party replaces it.
     -- An add-on that doesn't know the type ignores it.
     TYPE_PARTY = "lfg-party",
-    -- { v, t, ld = the party leader's name }: the sender claims contact for
-    -- their party, whose leader isn't in the guild. The party's other
-    -- guildmates stop being asked about it.
+    -- { v, t, ld = the party leader's name, g = the sender's guild? }: the
+    -- sender claims contact for their party, whose leader isn't in the
+    -- guild. The party's other guildmates stop being asked about it. It goes
+    -- over the Fellowship's channel too, so a linked guild's add-ons hear it.
     TYPE_CONTACT = "lfg-contact",
     -- { v, t, r = the role asked for (dungeon only)?, l = level, c = class
     -- token?, g = the sender's guild?, d = the dungeon wanted (an open run
@@ -44,9 +50,13 @@ local LfgProtocol = {
     -- asking to join it as the sender's current character. The guild lets
     -- a linked or partner guild's player ask.
     TYPE_ASK = "lfg-ask",
-    -- { v, t, a = one of ANSWERS }: whispered back to whoever asked.
+    -- { v, t, a = one of ANSWERS, or MOVED with to = the party's lister now }:
+    -- whispered back to whoever asked. MOVED comes from a party's old
+    -- leader (the lead was passed on): the asker asks `to` instead. An
+    -- add-on that doesn't know it rejects the answer, and the ask expires.
     TYPE_ANSWER = "lfg-answer",
     ANSWERS = { invited = true, declined = true, expired = true, roleFilled = true },
+    MOVED = "moved",
     -- { v, t, y = true to post the open slot, false to keep it off }: a
     -- guildmate in the sender's party answered "Someone left — fill the
     -- empty slot?". The others stop being asked.
@@ -103,6 +113,17 @@ local LfgProtocol = {
     -- { v, t, a = the alt }: whispered by the leader to the alt when they
     -- reopen the slot held for it.
     TYPE_RELEASE = "lfg-release",
+    -- The lead hand-off (LfgLeadHandoff). { v, t, pi = the party's ID, k, p,
+    -- lo, hi, di, rr, cd = the purpose as a listing carries it (a run's
+    -- range and chosen dungeon too), no = note?, sh = true when shared with
+    -- partners?, gs = true when the purpose is a guess?, la = when it was
+    -- first listed, li = which of its lister's listings it is?, hm = the
+    -- members it was held as?, hs = the slots held for players logging
+    -- over?, op = the one role posted for?, ra = true for a run kept open to
+    -- any dungeon? }: whispered by a party's old leader to the player they passed
+    -- the lead to, who takes the listing over exactly. An add-on that
+    -- doesn't know the type ignores it.
+    TYPE_LEAD = "lfg-lead",
     HEARTBEAT_SECONDS = 60,
     -- Guild messages go out live and, for older add-ons, again under the
     -- sync prefix: a copy heard within this long is the same message.
@@ -167,6 +188,22 @@ local function isMember(member)
         and (member.l == nil or isLevel(member.l))
         and (member.r == nil or ROLES[member.r] == true)
         and (member.h == nil or member.h == true)
+        and (member.lf == nil or member.lf == true)
+        and (member.rm == nil or isText(member.rm))
+end
+
+-- A list of members (a handed-over listing's held ones), possibly empty.
+local function isMemberList(members)
+    if type(members) ~= "table" or #members > LfgProtocol.MOST_PLAYERS then
+        return false
+    end
+    local index
+    for index = 1, #members do
+        if not isMember(members[index]) then
+            return false
+        end
+    end
+    return true
 end
 
 local function isMembers(members, size)
@@ -267,9 +304,13 @@ local CHECKS = {
             and (message.ct == nil or message.ct == true)
             and (message.li == nil or isShortText(message.li))
             and (message.g == nil or isShortText(message.g))
+            and (message.pi == nil or isShortText(message.pi))
+            and (message.di == nil or message.k == "dungeon" and isDungeonId(message.di))
+            and (message.sh == nil or message.sh == true)
     end,
     [LfgProtocol.TYPE_END] = function(message)
         return (message.lf == nil or message.lf == true) and (message.g == nil or isShortText(message.g))
+            and (message.pi == nil or isShortText(message.pi))
     end,
     [LfgProtocol.TYPE_PARTY] = function(message)
         return isCount(message.s, 2, LfgProtocol.MOST_PLAYERS) and isMembers(message.mb, message.s)
@@ -277,7 +318,7 @@ local CHECKS = {
             and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_CONTACT] = function(message)
-        return isShortText(message.ld)
+        return isShortText(message.ld) and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_ASK] = function(message)
         return (message.r == nil or ROLES[message.r] == true) and isLevel(message.l)
@@ -286,7 +327,10 @@ local CHECKS = {
             and (message.g == nil or isShortText(message.g))
     end,
     [LfgProtocol.TYPE_ANSWER] = function(message)
-        return LfgProtocol.ANSWERS[message.a] == true
+        if message.a == LfgProtocol.MOVED then
+            return isShortText(message.to)
+        end
+        return LfgProtocol.ANSWERS[message.a] == true and message.to == nil
     end,
     [LfgProtocol.TYPE_SLOT] = function(message)
         return type(message.y) == "boolean"
@@ -297,6 +341,43 @@ local CHECKS = {
     end,
     [LfgProtocol.TYPE_REPLY] = function(message)
         return LfgProtocol.REPLIES[message.a] == true and (message.li == nil or isShortText(message.li))
+    end,
+    [LfgProtocol.TYPE_LEAD] = function(message)
+        if not isShortText(message.pi) or not LfgProtocol.KINDS[message.k] or not isRange(message) then
+            return false
+        end
+        if message.k == "raid" then
+            if message.p ~= nil and not isShortText(message.p) then
+                return false
+            end
+        elseif not isShortText(message.p) then
+            return false
+        end
+        -- A dungeon and a run are rebuilt from their levels.
+        if message.k == "dungeon" and (message.lo == nil or message.hi == nil) then
+            return false
+        end
+        if message.k == "run" and message.hi == nil then
+            return false
+        end
+        if message.k == "run" then
+            if not isRunRange(message.rr) then
+                return false
+            end
+        elseif message.rr ~= nil then
+            return false
+        end
+        return (message.cd == nil or message.k == "run" and isDungeonId(message.cd))
+            and (message.ra == nil or message.ra == true and message.k == "run" and message.cd == nil)
+            and (message.op == nil or ROLES[message.op] == true)
+            and (message.di == nil or message.k == "dungeon" and isDungeonId(message.di))
+            and (message.no == nil or isShortText(message.no))
+            and (message.sh == nil or message.sh == true)
+            and (message.gs == nil or message.gs == true)
+            and type(message.la) == "number" and message.la >= 0
+            and (message.li == nil or isShortText(message.li))
+            and (message.hm == nil or isMemberList(message.hm))
+            and (message.hs == nil or isMemberList(message.hs))
     end,
     [LfgProtocol.TYPE_PARTNERS_ASK] = function(message)
         return isShortText(message.q)
@@ -391,9 +472,20 @@ function LfgProtocol.Listing(fields)
 end
 
 -- The listing's end; `left` when it ended because the sender left the
--- party.
-function LfgProtocol.End(left)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_END, lf = left == true or nil }
+-- party; `partyId` the ended listing's party ID (or nil).
+function LfgProtocol.End(left, partyId)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_END, lf = left == true or nil, pi = partyId }
+end
+
+-- The lead hand-off carrying `fields` (see TYPE_LEAD), as LfgLeadHandoff
+-- gives them.
+function LfgProtocol.Lead(fields)
+    local message = { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_LEAD }
+    local name, value
+    for name, value in pairs(fields) do
+        message[name] = value
+    end
+    return message
 end
 
 -- The sender's unlisted party: `members` ({ name, classToken?, level? },
@@ -421,9 +513,10 @@ function LfgProtocol.Ask(role, level, classToken, guild, dungeon)
         d = dungeon }
 end
 
--- The answer `answer` (invited, declined, expired or roleFilled) to an ask.
-function LfgProtocol.Answer(answer)
-    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ANSWER, a = answer }
+-- The answer `answer` (invited, declined, expired or roleFilled) to an ask;
+-- MOVED names where the party went (`to`, the new lister's name).
+function LfgProtocol.Answer(answer, to)
+    return { v = LfgProtocol.VERSION, t = LfgProtocol.TYPE_ANSWER, a = answer, to = to }
 end
 
 -- The AGF invite to join `dungeon` (its name) as character `name`, in
@@ -519,6 +612,9 @@ function LfgProtocol.Problem(message)
         { "asks", type(message.aj) == "boolean" },
         { "contact", message.ct == nil or message.ct == true },
         { "guild", message.g == nil or isShortText(message.g) },
+        { "party id", message.pi == nil or isShortText(message.pi) },
+        { "dungeon id", message.di == nil or message.k == "dungeon" and isDungeonId(message.di) },
+        { "shared", message.sh == nil or message.sh == true },
     }
     local index
     for index = 1, #checks do

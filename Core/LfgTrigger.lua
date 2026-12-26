@@ -9,7 +9,12 @@ local _, addon = ...
 --       otherwise            -> list it (see below)
 --   the player joins someone else's party while listed solo -> END
 --   the player is made leader
---       the old leader's party was listed -> TAKE_OVER that listing quietly;
+--       a hand-off from the old leader got here first (already listed)
+--           -> nothing to take over
+--       the old leader's party was listed -> TAKE_OVER that listing quietly,
+--           found by the old leader, else by the party's board entry (its
+--           party ID, or its lister in the party with the same members), when
+--           the old leader isn't known;
 --           smaller than it was listed, it stays as listed and the slot
 --           is asked about (SLOT_OPEN), never posted by itself
 --       otherwise, not listed             -> list it
@@ -100,6 +105,10 @@ end
 --   listed     the player's listing is live
 --   listingOf  function(leaderKey) -> that leader's listing on the board,
 --              or nil
+--   handoff    the listing the old leader handed over (LfgLeadHandoff), as a
+--              board listing, while the player leads; wins over the board's
+--   partyListing function() -> the party's listing on the board, by its
+--              party ID or its lister being in the party, or nil
 --   size       how many are in the party
 --   guildmates how many of the others are in the guild
 --   outsiders  how many of the others aren't in the guild
@@ -169,7 +178,14 @@ function Trigger:Observe(facts, now)
         self.slot = nil
         return actions
     end
-    if facts.guildLed ~= false then
+    -- Handed the lead on with nothing heard back: the player stays on as
+    -- contact whoever leads (Hold).
+    local tookOver = false
+    -- Leading again, the player is no longer contact.
+    if facts.isLeader then
+        self.handedOn = nil
+    end
+    if facts.guildLed ~= false and not self.handedOn then
         self.contact = nil
     end
     if not before.inGroup then
@@ -177,11 +193,14 @@ function Trigger:Observe(facts, now)
         self.party = self.party + 1
         self.asking = false
         self.contact = nil
+        self.handedOn = nil
         self.slot = nil
         if facts.isLeader then
             if listed then
                 act(LfgTrigger.JOINED)
-            else
+            elseif facts.handoff == nil then
+                -- A hand-off already here is taken over below instead of
+                -- listing the party afresh.
                 ask()
             end
         else
@@ -195,9 +214,22 @@ function Trigger:Observe(facts, now)
             end
         end
     elseif facts.isLeader and not before.isLeader then
-        local old = before.leaderKey ~= nil and facts.listingOf ~= nil and facts.listingOf(before.leaderKey) or nil
-        if old ~= nil then
+        self.handedOn = nil
+        local old = facts.handoff
+        if old == nil and before.leaderKey ~= nil and facts.listingOf ~= nil then
+            old = facts.listingOf(before.leaderKey)
+        end
+        -- Who led before isn't known (the roster event came before the
+        -- unit's info): the party's own listing on the board.
+        if old == nil and not listed and facts.partyListing ~= nil then
+            old = facts.partyListing()
+        end
+        if listed and old ~= nil then
+            -- The old leader's hand-off got here first: nothing to take over.
+            self.asking = false
+        elseif old ~= nil then
             listed = true
+            tookOver = true
             act(LfgTrigger.TAKE_OVER, old)
         elseif not listed then
             ask()
@@ -221,6 +253,14 @@ function Trigger:Observe(facts, now)
         act(LfgTrigger.RAID)
     elseif facts.guildLed == false and not facts.isLeader then
         self:succeed(facts, before, listed, act, ask)
+    end
+    -- A hand-off that came while the player already led (the board's or the
+    -- roster's own takeover didn't): taken over now.
+    if facts.handoff ~= nil and facts.isLeader and not listed and not tookOver then
+        listed = true
+        tookOver = true
+        self.asking = false
+        act(LfgTrigger.TAKE_OVER, facts.handoff)
     end
     -- Auto-list turned off drops a question still waiting about what the
     -- party's for.
@@ -382,6 +422,24 @@ end
 -- Who the party's contact is (a key), or nil.
 function Trigger:Contact()
     return self.contact
+end
+
+-- The player (`selfKey`) handed the lead on and nothing was heard from the
+-- new leader: they stay on as the listing's contact, whoever leads, until
+-- it ends or they lead again.
+function Trigger:Hold(selfKey)
+    self.asking = false
+    self.contact = selfKey
+    self.handedOn = true
+end
+
+-- The listing the player kept as contact is withdrawn (`force`: whichever
+-- way they became contact).
+function Trigger:Release(force)
+    if self.handedOn or force then
+        self.contact = nil
+    end
+    self.handedOn = nil
 end
 
 -- The player (`selfKey`) said yes to listing a party led from outside the

@@ -29,6 +29,11 @@ local PerfCounters = {
         { name = "membershipAppliesBatch", label = "Linked-guild membership applies (batch only)" },
         { name = "membershipAppliesSkipped", label = "Linked-guild membership batches skipped (our guild only)" },
         { name = "logCompacted", label = "Guild Log cards compacted" },
+        { name = "rankFlagReads", label = "Guild rank flag reads (game calls)" },
+        { name = "orphanPasses", label = "Orphan-check passes" },
+        { name = "orphanSteps", label = "Orphan-check steps" },
+        { name = "longestStepMs", label = "Longest orphan-check step (ms)" },
+        { name = "tailsDeferred", label = "Scan tail runs held back (combat or instance)" },
     },
 }
 addon.PerfCounters = PerfCounters
@@ -38,6 +43,13 @@ local counts = {}
 -- Adds `amount` (1 without it) to the count `name`.
 function PerfCounters.Bump(name, amount)
     counts[name] = (counts[name] or 0) + (amount or 1)
+end
+
+-- Keeps the largest `value` seen for `name`.
+function PerfCounters.Max(name, value)
+    if type(value) == "number" and value > (counts[name] or 0) then
+        counts[name] = value
+    end
 end
 
 -- The count `name`, 0 when it never ran.
@@ -80,7 +92,11 @@ function PerfCounters.Lines(usage)
     local index
     for index = 1, #PerfCounters.COUNTS do
         local count = PerfCounters.COUNTS[index]
-        table.insert(lines, "  " .. count.label .. ": " .. PerfCounters.Get(count.name))
+        local value = PerfCounters.Get(count.name)
+        if count.name == "longestStepMs" then
+            value = string.format("%.1f", value)
+        end
+        table.insert(lines, "  " .. count.label .. ": " .. value)
     end
     return lines
 end

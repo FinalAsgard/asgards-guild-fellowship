@@ -284,6 +284,12 @@ function Store:EachHeld(kind, callback)
     end
 end
 
+-- Whether `held` (an entry EachHeld gave) is still the one held for (kind,
+-- subject): not removed or replaced since.
+function Store:StillHeld(kind, subject, held)
+    return held ~= nil and self.data[kind] ~= nil and self.data[kind][subject] == held
+end
+
 -- Every held card of the given kinds (a list), sorted by kind and subject.
 function Store:List(kinds)
     local cards = {}

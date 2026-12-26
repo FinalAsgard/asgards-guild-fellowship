@@ -323,17 +323,27 @@ CardRules.ROSTER_KINDS = {
 -- Whether `card` is a Discord ID a character wrote for itself before only
 -- officers could: it counts as its own, as it did then.
 function CardRules.IsOwnEarlyDiscordId(card)
-    return card.k == CardRules.KIND_DISCORD and card.a == card.s and type(card.t) == "number"
-        and card.t < CardRules.DISCORD_ID_OFFICER_SINCE
+    return CardRules.IsOwnEarlyDiscordIdHeld(card.k, card.s, card)
 end
 
--- Who may write `card`: its kind's writer, or the character itself for an
--- early Discord ID of its own.
-local function writerOf(card, rule)
-    if CardRules.IsOwnEarlyDiscordId(card) then
+-- The same, for a held entry ({ a, t, ... }) of `kind` about `subject`, so
+-- no card has to be built to ask.
+function CardRules.IsOwnEarlyDiscordIdHeld(kind, subject, held)
+    return kind == CardRules.KIND_DISCORD and held.a == subject and type(held.t) == "number"
+        and held.t < CardRules.DISCORD_ID_OFFICER_SINCE
+end
+
+-- Who may write the card: its kind's writer, or the character itself for
+-- an early Discord ID of its own.
+local function writerOfHeld(kind, subject, held, rule)
+    if CardRules.IsOwnEarlyDiscordIdHeld(kind, subject, held) then
         return CardRules.WRITER_SELF
     end
     return rule.writer
+end
+
+local function writerOf(card, rule)
+    return writerOfHeld(card.k, card.s, card, rule)
 end
 
 local Rules = {}
@@ -510,27 +520,110 @@ end
 -- early Discord ID of a character's own), or a Discord alias, location or
 -- bio written for someone else.
 function CardRules.NeedsOfficer(card)
-    local rule = CardRules.KINDS[card.k]
+    return CardRules.NeedsOfficerHeld(card.k, card.s, card)
+end
+
+-- The same, for a held entry ({ a, t, ... }) of `kind` about `subject`:
+-- the entry is only read, never copied.
+function CardRules.NeedsOfficerHeld(kind, subject, held)
+    local rule = CardRules.KINDS[kind]
     if rule == nil then
         return false
     end
-    local writer = writerOf(card, rule)
+    local writer = writerOfHeld(kind, subject, held, rule)
     return writer == CardRules.WRITER_OFFICER
-        or (writer == CardRules.WRITER_SELF_OR_OFFICER and card.a ~= card.s)
+        or (writer == CardRules.WRITER_SELF_OR_OFFICER and held.a ~= subject)
+end
+
+-- How many held cards a stepped check reads between two looks at the
+-- frame's budget.
+CardRules.CHECK_BATCH = 32
+
+-- The work every adoption check shares, for one pass over `store`: the
+-- officer answer (`pass.isOfficer`, else the rules', kept per signer for the
+-- pass), and the stepping. `pass.checkpoint()`, when given, yields once the
+-- frame's budget is spent and answers true once it was resumed;
+-- `pass.nowMs()` is a clock in milliseconds; `pass.perf` receives
+-- `Bump(name)` and `Max(name, value)` for the counters. All optional: a pass
+-- with none of them runs in one go, as before. `pass.skipRoster`: leave out
+-- the kinds that change the roster projection (CardRules.AffectsRoster), as
+-- before the guild's official roster exists: those wait for it.
+local function walk(self, store, pass, visit)
+    pass = pass or {}
+    local isOfficer = pass.isOfficer or self.isOfficer
+    local answers = {}
+    local function officer(key)
+        local answer = answers[key]
+        if answer == nil then
+            answer = isOfficer(key) == true
+            answers[key] = answer
+        end
+        return answer
+    end
+    local nowMs = pass.nowMs
+    local startedAt = nowMs and nowMs() or nil
+    local steps, sinceLook = 1, 0
+    local kind
+    local stop = false
+    local kinds = {}
+    for kind in pairs(CardRules.KINDS) do
+        if not (pass.skipRoster == true and CardRules.AffectsRoster(kind)) then
+            table.insert(kinds, kind)
+        end
+    end
+    for _, kind in ipairs(kinds) do
+        -- A kind's entries are listed first (the store's own entries, not
+        -- copies), then worked through across steps: a card merged while the
+        -- check waits can't disturb the walk.
+        local subjects, entries, count = {}, {}, 0
+        store:EachHeld(kind, function(subject, held)
+            count = count + 1
+            subjects[count], entries[count] = subject, held
+        end)
+        local index
+        for index = 1, count do
+            if visit(kind, subjects[index], entries[index], officer) == false then
+                stop = true
+                break
+            end
+            sinceLook = sinceLook + 1
+            if pass.checkpoint ~= nil and sinceLook >= CardRules.CHECK_BATCH then
+                sinceLook = 0
+                local before = nowMs and nowMs() or nil
+                if pass.checkpoint() == true then
+                    steps = steps + 1
+                    if pass.perf ~= nil and before ~= nil and startedAt ~= nil then
+                        pass.perf.Max("longestStepMs", before - startedAt)
+                    end
+                    startedAt = nowMs and nowMs() or nil
+                end
+            end
+        end
+        if stop then
+            break
+        end
+    end
+    if pass.perf ~= nil then
+        pass.perf.Bump("orphanPasses")
+        pass.perf.Bump("orphanSteps", steps)
+        local finished = nowMs and nowMs() or nil
+        if finished ~= nil and startedAt ~= nil then
+            pass.perf.Max("longestStepMs", finished - startedAt)
+        end
+    end
 end
 
 -- The cards `store` holds that count only from an officer but whose signer
--- isn't one any more (demoted, or gone): sorted by kind and subject.
-function Rules:Orphans(store)
+-- isn't one any more (demoted, or gone): sorted by kind and subject. Each
+-- is { k, s, held }, `held` the store's own entry (read only): nothing is
+-- copied here, only an adopted card is (Adopt). `pass`: see `walk`.
+function Rules:Orphans(store, pass)
     local orphans = {}
-    local kind
-    for kind in pairs(CardRules.KINDS) do
-        store:Each(kind, function(card)
-            if CardRules.NeedsOfficer(card) and not self.isOfficer(card.a) then
-                table.insert(orphans, card)
-            end
-        end)
-    end
+    walk(self, store, pass, function(kind, subject, held, officer)
+        if CardRules.NeedsOfficerHeld(kind, subject, held) and not officer(held.a) then
+            table.insert(orphans, { k = kind, s = subject, held = held })
+        end
+    end)
     table.sort(orphans, function(a, b)
         if a.k ~= b.k then
             return a.k < b.k
@@ -542,35 +635,45 @@ end
 
 -- Whether `store` holds any card that counts only from an officer and was
 -- signed by a current one: the guild's officers' data is still alive.
-function Rules:HasLiveOfficerCards(store)
+function Rules:HasLiveOfficerCards(store, pass)
     local live = false
-    local kind
-    for kind in pairs(CardRules.KINDS) do
-        store:Each(kind, function(card)
-            if not live and CardRules.NeedsOfficer(card) and self.isOfficer(card.a) then
-                live = true
-            end
-        end)
-    end
+    walk(self, store, pass, function(kind, subject, held, officer)
+        if CardRules.NeedsOfficerHeld(kind, subject, held) and officer(held.a) then
+            live = true
+            return false
+        end
+    end)
     return live
 end
 
 -- `officer` adopts every orphaned card `store` holds at `now`: each is
 -- re-signed with the same value and value time, recorded as adopted from
 -- its first author (CardStore.FirstAuthor). Returns the adopted cards.
-function Rules:Adopt(store, officer, now)
+function Rules:Adopt(store, officer, now, pass)
     local adopted = {}
-    local orphans = self:Orphans(store)
+    local orphans = self:Orphans(store, pass)
+    -- The scan may have yielded: an officer demoted meanwhile adopts nothing
+    -- (peers would reject cards signed by them).
+    local isOfficer = (pass and pass.isOfficer) or self.isOfficer
+    if isOfficer ~= nil and isOfficer(officer) ~= true then
+        return adopted
+    end
     local index
     for index = 1, #orphans do
-        local card = orphans[index]
-        local first = addon.CardStore.FirstAuthor(card)
-        -- Always an adoption, even by its first author back (`d` == `a`),
-        -- so it orders after the held adoption of the same edit.
-        local copy = { k = card.k, s = card.s, v = card.v, t = card.t, a = officer, g = math.max(now, card.g),
-            d = first }
-        if store:Merge(copy) then
-            table.insert(adopted, copy)
+        local held = orphans[index].held
+        -- The check may have waited between steps: a card removed (Guild Log
+        -- compaction) or replaced meanwhile isn't adopted.
+        if store:StillHeld(orphans[index].k, orphans[index].s, held) then
+            local card = { k = orphans[index].k, s = orphans[index].s, v = held.v, t = held.t, a = held.a, g = held.g,
+                d = held.d }
+            local first = addon.CardStore.FirstAuthor(card)
+            -- Always an adoption, even by its first author back (`d` == `a`),
+            -- so it orders after the held adoption of the same edit.
+            local copy = { k = card.k, s = card.s, v = card.v, t = card.t, a = officer, g = math.max(now, card.g),
+                d = first }
+            if store:Merge(copy) then
+                table.insert(adopted, copy)
+            end
         end
     end
     return adopted

@@ -25,9 +25,10 @@ function LfgNudgePolicy.Create()
 end
 
 -- A listing as one appearance: a leader listing again later is new again;
--- editing it is not.
+-- editing it is not, nor is passing its lead on (the party's ID, when it
+-- has one, stands for its lister).
 local function keyOf(listing)
-    return tostring(listing.id) .. "@" .. tostring(listing.listedAt)
+    return tostring(listing.partyId or listing.id) .. "@" .. tostring(listing.listedAt)
 end
 
 -- Whether to nudge for `listing` (a board listing). facts:

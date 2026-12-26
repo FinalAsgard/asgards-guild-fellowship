@@ -67,6 +67,17 @@ local noteInboxOf, liveNotes
 -- Officers' add-ons adopt former officers' cards (set up with guild sync
 -- below).
 local adoptOrphans = function() end
+-- The scan tail (adoption, note handling) waits out combat and instances:
+-- `held` is why it waits ("combat", "instance"), or nil; `last` is the
+-- last finished scan's cost, for `/agf probe ranks`; `run` and `resume`
+-- are set up with guild sync below.
+addon.scanTail = {
+    held = nil,
+    run = function() end,
+    resume = function() end,
+    hold = function() end,
+    last = { held = nil, longestMs = 0, baseReads = 0, baseSteps = 0 },
+}
 -- The officers' view of guild notes as requests (set up with the guild
 -- roster overlay below), and a counter that changes whenever cards that
 -- could change it do.
@@ -216,6 +227,13 @@ local lfgJoin = {
     -- passengers }), if any.
     runPicks = {},
     standInRun = nil,
+    -- Passing the party's lead on (LfgLeadHandoff): this player's side as
+    -- the old leader, and a hand-off that came before the player led (kept
+    -- a few seconds), set up with the board's wiring.
+    leadHandoff = addon.LfgLeadHandoff.Create(),
+    pendingLead = nil,
+    startLeadHandoff = function() end,
+    takeOverLead = function() return false end,
 }
 local LFG_HAND_OFF_SECONDS = 5
 -- A guildmate's group-friend tier by character key (set up with the group
@@ -310,6 +328,25 @@ if clientProfile.supported then
         addon.Identity.lfgCommPrefix, addon.Identity.greaterCommPrefix)
     -- Every message says which release sent it; a Dev build says nothing.
     comm:SetVersion(addon.AddonVersion.Advertised(version))
+    -- Every whisper is checked just before it goes out: a guildmate the
+    -- roster or the party says isn't playing isn't whispered.
+    comm:SetOnlineCheck(function(name)
+        if client:IsInGroup() then
+            local members = client:GetGroupMembers()
+            local index
+            for index = 1, #members do
+                if addon.WhisperGate.SameName(members[index].name, name) then
+                    return members[index].online
+                end
+            end
+        end
+        local guild, _, normalizer = rosterController:QuietContext()
+        local live = guild ~= nil and rosterController:LiveMembers(normalizer)[normalizer:Key(name)] or nil
+        if live ~= nil then
+            return live.online == true
+        end
+        return nil
+    end)
     -- This install has logged in on this character: your own player on the
     -- Roster can offer it as an alt. Recorded once per session
     -- as soon as the roster knows the character (on a roster update or after
@@ -387,15 +424,28 @@ if clientProfile.supported then
                 roster:Rebuild(author, now, "local")
             end
         end,
+        onScanStarted = function()
+            -- Ranks may have changed since the last scan: read the flags again.
+            if officerAuthority ~= nil then
+                officerAuthority:Reset()
+            end
+            addon.scanTail.last.baseReads = addon.PerfCounters.Get("rankFlagReads")
+            addon.scanTail.last.baseSteps = addon.PerfCounters.Get("orphanSteps")
+            addon.scanTail.last.longestMs = 0
+        end,
         onScanFinished = function(_, result)
             -- Once on cards, the roster is the cards', and notes are
             -- requests.
             local roster = rosterCardsOf()
             if roster ~= nil and roster:Active() then
                 roster:Restore()
-                -- A scan is how a demotion or departure is seen.
-                adoptOrphans()
-                handleNotes()
+            end
+            -- A scan is how a demotion or departure is seen. Held back while
+            -- in combat or an instance. Before the official roster, only
+            -- cards that don't change the roster are adopted (adoptOrphans),
+            -- and notes wait (handleNotes).
+            if roster ~= nil then
+                addon.scanTail.run()
             end
             recordOwnCharacter()
             observeMembership()
@@ -2398,7 +2448,7 @@ if clientProfile.supported then
         elseif action == addon.LfgReach.END then
             local ended = message
             if message.t ~= addon.LfgProtocol.TYPE_END then
-                ended = addon.LfgProtocol.End()
+                ended = addon.LfgProtocol.End(nil, message.pi)
                 ended.g = message.g
             end
             comm:BroadcastGreater(ended)
@@ -2551,8 +2601,12 @@ if clientProfile.supported then
         if guild ~= nil and addon.LfgReach.CarriesGuild(message.t) then
             message.g = guild.name
         end
-        local ended = addon.LfgProtocol.TYPE_END
-        if lfgWaiting ~= nil and lfgWaiting.t == ended and message.t ~= ended then
+        -- An End, and a contact claim, go out first, ahead of what replaces
+        -- them (an End has the say over a claim).
+        local ended, claim = addon.LfgProtocol.TYPE_END, addon.LfgProtocol.TYPE_CONTACT
+        if lfgWaiting ~= nil and lfgWaiting.t ~= message.t and (lfgWaiting.t == ended
+            or lfgWaiting.t == claim and lfgEndFirst == nil)
+        then
             lfgEndFirst = lfgWaiting
         end
         lfgWaiting = message
@@ -2585,6 +2639,8 @@ if clientProfile.supported then
                     key = member.key,
                     chosen = lfgJoin.roleChoices[member.key],
                     name = string.match(member.name, "^[^%-]+") or member.name,
+                    -- Set for a member from another realm than the player's.
+                    realm = string.match(member.name, "%-(.+)$"),
                     fullName = member.name,
                     guid = member.guid,
                     classToken = member.classToken,
@@ -2620,7 +2676,21 @@ if clientProfile.supported then
             return roleCatalog:RolesFor(token)
         end)
     end
+    -- Whether the player speaks for their listing: solo, leading the
+    -- party, or its contact.
+    local function lfgLister()
+        if not client:IsInGroup() or client:IsGroupLeader() then
+            return true
+        end
+        local selfKey = rosterController:SelfKey()
+        return selfKey ~= nil and lfgTrigger:Contact() == selfKey
+    end
     local function announceListing()
+        -- Only the lister announces: a listing that's no longer the player's
+        -- (the lead went on) says nothing.
+        if not lfgLister() then
+            return
+        end
         -- Shared with partners or not: the player's setting, unless they
         -- chose with the tick.
         if lfgListing:IsActive() and lfgListing:Shared() == nil then
@@ -2637,9 +2707,12 @@ if clientProfile.supported then
     -- Ends the listing; `left` when the player left the party, so a
     -- guildmate still in it can take it over.
     local function endListing(left)
+        lfgJoin.leadHandoff:Cancel()
+        lfgTrigger:Release()
         if lfgListing:IsActive() then
+            local partyId = lfgListing:PartyId()
             lfgListing:End()
-            sendLfg(addon.LfgProtocol.End(left))
+            sendLfg(addon.LfgProtocol.End(left, partyId))
         end
         lfgJoin.requests:Clear()
         lfgJoin.runPicks = {}
@@ -2654,15 +2727,6 @@ if clientProfile.supported then
         refreshLfg()
     end
     lfgJoin.endListing = endListing
-    -- Whether the player speaks for their listing: solo, leading the
-    -- party, or its contact.
-    local function lfgLister()
-        if not client:IsInGroup() or client:IsGroupLeader() then
-            return true
-        end
-        local selfKey = rosterController:SelfKey()
-        return selfKey ~= nil and lfgTrigger:Contact() == selfKey
-    end
     -- A listing on the board by its lister's key, or the one they had when
     -- they left the party or logged off.
     local function lfgListingOf(key, now)
@@ -2675,12 +2739,18 @@ if clientProfile.supported then
     -- The player's party's listing on the board, by its contact or leader,
     -- when someone else lists it.
     lfgJoin.partyListing = function()
+        local now = client:Timestamp()
         local key = lfgTrigger:Contact()
-        if key == nil then
+        local listing = key and lfgBoard:Get(key, now) or nil
+        if listing == nil then
+            -- The contact withdrew once the party's leader listed it (a
+            -- linked guild's leader, say): the leader's listing is the
+            -- party's.
             local leader = lfgMembers()[1]
             key = leader and leader.isLeader and lfgKeyOf(leader)
+            listing = key and lfgBoard:Get(key, now) or nil
         end
-        return key and lfgBoard:Get(key, client:Timestamp()) or nil
+        return listing
     end
     -- What's kept for the player's listing while it lasts, fresh for each
     -- new listing: when keep-alive last checked (or it started), whether
@@ -2721,9 +2791,43 @@ if clientProfile.supported then
         local zone = client:GetZone()
         return { text = addon.LfgKeepAlive.Text(zone and zone.name, lfgListedFor()) }
     end
+    -- The party's lead went on and this listing is still the player's: it's
+    -- handed to the new leader (an lfg-lead whisper), and waits for their
+    -- listing. With nothing heard in LEAD_HANDOFF_SECONDS the player stays
+    -- on as the listing's contact until they do, so the party never drops
+    -- off the board.
+    lfgJoin.startLeadHandoff = function()
+        local state = lfgListing:State()
+        if state == nil or lfgJoin.leadHandoff:Pending() ~= nil or not client:IsInGroup() then
+            return
+        end
+        local serial = lfgJoin.leadHandoff:Begin(state.partyId, client:Timestamp() or 0)
+        local leader = lfgMembers()[1]
+        local fields = addon.LfgLeadHandoff.Message(state)
+        if fields ~= nil and leader ~= nil and leader.isLeader and not leader.isPlayer and leader.inGuild == true then
+            comm:WhisperLfg(addon.LfgProtocol.Lead(fields), leader.fullName or leader.name)
+        end
+        client:After(addon.LfgLeadHandoff.LEAD_HANDOFF_SECONDS, function()
+            if lfgListing:IsActive() and lfgJoin.leadHandoff:Timeout(serial) then
+                lfgTrigger:Hold(rosterController:SelfKey())
+                lfgClaim()
+                announceListing()
+                if not lfgHeartbeat then
+                    lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgJoin.tick)
+                end
+            end
+        end)
+    end
     local function lfgTick()
         lfgHeartbeat = false
         if not lfgListing:IsActive() then
+            return
+        end
+        -- Listed, but no longer the lister, with no hand-off under way: a
+        -- missed lead change. It's handed on now, and says nothing meanwhile.
+        if not lfgLister() then
+            lfgJoin.startLeadHandoff()
+            lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgTick)
             return
         end
         -- The listing never runs out: now and then the leader is asked
@@ -2741,6 +2845,7 @@ if clientProfile.supported then
         announceListing()
         lfgHeartbeat = client:After(addon.LfgProtocol.HEARTBEAT_SECONDS, lfgTick)
     end
+    lfgJoin.tick = lfgTick
     -- A zone's level range (ZoneLevels): the game's (`game`, else the
     -- player's zone's), else the table's for the player's zone, else the
     -- party's levels ± ZoneLevels.MARGIN. `game` false (a chosen zone with
@@ -3055,6 +3160,50 @@ if clientProfile.supported then
             if not members[index].isPlayer and lfgKeyOf(members[index]) == key then
                 return members[index]
             end
+        end
+        return nil
+    end
+    -- Whether a listing (`message`) from `senderKey` contradicts the party
+    -- the player is in, as the game shows it at `now`. It does when it names
+    -- the player's party (the one they list, or one the board shows them
+    -- in), comes from someone other than its lister, and that someone isn't
+    -- in the party, or, claiming to lead it, isn't its leader. The reason
+    -- it's refused, or nil. A party the player isn't in is left to the
+    -- board's own check (Board:MayList).
+    function lfgJoin.partyContradicts(message, senderKey, now)
+        local partyId = message.pi
+        if partyId == nil or senderKey == nil or not client:IsInGroup() then
+            return nil
+        end
+        local members = lfgMembers()
+        local me, sender, leader
+        local index
+        for index = 1, #members do
+            local member = members[index]
+            if member.isPlayer then
+                me = member
+            elseif lfgKeyOf(member) == senderKey or keyOfSender(member.fullName or member.name) == senderKey then
+                -- By name too: a linked guild's member has no roster key.
+                sender = member
+            end
+            if member.isLeader == true then
+                leader = member
+            end
+        end
+        local entry = lfgBoard:Party(partyId, now)
+        local ours = lfgListing:IsActive() and lfgListing:PartyId() == partyId
+        if not ours and entry ~= nil and me ~= nil then
+            -- By name and realm: a namesake from another realm isn't us.
+            ours = lfgBoard:Lists(entry, rosterController:SelfKey() or lfgKeyOf(me), me.fullName or me.name)
+        end
+        if not ours or entry ~= nil and entry.id == senderKey then
+            return nil
+        end
+        if sender == nil then
+            return "not in the party it names"
+        end
+        if message.ct ~= true and leader ~= nil and leader ~= sender then
+            return "not the party's leader"
         end
         return nil
     end
@@ -3708,6 +3857,13 @@ if clientProfile.supported then
                     "; it ends when you enter one of its dungeons.")
             end
         end
+        -- Passing the party's lead: whether the game tells the add-on when it
+        -- changes, and which calls say who leads.
+        local leader = client:LeaderFacts()
+        client:Print("  Party-leader event (PARTY_LEADER_CHANGED): " .. (leader.event and "registered"
+            or "not registered; a lead change is only seen with the roster's") .. ".")
+        client:Print("  Leader calls: " .. (leader.calls[1] and table.concat(leader.calls, ", ")
+            or "none; the add-on can't tell who leads") .. ".")
         -- What went out and came in since login.
         local stats = lfgJoin.stats
         local now = client:Timestamp()
@@ -3886,7 +4042,9 @@ if clientProfile.supported then
             for index = 1, #relevant do
                 -- Kept while it's still there, unless it's now a partner's
                 -- (which never nudges).
-                if relevant[index].id == current.listing.id
+                -- (The same party, whoever lists it: the lead may have passed.)
+                if (relevant[index].id == current.listing.id
+                    or relevant[index].partyId ~= nil and relevant[index].partyId == current.listing.partyId)
                     and relevant[index].scope ~= addon.LfgReach.PARTNER
                 then
                     current.listing = relevant[index]
@@ -3916,7 +4074,11 @@ if clientProfile.supported then
             lfgJoin.nudges:Snooze(client:Timestamp())
         end
         lfgJoin.nudge = nil
-        comm:WhisperLfg(addon.LfgProtocol.Reply(reply, listing.instance), listing.sender)
+        -- To whoever lists the party now, looked up as it's sent: the lead
+        -- may have passed since it was nudged. The reply names the listing
+        -- instance that was nudged, which a takeover keeps.
+        local current = lfgBoard:Current(listing, client:Timestamp() or 0)
+        comm:WhisperLfg(addon.LfgProtocol.Reply(reply, listing.instance), current and current.sender or listing.sender)
         lfgRefresh()
     end
     -- Redraws the button (count, glow, drawer) and the board. New groups for
@@ -4032,7 +4194,8 @@ if clientProfile.supported then
             saved, reason = lfgListing:Update(purpose, note)
             lfgJoin.syncHolds()
         else
-            saved, reason = lfgListing:Start(purpose, note, client:Timestamp() or 0, inGroup)
+            saved, reason = lfgListing:Start(purpose, note, client:Timestamp() or 0, inGroup, nil, nil,
+                rosterController:SelfKey())
         end
         if not saved then
             return false, reason
@@ -4068,8 +4231,15 @@ if clientProfile.supported then
     -- the party's listing from the leader before.
     local function purposeOf(listing)
         if listing.kind == "dungeon" then
+            -- The dungeon's id came with the listing, else it's the
+            -- catalog's by exact name, else the purpose stays name-only.
+            local id = listing.dungeonId
+            if id == nil then
+                local found = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList()):Named(listing.purpose)
+                id = found and found.id or nil
+            end
             return { kind = "dungeon", dungeon = {
-                name = listing.purpose, minLevel = listing.minLevel, maxLevel = listing.maxLevel,
+                id = id, name = listing.purpose, minLevel = listing.minLevel, maxLevel = listing.maxLevel,
             } }
         elseif listing.kind == "questing" then
             return { kind = "questing", zone = listing.purpose, minLevel = listing.minLevel,
@@ -4081,6 +4251,128 @@ if clientProfile.supported then
                 maxLevel = listing.maxLevel }
         end
         return { kind = "raid" }
+    end
+    -- Takes a listing over exactly (LfgListing's TakeOver): `listing` is a
+    -- board listing, or a hand-off as one (LfgLeadHandoff's Listing). The
+    -- party keeps its ID, whether it's shared with partners, which listing
+    -- it is and when it was listed; a run keeps its chosen dungeon, and the
+    -- slots held for players logging over stay held. True when listed.
+    lfgJoin.takeOver = function(listing, now, selfKey)
+        -- A board listing shows the slots held for players logging over as
+        -- members marked holding.
+        local slots = listing.heldSlots
+        if slots == nil then
+            slots = {}
+            local index
+            for index = 1, #(listing.members or {}) do
+                local member = listing.members[index]
+                if member.holding then
+                    table.insert(slots, { name = member.name, role = member.role, classToken = member.classToken,
+                        level = member.level })
+                end
+            end
+        end
+        local state = { partyId = listing.partyId, purpose = purposeOf(listing), note = listing.note,
+            shared = listing.shared, guessed = listing.guessed, startedAt = listing.listedAt,
+            instance = listing.instance, heldSlots = slots, openRole = listing.openRole,
+            runAnswered = listing.runAnswered }
+        if listing.kind == "run" and listing.runChosen ~= nil then
+            local catalog = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
+            state.runChosen = addon.LfgRun.Covered(listing.runRange, catalog, listing.runChosen)
+        end
+        return lfgListing:TakeOver(state, now, selfKey)
+    end
+    -- The party's listing on the board, for a takeover that doesn't know who
+    -- led before: by the party ID a hand-off named, else the listing whose
+    -- lister is in the player's party with the same members.
+    lfgJoin.partyEntry = function(now)
+        if not client:IsInGroup() then
+            return nil
+        end
+        local names, others = {}, {}
+        local members = lfgMembers()
+        local index
+        for index = 1, #members do
+            table.insert(names, members[index].name)
+            if not members[index].isPlayer then
+                table.insert(others, members[index].name)
+            end
+        end
+        local pending = lfgJoin.pendingLead
+        return addon.LfgLeadHandoff.FindParty(lfgBoard:Listings(now), { partyId = pending and pending.listing.partyId,
+            names = names, others = others })
+    end
+    -- A hand-off that came before the trigger knew the player leads (kept
+    -- LEAD_HANDOFF_SECONDS), as a board listing, or nil.
+    lfgJoin.heldHandoff = function(now)
+        local pending = lfgJoin.pendingLead
+        if pending ~= nil and now - pending.at > addon.LfgLeadHandoff.LEAD_HANDOFF_SECONDS then
+            lfgJoin.pendingLead = nil
+            pending = nil
+        end
+        return pending and pending.listing or nil
+    end
+    -- A listing was heard from `sender` (their key `senderKey`): the party's
+    -- current leader listing the party this player listed (or handed on, or
+    -- is the contact for) under its ID. The player withdraws, so there's one
+    -- card. An older add-on's listing names no party ID: the party's leader
+    -- listing it while a hand-off is under way counts.
+    lfgJoin.heardListing = function(message, senderKey, sender, now)
+        if not lfgListing:IsActive() or message.ct == true or senderKey == rosterController:SelfKey() then
+            return
+        end
+        local partyId = lfgListing:PartyId()
+        local mine = message.pi ~= nil and message.pi == partyId
+        local pending = lfgJoin.leadHandoff:Pending()
+        if not mine and message.pi == nil and pending ~= nil then
+            local leader = lfgMembers()[1]
+            mine = leader ~= nil and leader.isLeader == true and not leader.isPlayer and lfgKeyOf(leader) == senderKey
+        end
+        -- The party's leader keeps its listing; one still the player's after
+        -- the lead went on (handed on, kept as contact, or the change
+        -- missed) is withdrawn.
+        if not mine or not client:IsInGroup() or client:IsGroupLeader() then
+            return
+        end
+        lfgJoin.leadHandoff:Heard(partyId, senderKey, sender, now)
+        lfgTrigger:Release(true)
+        lfgJoin.endListing()
+    end
+    -- An lfg-lead came from `sender` (their key `senderKey`): the old leader
+    -- passes the party's listing. It's taken over only from a member of the
+    -- player's own party, while the player leads it; one that comes before
+    -- the add-on sees the lead change waits for it.
+    lfgJoin.onLead = function(message, senderKey)
+        local state = addon.LfgLeadHandoff.State(message)
+        if state == nil or not client:IsInGroup() then
+            return
+        end
+        local fromParty = false
+        local members = lfgMembers()
+        local index
+        for index = 1, #members do
+            if not members[index].isPlayer and lfgKeyOf(members[index]) == senderKey then
+                fromParty = true
+            end
+        end
+        local leading = client:IsGroupLeader()
+        local ok = addon.LfgLeadHandoff.Accept({ fromParty = fromParty, leading = leading,
+            listedAs = lfgListing:PartyId(), partyId = state.partyId })
+        if not ok and fromParty and leading and lfgListing:PartyId() == state.partyId then
+            -- The roster update got here first and inferred the takeover:
+            -- the hand-off only fills in what that couldn't know.
+            if lfgListing:Restore(state) then
+                announceListing()
+            end
+            return
+        end
+        if not ok and not (fromParty and not leading and not lfgListing:IsActive()) then
+            return
+        end
+        lfgJoin.pendingLead = { listing = addon.LfgLeadHandoff.Listing(state), at = client:Timestamp() or 0 }
+        if ok then
+            lfgOnParty()
+        end
     end
     -- The dungeon the player is in, from the dungeon list, or nil; and
     -- where it was read: "instance" (the best guess: the instance's name,
@@ -4240,6 +4532,10 @@ if clientProfile.supported then
             listingOf = function(key)
                 return lfgListingOf(key, now)
             end,
+            partyListing = function()
+                return lfgJoin.partyEntry(now)
+            end,
+            handoff = lfgJoin.heldHandoff(now),
             size = size,
             guildmates = guildmates,
             outsiders = outsiders,
@@ -4262,27 +4558,29 @@ if clientProfile.supported then
                 -- Auto-list is on: listed for what it looks like it's for.
                 local purpose = lfgGuess()
                 if purpose ~= nil then
-                    lfgListing:Start(purpose, nil, now, true, true)
+                    lfgListing:Start(purpose, nil, now, true, true, nil, selfKey)
                 end
             elseif action.action == addon.LfgTrigger.REMIND then
                 rosterController:Print("Your party wasn't listed on the Guild LFG Board: your LFG button is " ..
                     "hidden. Type " .. addon.Identity.slashCommand .. " lfg to list it.")
             elseif action.action == addon.LfgTrigger.TAKE_OVER then
-                if lfgListing:Start(purposeOf(action.listing), action.listing.note, now, true)
-                    and action.listing.runChosen ~= nil
-                then
-                    -- The run's chosen dungeon stays chosen.
-                    local catalog = addon.DungeonCatalog.For(clientProfile.id, client:GetDungeonList())
-                    local chosen = addon.LfgRun.Covered(action.listing.runRange, catalog, action.listing.runChosen)
-                    if chosen ~= nil then
-                        lfgListing:ChooseRun(chosen)
-                    end
-                end
+                -- Exactly as it was: the party's ID, whether it's shared with
+                -- partners, which listing it is, when it was listed, the
+                -- run's chosen dungeon and the slots held.
+                lfgJoin.takeOver(action.listing, now, selfKey)
                 -- Never more open than the old listing showed: a party that
                 -- shrank (a finished run, say) stays as it was listed until
                 -- someone says Yes to filling the slot.
                 local members, held = lfgMembers(), {}
-                if action.listing.kind ~= "raid" and #(action.listing.members or {}) > #members then
+                -- (Slots held for players logging over aren't party members.)
+                local shown = {}
+                local shownIndex
+                for shownIndex = 1, #(action.listing.members or {}) do
+                    if not action.listing.members[shownIndex].holding then
+                        table.insert(shown, action.listing.members[shownIndex])
+                    end
+                end
+                if action.listing.kind ~= "raid" and #shown > #members then
                     -- Who's still here keeps their isPlayer (a contact's
                     -- listing says so); whoever left has none. Whoever
                     -- leads now goes first, so the board names them as
@@ -4292,10 +4590,13 @@ if clientProfile.supported then
                     for index = 1, #members do
                         isPlayer[members[index].name] = members[index].isPlayer
                     end
-                    for index = 1, #action.listing.members do
-                        local member = action.listing.members[index]
+                    for index = 1, #shown do
+                        local member = shown[index]
+                        -- A member shown bare is from the old lister's realm,
+                        -- which may not be this player's: keep it named.
                         local entry = { name = member.name, classToken = member.classToken,
-                            level = member.level, role = member.role, isPlayer = isPlayer[member.name] }
+                            level = member.level, role = member.role, isPlayer = isPlayer[member.name],
+                            realm = member.realm or string.match(action.listing.id or "", "%-([^%-]+)$") }
                         table.insert(held, members[1] ~= nil and member.name == members[1].name and 1
                             or #held + 1, entry)
                     end
@@ -4321,18 +4622,27 @@ if clientProfile.supported then
                         " lfg to fill the empty slot on the Guild LFG Board.")
                 end
             elseif action.action == addon.LfgTrigger.HAND_OFF then
-                -- The new leader takes it over from the board, so it ends a
-                -- little later: after the latest hand-off only.
-                lfgJoin.handOffs = (lfgJoin.handOffs or 0) + 1
-                local handOff = lfgJoin.handOffs
-                client:After(LFG_HAND_OFF_SECONDS, function()
-                    if handOff == lfgJoin.handOffs and lfgListing:IsActive() and not lfgLister() then
-                        endListing()
-                    end
-                end)
+                -- The new leader is handed the listing and lists it under
+                -- the same party ID; this one withdraws once that's heard, or
+                -- stays on as contact until it is.
+                lfgJoin.startLeadHandoff()
             end
         end
         lfgJoin.taken = nil
+        -- A hand-off is taken (or not wanted) by now.
+        if lfgListing:IsActive() then
+            lfgJoin.pendingLead = nil
+        end
+        -- A hand-off kept for later belongs to the party it came for: leaving
+        -- it drops the snapshot, so a group led next never takes it up.
+        if not inGroup then
+            lfgJoin.pendingLead = nil
+        end
+        -- Leading again: nothing is handed on.
+        if inGroup and client:IsGroupLeader() and lfgJoin.leadHandoff:Pending() ~= nil then
+            lfgJoin.leadHandoff:Cancel()
+            lfgTrigger:Release()
+        end
         if lfgListing:IsActive() and lfgLister() then
             -- Grown past five (a raid that filled up): only a raid listing
             -- can say so.
@@ -4397,7 +4707,8 @@ if clientProfile.supported then
         lfgTrigger:Claim(rosterController:SelfKey())
         local leader = lfgMembers()[1]
         if client:IsInGroup() and leader ~= nil and leader.isPlayer == false then
-            comm:BroadcastLfg(addon.LfgProtocol.Contact(leader.fullName or leader.name))
+            -- Through the listings' sender, so linked guilds hear it too.
+            sendLfg(addon.LfgProtocol.Contact(leader.fullName or leader.name))
         end
         lfgRefresh()
     end
@@ -4486,11 +4797,27 @@ if clientProfile.supported then
         local message = addon.LfgProtocol.Ask(role, client:GetPlayerLevel(), client:GetPlayerClass(),
             guild and guild.name or nil, dungeon)
         if comm:WhisperLfg(message, listing.sender) then
-            lfgBoard:Ask(listing.id, role, client:Timestamp() or 0)
+            lfgBoard:Ask(listing.id, role, client:Timestamp() or 0, dungeon)
         else
             rosterController:Print("Couldn't ask to join " .. listing.leader .. "'s group. Try whispering them.")
         end
         lfgRefresh()
+    end
+    -- The old leader answered a stray ask "moved": the party's lister now is
+    -- `message.to`. The pending request goes on with them, and the ask is
+    -- sent to them (the Ask button stays pending meanwhile).
+    lfgJoin.onMoved = function(message, senderKey)
+        local toKey = keyOfSender(message.to)
+        if toKey == nil or toKey == rosterController:SelfKey() then
+            return
+        end
+        local request = lfgBoard:OnMoved(senderKey, toKey)
+        if request == nil then
+            return
+        end
+        local guild = client:GetGuildIdentity()
+        comm:WhisperLfg(addon.LfgProtocol.Ask(request.role, client:GetPlayerLevel(), client:GetPlayerClass(),
+            guild and guild.name or nil, request.dungeon), message.to)
     end
     -- The leader's answers: Invite sends the game's party invite (the
     -- add-on never invites by itself) and tells the asker; Decline tells
@@ -5070,7 +5397,21 @@ if clientProfile.supported then
         end
         heard()
         if message.t == addon.LfgProtocol.TYPE_LISTING then
+            -- One that takes a party's ID from it is dropped quietly (the
+            -- probe counts it): claimed by someone the game's party, or the
+            -- party's listing, doesn't show in it.
+            local refused = lfgJoin.partyContradicts(message, senderKey, now)
+            if refused == nil and message.pi ~= nil and not lfgBoard:MayList(message.pi, senderKey, sender, now) then
+                refused = "not in the party it names"
+            end
+            if refused ~= nil then
+                stats.ignored[refused] = (stats.ignored[refused] or 0) + 1
+                return
+            end
             lfgBoard:OnListing(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
+            lfgJoin.heardListing(message, senderKey, sender, now)
+        elseif message.t == addon.LfgProtocol.TYPE_LEAD then
+            lfgJoin.onLead(message, senderKey)
         elseif message.t == addon.LfgProtocol.TYPE_PARTY then
             lfgBoard:OnParty(message, senderKey, sender, client:Timestamp() or 0, scope, guild)
         elseif message.t == addon.LfgProtocol.TYPE_CONTACT or message.t == addon.LfgProtocol.TYPE_SLOT then
@@ -5084,7 +5425,10 @@ if clientProfile.supported then
                     inParty = true
                 end
             end
-            if not inParty then
+            -- The party's leader has no contact to choose: a claim that came
+            -- over the Fellowship's channel from a guild we're linked with
+            -- isn't about its own listing.
+            if not inParty or message.t == addon.LfgProtocol.TYPE_CONTACT and client:IsGroupLeader() then
                 return
             end
             if message.t == addon.LfgProtocol.TYPE_SLOT then
@@ -5095,15 +5439,26 @@ if clientProfile.supported then
                 endListing()
             end
         elseif message.t == addon.LfgProtocol.TYPE_ASK then
-            -- Only a listing that takes asks hears them: led by the player,
-            -- with the LFG button shown, and asked by a guildmate, a linked
-            -- guild's player, or, while it's shared, a connected partner's
-            -- (LfgReach.Asker; the toast names a partner's guild). A new one
-            -- opens the drawer.
+            -- Only a listing that takes asks hears them: the player's own
+            -- (solo, leading, or its contact: the same rule that lets them
+            -- announce it, lfgLister), with the LFG button shown, and asked
+            -- by a guildmate, a linked guild's player, or, while it's shared,
+            -- a connected partner's (LfgReach.Asker; the toast names a
+            -- partner's guild). A new one opens the drawer. A contact who
+            -- can't invite is told so by lfgJoin.invite, and the request
+            -- stays.
             local _, partition = rosterController:QuietContext()
-            if not lfgListing:IsActive() or not (not client:IsInGroup() or client:IsGroupLeader())
+            if not lfgListing:IsActive() or not lfgLister()
                 or partition == nil or settings:Get("lfgButton") ~= true
             then
+                -- The lead was passed on: the asker is told where the party
+                -- went (only ours, or a linked guild's player: a stray ask).
+                local moved = lfgJoin.leadHandoff:Moved(now)
+                if moved ~= nil and moved.key ~= senderKey and partition ~= nil
+                    and (partition:IsInGuild(senderKey) or lfgJoin.linkedMember(senderKey))
+                then
+                    comm:WhisperLfg(addon.LfgProtocol.Answer(addon.LfgProtocol.MOVED, moved.sender), sender)
+                end
                 return
             end
             local inGuild = partition:IsInGuild(senderKey)
@@ -5251,6 +5606,8 @@ if clientProfile.supported then
                     end
                 end
             end
+        elseif message.t == addon.LfgProtocol.TYPE_ANSWER and message.a == addon.LfgProtocol.MOVED then
+            lfgJoin.onMoved(message, senderKey)
         elseif message.t == addon.LfgProtocol.TYPE_ANSWER then
             lfgBoard:OnAnswer(senderKey, message.a)
         elseif message.t == addon.LfgProtocol.TYPE_AVAILABLE then
@@ -5262,7 +5619,7 @@ if clientProfile.supported then
         elseif message.t == addon.LfgProtocol.TYPE_AVAILABLE_END then
             lfgJoin.heardAvailable:OnEnd(senderKey)
         else
-            lfgBoard:OnEnd(senderKey, message.lf == true)
+            lfgBoard:OnEnd(senderKey, message.lf == true, message.pi)
         end
         refreshLfg()
     end
@@ -5330,15 +5687,20 @@ if clientProfile.supported then
     officerAuthority = addon.OfficerAuthority.Create({
         -- Only our own guild's ranks are judged by our guild's rank flags;
         -- another linked guild's characters by their guild's word.
-        rankOf = function(key)
-            local guild, partition = rosterController:QuietContext()
+        rankOf = function(key, context)
+            local guild, partition
+            if context ~= nil then
+                guild, partition = context.guild, context.partition
+            else
+                guild, partition = rosterController:QuietContext()
+            end
             if guild == nil or not partition:IsInGuild(key) or partition:GuildOf(key) ~= guild.name then
                 return nil
             end
             return partition:GetCharacter(key).rank
         end,
-        rankCanViewOfficerNotes = function(rank)
-            return comm:RankCanViewOfficerNotes(rank)
+        rankFlags = function(rank)
+            return comm:RankFlags(rank)
         end,
         elsewhere = function(key)
             return addon.fellowship.network ~= nil and addon.fellowship.network:IsOfficerElsewhere(key)
@@ -6526,21 +6888,15 @@ if clientProfile.supported then
         end)
         return officers
     end
-    -- Guild log messages go to the add-on officer channel. Officers whose
-    -- rank can't listen to officer chat are whispered too, and every
-    -- officer online is when this character's rank can't speak in it (or
-    -- it can't be sent): the add-on's officer rule (viewing officer notes)
-    -- and officer chat are separate rank permissions. `live` sends them
-    -- live, as the probe's answers are.
+    -- Officer-only messages go to the add-on officer channel and nowhere
+    -- else, never whispered (whispering every officer was a flood, and a
+    -- rank that can't listen isn't an officer now). A character whose rank
+    -- can't speak in officer chat sends none; it still receives. `live`
+    -- sends them live, as the probe's answers are.
     local function sendToOfficers(message, live)
         local canSpeak = comm:RankHasFlag(client:GetPlayerGuildRankIndex(), addon.Comm.OFFICER_CHAT_SPEAK_FLAG)
-        local sent = canSpeak ~= false and comm:SendOfficers(message, live)
-        local officers = onlineOfficers()
-        local index
-        for index = 1, #officers do
-            if not sent or comm:RankHasFlag(officers[index].rank, addon.Comm.OFFICER_CHAT_LISTEN_FLAG) == false then
-                comm:Whisper(message, officers[index].name, live)
-            end
+        if canSpeak ~= false then
+            comm:SendOfficers(message, live)
         end
     end
     -- Guild Log entries this officer's add-on just recorded, as
@@ -6655,8 +7011,8 @@ if clientProfile.supported then
         end
         local id, sent = guildLogSync:Ping()
         if not sent then
-            rosterController:Print("The officer channel couldn't be sent from here; guild log entries are" ..
-                " whispered to each officer online instead.")
+            rosterController:Print("The officer channel couldn't be sent from here: this rank can't speak in" ..
+                " officer chat, so officer-only data isn't sent (and never whispered).")
             return
         end
         rosterController:Print("Pinged the officer channel; answers in a few seconds.")
@@ -6744,7 +7100,7 @@ if clientProfile.supported then
         " requests; probe channel: how many messages the linked guilds' Fellowship channel takes;" ..
         " probe greater: how many the Greater Fellowship's public channel takes;" ..
         " probe log: the" ..
-        " guild event log; probe officer: the officer channel; probe ready: the Ready flags on the game's" ..
+        " guild event log; probe officer: the officer channel; probe whispers: what the add-on whispered, held back and hid since login; probe ranks: each rank's officer flags and who counts as an officer; probe ready: the Ready flags on the game's" ..
         " guild roster; officers; probe player <name or" ..
         " alias>: a player's alias, links and Discord, with who" ..
         " set each and when, and its logged changes; probe greet: your greet weight and how long it holds your" ..
@@ -6765,7 +7121,7 @@ if clientProfile.supported then
                 if what == "" then
                     client:Print("  Also: " .. addon.Identity.slashCommand ..
                         " probe sync, probe channel, probe greater, probe log," ..
-                        " probe officer, probe ready, probe player <name>, probe greet, probe realm," ..
+                        " probe officer, probe ranks, probe whispers, probe ready, probe player <name>, probe greet, probe realm," ..
                         " probe lfg, probe menu or probe discord.")
                 end
                 return
@@ -6842,6 +7198,45 @@ if clientProfile.supported then
                 probeOfficerChannel()
                 return
             end
+            if what == "whispers" then
+                rosterController:Print("Whisper probe:")
+                local lines = comm:WhisperProbeLines()
+                local index
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
+                return
+            end
+            if what == "ranks" then
+                local online = {}
+                local guild, _, normalizer = rosterController:QuietContext()
+                if guild ~= nil then
+                    local selfKey = rosterController:SelfKey()
+                    local key, member
+                    for key, member in pairs(rosterController:LiveMembers(normalizer)) do
+                        if member.online and key ~= selfKey then
+                            table.insert(online, { name = member.name, rank = member.rankIndex })
+                        end
+                    end
+                end
+                rosterController:Print("Officer ranks probe:")
+                local lines = addon.OfficerAuthority.ProbeLines(officerAuthority, {
+                    selfRank = client:GetPlayerGuildRankIndex(),
+                    rankNames = client:GetGuildRankNames() or {},
+                    online = online,
+                    lastScan = {
+                        flagReads = addon.PerfCounters.Get("rankFlagReads") - addon.scanTail.last.baseReads,
+                        steps = addon.PerfCounters.Get("orphanSteps") - addon.scanTail.last.baseSteps,
+                        longestMs = addon.scanTail.last.longestMs,
+                        held = addon.scanTail.held,
+                    },
+                })
+                local index
+                for index = 1, #lines do
+                    client:Print("  " .. lines[index])
+                end
+                return
+            end
             if what == "ready" then
                 probeReady()
                 return
@@ -6909,6 +7304,7 @@ if clientProfile.supported then
                     addon.Identity.slashCommand .. " probe greater, " ..
                     addon.Identity.slashCommand .. " probe log, " ..
                     addon.Identity.slashCommand .. " probe officer, " .. addon.Identity.slashCommand ..
+                    " probe ranks, " .. addon.Identity.slashCommand .. " probe whispers, " .. addon.Identity.slashCommand ..
                     " probe ready, " ..
                     addon.Identity.slashCommand .. " probe player <name>, " ..
                     addon.Identity.slashCommand .. " probe greet, " ..
@@ -7020,43 +7416,147 @@ if clientProfile.supported then
     -- asking this new officer once.
     local adoptPrompt = addon.AdoptPrompt.Create(client)
     addon.adoptPrompt = adoptPrompt
+    -- Adoption and note handling wait out combat and instances (a scan
+    -- tail in the middle of a dungeon run was costly): held back, they are
+    -- marked pending and run once, when combat ends or the player leaves
+    -- the instance.
+    do
+    local function scanTailBlock()
+        if comm:IsBusy() then
+            return "combat"
+        elseif client:IsInInstance() then
+            return "instance"
+        end
+        return nil
+    end
+    local function holdScanTail()
+        local why = scanTailBlock()
+        if why == nil then
+            return false
+        end
+        if addon.scanTail.held == nil then
+            addon.PerfCounters.Bump("tailsDeferred")
+        end
+        addon.scanTail.held = why
+        addon.scanTail.last.held = why
+        return true
+    end
+    addon.scanTail.hold = holdScanTail
+    -- What the last finished scan's tail cost, for `/agf probe ranks`.
+    local function trackedPerf()
+        return {
+            Bump = addon.PerfCounters.Bump,
+            Max = function(name, value)
+                addon.PerfCounters.Max(name, value)
+                if name == "longestStepMs" and type(value) == "number" and value > addon.scanTail.last.longestMs then
+                    addon.scanTail.last.longestMs = value
+                end
+            end,
+        }
+    end
+    -- One pass over the held cards: the guild's context worked out once,
+    -- stepped inside the sync worker's frame budget.
+    -- `skipRoster`: before the guild's official roster exists, only cards
+    -- that don't change the roster are adopted; the others wait for it.
+    local function adoptionPass(skipRoster)
+        local guild, partition = rosterController:QuietContext()
+        local context = guild ~= nil and { guild = guild, partition = partition } or nil
+        return {
+            skipRoster = skipRoster == true,
+            isOfficer = function(key)
+                return officerAuthority:IsOfficer(key, context)
+            end,
+            checkpoint = cardSync:checkpointer(),
+            nowMs = function()
+                return client:PreciseMilliseconds()
+            end,
+            perf = trackedPerf(),
+        }
+    end
+    local adoptQueued = false
     adoptOrphans = function()
+        if holdScanTail() then
+            return
+        end
         local roster = rosterCardsOf()
         local selfKey, now = rosterController:SelfKey(), client:Timestamp()
         if roster == nil or not cardSync.caughtUp or selfKey == nil or now == nil
-            or not officerAuthority:IsOfficer(selfKey) or not roster:Active()
+            or not officerAuthority:IsOfficer(selfKey) or adoptQueued
         then
             return
         end
-        local orphans = cardRules:Orphans(roster.store)
-        if orphans[1] == nil then
-            return
-        end
-        local function adopt()
-            local current = rosterCardsOf()
-            local at = client:Timestamp()
-            if current == nil or at == nil then
+        adoptQueued = true
+        -- Both checks run as background steps; adoption starts after both.
+        cardSync:Queue(function()
+            adoptQueued = false
+            -- Combat or an instance began while it waited its turn: held
+            -- again, to run once the player is out.
+            if holdScanTail() then
                 return
             end
-            local cards = cardRules:Adopt(current.store, selfKey, at)
-            if cards[1] ~= nil then
-                cardSync:Publish(cards)
-                current:Restore()
-                rosterController:Invalidate()
-                rosterController:Print("Adopted " .. #cards .. " guild sync card" .. (#cards == 1 and "" or "s") ..
-                    " from former officers.")
+            local current = rosterCardsOf()
+            if current == nil then
+                return
             end
+            local skipRoster = not current:Active()
+            local orphans = cardRules:Orphans(current.store, adoptionPass(skipRoster))
+            if orphans[1] == nil then
+                return
+            end
+            local live = cardRules:HasLiveOfficerCards(current.store, adoptionPass())
+            local function adopt()
+                local latest = rosterCardsOf()
+                local at = client:Timestamp()
+                if latest == nil or at == nil then
+                    return
+                end
+                local cards = cardRules:Adopt(latest.store, selfKey, at, adoptionPass(not latest:Active()))
+                if cards[1] ~= nil then
+                    cardSync:Publish(cards)
+                    if latest:Active() then
+                        latest:Restore()
+                    end
+                    rosterController:Invalidate()
+                    rosterController:Print("Adopted " .. #cards .. " guild sync card" .. (#cards == 1 and "" or "s")
+                        .. " from former officers.")
+                end
+            end
+            if live then
+                adopt()
+            elseif not current.partition:AdoptionAsked(selfKey) and adoptPrompt:Ask(#orphans, adopt) then
+                -- Asked once: only when the question could show.
+                current.partition:MarkAdoptionAsked(selfKey)
+            end
+        end)
+    end
+    addon.scanTail.run = function()
+        addon.scanTail.last.held = nil
+        adoptOrphans()
+        handleNotes()
+    end
+    -- Combat ended, or an instance was left: the held run goes, once.
+    addon.scanTail.resume = function()
+        if addon.scanTail.held == nil then
+            return
         end
-        if cardRules:HasLiveOfficerCards(roster.store) then
-            adopt()
-        elseif not roster.partition:AdoptionAsked(selfKey) and adoptPrompt:Ask(#orphans, adopt) then
-            -- Asked once: only when the question could show.
-            roster.partition:MarkAdoptionAsked(selfKey)
+        local why = scanTailBlock()
+        if why ~= nil then
+            addon.scanTail.held = why
+            addon.scanTail.last.held = why
+            return
         end
+        addon.scanTail.held = nil
+        addon.scanTail.last.held = nil
+        adoptOrphans()
+        handleNotes()
+    end
     end
     -- An officer's add-on makes every new request in the guild's notes
     -- official, as for add-on requests: after catching up, on cards.
     handleNotes = function()
+        if addon.scanTail.hold() then
+            return
+        end
         local roster = rosterCardsOf()
         local selfKey, now = rosterController:SelfKey(), client:Timestamp()
         if roster == nil or not cardSync.caughtUp or selfKey == nil or now == nil
@@ -9483,8 +9983,14 @@ if clientProfile.supported then
             rosterBurst.open = false
         end
     end
+    -- A rank's permissions changed: ask the rank flags again.
+    client:ObserveGuildRanks(function()
+        officerAuthority:Reset()
+    end)
     client:ObserveGuildRoster(function()
         addon.PerfCounters.Bump("rosterUpdates")
+        -- Ranks may have changed: ask the rank flags again.
+        officerAuthority:Reset()
         rosterController:OnRosterUpdate()
         seedGreet()
         -- Online changes reach the other linked guilds.
@@ -9981,7 +10487,10 @@ if clientProfile.supported then
         end
         local index
         for index = 1, #(targets or {}) do
-            if not comm:Whisper(near, targets[index]) then
+            -- Someone known to be offline is skipped; only a whisper that
+            -- couldn't be sent counts as a failure.
+            local sent, why = comm:Whisper(near, targets[index], false, { feature = "near location" })
+            if not sent and why ~= "offline" then
                 locationScheduler:WhisperFailed()
                 return
             end
@@ -10079,9 +10588,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             and message.t ~= addon.LfgProtocol.TYPE_REPLY and message.t ~= addon.LfgProtocol.TYPE_PARTNERS
             and message.t ~= addon.LfgProtocol.TYPE_INVITE and message.t ~= addon.LfgProtocol.TYPE_INVITE_ANSWER
             and message.t ~= addon.LfgProtocol.TYPE_HOLD and message.t ~= addon.LfgProtocol.TYPE_RELEASE
+            and message.t ~= addon.LfgProtocol.TYPE_LEAD
         then
-            -- Asks, answers, roles, replies, invites and handed-over partner
-            -- groups are only ever whispered.
+            -- Asks, answers, roles, replies, invites, lead hand-offs and
+            -- handed-over partner groups are only ever whispered.
             onLfgMessage(message, sender, prefix)
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender)
@@ -10098,14 +10608,18 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
             or message.t == addon.LfgProtocol.TYPE_ROLE or message.t == addon.LfgProtocol.TYPE_REPLY
             or message.t == addon.LfgProtocol.TYPE_INVITE or message.t == addon.LfgProtocol.TYPE_INVITE_ANSWER
             or message.t == addon.LfgProtocol.TYPE_HOLD or message.t == addon.LfgProtocol.TYPE_RELEASE
+            or message.t == addon.LfgProtocol.TYPE_LEAD
         then
             onLfgMessage(message, sender, prefix)
         elseif message.t == addon.LfgProtocol.TYPE_PARTNERS then
             lfgJoin.onHandoff(message, sender)
         elseif addon.CardSync.IsMessage(message) then
-            -- Officers' cards whispered to an officer who can't hear the
-            -- officer channel.
-            cardSync:Receive(message, sender, true)
+            -- Officer-tier cards count only from an officer to an officer
+            -- (both by the officer rule): v1.4.0 officers whose rank can't
+            -- speak whisper them. From anyone else they're refused.
+            local senderKey = cardSync.keyOf(sender)
+            cardSync:Receive(message, sender, senderKey ~= nil and officerAuthority:IsOfficer(senderKey)
+                and cardSync.selfIsOfficer())
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
             onOfficerLogMessage(message, sender)
         end
@@ -10116,7 +10630,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif addon.GuildLogSync.TYPES[message.t] ~= nil then
             onOfficerLogMessage(message, sender)
         end
-    end, function(message, sender)
+    end, function(message, sender, _, verdict, facts)
         -- The Fellowship's channel: its cards, linked guilds' LFG listings,
         -- their ends and Playing parties, their members' locations, and the
         -- channel probe. Nothing while we aren't in one: anything heard
@@ -10134,16 +10648,22 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         elseif addon.LocationProtocol.TYPES[message.t] ~= nil then
             onLocationMessage(message, sender, addon.LfgReach.ROUTE_CHANNEL)
         elseif message.t == addon.FellowshipNetwork.TYPE_PROBE then
-            addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender))
+            addon.fellowship.network:Heard(message, addon.fellowship.sync.keyOf(sender), verdict, facts)
         end
-    end, function(message, sender)
+    end, function(message, sender, channelFacts)
         -- The Greater Fellowship's public channel: partners' shared
         -- listings and their ends, and other Fellowships' presences (and
         -- our own).
         if addon.LfgReach.IsGreater(message.t) then
             onLfgMessage(message, sender, addon.LfgReach.ROUTE_GREATER)
         else
-            addon.fellowship.greaterNetwork:Heard(message)
+            addon.fellowship.greaterNetwork:Heard(message, nil, channelFacts)
+        end
+    end, function(message, sender, _, verdict, facts)
+        -- Refused as not from the Fellowship's channel: only the probe
+        -- reports it.
+        if message.t == addon.FellowshipNetwork.TYPE_PROBE then
+            addon.fellowship.network:Refused(message, addon.fellowship.sync.keyOf(sender), verdict, facts)
         end
     end) then
         cardSync:Start()
@@ -10165,6 +10685,14 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         observeDiscordLine(message, sender, discordInfo)
     end)
     client:ObservePresence(function(kind, name)
+        -- Whispers wait for or skip whoever the game says isn't playing.
+        if kind == "notFound" then
+            comm:NotFound(name)
+        elseif kind == "offline" then
+            comm:MarkOffline(name)
+        elseif kind == "online" then
+            comm:MarkOnline(name)
+        end
         if kind == "join" or kind == "leave" then
             recordLiveMembership(kind, name)
         end
@@ -10202,6 +10730,10 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
         if not inCombat and shareLocationNow ~= nil then
             client:After(1, shareLocationNow)
         end
+        -- So does a scan's adoption and note handling.
+        if not inCombat then
+            addon.scanTail.resume()
+        end
     end)
     if busy then
         guildGreet:OnCombatChanged(true)
@@ -10210,6 +10742,7 @@ local lifecycle = addon.Lifecycle.Create(client, router, persistence, rosterCont
     -- Advertise prompts follow the player from zone to zone, and greet
     -- prompts close on entering an instance where greetings snooze.
     client:ObserveZone(function()
+        addon.scanTail.resume()
         guildRecruit:Refresh()
         guildGreet:OnSnoozeChanged()
         -- A guessed purpose follows the party into a dungeon; relevance and

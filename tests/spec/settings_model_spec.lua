@@ -653,6 +653,7 @@ test.test("officers change Slow mode; everyone else sees the guild's value read-
 
     -- Demoted: the value still shows, but can't be changed, and a line says why.
     world.officerRanks = { [0] = true }
+    fixtures.fire(world, "GUILD_ROSTER_UPDATE")
     test.assertTrue(addon.settings:IsShown("greetSlowMode"))
     test.assertEqual(5, addon.settings:Get("greetSlowMode"))
     local enabled, reason = addon.settings:IsEnabled("greetSlowMode")

@@ -102,9 +102,28 @@ local function newComm(world)
         function target:RegisterComm(prefix, handler)
             world.commHandlers[prefix] = handler
         end
-        function target:SendCommMessage(prefix, text, distribution, recipient, priority)
+        function target:SendCommMessage(prefix, text, distribution, recipient, priority, callbackFn, callbackArg)
             if distribution == "WHISPER" and world.whisperFails then
                 error("whispers aren't supported")
+            end
+            -- Each part that goes out reports its progress, as the
+            -- library does: at once, or, with `world.progressDelayed`,
+            -- when `world.flushProgress()` is called (a part waiting its
+            -- turn in the queue).
+            if type(callbackFn) == "function" then
+                local parts = world.commParts or 1
+                local function report()
+                    local part
+                    for part = 1, parts do
+                        callbackFn(callbackArg, math.floor(#text * part / parts), #text)
+                    end
+                end
+                if world.progressDelayed then
+                    world.pendingProgress = world.pendingProgress or {}
+                    table.insert(world.pendingProgress, report)
+                else
+                    report()
+                end
             end
             table.insert(world.sentMessages, {
                 prefix = prefix,
@@ -138,6 +157,15 @@ end
 local function installLibraries(world, environment, options)
     world.commHandlers = {}
     world.sentMessages = {}
+    -- Reports the progress of every part that was waiting its turn.
+    function world.flushProgress()
+        local pending = world.pendingProgress or {}
+        world.pendingProgress = {}
+        local index
+        for index = 1, #pending do
+            pending[index]()
+        end
+    end
     if options.libStub == false then
         return
     end
@@ -786,7 +814,27 @@ function Fixtures.deliver(channel)
                 end
             end
             if handler ~= nil then
+                local number
+                if message.distribution == "CHANNEL" then
+                    -- The game also raises the raw add-on message event,
+                    -- with the channel's number and name (unless
+                    -- `world.noChannelFacts`).
+                    local at
+                    for at = 1, 20 do
+                        if receiver.channels and receiver.channels[at] == message.channelName then
+                            number = at
+                        end
+                    end
+                    if not receiver.noChannelFacts then
+                        Fixtures.fire(receiver, "CHAT_MSG_ADDON", message.prefix, message.text, "CHANNEL", sender, "",
+                            0, number, message.channelName, 0)
+                    end
+                end
                 handler(message.prefix, message.text, message.distribution, sender)
+                if message.distribution == "CHANNEL" then
+                    -- A channel message is handled one frame later.
+                    Fixtures.runTimers(receiver, 0)
+                end
             end
         end
         delivered = delivered + 1

@@ -230,7 +230,7 @@ for profileIndex = 1, #fixtures.PROFILES do
         test.assertEqual(2, #storedEntries(tool))
     end)
 
-    test.test(profile .. " without officer chat, entries are whispered to each officer online", function()
+    test.test(profile .. " without officer chat, no rank is an officer and nothing is sent or whispered", function()
         local channel = fixtures.newChannel()
         local function noOfficerChat(world)
             world.officerChatRanks = {}
@@ -243,10 +243,10 @@ for profileIndex = 1, #fixtures.PROFILES do
         fixtures.fire(tool, "CHAT_MSG_SYSTEM", "Bolt has joined the guild.")
         settle(channel, 5)
 
-        test.assertEqual(1, #storedEntries(anvil))
+        test.assertEqual(0, #storedEntries(anvil))
         test.assertEqual(0, #storedEntries(hammer))
         test.assertEqual(0, sentOn(tool, "OFFICER"))
-        test.assertTrue(sentOn(tool, "WHISPER") >= 1)
+        test.assertEqual(0, sentOn(tool, "WHISPER"))
     end)
 
     test.test(profile .. " /agf probe officer shows who answered next to the officers online", function()
@@ -332,3 +332,114 @@ test.test("promotion ticks reach other officers live and through catch-up, never
         partition:GetCharacter("hammer-area52").rank = 2
         test.assertFalse(checksOf(anvil):IsTicked("hammer-area52", itemId), "a stale tick is ignored")
     end)
+
+-- The officer rule, in the composed add-on ----------------------------------------
+
+for profileIndex = 1, #fixtures.PROFILES do
+    local profile = fixtures.PROFILES[profileIndex]
+    local names = NAMES[profile]
+
+    test.test(profile .. " a member who can view officer notes but not listen never gets officer-only data",
+        function()
+            local channel = fixtures.newChannel()
+            local function hammerViewsNotes(world)
+                world.officerRanks = { [0] = true, [1] = true, [3] = true }
+                world.officerChatRanks = { [0] = true, [1] = true }
+            end
+            local tool = login(profile, channel, names[1], hammerViewsNotes)
+            local hammer = login(profile, channel, names[3], hammerViewsNotes)
+            settle(channel, 120)
+
+            fixtures.fire(tool, "CHAT_MSG_SYSTEM", "Bolt has joined the guild.")
+            settle(channel, 300)
+
+            test.assertEqual(1, #storedEntries(tool))
+            test.assertEqual(0, #storedEntries(hammer))
+            test.assertFalse(hammer.addon.officerAuthority:IsOfficer("hammer-area52"))
+            test.assertEqual(0, sentOn(tool, "WHISPER"))
+        end)
+
+    test.test(profile .. " a whispered officer-tier message counts only from an officer to an officer", function()
+        local channel = fixtures.newChannel()
+        local tool = login(profile, channel, names[1])
+        settle(channel, 120)
+        local heard = {}
+        local receive = tool.addon.cardSync.Receive
+        tool.addon.cardSync.Receive = function(self, message, sender, officerChannel)
+            table.insert(heard, { sender = sender, officer = officerChannel })
+            return receive(self, message, sender, officerChannel)
+        end
+        local serializer = tool.environment.LibStub.libs["AceSerializer-3.0"]
+        local text = serializer:Serialize({ v = tool.addon.CardSync.PROTOCOL, t = tool.addon.CardSync.TYPE_DIGEST,
+            tier = tool.addon.CardRules.OFFICER_TIER })
+        -- Hammer's rank can't view officer notes: not an officer.
+        tool.commHandlers.AGFSync("AGFSync", text, "WHISPER", names[3])
+        -- Anvil's rank is an officer rank: a v1.4.0 officer's whisper still counts.
+        tool.commHandlers.AGFSync("AGFSync", text, "WHISPER", names[2])
+        test.assertEqual(2, #heard)
+        test.assertFalse(heard[1].officer)
+        test.assertTrue(heard[2].officer)
+    end)
+
+    test.test(profile .. " /agf probe ranks prints every rank and who counts as an officer, sending nothing",
+        function()
+            local channel = fixtures.newChannel()
+            local function viewOnlyForRankTwo(world)
+                world.officerRanks = { [0] = true, [1] = true, [2] = true }
+                world.officerChatRanks = { [0] = true, [1] = true }
+            end
+            local tool = login(profile, channel, names[1], viewOnlyForRankTwo)
+            local anvil = login(profile, channel, names[2], viewOnlyForRankTwo)
+            settle(channel, 120)
+            local before = #tool.sentMessages
+
+            tool.messages = {}
+            fixtures.slash(tool, "probe ranks")
+            local printed = table.concat(tool.messages, "\n")
+
+            test.assertContains(printed, "This character: rank 1 Officer; view officer notes yes, listen to officer chat yes,"
+                .. " speak in officer chat yes.")
+            test.assertContains(printed, "Rank 2 Veteran: view officer notes yes, listen no, speak no; officer now no,"
+                .. " under v1.4.0 yes")
+            test.assertContains(printed, "Rank 4 Initiate: view officer notes no, listen no, speak no; officer now no,"
+                .. " under v1.4.0 no")
+            test.assertContains(printed, "Online members counted as officers: 1.")
+            test.assertContains(printed, "This version whispers officer data to nobody.")
+            test.assertFalse(string.find(printed, "Warning", 1, true) ~= nil)
+            test.assertEqual(before, #tool.sentMessages)
+            test.assertTrue(anvil ~= nil)
+        end)
+end
+
+test.test("probe ranks warns when every rank reports the same flags, and names who v1.4.0 whispered", function()
+    local addon = test.newAddon("Core/OfficerAuthority.lua")
+    local authority = addon.OfficerAuthority.Create({
+        rankOf = function()
+            return nil
+        end,
+        rankFlags = function(rank)
+            if rank == 2 then
+                return { view = true, listen = false, speak = false }
+            end
+            return { view = false, listen = false, speak = false }
+        end,
+    })
+    local same = addon.OfficerAuthority.Create({
+        rankOf = function()
+            return nil
+        end,
+        rankFlags = function()
+            return { view = false, listen = false, speak = false }
+        end,
+    })
+
+    local lines = addon.OfficerAuthority.ProbeLines(authority, {
+        selfRank = 1, rankNames = { "GM", "Officer", "Veteran" },
+        online = { { name = "Hammer", rank = 2 } },
+    })
+    test.assertContains(table.concat(lines, "\n"), "v1.4.0 would whisper officer data to: Hammer.")
+    test.assertFalse(string.find(table.concat(lines, "\n"), "Warning", 1, true) ~= nil)
+
+    lines = addon.OfficerAuthority.ProbeLines(same, { selfRank = 1, rankNames = { "GM", "Officer" }, online = {} })
+    test.assertContains(table.concat(lines, "\n"), "Warning: every rank reports the same flags")
+end)

@@ -1729,6 +1729,58 @@ local function registerWholeAddonTests(profile)
         test.assertEqual(1, sentOfType(sharer, "gm-hide"))
     end)
 
+    test.test(profile .. ": in the whole add-on, a scan's adoption and note handling wait out combat and instances",
+        function()
+            local channel = fixtures.newChannel()
+            local guild = fixtures.GUILDS[profile]
+            -- An officer, caught up, so adoption has work to queue.
+            local sharer = login(profile, channel, guild.members[1].name, { mapID = 1429, x = 0.25, y = 0.5 },
+                "WARRIOR")
+            local tail = sharer.addon.scanTail
+            local perf = sharer.addon.PerfCounters
+            local before = perf.Get("tailsDeferred")
+            local cardSync = sharer.addon.cardSync
+            cardSync.caughtUp = true
+            local queued = 0
+            local realQueue = cardSync.Queue
+            cardSync.Queue = function(self, job)
+                queued = queued + 1
+                return realQueue(self, job)
+            end
+
+            local inCombat = true
+            sharer.environment.InCombatLockdown = function()
+                return inCombat
+            end
+            tail.run()
+            tail.run()
+            test.assertEqual("combat", tail.held)
+            test.assertEqual(before + 1, perf.Get("tailsDeferred"), "one pending run however many scans finish")
+            test.assertEqual(0, queued, "no adoption work while held")
+
+            -- Combat ends inside an instance: still held until it's left.
+            sharer.inInstance = "party"
+            inCombat = false
+            fixtures.fire(sharer, "PLAYER_REGEN_ENABLED")
+            test.assertEqual("instance", tail.held)
+            test.assertEqual(0, queued)
+            sharer.inInstance = nil
+            fixtures.fire(sharer, "ZONE_CHANGED_NEW_AREA")
+            test.assertEqual(nil, tail.held)
+            test.assertEqual(before + 1, perf.Get("tailsDeferred"))
+            test.assertEqual(1, queued, "the held adoption ran once on leaving")
+            -- Another resume event doesn't run it again.
+            fixtures.fire(sharer, "PLAYER_REGEN_ENABLED")
+            fixtures.fire(sharer, "ZONE_CHANGED_NEW_AREA")
+            fixtures.runTimers(sharer, 1)
+            test.assertEqual(1, queued)
+
+            -- GUILD_RANKS_UPDATE clears the rank memo.
+            sharer.addon.officerAuthority.memo[7] = { view = true, listen = true }
+            fixtures.fire(sharer, "GUILD_RANKS_UPDATE")
+            test.assertEqual(nil, sharer.addon.officerAuthority.memo[7])
+        end)
+
     test.test(profile .. ": in the whole add-on, the location timer asks every 30 seconds, not every 5", function()
         local channel = fixtures.newChannel()
         local guild = fixtures.GUILDS[profile]
@@ -1846,6 +1898,10 @@ local function registerWholeAddonTests(profile)
                         end
                     end)
                 viewer.addon.LocationScheduler.NEAR_ENABLED = true
+                -- The roster shows the sharer online (a whisper to someone it shows
+                -- offline is held back).
+                viewer.guild.members[3].online = true
+                fixtures.fire(viewer, "GUILD_ROSTER_UPDATE")
                 local sharer = login(profile, channel, guild.members[3].name, { mapID = 1429, x = 0.25, y = 0.5 },
                     "MAGE")
                 deliver(channel)
@@ -1915,10 +1971,30 @@ local function registerWholeAddonTests(profile)
 
             test.assertTrue(viewer.addon.comm:Whisper({ t = "gm-near" }, "Stranger"))
             test.assertTrue(hidden("No player named 'Stranger' is currently playing."))
-            fixtures.runTimers(viewer, viewer.addon.Comm.WHISPER_ANSWER_SECONDS + 1)
+            fixtures.runTimers(viewer, viewer.addon.WhisperGate.WHISPER_ANSWER_SECONDS + 1)
             checked = 0
             test.assertFalse(hidden("No player named 'Stranger' is currently playing."))
             test.assertEqual(0, checked, "the whisper is long past")
+        end)
+
+    test.test(profile .. ": /agf probe whispers counts what was sent, held back and hidden, and shows a typed whisper's line",
+        function()
+            local channel = fixtures.newChannel()
+            local viewer = login(profile, channel, nil, { mapID = 1429, x = 0.5, y = 0.5 }, "WARRIOR")
+            local comm = viewer.addon.comm
+            test.assertTrue(comm:WhisperLfg({ t = "lfg-ask" }, "Stranger"))
+            fixtures.fire(viewer, "CHAT_MSG_SYSTEM", "No player named 'Stranger' is currently playing.")
+            fixtures.fire(viewer, "CHAT_MSG_SYSTEM", "No player named 'Typed' is currently playing.")
+            -- The game said Stranger isn't playing: they're held back now.
+            test.assertFalse(comm:WhisperLfg({ t = "lfg-ask" }, "Stranger"))
+
+            viewer.messages = {}
+            fixtures.slash(viewer, "probe whispers")
+            local printed = table.concat(viewer.messages, "\n")
+            test.assertContains(printed, "1 sent, 1 held back as offline, 0 dropped after an error, 0 parts purged")
+            test.assertContains(printed, "1 hidden, 1 shown")
+            test.assertContains(printed, "Hidden Stranger: without a realm, 0 s after our last part, whispered by lfg-ask.")
+            test.assertContains(printed, "Shown Typed: without a realm, not ours.")
         end)
 
     test.test(profile .. ": in the whole add-on, a party member gets no dot and others outside it are dimmed", function()
