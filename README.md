@@ -50,7 +50,7 @@ Everything the add-on shows is in one window. `/agf`, the minimap button, the ad
 - **Roster**: the guild's players, mains and alts (see [Using the roster](#using-the-roster)).
 - **Friends** (see [Friends](#friends)), **LFG** (the [Guild LFG Board](#guild-lfg-board)), **Greater Fellowship** (the [partner guilds](#the-greater-fellowship) you share the LFG Board with), **Greetings** (see [Editing greetings](#editing-greetings)) and **Recruitment** (see [The Recruitment page](#the-recruitment-page)).
 - **Note requests** (officers only, under **Officer**, once the guild has an official roster): guild notes whose requests were handled and need clearing (see [Guild notes as requests](#guild-notes-as-requests)).
-- **Rank management** (officers only, under **Officer**): who's due a promotion, every player's standing, and each rank's requirements (see [Promotions](#promotions)). Its sidebar button counts the players due.
+- **Rank management** (officers only, under **Officer**): who's due a promotion, every player's standing, and each rank's requirements (see [Promotions](#promotions)). Its sidebar button counts the players on its Due list (Ready, Match and Due).
 - **Guild Log** (officers only, under **Officer**): the guild's long-term record of joins, invites, leaves, kicks, promotions and demotions (see [Guild Log](#guild-log)).
 - **Settings** at the bottom (see [Settings](#settings)).
 - **Your character's name** under Settings: click it to open your own player on the Roster, at the **Characters** tab, even when a search or filter would hide your card. Your player's panel shows a **You** badge. Until the roster knows your character (after the first scan), the click does nothing and its tooltip says why.
@@ -494,7 +494,7 @@ The **Due** tab (Rank management opens on it) lists the players whose time requi
 - **Match**: the player's alts are behind their highest rank (see [Promote to match](#promote-to-match)). The row lists them.
 - **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has Discord ID · Interview").
 
-Ready comes first, then Match, then Due. The search box finds players by alias or character name, and the footer counts Ready, Match, Due and snoozed. The sidebar button counts the players due, and the footer's Due count agrees with it.
+Ready comes first, then Match, then Due. The search box finds players by alias or character name, and the footer counts Ready, Match, Due and snoozed. The sidebar button counts the Ready, Match and Due rows together, which is the list's length; the footer breaks that count down into Ready, Match and Due.
 
 The list is a column on the left. The selected player shows on the right in the [player panel](#the-player-panel), opened on its [Rank tab](#the-player-panels-rank-tab): their standing, the characters to promote, and every requirement with its detail. Click a row to show that player. Until you do, the first row's player shows. Tick checks, override, and **Snooze** right there, without leaving the page. The All players tab has the same panel.
 
