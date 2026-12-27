@@ -2742,6 +2742,8 @@ test.test("rank management: the Missing filter keeps the players missing a requi
     })
     requirements:SetAutomated(3, "char-guild-days", true, 1, "Member", officer, 1)
     requirements:SetAutomated(3, "level", true, 50, "Member", officer, 1)
+    -- Due needs a manual step at the rank.
+    requirements:Add(3, "Read the rules", "check", "Member", officer, 1)
     test.assertTrue(addon.agfWindow:Open())
     addon.agfWindow:ShowPage("rank")
     local page = addon.rankPage

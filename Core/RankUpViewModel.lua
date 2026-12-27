@@ -289,7 +289,7 @@ function RankUpViewModel.Due(inputs)
         end
         local snoozed = key ~= nil and inputs.checks:IsSnoozed(key, inputs.now)
         local ready = status ~= nil and status.ready
-        local due = status ~= nil and not ready and status.timeMet
+        local due = status ~= nil and not ready and status.timeMet and status.manual
         local keys = inGuild(partition, playerId)
         -- Alts to bring up to the player's rank, and the highest rank any of
         -- them goes to.
@@ -510,7 +510,7 @@ local function standing(inputs, playerId, matches, itemsOf)
                 "more day")
         end
         row.statusText = RankUpViewModel.SNOOZED .. ends .. (row.snoozedBy and (" by " .. row.snoozedBy) or "")
-    elseif status ~= nil and status.timeMet then
+    elseif status ~= nil and status.timeMet and status.manual then
         row.status, row.statusText = RankUpViewModel.DUE, RankUpViewModel.DUE
     elseif target ~= nil then
         row.status, row.statusText = RankUpViewModel.MATCH, RankUpViewModel.MATCH

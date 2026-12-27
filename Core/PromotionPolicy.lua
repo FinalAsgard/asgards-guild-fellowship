@@ -222,7 +222,7 @@ end
 -- doesn't hold its player's profile (see ProfileOf), its rank is the top
 -- one (nothing above it), or its rank has no requirements:
 --   { key, rank, rankName, nextRank, nextRankName, items, met, total, ready,
---     timeMet, remaining }
+--     timeMet, manual, remaining }
 -- where each item is { id, label, kind, automated, met, detail, short,
 -- overridden, record, remaining }: `record` is the officer's tick (or
 -- override) when there is one, `detail` an automated item's status in
@@ -270,6 +270,14 @@ local function judgeItem(inputs, key, item, character)
     return met, detail, record, automated, overridden, short or detail, remaining, value
 end
 
+-- The kinds an officer ticks by hand: a rank with at least one has
+-- something for an officer to check. Overriding a failed automated item
+-- doesn't make a rank manual.
+PromotionPolicy.MANUAL_KINDS = {
+    ["check"] = true,
+    ["check-note"] = true,
+}
+
 -- The time kinds: when a rank has any, a character whose every one is met
 -- is due a promotion check (see TimeMetSet).
 PromotionPolicy.TIME_KINDS = {
@@ -280,8 +288,9 @@ PromotionPolicy.TIME_KINDS = {
 
 -- Just enough of `key`'s status to tell whether it's ready (see
 -- ReadySet) and whether its time is up (see TimeMetSet): { key, rank,
--- met, total, ready, timeMet }, or nil as for Evaluate. `timeMet` is true
--- when its rank has a time item and every one is met.
+-- met, total, ready, timeMet, manual }, or nil as for Evaluate. `timeMet`
+-- is true when its rank has a time item and every one is met; `manual`
+-- when its rank has an item an officer ticks (see MANUAL_KINDS).
 function PromotionPolicy.Summarize(inputs, key, itemsOf)
     local character, items = checklistOf(inputs, key, itemsOf)
     if character == nil then
@@ -289,10 +298,14 @@ function PromotionPolicy.Summarize(inputs, key, itemsOf)
     end
     local met = 0
     local timeItems, timeMet = 0, 0
+    local manual = false
     local index
     for index = 1, #items do
         local item = items[index]
         local itemMet = judgeItem(inputs, key, item, character)
+        if PromotionPolicy.MANUAL_KINDS[item.kind] then
+            manual = true
+        end
         if itemMet then
             met = met + 1
         end
@@ -304,7 +317,7 @@ function PromotionPolicy.Summarize(inputs, key, itemsOf)
         end
     end
     return { key = key, rank = character.rank, met = met, total = #items, ready = met == #items,
-        timeMet = timeItems > 0 and timeMet == timeItems }
+        timeMet = timeItems > 0 and timeMet == timeItems, manual = manual }
 end
 
 function PromotionPolicy.Evaluate(inputs, key, itemsOf)
@@ -325,6 +338,7 @@ function PromotionPolicy.Evaluate(inputs, key, itemsOf)
         total = #items,
     }
     local timeItems, timeMet = 0, 0
+    local manual = false
     -- An unmet time check whose date isn't known: no countdown, since the
     -- others' wait isn't the whole of it.
     local unknownWait = false
@@ -345,6 +359,9 @@ function PromotionPolicy.Evaluate(inputs, key, itemsOf)
         if met then
             result.met = result.met + 1
         end
+        if PromotionPolicy.MANUAL_KINDS[item.kind] then
+            manual = true
+        end
         if PromotionPolicy.TIME_KINDS[item.kind] then
             timeItems = timeItems + 1
             if met then
@@ -354,6 +371,7 @@ function PromotionPolicy.Evaluate(inputs, key, itemsOf)
     end
     result.ready = result.met == result.total
     result.timeMet = timeItems > 0 and timeMet == timeItems
+    result.manual = manual
     if unknownWait then
         result.remaining = nil
     end
@@ -456,14 +474,14 @@ function PromotionPolicy.ReadySet(inputs)
 end
 
 -- The characters whose time is up but who aren't fully ready, as a set of
--- keys: their rank has a time item and every one is met (see Summarize),
--- and no officer has snoozed them (see PromotionChecks:IsSnoozed) until
+-- keys: their rank has a time item and every one is met and an item an
+-- officer ticks (see Summarize), and no officer has snoozed them (see PromotionChecks:IsSnoozed) until
 -- after `now`. ReadySet ignores snoozes.
 function PromotionPolicy.TimeMetSet(inputs)
     local due = {}
     eachCandidate(inputs, function(key, character, itemsOf)
         local summary = PromotionPolicy.Summarize(inputs, key, itemsOf)
-        if summary ~= nil and summary.timeMet and not summary.ready
+        if summary ~= nil and summary.timeMet and summary.manual and not summary.ready
             and not inputs.checks:IsSnoozed(key, inputs.now)
         then
             due[key] = true
