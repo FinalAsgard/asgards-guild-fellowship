@@ -2083,7 +2083,8 @@ test.test("greetings: Insert chips and More put placeholders in, and the preview
     test.assertTrue(menu.open)
     test.assertContains(menu.rows[1].label.text, "{mainFirst}")
     test.assertContains(menu.rows[4].label.text, "{characterLast}")
-    test.assertContains(menu.rows[5].label.text, "WoW Forever's two-part names")
+    test.assertContains(menu.rows[5].label.text, "{mainClass}")
+    test.assertContains(menu.rows[6].label.text, "WoW Forever's two-part names")
     rawset(box, "GetCursorPosition", function()
         return 0
     end)

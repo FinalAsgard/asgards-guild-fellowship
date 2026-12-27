@@ -177,6 +177,7 @@ end
 function GuildMail.Create(options)
     options = options or {}
     local mail = setmetatable({
+        className = options.className,
         context = options.context or function()
             return nil
         end,
@@ -482,7 +483,7 @@ function Mail:compactOutbox(outbox)
                     and type(saved.name) == "string"
                 then
                     local ok, names = pcall(addon.GuildGreet.NamesFor, partition, normalizer,
-                        type(saved.key) == "string" and saved.key or saved.name, saved.name)
+                        type(saved.key) == "string" and saved.key or saved.name, saved.name, self.className)
                     local values = ok and addon.GuildMailComposer.Values(entry.subject, entry.body, {
                         subject = saved.subject, body = saved.body, names = names,
                     }) or nil
@@ -1043,7 +1044,7 @@ function Mail:welcomeRecipient(key, partition, normalizer)
     local character = partition:GetCharacter(key)
     local name = type(character) == "table" and type(character.name) == "string" and character.name or key
     local mail = addon.GuildMailComposer.Compose(self.welcome:Subject(), self.welcome:Body(),
-        { key = key, name = name }, partition, normalizer)
+        { key = key, name = name }, partition, normalizer, self.className)
     return {
         key = key,
         name = name,
@@ -1212,7 +1213,7 @@ function Mail:welcomeModel(partition, normalizer)
     if selfKey ~= nil then
         local name = type(character) == "table" and character.name or selfKey
         local mail = addon.GuildMailComposer.Compose(edit.subject, edit.body, { key = selfKey, name = name },
-            partition, normalizer)
+            partition, normalizer, self.className)
         preview = { to = name, subject = mail.subject, body = mail.body, warning = mail.warning }
     end
     return {
@@ -1707,7 +1708,7 @@ function Mail:Recipients()
     local index
     for index = 1, #recipients do
         recipients[index].mail = addon.GuildMailComposer.Compose(self.subject, self.body, recipients[index],
-            partition, normalizer)
+            partition, normalizer, self.className)
     end
     return recipients
 end

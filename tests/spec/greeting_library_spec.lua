@@ -169,7 +169,8 @@ test.test("greeting library: every category and placeholder is described for the
     for index = 1, #library.PLACEHOLDERS do
         described[string.lower(library.PLACEHOLDERS[index][1])] = true
     end
-    local names = { "name", "main", "mainfirst", "mainlast", "character", "characterfirst", "characterlast" }
+    local names = { "name", "main", "mainfirst", "mainlast", "character", "characterfirst", "characterlast",
+        "class", "mainclass" }
     for index = 1, #names do
         test.assertTrue(described["{" .. names[index] .. "}"], names[index])
     end
@@ -192,13 +193,16 @@ test.test("greeting library: the placeholders come in two groups, the chips and 
     local addon = load()
 
     local groups = addon.GreetingLibrary.PlaceholderGroups()
-    test.assertEqual(3, #groups.chips)
+    test.assertEqual(4, #groups.chips)
     test.assertEqual("{name}", groups.chips[1].text)
     test.assertEqual("their alias, else their main's name", groups.chips[1].fills)
     test.assertEqual("{main}", groups.chips[2].text)
     test.assertEqual("{character}", groups.chips[3].text)
-    test.assertEqual("{mainFirst},{mainLast},{characterFirst},{characterLast}",
-        table.concat({ groups.more[1].text, groups.more[2].text, groups.more[3].text, groups.more[4].text }, ","))
+    test.assertEqual("{class}", groups.chips[4].text)
+    test.assertEqual("{mainFirst},{mainLast},{characterFirst},{characterLast},{mainClass}",
+        table.concat({ groups.more[1].text, groups.more[2].text, groups.more[3].text, groups.more[4].text,
+            groups.more[5].text }, ","))
+    test.assertEqual("the class of their main, else adventurer", groups.more[5].fills)
     test.assertEqual("the last part of that character's name", groups.more[4].fills)
     -- Every placeholder is in one group or the other.
     test.assertEqual(#addon.GreetingLibrary.PLACEHOLDERS, #groups.chips + #groups.more)
@@ -246,4 +250,34 @@ test.test("greeting library: the Long absence cleanup deletes its greetings, las
     local odd = { greetings = "corrupt", categories = { longAbsence = true } }
     test.assertTrue(addon.GreetingLibrary.RemoveLongAbsence(odd))
     test.assertEqual("corrupt", odd.greetings)
+end)
+
+test.test("greeting library: {class} and {mainClass} fill from the names, in any case, and never alter a real class", function()
+    local addon = load()
+    local fill = addon.GreetingLibrary.Fill
+    local names = { class = "Warrior", mainclass = "mage" }
+
+    test.assertEqual("A Warrior and a mage", fill("A {class} and a {mainClass}", names))
+    test.assertEqual("Warrior mage", fill("{CLASS} {Mainclass}", names))
+    -- A real class name keeps its spelling, even at the start of a sentence.
+    test.assertEqual("mage! mage", fill("{mainClass}! {mainClass}", names))
+end)
+
+test.test("greeting library: an unknown class becomes adventurer, capitalized at the start of a sentence", function()
+    local addon = load()
+    local fill = addon.GreetingLibrary.Fill
+
+    test.assertEqual("a good adventurer", fill("a good {class}", {}))
+    test.assertEqual("a good adventurer", fill("a good {class}", { class = "" }))
+    test.assertEqual("a good adventurer", fill("a good {class}", { class = 5 }))
+    test.assertEqual("a good adventurer", fill("a good {mainClass}", nil))
+    test.assertEqual("Adventurers are welcome here.", fill("{class}s are welcome here.", {}))
+    test.assertEqual("  Adventurer", fill("  {class}", {}))
+    test.assertEqual("Hello! Adventurer detected. Yes? Adventurer. no adventurer",
+        fill("Hello! {class} detected. Yes? {mainClass}. no {class}", {}))
+    -- After the name's own text, not mid-sentence.
+    test.assertEqual("Bob the adventurer", fill("{name} the {class}", { name = "Bob" }))
+    test.assertEqual("Bob. Adventurer", fill("{name}. {class}", { name = "Bob" }))
+    -- Other placeholders: unknown ones stay as written, as before.
+    test.assertEqual("{nope} {mainlast}", fill("{nope} {mainlast}", { name = "x" }))
 end)

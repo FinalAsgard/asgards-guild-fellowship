@@ -21,6 +21,8 @@ local GuildMailComposer = {
         { "{character}", "the character the mail is sent to" },
         { "{characterFirst}", "the first part of that character's name" },
         { "{characterLast}", "the last part of that character's name" },
+        { "{class}", "the class of the character the mail is sent to, else adventurer" },
+        { "{mainClass}", "the class of their main, else adventurer" },
     },
 }
 addon.GuildMailComposer = GuildMailComposer
@@ -33,12 +35,12 @@ end
 
 -- `subject` and `body` filled in for `recipient` ({ key, name }, `name`
 -- spelled as the roster does) in `partition` with `normalizer` (either may
--- be nil):
+-- be nil), with `className` as GuildGreet.NamesFor takes it:
 --   { subject, body, warning, names }
 -- `warning` says what's over the game's limit, or is nil when the mail fits;
 -- `names` is what each placeholder was filled with.
-function GuildMailComposer.Compose(subject, body, recipient, partition, normalizer)
-    local names = addon.GuildGreet.NamesFor(partition, normalizer, recipient.key, recipient.name)
+function GuildMailComposer.Compose(subject, body, recipient, partition, normalizer, className)
+    local names = addon.GuildGreet.NamesFor(partition, normalizer, recipient.key, recipient.name, className)
     local mail = {
         subject = addon.GreetingLibrary.Fill(subject or "", names),
         body = addon.GreetingLibrary.Fill(body or "", names),

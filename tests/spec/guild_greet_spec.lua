@@ -261,6 +261,72 @@ for index = 1, #fixtures.PROFILES do
         test.assertEqual(names.character, names.name)
     end)
 
+    test.test(profile .. ": {class} and {mainClass} come from the saved classes, localized by the adapter", function()
+        local world = setup(profile)
+        local partition, normalizer = world.options.context()
+        local function key(raw)
+            return normalizer:Key(raw)
+        end
+        local localized = { WARRIOR = "Krieger", MAGE = "Magier" }
+        local function named(greet)
+            return greet:Names(key(world.names.tongs), world.names.tongs)
+        end
+        world.greet = world.addon.GuildGreet.Create(setmetatable({
+            className = function(token)
+                return localized[token]
+            end,
+        }, { __index = world.options }))
+
+        -- Nothing saved: no class is known.
+        test.assertEqual(nil, named(world.greet).class)
+        test.assertEqual(nil, named(world.greet).mainclass)
+
+        -- An alt logging in: its own class, and its main's.
+        partition:GetCharacter(key(world.names.tongs)).class = "MAGE"
+        partition:GetCharacter(key(world.names.anvil)).class = "WARRIOR"
+        test.assertEqual("Magier", named(world.greet).class)
+        test.assertEqual("Krieger", named(world.greet).mainclass)
+
+        -- The main logging in: {mainClass} equals {class}.
+        local main = world.greet:Names(key(world.names.anvil), world.names.anvil)
+        test.assertEqual("Krieger", main.class)
+        test.assertEqual("Krieger", main.mainclass)
+
+        -- A token the client doesn't know, or a main with no class, is unknown.
+        partition:GetCharacter(key(world.names.tongs)).class = "DEMONHUNTER"
+        partition:GetCharacter(key(world.names.anvil)).class = nil
+        test.assertEqual(nil, named(world.greet).class)
+        test.assertEqual(nil, named(world.greet).mainclass)
+
+        -- A character the database doesn't know has no class.
+        local stranger = world.greet:Names(key("Newt-Area52"), "Newt-Area52")
+        test.assertEqual(nil, stranger.class)
+        test.assertEqual(nil, stranger.mainclass)
+
+        -- Without a localizer nothing is known; a greeting still reads fine.
+        local plain = world.addon.GuildGreet.Create(world.options)
+        partition:GetCharacter(key(world.names.tongs)).class = "MAGE"
+        test.assertEqual(nil, named(plain).class)
+        test.assertEqual("Hi, adventurer!", (world.addon.GreetingLibrary.Fill("Hi, {class}!", named(plain))))
+    end)
+
+    test.test(profile .. ": a greeting with {class} sends the logged-in character's class, or adventurer", function()
+        local world = setup(profile)
+        local partition, normalizer = world.options.context()
+        partition:GetCharacter(normalizer:Key(world.names.bolt)).class = "MAGE"
+        world.greet = world.addon.GuildGreet.Create(setmetatable({
+            className = function(token)
+                return token == "MAGE" and "Mage" or nil
+            end,
+        }, { __index = world.options }))
+        world.greet:OnRosterUpdate(world.readRoster)
+        local names = world.greet:Names(normalizer:Key(world.names.bolt), world.names.bolt)
+        test.assertEqual("Mage rules, a Mage", world.addon.GreetingLibrary.Fill("{class} rules, a {mainClass}", names))
+        local other = world.greet:Names(normalizer:Key(world.names.rust), world.names.rust)
+        test.assertEqual("Adventurer rules, a adventurer",
+            world.addon.GreetingLibrary.Fill("{class} rules, a {mainClass}", other))
+    end)
+
     test.test(profile .. ": a welcome back follows a logoff of 60 minutes, and relogs are quiet", function()
         local world = setup(profile)
         world.greet:OnPresence("online", world.names.anvil)
