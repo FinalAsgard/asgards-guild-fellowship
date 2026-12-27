@@ -294,8 +294,10 @@ Greetings can use these placeholders, in any capitalization:
 | `{mainFirst}`, `{mainLast}` | The first or last part of the main's name. |
 | `{character}` | The character that just logged in. |
 | `{characterFirst}`, `{characterLast}` | The first or last part of that character's name. |
+| `{class}` | The class of the character that logged in, as the game names it in your language ("Warrior"). |
+| `{mainClass}` | The class of that player's main. The same as `{class}` when the main logs in. |
 
-First and last parts only differ on WoW Forever, where names have two parts, so "Hello Mr. {mainLast}" greets Tool Box as "Hello Mr. Box". On Retail, names are one word, so `{mainFirst}` and `{mainLast}` are the same as `{main}`, and `{characterFirst}` and `{characterLast}` are the same as `{character}`. Starter greetings are included. The same greeting is never picked twice in a row. Guild Greet is on by default; turn it off in the **Guild Greet** settings. Greetings and settings are shared by every character on this game install, and **Greet from this character** turns it off on just the one you're playing, say an alt in another guild (hover its info icon for a reminder). Greetings snooze inside dungeons, raids, battlegrounds, arenas and keystone runs (see [Snoozing](#snoozing)).
+Classes come from what the add-on has saved for each character. When a class isn't known (never seen, or a main with no class saved), `{class}` and `{mainClass}` become "adventurer", written "Adventurer" at the start of the greeting or after `.`, `!` or `?`; a real class name is always used as the game spells it. They work in Guild Mail too. First and last parts only differ on WoW Forever, where names have two parts, so "Hello Mr. {mainLast}" greets Tool Box as "Hello Mr. Box". On Retail, names are one word, so `{mainFirst}` and `{mainLast}` are the same as `{main}`, and `{characterFirst}` and `{characterLast}` are the same as `{character}`. Starter greetings are included. The same greeting is never picked twice in a row. Guild Greet is on by default; turn it off in the **Guild Greet** settings. Greetings and settings are shared by every character on this game install, and **Greet from this character** turns it off on just the one you're playing, say an alt in another guild (hover its info icon for a reminder). Greetings snooze inside dungeons, raids, battlegrounds, arenas and keystone runs (see [Snoozing](#snoozing)).
 
 ### Snoozing
 
@@ -347,7 +349,7 @@ Greetings are edited on the **Greetings** page of the add-on's window: `/agf gre
 **Greetings tab.** Pick a category at the top: **Join · Login · Welcome back · Friends**. A grey dot marks a category that's switched off or has no greetings. Under it, a line says when that category is used, beside its own switch (**Prompt me**, or **Use for friends** for Friends, which only changes the words, never whether you're prompted). A switched-off category keeps its greetings, dimmed under a short note. Then come its greetings, two lines each at most, with the whole greeting on mouseover:
 
 - Hover a greeting for **Edit** and 🗑. **Edit** turns it into a box in place, and **+ Add a greeting** opens an empty one at the bottom. The box grows to four lines as you type. **Save** (or **Add**, for a new one) is greyed out until there's something new to save; Enter saves and Escape cancels. A greeting must fit in one guild chat message (255 characters). If it can't be saved, the reason shows under the box for a few seconds.
-- Under the box, **Insert** buttons put `{name}`, `{main}` or `{character}` where your cursor is (hover one to see what it fills in), and **More ▼** has the rest. **Preview:** shows the greeting filled in with your own names.
+- Under the box, **Insert** buttons put `{name}`, `{main}`, `{character}` or `{class}` where your cursor is (hover one to see what it fills in), and **More ▼** has the rest. **Preview:** shows the greeting filled in with your own names.
 - Only one greeting is open at a time. Switching category or tab, editing another greeting, or leaving the page drops what you typed.
 - 🗑 turns into a red **Delete?**; click it again within 5 seconds to delete, or leave it and it goes back. On the last Join, Login or Welcome back greeting it reads **Delete? (last one)**, since an empty category shows no prompts. An empty category says so, with **+ Add a greeting** right there; an empty Friends category says friends get your Login and Welcome back greetings until you add one.
 - When prompts are off on the character you're playing, a banner says "Greet prompts are off on <character>. Your other characters still get them.", with **Turn on**.
@@ -486,17 +488,17 @@ Rank management is only shown to officers (the guild master's rank, or any rank 
 
 ### Due
 
-The **Due** tab (Rank management opens on it) lists the players whose time requirements are met, so you can see who to check on:
+The **Due** tab (Rank management opens on it) lists the players whose time requirements are met, so you can see who to check on. Due only shows for ranks with at least one manual step, a checkbox or a checkbox that needs a note. A rank whose requirements are all automatic (days, level, add-on, Discord) has nothing for an officer to check, so its players are never Due: they show as Ready once every requirement is met, and their progress ("Not yet: N days") stays on the All players tab. Overriding a failed automatic requirement doesn't count as a manual step.
 
 - **Ready**: every requirement is met. The row lists the characters to promote.
 - **Match**: the player's alts are behind their highest rank (see [Promote to match](#promote-to-match)). The row lists them.
 - **Due**: the time is up, but something else isn't. The row says what it's waiting on ("Has Discord ID · Interview").
 
-Ready comes first, then Match, then Due. The search box finds players by alias or character name, and the footer counts Ready, Match, Due and snoozed. The sidebar button counts the players due.
+Ready comes first, then Match, then Due. The search box finds players by alias or character name, and the footer counts Ready, Match, Due and snoozed. The sidebar button counts the players due, and the footer's Due count agrees with it.
 
 The list is a column on the left. The selected player shows on the right in the [player panel](#the-player-panel), opened on its [Rank tab](#the-player-panels-rank-tab): their standing, the characters to promote, and every requirement with its detail. Click a row to show that player. Until you do, the first row's player shows. Tick checks, override, and **Snooze** right there, without leaving the page. The All players tab has the same panel.
 
-**Snooze** is on a Due player's panel, and in their right-click menu (see [Right-click a player](#right-click-a-player)). It puts them off for their rank's snooze length (see [Requirements](#requirements)), counted from the click, in one click. While snoozed they leave Due, and the All players tab says **Snoozed until <date> by <officer>**. Ready isn't affected: tick what was missing, and once every requirement is met they're Ready at once. When the snooze ends they're Due again if they still aren't Ready. There's no unsnooze. Snoozes are shared with every officer, including those who log in later, and only taken from officers. When two officers snooze the same character, the newest wins. A rank change clears the snooze.
+**Snooze** is on a Due player's panel (there is none for a player who can't be Due), and in their right-click menu (see [Right-click a player](#right-click-a-player)). It puts them off for their rank's snooze length (see [Requirements](#requirements)), counted from the click, in one click. While snoozed they leave Due, and the All players tab says **Snoozed until <date> by <officer>**. Ready isn't affected: tick what was missing, and once every requirement is met they're Ready at once. When the snooze ends they're Due again if they still aren't Ready. There's no unsnooze. Snoozes are shared with every officer, including those who log in later, and only taken from officers. When two officers snooze the same character, the newest wins. A rank change clears the snooze.
 
 ### Promotions for, and the grid
 
