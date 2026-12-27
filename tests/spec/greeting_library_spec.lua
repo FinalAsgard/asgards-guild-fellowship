@@ -277,6 +277,9 @@ test.test("greeting library: an unknown class becomes adventurer, capitalized at
         fill("Hello! {class} detected. Yes? {mainClass}. no {class}", {}))
     -- After the name's own text, not mid-sentence.
     test.assertEqual("Bob the adventurer", fill("{name} the {class}", { name = "Bob" }))
+    -- Capitalized after . ! or ? only with whitespace between.
+    test.assertEqual("Hi.adventurer", fill("Hi.{class}", {}))
+    test.assertEqual("Hi. Adventurer", fill("Hi. {class}", {}))
     test.assertEqual("Bob. Adventurer", fill("{name}. {class}", { name = "Bob" }))
     -- Other placeholders: unknown ones stay as written, as before.
     test.assertEqual("{nope} {mainlast}", fill("{nope} {mainlast}", { name = "x" }))

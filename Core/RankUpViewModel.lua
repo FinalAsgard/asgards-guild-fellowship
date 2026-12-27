@@ -494,7 +494,10 @@ local function standing(inputs, playerId, matches, itemsOf)
             target = rank
         end
     end
-    local snooze = inputs.checks:IsSnoozed(key, inputs.now) and inputs.checks:SnoozeOf(key) or nil
+    -- A snooze hides only what would otherwise be Due or Match, as the
+    -- footer counts it; an all-automatic rank has no Due to snooze.
+    local snoozable = target ~= nil or (status ~= nil and status.timeMet and status.manual)
+    local snooze = snoozable and inputs.checks:IsSnoozed(key, inputs.now) and inputs.checks:SnoozeOf(key) or nil
     local row = { playerId = playerId, key = key, target = target }
     if status ~= nil and status.ready then
         row.status, row.statusText = RankUpViewModel.READY, RankUpViewModel.READY

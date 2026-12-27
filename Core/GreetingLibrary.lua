@@ -228,7 +228,7 @@ function GreetingLibrary.Fill(text, names)
                 replacement = GreetingLibrary.FALLBACK_CLASS
                 local before = written .. string.sub(text, cursor, first - 1)
                 local trimmed = string.gsub(before, "%s+$", "")
-                if trimmed == "" or string.find(trimmed, "[%.!%?]$") then
+                if trimmed == "" or (trimmed ~= before and string.find(trimmed, "[%.!%?]$")) then
                     replacement = string.upper(string.sub(replacement, 1, 1)) .. string.sub(replacement, 2)
                 end
             end

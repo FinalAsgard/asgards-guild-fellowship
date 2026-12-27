@@ -603,6 +603,28 @@ test.test("rank up view model: All players' filter keeps Snoozed or Not yet, and
     test.assertEqual(1, view.notYet)
 end)
 
+test.test("rank up view model: a snooze on an all-automatic rank's player changes nothing: row, filter and footer agree", function()
+    -- Members (rank 3) need only days in the guild: automatic, so never Due.
+    -- A stale snooze (or one synced from v1.4.1) must not show them Snoozed.
+    local world = newGuild({ lead = { 3, 1 }, waiting = { 4, 30 } })
+    world.inputs.checks:Snooze("lead", 3, NOW + 7 * DAY, OFFICER, NOW)
+
+    local view = all(world)
+    test.assertEqual("waiting: Due, lead: Not yet: 6 days", statuses(view))
+    test.assertEqual("", names(all(world, "snoozed")))
+    test.assertEqual(0, view.snoozed)
+    local due = world.due()
+    test.assertEqual(0, due.snoozed)
+    test.assertEqual(1, due.count, "the sidebar badge counts the one Due player")
+    test.assertEqual("0 Ready · 1 Due · Promotion happens on the guild roster, where the Ready arrow shows.",
+        due.footer)
+    -- Their panel's Rank tab says Not yet, so it offers no Snooze.
+    test.assertEqual("Not yet", world.addon.RankUpViewModel.Checklist(world.inputs,
+        world.inputs.partition:GetCharacter("lead").player).status)
+    -- The stored snooze is left alone.
+    test.assertTrue(world.inputs.checks:IsSnoozed("lead", NOW))
+end)
+
 -- The player panel's checklist ------------------------------------------------------
 
 local function checklist(world, key)
