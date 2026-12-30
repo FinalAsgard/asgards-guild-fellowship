@@ -2083,7 +2083,8 @@ test.test("greetings: Insert chips and More put placeholders in, and the preview
     test.assertTrue(menu.open)
     test.assertContains(menu.rows[1].label.text, "{mainFirst}")
     test.assertContains(menu.rows[4].label.text, "{characterLast}")
-    test.assertContains(menu.rows[5].label.text, "WoW Forever's two-part names")
+    test.assertContains(menu.rows[5].label.text, "{mainClass}")
+    test.assertContains(menu.rows[6].label.text, "WoW Forever's two-part names")
     rawset(box, "GetCursorPosition", function()
         return 0
     end)
@@ -2741,6 +2742,8 @@ test.test("rank management: the Missing filter keeps the players missing a requi
     })
     requirements:SetAutomated(3, "char-guild-days", true, 1, "Member", officer, 1)
     requirements:SetAutomated(3, "level", true, 50, "Member", officer, 1)
+    -- Due needs a manual step at the rank.
+    requirements:Add(3, "Read the rules", "check", "Member", officer, 1)
     test.assertTrue(addon.agfWindow:Open())
     addon.agfWindow:ShowPage("rank")
     local page = addon.rankPage

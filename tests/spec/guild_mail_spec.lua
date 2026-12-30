@@ -1490,6 +1490,32 @@ test.test("guild mail composer: {character} is the character mailed, and {name} 
     test.assertEqual("Ann Bell / Ann Bell", mail.body)
 end)
 
+test.test("guild mail composer: {class} and {mainClass} fill with the saved classes, else adventurer", function()
+    local addon, partition = setup()
+    local function className(token)
+        return ({ ROGUE = "Schurke" })[token]
+    end
+
+    -- No class saved: the fallback, capitalized at the start of the text.
+    local mail = addon.GuildMailComposer.Compose("{class}", "A {mainClass}.", cogWheel(), partition, nil, className)
+    test.assertEqual("Adventurer", mail.subject)
+    test.assertEqual("A adventurer.", mail.body)
+
+    partition:GetCharacter("cog wheel-camelot").class = "ROGUE"
+    partition:GetCharacter("ann bell-camelot").class = "ROGUE"
+    mail = addon.GuildMailComposer.Compose("{CLASS}", "{mainclass}", cogWheel(), partition, nil, className)
+    test.assertEqual("Schurke", mail.subject)
+    test.assertEqual("Schurke", mail.body)
+
+    local listed = {}
+    local index
+    for index = 1, #addon.GuildMailComposer.PLACEHOLDERS do
+        listed[addon.GuildMailComposer.PLACEHOLDERS[index][1]] = true
+    end
+    test.assertTrue(listed["{class}"])
+    test.assertTrue(listed["{mainClass}"])
+end)
+
 test.test("guild mail composer: one-word names fill first and last parts with the whole name", function()
     local addon, partition = setup()
 

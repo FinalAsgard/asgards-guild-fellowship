@@ -431,3 +431,63 @@ test.test("linked guilds: at least rank X in guild G is judged on the player's h
     test.assertTrue(met)
     test.assertEqual("Rank 2 in Iron Vanguard", detail)
 end)
+
+test.test("manual flag: true for a checkbox or a checkbox with a note, false for every automatic kind", function()
+    local inputs, addon = newGuild({ plain = 4, noted = 3, auto = 2, empty = 1 })
+    manualItem(inputs, 4)
+    inputs.requirements:Add(3, "Interview", "check-note", RANKS[4], OFFICER, NOW)
+    local kind
+    for _, kind in ipairs({ "char-guild-days", "player-guild-days", "rank-days", "level", "discord",
+        "discord-verified", "addon" }) do
+        timeItem(inputs, 2, kind, 5)
+    end
+
+    test.assertTrue(addon.PromotionPolicy.Summarize(inputs, "plain").manual)
+    test.assertTrue(addon.PromotionPolicy.Evaluate(inputs, "plain").manual)
+    test.assertTrue(addon.PromotionPolicy.Summarize(inputs, "noted").manual)
+    test.assertFalse(addon.PromotionPolicy.Summarize(inputs, "auto").manual)
+    test.assertFalse(addon.PromotionPolicy.Evaluate(inputs, "auto").manual)
+    -- A rank with no items has no status at all.
+    test.assertEqual(nil, addon.PromotionPolicy.Summarize(inputs, "empty"))
+end)
+
+test.test("time met leaves out ranks with only automatic items, which go straight to Ready", function()
+    local inputs, addon = newGuild({ waiting = 4, done = 4, mixed = 3 })
+    timeItem(inputs, 4, "char-guild-days", 7)
+    timeItem(inputs, 4, "discord")
+    timeItem(inputs, 3, "char-guild-days", 7)
+    timeItem(inputs, 3, "level", 60)
+    manualItem(inputs, 3)
+    inputs.dates:Offer("waiting", "joined", { time = NOW - 30 * DAY, source = "log" })
+    inputs.dates:Offer("done", "joined", { time = NOW - 30 * DAY, source = "log" })
+    inputs.dates:Offer("mixed", "joined", { time = NOW - 30 * DAY, source = "log" })
+    inputs.partition:SetProfileText("done", "discord", "done#1234", NOW - 60, "done")
+
+    local due = addon.PromotionPolicy.TimeMetSet(inputs)
+    test.assertEqual(nil, due.waiting, "time met, Discord not, and nothing for an officer to check")
+    test.assertEqual(nil, due.done, "every item met: Ready, not Due")
+    test.assertTrue(addon.PromotionPolicy.ReadySet(inputs).done)
+    test.assertTrue(due.mixed, "a rank with a manual item behaves as before")
+end)
+
+test.test("overriding a failed automatic item doesn't make a rank manual", function()
+    local inputs, addon = newGuild({ solo = 4 })
+    local discord = timeItem(inputs, 4, "discord")
+    timeItem(inputs, 4, "char-guild-days", 7)
+    inputs.dates:Offer("solo", "joined", { time = NOW - 30 * DAY, source = "log" })
+    inputs.checks:Set("solo", discord, true, "Verified in person", OFFICER, NOW)
+
+    test.assertFalse(addon.PromotionPolicy.Summarize(inputs, "solo").manual)
+    test.assertEqual(nil, addon.PromotionPolicy.TimeMetSet(inputs).solo)
+    test.assertTrue(addon.PromotionPolicy.ReadySet(inputs).solo, "the override still meets the item")
+end)
+
+test.test("a snoozed player on a manual rank is still left out of time met", function()
+    local inputs, addon = newGuild({ held = 4 })
+    timeItem(inputs, 4, "char-guild-days", 7)
+    manualItem(inputs, 4)
+    inputs.dates:Offer("held", "joined", { time = NOW - 30 * DAY, source = "log" })
+    test.assertTrue(addon.PromotionPolicy.TimeMetSet(inputs).held)
+    inputs.checks:Snooze("held", 4, NOW + 3 * DAY, OFFICER, NOW)
+    test.assertEqual(nil, addon.PromotionPolicy.TimeMetSet(inputs).held)
+end)

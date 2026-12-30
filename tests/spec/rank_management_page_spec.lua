@@ -674,6 +674,16 @@ test.test("rank management page: All players lists every player with its status 
     test.assertTrue(world.page.filterBar.shown)
 end)
 
+test.test("rank management page: a Not yet player on All players has no Snooze, even for an officer", function()
+    local world = setup()
+    allTab(world)
+    local row = shownInOrder(world)[3]
+    test.assertEqual("Not yet", world.players[3].status)
+    row.scripts.OnClick(row, "LeftButton")
+
+    test.assertFalse(world.page.detail.snooze.shown)
+end)
+
 test.test("rank management page: All players' filter offers All, Snoozed and Not yet", function()
     local world = setup()
     allTab(world)

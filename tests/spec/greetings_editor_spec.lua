@@ -295,6 +295,19 @@ test.test("greetings editor: the preview fills the draft with the user's own nam
     test.assertEqual(nil, editor:View().preview)
 end)
 
+test.test("greetings editor: the preview fills {class} with the user's class, else adventurer", function()
+    local editor, _, world = newEditor({ greetings = { login = { "Hi" } } })
+    world.names = { name = "Rip", class = "Warrior" }
+    editor:Select("login")
+    editor:StartEdit(1)
+    editor:SetDraft("A {CLASS}! {class} here")
+    test.assertEqual("A Warrior! Warrior here", editor:View().preview)
+
+    world.names = { name = "Rip" }
+    editor:SetDraft("A {class}. {class} here")
+    test.assertEqual("A adventurer. Adventurer here", editor:View().preview)
+end)
+
 test.test("greetings editor: 🗑 arms a red Delete?, and a second click within 5 seconds deletes", function()
     local state = { greetings = { login = { "One", "Two", "Three" } } }
     local editor, addon, world = newEditor(state, { now = 100 })

@@ -7,7 +7,7 @@ local _, addon = ...
 -- last one used is saved so that holds across sessions.
 --
 -- Greetings may use {name}, {main}, {mainFirst}, {mainLast}, {character},
--- {characterFirst} and {characterLast}, in any case (GuildGreet:Names says
+-- {characterFirst}, {characterLast}, {class} and {mainClass}, in any case (GuildGreet:Names says
 -- what each holds). Anything else in braces is left as written.
 local GreetingLibrary = {
     -- One guild chat message holds at most this many characters.
@@ -78,11 +78,17 @@ local GreetingLibrary = {
         { "{character}", "the character that logged in" },
         { "{characterFirst}", "the first part of that character's name" },
         { "{characterLast}", "the last part of that character's name" },
+        { "{class}", "the class of the character that logged in, else adventurer" },
+        { "{mainClass}", "the class of their main, else adventurer" },
     },
+    -- The placeholders (lowercase) that are always filled, and what an
+    -- unknown class becomes.
+    CLASS_KEYS = { class = true, mainclass = true },
+    FALLBACK_CLASS = "adventurer",
     -- The Greetings page's Insert chips, and the rarer ones under More.
-    CHIPS = { "{name}", "{main}", "{character}" },
-    MORE = { "{mainFirst}", "{mainLast}", "{characterFirst}", "{characterLast}" },
-    MORE_NOTE = "These differ only on WoW Forever's two-part names.",
+    CHIPS = { "{name}", "{main}", "{character}", "{class}" },
+    MORE = { "{mainFirst}", "{mainLast}", "{characterFirst}", "{characterLast}", "{mainClass}" },
+    MORE_NOTE = "The first and last parts differ only on WoW Forever's two-part names.",
 }
 addon.GreetingLibrary = GreetingLibrary
 
@@ -197,16 +203,45 @@ end
 -- Fills in `text`'s placeholders from `names`, keyed in lowercase (see
 -- GuildGreet:Names), at any length. Placeholders ignore case, so
 -- {MainLast} and {mainlast} are the same.
+--
+-- {class} and {mainClass} are always filled: a class that isn't known
+-- (nil or empty) becomes "adventurer", capitalized when it starts the
+-- text or follows . ! or ? and whitespace. A known class name is used as
+-- given.
 function GreetingLibrary.Fill(text, names)
     names = names or {}
-    local filled = string.gsub(text, "{(%a+)}", function(placeholder)
-        local value = names[string.lower(placeholder)]
-        if type(value) == "string" then
-            return value
+    local pieces = {}
+    local written = ""
+    local cursor = 1
+    while cursor <= #text do
+        local first, last, placeholder = string.find(text, "{(%a+)}", cursor)
+        if first == nil then
+            break
         end
-        return nil
-    end)
-    return filled
+        local key = string.lower(placeholder)
+        local value = names[key]
+        local replacement
+        if GreetingLibrary.CLASS_KEYS[key] then
+            if type(value) == "string" and value ~= "" then
+                replacement = value
+            else
+                replacement = GreetingLibrary.FALLBACK_CLASS
+                local before = written .. string.sub(text, cursor, first - 1)
+                local trimmed = string.gsub(before, "%s+$", "")
+                if trimmed == "" or (trimmed ~= before and string.find(trimmed, "[%.!%?]$")) then
+                    replacement = string.upper(string.sub(replacement, 1, 1)) .. string.sub(replacement, 2)
+                end
+            end
+        elseif type(value) == "string" then
+            replacement = value
+        end
+        local piece = string.sub(text, cursor, first - 1) .. (replacement or string.sub(text, first, last))
+        table.insert(pieces, piece)
+        written = written .. piece
+        cursor = last + 1
+    end
+    table.insert(pieces, string.sub(text, cursor))
+    return table.concat(pieces)
 end
 
 -- Deletes what's saved for the retired Long absence category in Guild

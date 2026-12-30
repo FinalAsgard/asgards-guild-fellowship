@@ -603,6 +603,28 @@ test.test("rank up view model: All players' filter keeps Snoozed or Not yet, and
     test.assertEqual(1, view.notYet)
 end)
 
+test.test("rank up view model: a snooze on an all-automatic rank's player changes nothing: row, filter and footer agree", function()
+    -- Members (rank 3) need only days in the guild: automatic, so never Due.
+    -- A stale snooze (or one synced from v1.4.1) must not show them Snoozed.
+    local world = newGuild({ lead = { 3, 1 }, waiting = { 4, 30 } })
+    world.inputs.checks:Snooze("lead", 3, NOW + 7 * DAY, OFFICER, NOW)
+
+    local view = all(world)
+    test.assertEqual("waiting: Due, lead: Not yet: 6 days", statuses(view))
+    test.assertEqual("", names(all(world, "snoozed")))
+    test.assertEqual(0, view.snoozed)
+    local due = world.due()
+    test.assertEqual(0, due.snoozed)
+    test.assertEqual(1, due.count, "the sidebar badge counts the one Due player")
+    test.assertEqual("0 Ready · 1 Due · Promotion happens on the guild roster, where the Ready arrow shows.",
+        due.footer)
+    -- Their panel's Rank tab says Not yet, so it offers no Snooze.
+    test.assertEqual("Not yet", world.addon.RankUpViewModel.Checklist(world.inputs,
+        world.inputs.partition:GetCharacter("lead").player).status)
+    -- The stored snooze is left alone.
+    test.assertTrue(world.inputs.checks:IsSnoozed("lead", NOW))
+end)
+
 -- The player panel's checklist ------------------------------------------------------
 
 local function checklist(world, key)
@@ -730,4 +752,66 @@ test.test("rank up view model: Discord linked to Battle.net counts for Due and s
     test.assertTrue(inputs.sortBy ~= nil)
     view = world.due()
     test.assertEqual("linked", view.rows[1].name)
+end)
+
+-- Due only for ranks with a manual step ---------------------------------------------
+
+-- Members (rank 3) in the fixture need 7 days only. Add Discord and level, so
+-- that their time can be met with other items still open.
+local function automaticMembers(world)
+    world.inputs.requirements:SetAutomated(3, "discord", true, nil, RANKS[4], OFFICER, NOW)
+    world.inputs.requirements:SetAutomated(3, "level", true, 60, RANKS[4], OFFICER, NOW)
+end
+
+test.test("rank up view model: a player on an all-automatic rank is never Due, only Ready", function()
+    local world = newGuild({ steady = { 3, 30 }, waiting = { 4, 30 } })
+    automaticMembers(world)
+    local view = world.due()
+
+    -- steady's time is met but Discord and level aren't: nothing to check.
+    test.assertEqual("waiting Due", names(view))
+    test.assertEqual(0, view.ready)
+    test.assertEqual(1, view.due)
+    test.assertEqual(1, view.count)
+    test.assertEqual(nil, rowOf(view, "steady"))
+end)
+
+test.test("rank up view model: an all-automatic rank shows Ready once every item is met", function()
+    local world = newGuild({ steady = { 3, 30 } })
+    world.inputs.requirements:SetAutomated(3, "level", true, 60, RANKS[4], OFFICER, NOW)
+    world.inputs.checks:Set("steady", world.inputs.requirements:ItemOfKind(3, "level"), true, "Checked", OFFICER, NOW)
+    local view = world.due()
+
+    test.assertEqual("steady Ready", names(view))
+    test.assertEqual(1, view.ready)
+    test.assertEqual(0, view.due)
+end)
+
+test.test("rank up view model: All players still shows an all-automatic rank's progress, as Not yet", function()
+    local world = newGuild({ steady = { 3, 30 }, fresh = { 3, 2 } })
+    automaticMembers(world)
+
+    test.assertEqual("fresh: Not yet: 5 days, steady: Not yet", statuses(all(world)))
+    test.assertEqual(2, all(world).notYet)
+end)
+
+test.test("rank up view model: adding a manual item moves a player onto Due at once", function()
+    local world = newGuild({ steady = { 3, 30 } })
+    automaticMembers(world)
+    test.assertEqual("", names(world.due()))
+
+    world.inputs.requirements:Add(3, "Read the rules", "check", RANKS[4], OFFICER, NOW)
+    test.assertEqual("steady Due", names(world.due()))
+    test.assertEqual("steady: Due", statuses(all(world)))
+end)
+
+test.test("rank up view model: Match rows are unchanged on an all-automatic rank", function()
+    local world = newGuild({ boss = { 3, 30 }, grunt = { 4, 30 } })
+    automaticMembers(world)
+    world.inputs.partition:JoinPlayerOf("grunt", "boss", "manual")
+    local view = world.due()
+
+    test.assertEqual("boss Match", names(view))
+    test.assertEqual(1, view.match)
+    test.assertEqual(0, view.due)
 end)

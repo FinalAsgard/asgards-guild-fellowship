@@ -93,6 +93,8 @@ Greet.__index = Greet
 --   inInstance    function() -> true in a dungeon, raid, battleground,
 --                 arena or keystone run, where greetings snooze unless the
 --                 user turned that off. Optional.
+--   className     function(classToken) -> the class as the game names it,
+--                 or nil. Optional; no class is known without it.
 --   inParty       function() -> true in a party or raid group, where the
 --                 user can snooze greetings. Optional.
 --   onSnoozeChanged function() called after the Greetings card's Snooze
@@ -108,6 +110,7 @@ Greet.__index = Greet
 function GuildGreet.Create(options)
     local greet = setmetatable({
         context = options.context,
+        className = options.className,
         selfKey = options.selfKey,
         store = options.store,
         now = options.now,
@@ -379,17 +382,22 @@ end
 --                                parts
 --   character, characterfirst,   the character that logged in, as the game
 --   characterlast                spells it, and its first and last parts
+--   class, mainclass             the class of the character that logged in
+--                                and of the main, as the game names it;
+--                                absent when not known, which the greeting
+--                                fills as "adventurer"
 -- First and last parts only differ on Forever's two-part names. A character
 -- the database doesn't know is its own main.
 function Greet:Names(key, rawName)
     local partition, normalizer = self.context()
-    return GuildGreet.NamesFor(partition, normalizer, key, rawName)
+    return GuildGreet.NamesFor(partition, normalizer, key, rawName, self.className)
 end
 
 -- Greet:Names for character `key` (spelled `rawName`) in `partition`, with
 -- the guild's name `normalizer`; either may be nil. Guild Mail fills in
--- the same placeholders with it.
-function GuildGreet.NamesFor(partition, normalizer, key, rawName)
+-- the same placeholders with it. `className(classToken)` gives the class
+-- as the game names it, or nil; without it no class is known.
+function GuildGreet.NamesFor(partition, normalizer, key, rawName, className)
     local character = normalizer and normalizer:Display(rawName) or rawName
     local characterFirst, characterLast = nameParts(normalizer, rawName, character)
     local names = {
@@ -403,6 +411,19 @@ function GuildGreet.NamesFor(partition, normalizer, key, rawName)
     local service = addon.PlayerService.Create(partition, { normalizer = normalizer })
     local _, player = service:PlayerOf(key)
     local mainRecord = player and partition:GetCharacter(player.main)
+    local function classOf(record)
+        local token = type(record) == "table" and record.class or nil
+        local name = type(className) == "function" and type(token) == "string" and className(token) or nil
+        if type(name) == "string" and name ~= "" then
+            return name
+        end
+        return nil
+    end
+    names.class = classOf(partition:GetCharacter(key))
+    names.mainclass = classOf(mainRecord)
+    if key ~= nil and player ~= nil and player.main == key then
+        names.mainclass = names.class
+    end
     if mainRecord ~= nil then
         names.main = service:CharacterName(player.main) or character
         names.mainfirst, names.mainlast = nameParts(normalizer, mainRecord.name or player.main, names.main)

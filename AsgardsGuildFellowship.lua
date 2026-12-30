@@ -8874,6 +8874,9 @@ if clientProfile.supported then
         end,
     })
     guildMail = addon.GuildMail.Create({
+        className = function(classToken)
+            return client:GetClassName(classToken)
+        end,
         -- Linked guilds: only our guild's characters, by our ranks.
         context = function()
             local guild, partition, normalizer = rosterController:QuietContext()
@@ -9596,6 +9599,9 @@ if clientProfile.supported then
     end
     lfgFriendTier = friendTier
     guildGreet = addon.GuildGreet.Create({
+        className = function(classToken)
+            return client:GetClassName(classToken)
+        end,
         context = function()
             local guild, partition, normalizer = rosterController:QuietContext()
             if guild == nil then
